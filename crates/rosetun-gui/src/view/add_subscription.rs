@@ -240,19 +240,6 @@ fn config_body(
 ) {
     ui.spacing_mut().item_spacing.y = theme::space::XS;
     let editable = !dialog.busy && !dialog.picking_config_file;
-    ui.horizontal(|ui| {
-        if widgets::outline_button(ui, tr!("import-pick-file"), editable).clicked() {
-            actions.push(Action::PickConfigFile);
-        }
-        if widgets::outline_button(ui, tr!("paste"), editable).clicked() {
-            ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste);
-            ui.memory_mut(|mem| mem.request_focus(egui::Id::unique("config_import_text")));
-        }
-        if let Some(file_name) = &dialog.config_file_name {
-            ui.colored_label(theme::palette().text_muted, display::safe_text(file_name));
-        }
-    });
-    ui.add_space(theme::space::XS);
     let mut text_changed = false;
     egui::ScrollArea::vertical()
         .id_salt("config_import_scroll")
@@ -273,6 +260,19 @@ fn config_body(
         dialog.error = None;
         dialog.config_file_error = None;
     }
+    ui.add_space(theme::space::XS);
+    ui.horizontal(|ui| {
+        if widgets::outline_button(ui, tr!("import-pick-file"), editable).clicked() {
+            actions.push(Action::PickConfigFile);
+        }
+        if widgets::outline_button(ui, tr!("paste"), editable).clicked() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste);
+            ui.memory_mut(|mem| mem.request_focus(egui::Id::unique("config_import_text")));
+        }
+        if let Some(file_name) = &dialog.config_file_name {
+            ui.colored_label(theme::palette().text_muted, display::safe_text(file_name));
+        }
+    });
     caption(ui, &tr!("import-config-help"));
 
     ui.add_space(theme::space::M);
