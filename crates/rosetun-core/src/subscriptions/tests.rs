@@ -47,6 +47,109 @@ fn manual_proxy_edit_preserves_selection_and_never_fetches_a_subscription() {
     );
 }
 
+#[test]
+fn import_local_subscription_parses_xray_json_with_balancer_and_never_fetches() {
+    let directory = TestDirectory::new();
+    let store = Store::at(directory.config_path());
+    let xray_json = serde_json::json!({
+        "remarks": "Failover Profile",
+        "burstObservatory": {
+            "subjectSelector": ["Europe"],
+            "pingConfig": {
+                "destination": "https://www.gstatic.com/generate_204",
+                "interval": "1m",
+                "sampling": 1,
+                "timeout": "5s"
+            }
+        },
+        "outbounds": [
+            {
+                "tag": "proxy",
+                "protocol": "vless",
+                "settings": {
+                    "vnext": [{
+                        "address": "192.0.2.10",
+                        "port": 443,
+                        "users": [{
+                            "id": "00000000-0000-4000-8000-000000000001",
+                            "encryption": "none",
+                            "flow": "xtls-rprx-vision"
+                        }]
+                    }]
+                },
+                "streamSettings": {
+                    "network": "tcp",
+                    "security": "reality",
+                    "realitySettings": {
+                        "fingerprint": "firefox",
+                        "publicKey": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+                        "serverName": "example.com",
+                        "shortId": "0123456789abcdef"
+                    }
+                }
+            },
+            {
+                "tag": "Europe",
+                "protocol": "vless",
+                "settings": {
+                    "vnext": [{
+                        "address": "198.51.100.10",
+                        "port": 443,
+                        "users": [{
+                            "id": "00000000-0000-4000-8000-000000000001",
+                            "encryption": "none",
+                            "flow": "xtls-rprx-vision"
+                        }]
+                    }]
+                },
+                "streamSettings": {
+                    "network": "tcp",
+                    "security": "reality",
+                    "realitySettings": {
+                        "fingerprint": "firefox",
+                        "publicKey": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
+                        "serverName": "eu.example.com"
+                    }
+                }
+            },
+            { "tag": "direct", "protocol": "freedom" },
+            { "tag": "block", "protocol": "blackhole" }
+        ],
+        "routing": {
+            "balancers": [{
+                "tag": "bal-europe",
+                "selector": ["Europe"],
+                "fallbackTag": "proxy",
+                "strategy": {
+                    "type": "leastLoad",
+                    "settings": { "maxRTT": "3000ms", "tolerance": 0.5 }
+                }
+            }],
+            "rules": [
+                { "network": "tcp,udp", "balancerTag": "bal-europe" }
+            ]
+        }
+    });
+    let body = serde_json::to_vec(&xray_json).unwrap();
+    let (subscription, report) = import_local_subscription(&store, &body, None, "Config").unwrap();
+    assert!(is_local_import(&subscription));
+    assert!(is_local_subscription(&subscription));
+    assert!(!is_local_proxy(&subscription));
+    assert_eq!(subscription.name, "Failover Profile");
+    assert_eq!(report.added, 1);
+    assert_eq!(subscription.nodes.len(), 1);
+    assert_eq!(subscription.nodes[0].name, "Failover Profile");
+
+    let mut calls = 0;
+    let results = update_all_with(&store, Timeouts::default(), |_, _| {
+        calls += 1;
+        panic!("local imports must not fetch")
+    })
+    .unwrap();
+    assert_eq!(calls, 0);
+    assert!(results.is_empty());
+}
+
 struct TestDirectory(std::path::PathBuf);
 
 impl TestDirectory {

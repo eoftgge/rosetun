@@ -8,6 +8,10 @@ pub(crate) enum SubCommand {
         user_agent: Option<String>,
         send_hwid: bool,
     },
+    Import {
+        path: String,
+        name: Option<String>,
+    },
     Update {
         id: Option<String>,
     },
@@ -38,6 +42,10 @@ impl fmt::Debug for SubCommand {
                 .field("has_user_agent", &user_agent.is_some())
                 .field("send_hwid", send_hwid)
                 .finish(),
+            Self::Import { name, .. } => f
+                .debug_struct("Import")
+                .field("has_name", &name.is_some())
+                .finish(),
             Self::Update { id } => f.debug_struct("Update").field("id", id).finish(),
             Self::List => f.write_str("List"),
             Self::Remove { id } => f.debug_struct("Remove").field("id", id).finish(),
@@ -49,6 +57,8 @@ pub(crate) fn parse(arguments: &[&str]) -> Result<SubCommand, String> {
     match arguments {
         ["add", url, flags @ ..] => parse_add(url, flags),
         ["add"] => Err("sub add requires a subscription URL".to_owned()),
+        ["import", path, flags @ ..] => parse_import(path, flags),
+        ["import"] => Err("sub import requires a file path or '-' for stdin".to_owned()),
         ["update"] => Ok(SubCommand::Update { id: None }),
         ["update", id] => Ok(SubCommand::Update {
             id: Some(parse_id(id)?),
@@ -58,7 +68,7 @@ pub(crate) fn parse(arguments: &[&str]) -> Result<SubCommand, String> {
         ["update", ..] => Err("sub update accepts zero or one subscription ID".to_owned()),
         ["list", ..] => Err("sub list does not accept arguments".to_owned()),
         ["remove", ..] => Err("sub remove requires exactly one subscription ID".to_owned()),
-        [] => Err("sub requires add, update, list or remove".to_owned()),
+        [] => Err("sub requires add, import, update, list or remove".to_owned()),
         _ => Err("unknown subscription command".to_owned()),
     }
 }
@@ -120,6 +130,30 @@ fn parse_add(url: &str, flags: &[&str]) -> Result<SubCommand, String> {
         name,
         user_agent,
         send_hwid,
+    })
+}
+
+fn parse_import(path: &str, flags: &[&str]) -> Result<SubCommand, String> {
+    if path.is_empty() || (path.starts_with('-') && path != "-") {
+        return Err("sub import requires a file path or '-' before its options".to_owned());
+    }
+    let mut name = None;
+    let mut index = 0;
+    while index < flags.len() {
+        match flags[index] {
+            "--name" => {
+                if name.is_some() {
+                    return Err("--name may only be specified once".to_owned());
+                }
+                name = Some(option_value(flags, index, "--name")?);
+                index += 2;
+            }
+            _ => return Err("unknown option or unexpected argument for sub import".to_owned()),
+        }
+    }
+    Ok(SubCommand::Import {
+        path: path.to_owned(),
+        name,
     })
 }
 

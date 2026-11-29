@@ -4,7 +4,8 @@ use rosetun_config::AppConfig;
 use rosetun_config::{Node, Outbound, TlsMode, TlsParams};
 
 use crate::errors;
-use crate::state::{Action, AddDialog, QrSource, QrStage, redact};
+use crate::state::{Action, AddDialog, ImportTab, QrSource, QrStage, redact};
+use crate::worker::RulesTransferError;
 use crate::{constants, display, i18n, theme, widgets};
 
 use super::header;
@@ -28,15 +29,13 @@ pub(crate) fn show(
             let shown = widgets::appear_progress(
                 ui.ctx(),
                 egui::Id::unique("server_import_body"),
-                dialog.proxy_tab,
+                dialog.import_tab(),
                 crate::motion::reduced(),
             );
-            widgets::appear(ui, shown, |ui| {
-                if dialog.proxy_tab {
-                    proxy_body(ui, dialog, actions);
-                } else {
-                    subscription_body(ui, ctx, config, dialog, actions);
-                }
+            widgets::appear(ui, shown, |ui| match dialog.import_tab() {
+                ImportTab::Proxy => proxy_body(ui, dialog, actions),
+                ImportTab::Config => config_body(ui, ctx, dialog, actions),
+                ImportTab::Subscription => subscription_body(ui, ctx, config, dialog, actions),
             });
         });
     if !dialog.busy && response.should_close() {
@@ -215,18 +214,109 @@ fn import_tabs(ui: &mut egui::Ui, dialog: &mut AddDialog) {
     let selected = widgets::segmented(
         ui,
         "server_import_tabs",
-        dialog.proxy_tab,
+        dialog.import_tab(),
         &[
-            (false, tr!("import-tab-subscription")),
-            (true, tr!("import-tab-proxy")),
+            (ImportTab::Subscription, tr!("import-tab-subscription")),
+            (ImportTab::Config, tr!("import-tab-config")),
+            (ImportTab::Proxy, tr!("import-tab-proxy")),
         ],
         true,
-        !dialog.busy && !dialog.qr.busy() && dialog.editing_proxy.is_none(),
+        !dialog.busy
+            && !dialog.qr.busy()
+            && !dialog.picking_config_file
+            && dialog.editing_proxy.is_none(),
     );
     ui.add_space(theme::space::M);
-    if let Some(proxy) = selected {
-        dialog.select_proxy_tab(proxy);
+    if let Some(tab) = selected {
+        dialog.select_import_tab(tab);
     }
+}
+
+fn config_body(
+    ui: &mut egui::Ui,
+    ctx: &egui::Context,
+    dialog: &mut AddDialog,
+    actions: &mut Vec<Action>,
+) {
+    ui.spacing_mut().item_spacing.y = theme::space::XS;
+    let editable = !dialog.busy && !dialog.picking_config_file;
+    ui.horizontal(|ui| {
+        if widgets::outline_button(ui, tr!("import-pick-file"), editable).clicked() {
+            actions.push(Action::PickConfigFile);
+        }
+        if widgets::outline_button(ui, tr!("paste"), editable).clicked() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste);
+            ui.memory_mut(|mem| mem.request_focus(egui::Id::unique("config_import_text")));
+        }
+        if let Some(file_name) = &dialog.config_file_name {
+            ui.colored_label(theme::palette().text_muted, display::safe_text(file_name));
+        }
+    });
+    ui.add_space(theme::space::XS);
+    let mut text_changed = false;
+    egui::ScrollArea::vertical()
+        .id_salt("config_import_scroll")
+        .max_height(150.0)
+        .show(ui, |ui| {
+            let response = ui.add_enabled(
+                editable,
+                egui::TextEdit::multiline(&mut dialog.config_text)
+                    .id(egui::Id::unique("config_import_text"))
+                    .desired_width(f32::INFINITY)
+                    .desired_rows(6)
+                    .code_editor()
+                    .hint_text(tr!("import-config-hint")),
+            );
+            text_changed = response.changed();
+        });
+    if text_changed {
+        dialog.error = None;
+        dialog.config_file_error = None;
+    }
+    caption(ui, &tr!("import-config-help"));
+
+    ui.add_space(theme::space::M);
+    ui.label(tr!("import-name"));
+    ui.add(
+        widgets::TextField::new(&mut dialog.name)
+            .id(egui::Id::unique("config_import_name"))
+            .hint(&tr!("import-config-name-hint"))
+            .enabled(editable)
+            .width(ui.available_width()),
+    );
+
+    if let Some(error) = dialog.config_file_error {
+        ui.add_space(theme::space::M);
+        let text = match error {
+            RulesTransferError::FileDialogUnavailable => {
+                tr!("rules-transfer-import-dialog-unavailable")
+            }
+            RulesTransferError::Io => tr!("import-file-read-error"),
+        };
+        ui.add(egui::Label::new(RichText::new(text).color(theme::error())).wrap());
+    }
+    if let Some(error) = &dialog.error {
+        ui.add_space(theme::space::M);
+        ui.add(
+            egui::Label::new(
+                RichText::new(errors::add_subscription(crate::i18n::language(), error))
+                    .color(theme::error()),
+            )
+            .wrap(),
+        );
+    }
+
+    let footer = widgets::DialogFooter::new(
+        if dialog.busy {
+            tr!("adding")
+        } else {
+            tr!("add")
+        },
+        tr!("cancel"),
+    )
+    .primary_enabled(editable && !dialog.config_text.trim().is_empty())
+    .busy(dialog.busy);
+    submit_or_cancel(ui, footer, actions);
 }
 
 /// The proxy kinds the form offers; HTTPS is HTTP over TLS.

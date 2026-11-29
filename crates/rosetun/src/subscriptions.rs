@@ -16,10 +16,47 @@ pub(crate) fn run(command: SubCommand) -> Result<(), String> {
             user_agent,
             send_hwid,
         } => add(&url, name, user_agent, send_hwid),
+        SubCommand::Import { path, name } => import(&path, name),
         SubCommand::Update { id } => update_subscriptions(id.as_deref()),
         SubCommand::List => list(),
         SubCommand::Remove { id } => remove(&id),
     }
+}
+
+fn import(path: &str, name: Option<String>) -> Result<(), String> {
+    const LIMIT: u64 = 4 * 1024 * 1024;
+    let (body, fallback_name) = if path == "-" {
+        use std::io::Read;
+        let mut buf = Vec::new();
+        std::io::stdin()
+            .take(LIMIT + 1)
+            .read_to_end(&mut buf)
+            .map_err(|error| format!("could not read stdin: {error}"))?;
+        (buf, "Config".to_owned())
+    } else {
+        let meta = std::fs::metadata(path)
+            .map_err(|error| format!("could not inspect configuration file: {error}"))?;
+        if meta.len() > LIMIT {
+            return Err("configuration file is too large (max 4 MiB)".to_owned());
+        }
+        let body = std::fs::read(path)
+            .map_err(|error| format!("could not read configuration file: {error}"))?;
+        let stem = std::path::Path::new(path)
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or("Config")
+            .to_owned();
+        (body, stem)
+    };
+    let store = rosetun_core::Store::open_default().map_err(|error| error.to_string())?;
+    let (subscription, report) =
+        rosetun_core::import_local_subscription(&store, &body, name, &fallback_name)
+            .map_err(|error| error.to_string())?;
+    println!("configuration imported:");
+    print_subscription(&subscription, subscription.updated_at_unix.unwrap_or(0));
+    print_details(&report, &subscription.url);
+    Ok(())
 }
 
 fn now_unix() -> Result<u64, String> {
@@ -71,12 +108,15 @@ fn update_subscriptions(id: Option<&str>) -> Result<(), String> {
     let results = match id {
         Some(id) => {
             let id = SubscriptionId::new(id);
-            if !initial
+            let Some(existing) = initial
                 .subscriptions
                 .iter()
-                .any(|subscription| subscription.id == id)
-            {
+                .find(|subscription| subscription.id == id)
+            else {
                 return Err("subscription does not exist".to_owned());
+            };
+            if rosetun_core::is_local_subscription(existing) {
+                return Err("local configuration or proxy cannot be updated".to_owned());
             }
 
             let result = rosetun_core::update_subscription(&store, &id, timeouts);
@@ -200,16 +240,25 @@ pub(crate) fn nodes(id: Option<&str>) -> Result<(), String> {
 }
 
 fn print_subscription(subscription: &Subscription, now: u64) {
+    let source = if rosetun_core::is_local_import(subscription) {
+        "local config".to_owned()
+    } else if rosetun_core::is_local_proxy(subscription) {
+        "local proxy".to_owned()
+    } else {
+        rosetun_core::redacted_subscription_url(&subscription.url)
+    };
     println!(
         "{}: {} | {} | {} nodes",
         terminal_text(subscription.id.as_str()),
         terminal_text(&subscription.name),
-        rosetun_core::redacted_subscription_url(&subscription.url),
+        source,
         subscription.nodes.len()
     );
-    match subscription.updated_at_unix {
-        Some(timestamp) => println!("  last updated: {}", updated_text(timestamp, now)),
-        None => println!("  last updated: never"),
+    if !rosetun_core::is_local_subscription(subscription) {
+        match subscription.updated_at_unix {
+            Some(timestamp) => println!("  last updated: {}", updated_text(timestamp, now)),
+            None => println!("  last updated: never"),
+        }
     }
     print_info(subscription, now);
 }

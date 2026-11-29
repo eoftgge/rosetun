@@ -1043,6 +1043,7 @@ Usage:
   rosetun connections close <id>
   rosetun select <subscription-id> <node-id>
   rosetun sub add <url> [--name <name>] [--user-agent <ua>] [--no-hwid]
+  rosetun sub import <file | -> [--name <name>]
   rosetun sub update [<id>]
   rosetun sub list
   rosetun sub remove <id>

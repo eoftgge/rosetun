@@ -43,20 +43,20 @@ fn auto_update_hours(subscription: &Subscription) -> u64 {
 pub(crate) fn shared_auto_update_hours(subscriptions: &[Subscription]) -> Option<u64> {
     let mut fetched = subscriptions
         .iter()
-        .filter(|subscription| !rosetun_core::is_local_proxy(subscription));
+        .filter(|subscription| !rosetun_core::is_local_subscription(subscription));
     let first = auto_update_hours(fetched.next()?);
     fetched
         .all(|subscription| auto_update_hours(subscription) == first)
         .then_some(first)
 }
 
-/// Whether one subscription is due, in Unix seconds. A manual proxy never is.
+/// Whether one subscription is due, in Unix seconds. A local proxy or import never is.
 pub(in crate::state) fn update_due(
     subscription: &Subscription,
     now: u64,
     last_attempt: Option<u64>,
 ) -> bool {
-    if rosetun_core::is_local_proxy(subscription) {
+    if rosetun_core::is_local_subscription(subscription) {
         return false;
     }
     let hours = auto_update_hours(subscription);
@@ -133,8 +133,20 @@ impl UserAgentDraft {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum ImportTab {
+    Subscription,
+    Config,
+    Proxy,
+}
+
 pub(crate) struct AddDialog {
     pub(crate) proxy_tab: bool,
+    pub(crate) config_tab: bool,
+    pub(crate) config_text: String,
+    pub(crate) config_file_name: Option<String>,
+    pub(crate) picking_config_file: bool,
+    pub(crate) config_file_error: Option<crate::worker::RulesTransferError>,
     pub(crate) proxy_uri: String,
     pub(crate) proxy: Option<rosetun_config::Node>,
     /// The port as typed. Only digits that make 1 to 65535 count; the node takes the
@@ -159,6 +171,11 @@ impl Default for AddDialog {
     fn default() -> Self {
         Self {
             proxy_tab: false,
+            config_tab: false,
+            config_text: String::new(),
+            config_file_name: None,
+            picking_config_file: false,
+            config_file_error: None,
             proxy_uri: String::new(),
             proxy: None,
             proxy_port: String::new(),
@@ -197,11 +214,26 @@ impl AddDialog {
         self.user_agent.is_valid()
     }
 
-    pub(crate) fn select_proxy_tab(&mut self, proxy: bool) -> bool {
-        if self.busy || self.qr.busy() || self.editing_proxy.is_some() || self.proxy_tab == proxy {
+    pub(crate) fn import_tab(&self) -> ImportTab {
+        if self.proxy_tab {
+            ImportTab::Proxy
+        } else if self.config_tab {
+            ImportTab::Config
+        } else {
+            ImportTab::Subscription
+        }
+    }
+
+    pub(crate) fn select_import_tab(&mut self, tab: ImportTab) -> bool {
+        if self.busy
+            || self.qr.busy()
+            || self.picking_config_file
+            || self.editing_proxy.is_some()
+            || self.import_tab() == tab
+        {
             return false;
         }
-        if proxy && self.proxy.is_none() {
+        if tab == ImportTab::Proxy && self.proxy.is_none() {
             self.set_proxy(rosetun_config::Node {
                 id: rosetun_config::NodeId::new("pending"),
                 name: String::new(),
@@ -212,9 +244,23 @@ impl AddDialog {
                 raw: None,
             });
         }
-        self.proxy_tab = proxy;
+        self.proxy_tab = tab == ImportTab::Proxy;
+        self.config_tab = tab == ImportTab::Config;
         self.error = None;
+        self.config_file_error = None;
         true
+    }
+
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "kept for existing proxy tab unit tests")
+    )]
+    pub(crate) fn select_proxy_tab(&mut self, proxy: bool) -> bool {
+        self.select_import_tab(if proxy {
+            ImportTab::Proxy
+        } else {
+            ImportTab::Subscription
+        })
     }
 
     /// Puts a server in the proxy form, port draft included.
@@ -474,6 +520,27 @@ impl State {
 
     pub(super) fn reduce_subscriptions(&mut self, event: WorkerEvent) {
         match event {
+            WorkerEvent::ConfigFilePicked(result) => {
+                if let Some(dialog) = &mut self.subscriptions.add {
+                    dialog.picking_config_file = false;
+                    match result {
+                        Ok(Some((file_name, text))) => {
+                            dialog.config_text = text;
+                            dialog.config_file_name =
+                                (!file_name.is_empty()).then_some(file_name.clone());
+                            if dialog.name.trim().is_empty() && !file_name.is_empty() {
+                                dialog.name = file_name;
+                            }
+                            dialog.config_file_error = None;
+                            dialog.error = None;
+                        }
+                        Ok(None) => {}
+                        Err(error) => {
+                            dialog.config_file_error = Some(error);
+                        }
+                    }
+                }
+            }
             WorkerEvent::Add(result) => match result {
                 Ok((subscription, report)) => {
                     if let Some(routing) = report.routing.as_deref().cloned() {
@@ -634,11 +701,38 @@ impl State {
                     self.subscriptions.add = None;
                 }
             }
+            Action::PickConfigFile => {
+                if let Some(dialog) = &mut self.subscriptions.add
+                    && !dialog.busy
+                    && !dialog.picking_config_file
+                    && dialog.config_tab
+                {
+                    dialog.picking_config_file = true;
+                    dialog.config_file_error = None;
+                    return Some(Job::PickConfigFile);
+                }
+            }
             Action::SubmitAdd => {
                 if let Some(dialog) = &mut self.subscriptions.add
                     && !dialog.busy
                     && !dialog.qr.busy()
+                    && !dialog.picking_config_file
                 {
+                    if dialog.config_tab {
+                        if dialog.config_text.trim().is_empty() {
+                            return None;
+                        }
+                        dialog.busy = true;
+                        dialog.error = None;
+                        dialog.config_file_error = None;
+                        let name =
+                            (!dialog.name.trim().is_empty()).then(|| dialog.name.trim().to_owned());
+                        return Some(Job::ImportConfig {
+                            body: dialog.config_text.clone(),
+                            name,
+                            default_name: tr!("import-tab-config"),
+                        });
+                    }
                     if dialog.proxy_tab {
                         let port = dialog.proxy_port_value();
                         let Some(node) = &mut dialog.proxy else {

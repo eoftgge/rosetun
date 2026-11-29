@@ -121,6 +121,7 @@ pub(crate) enum RulesTransferError {
 pub(crate) enum WorkerEvent {
     /// The system refused a thread, so the task's own result will never come.
     TaskNotStarted,
+    ConfigFilePicked(Result<Option<(String, String)>, RulesTransferError>),
     Config {
         generation: u64,
         config: AppConfig,

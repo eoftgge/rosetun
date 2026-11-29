@@ -125,7 +125,7 @@ pub(super) fn subscription_card(
                         )
                         .response
                         .on_hover_text(format!("{}\n{updated}", tr!("updating")));
-                    } else if rosetun_core::is_local_proxy(subscription) {
+                    } else if rosetun_core::is_local_subscription(subscription) {
                         // Nothing to fetch: the slot stays empty so the menu button keeps its column.
                         ui.allocate_space(egui::vec2(REFRESH_SLOT, REFRESH_SLOT));
                     } else {
@@ -526,6 +526,13 @@ fn details(
 /// The menu's first line: the provider's host, or the protocol of a manual proxy, whose
 /// address and login are not shown.
 fn menu_title(language: i18n::Language, subscription: &Subscription) -> String {
+    if rosetun_core::is_local_import(subscription) {
+        return i18n::tr_in(
+            language,
+            "import-tab-config",
+            &fluent_bundle::FluentArgs::new(),
+        );
+    }
     if !rosetun_core::is_local_proxy(subscription) {
         return display::safe_text(&rosetun_core::redacted_subscription_url(&subscription.url));
     }

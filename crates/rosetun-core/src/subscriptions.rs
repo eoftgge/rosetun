@@ -193,7 +193,7 @@ fn update_subscription_with(
         .find(|subscription| &subscription.id == id)
         .ok_or(UpdateSubscriptionError::NotFound)?;
 
-    if is_local_proxy(requested) {
+    if is_local_subscription(requested) {
         return Err(UpdateSubscriptionError::NotFound);
     }
 
@@ -232,7 +232,7 @@ pub(crate) fn update_all_with(
         .load()?
         .subscriptions
         .into_iter()
-        .filter(|subscription| !is_local_proxy(subscription))
+        .filter(|subscription| !is_local_subscription(subscription))
         .map(|subscription| subscription.id)
         .collect();
 
@@ -423,7 +423,7 @@ pub fn update_subscription_settings(
             .collect::<String>()
             .trim_end()
             .to_owned();
-        if !is_local_proxy(subscription) {
+        if !is_local_subscription(subscription) {
             subscription.user_agent = normalized_ua.clone();
         }
         Ok(())
@@ -485,6 +485,99 @@ pub fn add_subscription(
 
 pub fn is_local_proxy(subscription: &Subscription) -> bool {
     subscription.url == format!("local-proxy://{}", subscription.id.as_str())
+}
+
+pub fn is_local_import(subscription: &Subscription) -> bool {
+    subscription.url == format!("local-import://{}", subscription.id.as_str())
+}
+
+pub fn is_local_subscription(subscription: &Subscription) -> bool {
+    is_local_proxy(subscription) || is_local_import(subscription)
+}
+
+const MAX_LOCAL_IMPORT_BYTES: usize = 4 * 1024 * 1024;
+
+/// Imports a local configuration (Xray JSON, sing-box JSON, WireGuard `.conf`,
+/// base64, or share-link list) into the subscription store without a fetchable URL.
+pub fn import_local_subscription(
+    store: &Store,
+    body: &[u8],
+    name: Option<String>,
+    default_name: &str,
+) -> Result<(Subscription, UpdateReport), AddFromUrlError> {
+    if body.len() > MAX_LOCAL_IMPORT_BYTES {
+        let source = FetchError::ResponseTooLarge;
+        let message = source.to_string();
+        return Err(AddFromUrlError::Fetch { source, message });
+    }
+    let parsed = rosetun_subscription::parse(body, &|_| None).map_err(|err| {
+        let source = FetchError::Parse(err);
+        let message = source.to_string();
+        AddFromUrlError::Fetch { source, message }
+    })?;
+    let now_unix = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)?
+        .as_secs();
+    let title = name
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty())
+        .or_else(|| {
+            parsed
+                .meta
+                .title
+                .as_deref()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_owned)
+        })
+        .or_else(|| {
+            (parsed.nodes.len() == 1)
+                .then(|| parsed.nodes[0].name.trim())
+                .filter(|value| !value.is_empty())
+                .map(str::to_owned)
+        })
+        .unwrap_or_else(|| default_name.to_owned());
+
+    store
+        .modify(|config| {
+            let occupied: std::collections::BTreeSet<_> = config
+                .subscriptions
+                .iter()
+                .map(|subscription| subscription.id.as_str())
+                .collect();
+            let mut candidate = 1_u64;
+            let id = loop {
+                let value = candidate.to_string();
+                if !occupied.contains(value.as_str()) {
+                    break SubscriptionId::new(value);
+                }
+                candidate = candidate
+                    .checked_add(1)
+                    .ok_or(AddSubscriptionError::IdExhausted)?;
+            };
+            let template = Subscription {
+                url: format!("local-import://{}", id.as_str()),
+                id: id.clone(),
+                name: title,
+                nodes: Vec::new(),
+                auto_update: false,
+                updated_at_unix: None,
+                user_agent: None,
+                send_hwid: false,
+                hwid_scope: rosetun_config::HwidScope::Provider,
+                info: None,
+                update_interval_hours: None,
+                support_url: None,
+                web_page_url: None,
+                announce: None,
+                notices: Vec::new(),
+            };
+            let index = config.subscriptions.len();
+            config.subscriptions.push(template);
+            let report = apply_update(config, &id, parsed, now_unix);
+            Ok((config.subscriptions[index].clone(), report))
+        })
+        .map_err(AddFromUrlError::Commit)
 }
 
 /// Saves a manual proxy in the existing subscription/node store without a fetchable URL.

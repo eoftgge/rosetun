@@ -64,8 +64,8 @@ pub(crate) use settings::{AboutFolder, SettingsSection};
 pub(crate) use subscriptions::OpenedLink;
 use subscriptions::SubscriptionsState;
 pub(crate) use subscriptions::{
-    AddDialog, PingResult, QrSource, QrStage, UpdateOutcome, UserAgentChoice, UserAgentDraft,
-    shared_auto_update_hours,
+    AddDialog, ImportTab, PingResult, QrSource, QrStage, UpdateOutcome, UserAgentChoice,
+    UserAgentDraft, shared_auto_update_hours,
 };
 #[cfg(test)]
 pub(crate) use subscriptions::{RemoveDialog, RenameDialog};
@@ -503,6 +503,7 @@ pub(crate) enum Action {
     OpenLink(OpenedLink),
     CancelAdd,
     SubmitAdd,
+    PickConfigFile,
     ReadQr(QrSource),
     CancelQr,
     ChooseQrLink(usize),
@@ -622,6 +623,12 @@ pub(crate) enum Job {
         options: AddOptions,
     },
     SaveProxy(Option<SubscriptionId>, Box<rosetun_config::Node>),
+    ImportConfig {
+        body: String,
+        name: Option<String>,
+        default_name: String,
+    },
+    PickConfigFile,
     ReadQr {
         request: u64,
         source: QrSource,
@@ -840,6 +847,7 @@ impl State {
                 self.reduce_qr(event);
             }
             event @ (WorkerEvent::Add(_)
+            | WorkerEvent::ConfigFilePicked(_)
             | WorkerEvent::Update { .. }
             | WorkerEvent::Ping { .. }
             | WorkerEvent::PingDone(_)
@@ -1080,6 +1088,7 @@ impl State {
             | Action::OpenAdd
             | Action::CancelAdd
             | Action::SubmitAdd
+            | Action::PickConfigFile
             | Action::Update(_)
             | Action::Ping(_)
             | Action::PingNode(_, _)

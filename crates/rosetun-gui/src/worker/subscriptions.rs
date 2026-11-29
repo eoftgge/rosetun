@@ -6,6 +6,54 @@ impl WorkerDispatcher {
             WorkerEvent::Add(rosetun_core::save_proxy(store, id.as_ref(), node))
         });
     }
+
+    pub(crate) fn import_config(&self, body: String, name: Option<String>, default_name: String) {
+        self.spawn_complete("rosetun-import-config", move |store| {
+            let result = rosetun_core::import_local_subscription(
+                store,
+                body.as_bytes(),
+                name,
+                &default_name,
+            );
+            if let Err(error) = &result {
+                log_subscription_error("import", error);
+            }
+            WorkerEvent::Add(result)
+        });
+    }
+
+    pub(crate) fn pick_config_file(&self) {
+        let title = tr!("import-pick-file-title");
+        let filter_name = tr!("import-file-filter");
+        self.spawn_complete("rosetun-pick-config", move |_| {
+            const LIMIT: u64 = 4 * 1024 * 1024;
+            let filter = crate::file_dialog::Filter {
+                name: &filter_name,
+                extensions: &["json", "conf", "txt"],
+            };
+            let picked = match crate::file_dialog::pick_file(&title, Some(filter)) {
+                Ok(Some(path)) => path,
+                Ok(None) => return WorkerEvent::ConfigFilePicked(Ok(None)),
+                Err(_) => {
+                    return WorkerEvent::ConfigFilePicked(Err(
+                        RulesTransferError::FileDialogUnavailable,
+                    ));
+                }
+            };
+            let file_name = picked
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or_default()
+                .to_owned();
+            let result = std::fs::metadata(&picked)
+                .ok()
+                .filter(|meta| meta.len() <= LIMIT)
+                .and_then(|_| std::fs::read_to_string(&picked).ok())
+                .map(|content| Some((file_name, content)))
+                .ok_or(RulesTransferError::Io);
+            WorkerEvent::ConfigFilePicked(result)
+        });
+    }
     pub(crate) fn select_node(&self, subscription: SubscriptionId, node: NodeId) {
         self.spawn_complete("rosetun-select-node", move |store| {
             WorkerEvent::SelectNode(select_node(store, &subscription, &node))
