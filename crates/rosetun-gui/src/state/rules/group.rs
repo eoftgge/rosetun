@@ -511,17 +511,6 @@ impl State {
                         if dialog.input_error.is_some() {
                             return None;
                         }
-                    } else if dialog.item_kind == GroupItemKind::List
-                        && !dialog.category.trim().is_empty()
-                        && let Some(list) = dialog
-                            .list
-                            .as_ref()
-                            .and_then(|id| self.config.lists.iter().find(|entry| &entry.id == id))
-                    {
-                        dialog.commit_list(list);
-                        if dialog.input_error.is_some() {
-                            return None;
-                        }
                     }
                     let name = dialog.name.trim().to_owned();
                     if name.is_empty() || name.chars().count() > RULE_GROUP_NAME_LIMIT {

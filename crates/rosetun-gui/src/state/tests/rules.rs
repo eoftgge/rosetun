@@ -1103,6 +1103,58 @@ fn group_editor_reorders_items_and_saves_updated_order() {
 }
 
 #[test]
+fn group_editor_submit_ignores_category_search_query() {
+    let mut state = state_with_rules();
+    let geosite = rosetun_config::List {
+        id: rosetun_config::ListId::new("dlc"),
+        name: "DLC".into(),
+        format: rosetun_config::ListFormat::GeoSite,
+        source: rosetun_config::ListSource::File {
+            original_name: "dlc.dat".into(),
+        },
+        categories: vec!["dailymail".into(), "dailymotion".into(), "dazn".into()],
+        auto_update: true,
+        size: Some(100),
+        updated_at: None,
+        sha256: Some("abc".into()),
+    };
+    state.config.lists.push(geosite.clone());
+
+    state.act(Action::OpenRules);
+    state.act(Action::OpenNewGroup);
+    let dialog = state.rules.screen.group_editor.as_mut().unwrap();
+    dialog.name = "Media".into();
+    dialog.set_item_kind(GroupItemKind::List);
+    dialog.select_list(geosite.id.clone());
+    // User types a search filter and toggles matching category chips, then clicks Save.
+    dialog.category = "da".into();
+    dialog.toggle_list_category(&geosite, "dailymotion");
+
+    let expected = vec![RuleMatcher::List {
+        list: geosite.id.clone(),
+        category: Some("dailymotion".into()),
+    }];
+    assert!(matches!(
+        state.act(Action::SubmitGroupEditor),
+        Some(Job::AddRule(
+            set,
+            RuleMatcher::Group { name, items },
+            RuleDestination::Proxy
+        )) if set == RuleSetId::new("2") && name == "Media" && items == expected
+    ));
+    assert!(
+        state
+            .rules
+            .screen
+            .group_editor
+            .as_ref()
+            .unwrap()
+            .input_error
+            .is_none()
+    );
+}
+
+#[test]
 fn add_rules_to_group_validates_target_and_selects_updated_group() {
     let mut state = state_with_rules();
     let group_id = RuleId::new("g0");
