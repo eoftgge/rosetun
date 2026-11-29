@@ -719,8 +719,9 @@ impl ResolvedLink {
                 IpAddr::V6(v6) => (libc::AF_INET6, v6.octets().to_vec()),
             })
             .collect();
+        let domains: &[(&str, bool)] = &[(".", true)];
         link.call("SetLinkDNS", &(index, encoded))?;
-        link.call("SetLinkDomains", &(index, [(".", true)]))?;
+        link.call("SetLinkDomains", &(index, domains))?;
         link.call("SetLinkDefaultRoute", &(index, true))?;
         Ok(Some((link, mode)))
     }
@@ -873,6 +874,21 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.root);
         }
+    }
+
+    #[test]
+    fn resolved_dbus_argument_signatures_match_org_freedesktop_resolve1() {
+        use zbus::zvariant::Type;
+
+        // Rust fixed-size arrays `[T; N]` serialize as D-Bus structs `(T...)` in
+        // zvariant, not arrays `aT`; slices `&[T]` and `Vec<T>` serialize as `aT`.
+        assert_eq!(
+            <(i32, Vec<(i32, Vec<u8>)>)>::SIGNATURE.to_string(),
+            "(ia(iay))"
+        );
+        assert_eq!(<(i32, &[(&str, bool)])>::SIGNATURE.to_string(), "(ia(sb))");
+        assert_eq!(<(i32, bool)>::SIGNATURE.to_string(), "(ib)");
+        assert_eq!(<(i32,)>::SIGNATURE.to_string(), "(i)");
     }
 
     #[test]
