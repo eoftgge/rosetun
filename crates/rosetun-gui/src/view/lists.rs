@@ -65,7 +65,7 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) 
             }
         },
     );
-    ui.add_space(theme::space::S);
+    ui.add_space(theme::space::L);
     if let Some(error) = &state.lists.error
         && widgets::dismissible_error(ui, error)
     {

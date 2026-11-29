@@ -284,7 +284,7 @@ fn tab_body(ui: &mut egui::Ui, state: &mut State, actions: &mut Vec<Action>) {
         egui::Label::new(RichText::new(tr!("rules-subtitle")).color(theme::palette().text_muted))
             .wrap(),
     );
-    ui.add_space(theme::space::XL);
+    ui.add_space(theme::space::L);
     if !state.config_ready {
         ui.colored_label(theme::palette().text_dim, tr!("loading"));
         return;

@@ -524,7 +524,7 @@ fn connection(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) {
         if card
             .toggle_with(
                 tr!("lockdown"),
-                Some(&tr!("experimental")),
+                None,
                 if state.lockdown_unavailable() {
                     tr!("lockdown-unavailable")
                 } else {

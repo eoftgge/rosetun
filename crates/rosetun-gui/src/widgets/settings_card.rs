@@ -307,15 +307,21 @@ impl SettingsCard<'_> {
             });
     }
 
-    /// Free content under the rows, with the same padding (DNS cards, the
-    /// custom form).
+    /// Free content under the rows, with the same horizontal and bottom padding
+    /// (DNS cards, the custom form). When preceded by rows, leaves the gap to
+    /// the last row's own bottom margin instead of doubling it.
     pub(crate) fn body(&mut self, add_contents: impl FnOnce(&mut egui::Ui)) {
         let width = self.ui.available_width();
+        let top = if self.rows > 0 {
+            0
+        } else {
+            theme::margin::side(theme::space::L)
+        };
         egui::Frame::new()
             .inner_margin(egui::Margin {
                 left: theme::margin::side(theme::space::L),
                 right: theme::margin::side(theme::space::L),
-                top: theme::margin::side(theme::space::L),
+                top,
                 bottom: theme::margin::side(theme::space::L),
             })
             .show(self.ui, |ui| {

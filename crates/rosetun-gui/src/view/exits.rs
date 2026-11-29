@@ -84,7 +84,7 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) 
             }
         },
     );
-    ui.add_space(theme::space::S);
+    ui.add_space(theme::space::L);
     if !state.config_ready {
         ui.colored_label(theme::palette().text_dim, tr!("loading"));
         return;
