@@ -240,23 +240,16 @@ fn config_body(
 ) {
     ui.spacing_mut().item_spacing.y = theme::space::XS;
     let editable = !dialog.busy && !dialog.picking_config_file;
-    let mut text_changed = false;
-    egui::ScrollArea::vertical()
-        .id_salt("config_import_scroll")
-        .max_height(150.0)
-        .show(ui, |ui| {
-            let response = ui.add_enabled(
-                editable,
-                egui::TextEdit::multiline(&mut dialog.config_text)
-                    .id(egui::Id::unique("config_import_text"))
-                    .desired_width(f32::INFINITY)
-                    .desired_rows(6)
-                    .code_editor()
-                    .hint_text(tr!("import-config-hint")),
-            );
-            text_changed = response.changed();
-        });
-    if text_changed {
+    let response = widgets::code_area(
+        ui,
+        egui::Id::unique("config_import_text"),
+        &mut dialog.config_text,
+        &tr!("import-config-hint"),
+        6,
+        150.0,
+        editable,
+    );
+    if response.changed() {
         dialog.error = None;
         dialog.config_file_error = None;
     }

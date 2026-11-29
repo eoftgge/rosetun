@@ -188,6 +188,43 @@ impl egui::Widget for TextField<'_> {
     }
 }
 
+/// A scrollable multiline code input styled like `TextField`.
+pub(crate) fn code_area(
+    ui: &mut egui::Ui,
+    id: egui::Id,
+    text: &mut String,
+    hint: &str,
+    rows: usize,
+    max_height: f32,
+    enabled: bool,
+) -> egui::Response {
+    let margin = egui::Margin::same(theme::margin::side(theme::space::S));
+    ui.scope(|ui| {
+        style_field(ui, false);
+        field_frame(ui, id, false, margin)
+            .show(ui, |ui| {
+                egui::ScrollArea::vertical()
+                    .id_salt(id.with("scroll"))
+                    .max_height(max_height)
+                    .show(ui, |ui| {
+                        ui.add_enabled(
+                            enabled,
+                            egui::TextEdit::multiline(text)
+                                .id(id)
+                                .frame(egui::Frame::NONE)
+                                .desired_width(f32::INFINITY)
+                                .desired_rows(rows)
+                                .code_editor()
+                                .hint_text(hint),
+                        )
+                    })
+                    .inner
+            })
+            .inner
+    })
+    .inner
+}
+
 /// A row as high as a field: the buttons first, from the right edge, then the field in the
 /// width they leave. `field` gets that width. Returns what each of the two returned.
 pub(crate) fn field_row<B, R>(
