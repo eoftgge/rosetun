@@ -243,6 +243,18 @@ impl ProxySession {
         )
     }
 
+    #[cfg(target_os = "linux")]
+    pub(super) fn reconcile_dns(&mut self) {
+        if let Some(native) = self.native.as_mut() {
+            native.reconcile_dns();
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(super) fn tunnel_dns_servers(&self) -> Option<Vec<std::net::IpAddr>> {
+        self.native.as_ref().map(|native| native.dns_servers())
+    }
+
     pub(super) fn stop(&mut self) -> Result<(), HelperError> {
         self.dataplane.shutdown();
         #[cfg(any(

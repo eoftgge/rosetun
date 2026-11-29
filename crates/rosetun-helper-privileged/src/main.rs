@@ -619,6 +619,8 @@ fn initialize(
             "failed to install helper process-lifetime job: {error}"
         ))
     })?;
+    #[cfg(target_os = "linux")]
+    state::recover_linux_dns();
     let run_dir = run_dir.as_path();
     let data_dir = data_dir.as_path();
     let mut engines = EngineRegistry::new();

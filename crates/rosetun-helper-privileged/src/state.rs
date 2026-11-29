@@ -158,6 +158,14 @@ impl From<PeerIdentity> for Caller {
     }
 }
 
+#[cfg(target_os = "linux")]
+pub(crate) fn recover_linux_dns() {
+    system_dns_linux::recover_orphaned_resolv_conf();
+}
+
+#[cfg(target_os = "linux")]
+const LINUX_DNS_RECONCILE_INTERVAL: Duration = Duration::from_secs(2);
+
 pub struct Helper {
     status: Arc<Mutex<Status>>,
     connections: Arc<Mutex<ConnectionBook>>,
@@ -401,6 +409,8 @@ struct Session {
     shared_addresses: Vec<IpAddr>,
     shared_address_watch: lan::LanWatch<Vec<IpAddr>>,
     lan: lan::LanRuntime,
+    #[cfg(target_os = "linux")]
+    last_dns_check: Option<Instant>,
     /// Stands in for the engine's loopback DNS in the proxy mode.
     #[cfg(test)]
     test_local_dns: Option<SocketAddr>,
@@ -508,6 +518,8 @@ impl Helper {
                 shared_addresses: Vec::new(),
                 shared_address_watch: lan::LanWatch::default(),
                 lan: lan::LanRuntime::default(),
+                #[cfg(target_os = "linux")]
+                last_dns_check: None,
                 #[cfg(test)]
                 test_local_dns: None,
                 #[cfg(test)]
@@ -846,6 +858,8 @@ impl Helper {
             return;
         }
         session.observe_bypass(now);
+        #[cfg(target_os = "linux")]
+        session.reconcile_linux_dns(now);
         {
             let session = &mut *session;
             session
@@ -2286,17 +2300,7 @@ impl Session {
             return;
         };
         #[cfg(target_os = "linux")]
-        if !cfg!(test)
-            && let Some(request) = &self.request
-            && request.settings.connection_mode == rosetun_config::ConnectionMode::Tun
-            && system_dns_linux::registered(&request.settings.tun.name, server.ip()) == Some(false)
-        {
-            tracing::warn!("systemd-resolved has not registered the tunnel DNS server");
-            self.status
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .tunnel_dns_unregistered = true;
-        }
+        self.check_linux_system_dns();
         let Some(proxy) = &self.proxy_session else {
             return;
         };
@@ -2310,6 +2314,77 @@ impl Session {
             Ok(watchdog) => self.watchdog = Some(watchdog),
             Err(error) => tracing::warn!(%error, "DNS watchdog is unavailable"),
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn check_linux_system_dns(&self) {
+        if cfg!(test) {
+            return;
+        }
+        let Some(request) = &self.request else {
+            return;
+        };
+        if request.settings.connection_mode != rosetun_config::ConnectionMode::Tun {
+            return;
+        }
+        let Some(servers) = self
+            .proxy_session
+            .as_ref()
+            .and_then(|proxy| proxy.tunnel_dns_servers())
+        else {
+            return;
+        };
+        let tun_name = self.effective_tun_name(&request.settings.tun);
+        match system_dns_linux::verify_system_dns(tun_name, &servers) {
+            system_dns_linux::SystemDnsHealth::Healthy => {
+                self.status
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .tunnel_dns_unregistered = false;
+            }
+            system_dns_linux::SystemDnsHealth::Unregistered(reason) => {
+                let mut status = self
+                    .status
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                if !status.tunnel_dns_unregistered {
+                    tracing::warn!(
+                        reason,
+                        "Linux system DNS check failed for active TUN session"
+                    );
+                    status.tunnel_dns_unregistered = true;
+                }
+            }
+            system_dns_linux::SystemDnsHealth::Unknown => {}
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn reconcile_linux_dns(&mut self, now: Instant) {
+        if cfg!(test) {
+            return;
+        }
+        let connected = self
+            .status
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .state
+            == ConnectionState::Connected;
+        if !connected {
+            self.last_dns_check = None;
+            return;
+        }
+        if self
+            .last_dns_check
+            .is_some_and(|last| now.saturating_duration_since(last) < LINUX_DNS_RECONCILE_INTERVAL)
+        {
+            return;
+        }
+        self.last_dns_check = Some(now);
+        if let Some(proxy) = self.proxy_session.as_mut() {
+            proxy.reconcile_dns();
+        }
+        self.check_linux_system_dns();
     }
 
     fn live_engine_running(&mut self) -> bool {

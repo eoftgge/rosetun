@@ -2,7 +2,6 @@ use std::fmt::Display;
 use std::net::IpAddr;
 use std::num::NonZeroU32;
 use std::sync::Arc;
-use std::time::Duration;
 
 use rosetun_config::{IpPrefix, TunSettings};
 use rosetun_dataplane::NativeTunnel;
@@ -10,14 +9,15 @@ use rosetun_dataplane::tun::{
     CaptureRoutes, DeviceSettings, LinuxProcessLookup, LinuxRoutes, NativeDevice, PhysicalEgress,
 };
 use rosetun_ipc::{ErrorCode, HelperError};
-use zbus::blocking::{Connection, connection::Builder, fdo::DBusProxy};
+
+use super::system_dns_linux::LinuxSystemDns;
 
 const MARK: NonZeroU32 = NonZeroU32::new(0x5254_0002).expect("the native mark is nonzero");
 const TABLE: NonZeroU32 = NonZeroU32::new(0x5254).expect("the native route table is nonzero");
 const PRIORITY: u16 = 12420;
 
 pub(super) struct NativeTun {
-    resolver: Option<Resolver>,
+    dns: Option<LinuxSystemDns>,
     routes: Option<LinuxRoutes>,
     device: Arc<NativeDevice>,
     settings: DeviceSettings,
@@ -28,7 +28,7 @@ impl NativeTun {
         let settings = DeviceSettings::try_from(settings).map_err(route_error)?;
         let device = NativeDevice::open(&settings).map_err(route_error)?;
         Ok(Self {
-            resolver: None,
+            dns: None,
             routes: None,
             device: Arc::new(device),
             settings,
@@ -78,8 +78,30 @@ impl NativeTun {
         );
         let index =
             i32::try_from(self.device.index().map_err(route_error)?).map_err(route_error)?;
-        self.resolver = Resolver::install(index, self.settings.ipv4.peer).map_err(route_error)?;
+        let mut dns_servers = vec![self.settings.ipv4.peer];
+        if let Some(ipv6) = self.settings.ipv6 {
+            dns_servers.push(ipv6.peer);
+        }
+        self.dns = Some(LinuxSystemDns::install(index, dns_servers).map_err(route_error)?);
         Ok(())
+    }
+
+    pub(super) fn reconcile_dns(&mut self) {
+        if let Some(dns) = self.dns.as_mut() {
+            dns.reconcile();
+        }
+    }
+
+    pub(super) fn dns_servers(&self) -> Vec<IpAddr> {
+        if let Some(dns) = &self.dns {
+            dns.servers().to_vec()
+        } else {
+            let mut servers = vec![self.settings.ipv4.peer];
+            if let Some(ipv6) = self.settings.ipv6 {
+                servers.push(ipv6.peer);
+            }
+            servers
+        }
     }
 
     pub(super) fn ensure_endpoints(&mut self, servers: &[IpAddr]) -> Result<(), HelperError> {
@@ -99,62 +121,14 @@ impl NativeTun {
     }
 
     pub(super) fn close(&mut self) -> Result<(), HelperError> {
-        self.resolver.take();
+        if let Some(mut dns) = self.dns.take() {
+            dns.close();
+        }
         if let Some(routes) = self.routes.as_mut() {
             routes.close().map_err(route_error)?;
         }
         self.routes.take();
         Ok(())
-    }
-}
-
-struct Resolver {
-    connection: Connection,
-    index: i32,
-}
-
-impl Resolver {
-    fn install(index: i32, address: IpAddr) -> zbus::Result<Option<Self>> {
-        let connection = Builder::system()?
-            .method_timeout(Duration::from_secs(2))
-            .build()?;
-        let proxy = DBusProxy::new(&connection)?;
-        if !proxy.name_has_owner("org.freedesktop.resolve1".try_into()?)? {
-            // With a static resolver, the capture rules intercept the configured
-            // DNS servers. The kill switch covers traffic outside the capture.
-            return Ok(None);
-        }
-        drop(proxy);
-        let resolver = Self { connection, index };
-        let (family, bytes) = match address {
-            IpAddr::V4(address) => (libc::AF_INET, address.octets().to_vec()),
-            IpAddr::V6(address) => (libc::AF_INET6, address.octets().to_vec()),
-        };
-        resolver.call("SetLinkDNS", &(index, [(family, bytes)]))?;
-        resolver.call("SetLinkDomains", &(index, [(".", true)]))?;
-        resolver.call("SetLinkDefaultRoute", &(index, true))?;
-        Ok(Some(resolver))
-    }
-
-    fn call(
-        &self,
-        method: &str,
-        args: &(impl serde::Serialize + zbus::zvariant::DynamicType),
-    ) -> zbus::Result<()> {
-        self.connection.call_method(
-            Some("org.freedesktop.resolve1"),
-            "/org/freedesktop/resolve1",
-            Some("org.freedesktop.resolve1.Manager"),
-            method,
-            args,
-        )?;
-        Ok(())
-    }
-}
-
-impl Drop for Resolver {
-    fn drop(&mut self) {
-        let _ = self.call("RevertLink", &(self.index,));
     }
 }
 
