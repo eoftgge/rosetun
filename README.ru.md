@@ -18,27 +18,26 @@
   <a href="https://github.com/eoftgge/rosetun/releases/latest"><img src=".github/assets/download.svg" alt="Download" height="56"></a>
 </p>
 
-Rosetun: VPN-клиент для Windows и Linux на sing-box и Xray.
-Системная служба защищает от утечек независимо от ядра.
+Нативный VPN-клиент для Windows и Linux с экспериментальной поддержкой macOS.
 
-Rosetun ведёт один разработчик с помощью агентов для кода. О проблемах пишите в [Issues](https://github.com/eoftgge/rosetun/issues).
+Туннель TUN, маршрутизация, системный DNS, Kill Switch и Lockdown работают в отдельной системной службе, независимо от окна приложения и прокси-ядер. Xray и sing-box запускаются только как изолированные транспортные модули.
 
-## Главное
+Проект ведёт один разработчик с помощью агентов для кода. Сообщить о проблеме можно в [Issues](https://github.com/eoftgge/rosetun/issues).
 
-- Kill switch и защита системного DNS.
-- Lockdown: защита без подключения и после перезагрузки.
-- TUN и системный прокси.
-- Правила по программам, сайтам, IP, спискам и группам; каталог шаблонов и отдельные выходы.
-- Подписки провайдеров, QR-коды и ссылки `rosetun://`.
-- Локальная сеть и переподключение при обрыве.
-- Трей, уведомления, командная строка; русский и английский интерфейсы.
+## Возможности
+
+- Нативный TUN и режим системного прокси. Смена сервера, правил и DNS применяется на лету, без разрыва соединения и пересоздания интерфейса.
+- Kill Switch, встроенный DNS-over-HTTPS и режим Lockdown, который держит сеть закрытой при сбое службы и после перезагрузки.
+- Маршрутизация по приложениям, доменам, IP, спискам (`v2fly`, `Runetfreedom`) и группам, с шаблонами, отдельными выходами и проверкой маршрута прямо в поиске.
+- Импорт подписок, QR-кодов, ссылок `rosetun://`, ручных прокси и локальных конфигов (Xray JSON с балансировщиками, sing-box JSON, WireGuard `.conf`, списки ссылок) в приложении и через CLI.
+- Доступ к локальной сети, автоматическое переподключение после сна и обрывов, трей, уведомления, командная строка, русский и английский интерфейсы.
 
 ## Установка
 
-- **Windows 11 x64.** Скачайте установщик `-setup.exe` со страницы выпуска по кнопке выше. [Установка на Windows](https://eoftgge.github.io/rosetun/docs/install/#windows)
-- **Debian 13 amd64.** Установите пакет `.deb`, добавьте свою учётную запись в группу `rosetun` и перезагрузите компьютер. Требования для Ubuntu и Linux Mint перечислены в руководстве. [Установка на Debian](https://eoftgge.github.io/rosetun/docs/install/#debian-13)
-- **Arch Linux.** Соберите `rosetun-bin` по рецепту в этом репозитории. [Установка на Arch](https://eoftgge.github.io/rosetun/docs/install/#arch-linux)
-- **macOS (Apple Silicon) · экспериментальная сборка.** Установите `.pkg` на macOS 14+ (`arm64`). Kill switch и Lockdown на macOS недоступны: при обрыве туннеля трафик может пойти напрямую. [Установка на macOS](https://eoftgge.github.io/rosetun/docs/install/#macos) · [Поддержка macOS](https://eoftgge.github.io/rosetun/docs/macos/)
+- Windows 11 x64: скачайте установщик `-setup.exe` со страницы выпуска по кнопке выше. [Установка на Windows](https://eoftgge.github.io/rosetun/docs/install/#windows)
+- Debian 13 amd64: установите пакет `.deb`, добавьте свою учётную запись в группу `rosetun` и перезагрузите компьютер. Требования для Ubuntu и Linux Mint перечислены в руководстве. [Установка на Debian](https://eoftgge.github.io/rosetun/docs/install/#debian-13)
+- Arch Linux: соберите `rosetun-bin` по рецепту в этом репозитории. [Установка на Arch](https://eoftgge.github.io/rosetun/docs/install/#arch-linux)
+- macOS (Apple Silicon), экспериментальная сборка: установите `.pkg` на macOS 14+ (`arm64`). Kill switch и Lockdown на macOS недоступны: при обрыве туннеля трафик может пойти напрямую. [Установка на macOS](https://eoftgge.github.io/rosetun/docs/install/#macos) · [Поддержка macOS](https://eoftgge.github.io/rosetun/docs/macos/)
 
 ## Документация
 
@@ -51,7 +50,7 @@ Rosetun ведёт один разработчик с помощью агент�
 
 ## Лицензии
 
-Rosetun: **GPL-3.0-or-later**, © 2026 Sandaar. [LICENSE](LICENSE).
+Rosetun: GPL-3.0-or-later, © 2026 Sandaar. [LICENSE](LICENSE).
 sing-box: GPL-3.0-or-later; Xray-core: MPL-2.0; Wintun: [Prebuilt Binaries License](installer/third-party/wintun-prebuilt-binaries-license.txt); шрифты: OFL-1.1; флаги стран: MIT.
 [Полные уведомления, исходники компонентов и установленные лицензии](https://eoftgge.github.io/rosetun/docs/licenses/).
 Rosetun не связан с sing-box, SagerNet или Project X.

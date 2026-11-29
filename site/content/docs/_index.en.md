@@ -8,16 +8,17 @@ page_template = "doc.html"
 toc_labels = { "history" = "History" }
 +++
 
-## New in 0.7 {#new-in-07}
+## New in 0.8 {#new-in-08}
 
-- Back up settings before updating from 0.6. Rosetun 0.7 saves settings in format 13 and keeps `config.v9.json` (or `config.v12.json` from 0.7.0-beta.1) beside it. [Update and rollback](../docs/install/#update)
-- Editable [rule groups and the Templates catalog](../docs/rules/#groups), plus search and [address check](../docs/rules/#test) combined in one field.
-- Added TUIC v5, AnyTLS and WireGuard support (including `.conf` files and Cloudflare WARP `reserved` bytes), Xray balancers (`routing.balancers`, `observatory` / `burstObservatory`), TCP `finalmask` (`header-custom`), a subscription User-Agent selector and automatic Xray routing for all VLESS nodes, with skipped unsupported protocols named in subscription import reports. [Subscriptions and servers](../docs/subscriptions/)
-- `SHA256SUMS.txt` is signed with the release key, and Windows builds can [download and verify updates](../docs/install/#windows) in the app. Added Black and White themes, country flags or two-letter codes and bundled Noto Color Emoji. [Everyday use](../docs/everyday/)
-- Experimental [macOS (Apple Silicon)](../docs/macos/) `.pkg` build for macOS 14+ (without kill switch or Lockdown).
+- Native Rust data plane and TUN (`sing-tun` removed). The service owns TUN (Wintun, `/dev/net/tun`, `utun`), routes, the built-in DoH resolver, sniffer (TLS/HTTP/QUIC), rules and connection tracking directly. Xray and sing-box run as unprivileged outbound workers. [How it works](../docs/how-it-works/)
+- Switching servers, rules or DNS applies live without dropping TUN. On Linux, TUN works with `ufw` and `firewalld` without manual firewall rules, and system DNS handles `systemd-resolved` and NetworkManager transactionally with crash recovery.
+- "Add server" has a "Config" tab (file picker or paste) alongside `rosetun sub import` in the CLI for Xray JSON (including balancers and `burstObservatory`), sing-box JSON, WireGuard `.conf` and link lists. In "Automatically (Xray + sing-box)" mode, all Xray-supported protocols go straight to Xray. [Subscriptions and servers](../docs/subscriptions/)
+- Signed (`minisign` + SHA-256) in-app updates work on Windows (`.exe`), Linux (`.deb`) and macOS (`.pkg`). [Install and update](../docs/install/)
+- Lockdown is no longer marked experimental on Windows and Linux. The [macOS (Apple Silicon)](../docs/macos/) build remains experimental, without Kill Switch or Lockdown.
 
 ## Documentation history {#history}
 
+- [0.7.0 release notes](https://github.com/eoftgge/rosetun/releases/tag/v0.7.0)
 - [0.6.0 release notes](https://github.com/eoftgge/rosetun/releases/tag/v0.6.0)
 - [0.5.1 release notes](https://github.com/eoftgge/rosetun/releases/tag/v0.5.1)
 - [0.4 reference (Windows)](https://github.com/eoftgge/rosetun/blob/v0.4.0/README.md)

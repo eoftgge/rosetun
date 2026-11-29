@@ -18,27 +18,26 @@ English | [Русский](README.ru.md)
   <a href="https://github.com/eoftgge/rosetun/releases/latest"><img src=".github/assets/download.svg" alt="Download" height="56"></a>
 </p>
 
-Rosetun is a VPN client for Windows and Linux, built on sing-box and Xray.
-A system service protects against leaks independently of the engine.
+Rosetun is a native VPN client for Windows and Linux, with experimental support for macOS.
 
-One developer maintains Rosetun with help from coding agents. Report problems in [Issues](https://github.com/eoftgge/rosetun/issues).
+Native TUN, routing, system DNS, Kill Switch and Lockdown run inside a dedicated system service, separate from the interface and proxy cores. Xray and sing-box run as isolated transport workers.
 
-## Highlights
+Rosetun is maintained by one developer with help from coding agents. Problems can be reported in [Issues](https://github.com/eoftgge/rosetun/issues).
 
-- Kill switch and system DNS protection.
-- Lockdown: protection while disconnected and after a restart too.
-- TUN and System proxy.
-- Rules by program, website, IP, list and editable groups, with templates and separate exits.
-- Provider subscriptions, QR codes and `rosetun://` links.
-- Local network access and automatic reconnect.
-- Tray, notifications and CLI; English and Russian interfaces.
+## Features
+
+- Native TUN and System proxy modes. Server, rule and DNS changes apply live without dropping the connection or recreating the tunnel interface.
+- Kill Switch, built-in DNS-over-HTTPS and Lockdown, which keeps the network closed across service crashes and restarts.
+- Traffic splitting by application, domain, IP, lists (`v2fly`, `Runetfreedom`) and groups, with templates, separate exits and route checking in the search field.
+- Import of provider subscriptions, QR codes, `rosetun://` links, manual proxies and local configs (Xray JSON with balancers, sing-box JSON, WireGuard `.conf`, link lists) in the app and CLI.
+- Local network access, automatic reconnect after sleep or drops, system tray, notifications, CLI, English and Russian interfaces.
 
 ## Install
 
-- **Windows 11 x64.** Download the `-setup.exe` installer from the release linked above. [Windows installation](https://eoftgge.github.io/rosetun/en/docs/install/#windows)
-- **Debian 13 amd64.** Install the `.deb` package, add your account to the `rosetun` group and restart the computer. The guide lists requirements for Ubuntu and Linux Mint. [Debian installation](https://eoftgge.github.io/rosetun/en/docs/install/#debian-13)
-- **Arch Linux.** Build `rosetun-bin` with the recipe in this repository. [Arch installation](https://eoftgge.github.io/rosetun/en/docs/install/#arch-linux)
-- **macOS (Apple Silicon) · experimental build.** Install the `.pkg` on macOS 14+ (`arm64`). Kill switch and Lockdown are unavailable on macOS: traffic may go direct if the tunnel drops. [macOS installation](https://eoftgge.github.io/rosetun/en/docs/install/#macos) · [macOS support](https://eoftgge.github.io/rosetun/en/docs/macos/)
+- Windows 11 x64: download the `-setup.exe` installer from the release linked above. [Windows installation](https://eoftgge.github.io/rosetun/en/docs/install/#windows)
+- Debian 13 amd64: install the `.deb` package, add your account to the `rosetun` group and restart the computer. The guide lists requirements for Ubuntu and Linux Mint. [Debian installation](https://eoftgge.github.io/rosetun/en/docs/install/#debian-13)
+- Arch Linux: build `rosetun-bin` with the recipe in this repository. [Arch installation](https://eoftgge.github.io/rosetun/en/docs/install/#arch-linux)
+- macOS (Apple Silicon), experimental build: install the `.pkg` on macOS 14+ (`arm64`). Kill switch and Lockdown are unavailable on macOS: traffic may go direct if the tunnel drops. [macOS installation](https://eoftgge.github.io/rosetun/en/docs/install/#macos) · [macOS support](https://eoftgge.github.io/rosetun/en/docs/macos/)
 
 ## Documentation
 
@@ -51,7 +50,7 @@ One developer maintains Rosetun with help from coding agents. Report problems in
 
 ## Licenses
 
-Rosetun: **GPL-3.0-or-later**, © 2026 Sandaar. [LICENSE](LICENSE).
+Rosetun: GPL-3.0-or-later, © 2026 Sandaar. [LICENSE](LICENSE).
 sing-box: GPL-3.0-or-later; Xray-core: MPL-2.0; Wintun: [Prebuilt Binaries License](installer/third-party/wintun-prebuilt-binaries-license.txt); fonts: OFL-1.1; country flags: MIT.
 [Full notices, component sources and installed licenses](https://eoftgge.github.io/rosetun/en/docs/licenses/).
 Rosetun is not affiliated with sing-box, SagerNet or Project X.
