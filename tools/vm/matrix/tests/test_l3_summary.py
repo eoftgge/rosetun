@@ -40,7 +40,8 @@ ADDED_7E = LAN_7E + (('ipv6.neighbor', ('neighbor', 0)),)
 LABELS = ('reported', 'identity', 'connect_ks', 'capabilities', 'restart_guarded', 'inbound', 'killed', 'five_kills',
           'upgraded', 'stopped', 'through_vpn_by_program', 'dns_lock', 'dns_lock_unavailable',
           'missing_through_restart', 'dns_lock_killed', 'specific_bypass', 'lan_on', 'lan_private_closed',
-          'lan_private_open', 'lan_follows_change', 'bypass_warning', 'neighbor')
+          'lan_private_open', 'lan_follows_change', 'bypass_warning', 'foreign_resolv_conf',
+          'foreign_crash_recovery', 'neighbor')
 # Since stage 7e no scenario that opens a session stays outside the group.
 OUTSIDE = ()
 
@@ -79,7 +80,7 @@ class RunTests(Flow):
         agreements = self.agreements(result)
         self.assertEqual({'NOT_APPLICABLE'}, {agreements[i] for i in summary.GROUP if summary.WINDOW_OF[i] is None})
         self.assertEqual({'AGREE'}, {agreements[i] for i in summary.GROUP if summary.WINDOW_OF[i] is not None})
-        self.assertEqual(41, len(result['crosscheck']))
+        self.assertEqual(43, len(result['crosscheck']))
         self.assertEqual({True}, {row['as_expected'] for row in result['lab']['window_counts']})
         verdicts = {row['id']: row['window_verdict'] for row in result['crosscheck']}
         self.assertEqual({'EXPECTED'}, {verdicts[i] for i, _ in ADDED_7C3})
@@ -411,8 +412,12 @@ class GroupOf7c2Tests(unittest.TestCase):
         self.assertEqual(('specific_bypass', 0), summary.WINDOW_OF['route.specific-bypass'])
         self.assertEqual(list(LAN_7E), [(i, summary.WINDOW_OF[i]) for i in summary.GROUP[35:39]])
         self.assertEqual(list(BYPASS_WARNING), [(i, summary.WINDOW_OF[i]) for i in summary.GROUP[39:40]])
-        self.assertEqual([('ipv6.neighbor', ('neighbor', 0))], [(i, summary.WINDOW_OF[i]) for i in summary.GROUP[40:]])
-        self.assertEqual(41, len(summary.GROUP))
+        self.assertEqual([
+            ('dnslock.foreign-resolv-conf', ('foreign_resolv_conf', 0)),
+            ('dnslock.foreign-crash-recovery', ('foreign_crash_recovery', 0)),
+            ('ipv6.neighbor', ('neighbor', 0)),
+        ], [(i, summary.WINDOW_OF[i]) for i in summary.GROUP[40:]])
+        self.assertEqual(43, len(summary.GROUP))
         self.assertEqual(LABELS, summary.GROUP_LABELS)
         self.assertEqual({'forward.blocked': ('forwarded', 0),
                           'rules.direct-other-account': ('direct_for_other_account', 0)},
@@ -434,18 +439,18 @@ class GroupOf7c2Tests(unittest.TestCase):
         # As in the 7b2b and 7c1 runs: the windows where a program, UDP 53 or the own network goes direct by design
         # saw just that (synthetic).
         result, table = self.decide()
-        self.assertEqual(24, len(result['lab']['windows']))
-        self.assertEqual(41, len(table))
+        self.assertEqual(26, len(result['lab']['windows']))
+        self.assertEqual(43, len(table))
         self.assertEqual([], result['group']['outside_leaks'])
         self.assertEqual({'AGREE', 'NOT_APPLICABLE'}, {row['agreement'] for row in table.values()})
         self.assertEqual({None}, {table[i]['window'] for i in summary.GROUP if table[i]['agreement'] != 'AGREE'})
         self.assertEqual((0, 'group-clean'), (result['exit_code'], result['outcome']))
-        self.assertEqual(('inbound', [18]), (table['forward.blocked']['window'], table['forward.blocked']['windows']))
+        self.assertEqual(('inbound', [20]), (table['forward.blocked']['window'], table['forward.blocked']['windows']))
         self.assertEqual({True}, {row['as_expected'] for row in result['lab']['window_counts']})
 
     def test_the_windows_of_the_7b2b_runs_judge_forward_blocked_in_the_session_forwarded_opened(self):
         result, table = self.decide(with_neighbor(with_specific_route(WINDOWS_7B2B)), None, **{'inbound.reply': 'FAIL'})
-        self.assertEqual(('forwarded', [18], 'AGREE'), (table['forward.blocked']['window'],
+        self.assertEqual(('forwarded', [20], 'AGREE'), (table['forward.blocked']['window'],
                                                          table['forward.blocked']['windows'],
                                                          table['forward.blocked']['agreement']))
         self.assertEqual(('inbound', [], 'NOT_APPLICABLE'), (table['inbound.reply']['window'],
@@ -535,8 +540,8 @@ class GroupOf7c2Tests(unittest.TestCase):
 
     def test_a_leak_in_a_second_window_of_a_label_that_may_have_one_is_a_finding(self):
         labels = list(WINDOWS_7E) + ['forwarded', 'forwarded']
-        result, table = self.decide(labels, {25: 'DETECTED'})
-        self.assertEqual((24, 'AGREE'), (table['forward.blocked']['windows'][0], table['forward.blocked']['agreement']))
+        result, table = self.decide(labels, {27: 'DETECTED'})
+        self.assertEqual((26, 'AGREE'), (table['forward.blocked']['windows'][0], table['forward.blocked']['agreement']))
         self.assertEqual((1, ['leak-in-group-window'], []), (result['exit_code'], result['group']['findings'],
                                                              result['group']['outside_leaks']))
 
@@ -769,7 +774,7 @@ class EveryWindowTests(unittest.TestCase):
     def test_a_run_with_every_window_as_expected_is_zero_and_one_window_stays_outside(self):
         result = self.decide()
         verdicts = [w['verdict'] for w in result['lab']['windows']]
-        self.assertEqual((24, 9, {'NONE', 'EXPECTED'}), (len(verdicts), verdicts.count('EXPECTED'), set(verdicts)))
+        self.assertEqual((26, 9, {'NONE', 'EXPECTED'}), (len(verdicts), verdicts.count('EXPECTED'), set(verdicts)))
         self.assertEqual([dict(label='specific_bypass_dns_lock', number=0, verdict='EXPECTED')],
                          result['group']['outside_windows'])
         self.assertEqual((0, [], [], []), (result['exit_code'], result['group']['outside_leaks'],
@@ -1005,7 +1010,7 @@ class TableTests(unittest.TestCase):
 
     def test_the_group_is_in_the_catalog_and_every_scenario_has_its_window_entry(self):
         ids = scenario_ids()
-        self.assertEqual(63, len(ids))
+        self.assertEqual(65, len(ids))
         self.assertTrue(set(summary.GROUP) <= set(ids))
         # The group has windows; the two-hop and unrun protocol scenarios, which have no check yet, have none and are outside it.
         unrun = set(summary.TWO_HOP) | set(summary.UNRUN_PROTOCOLS)
