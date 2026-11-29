@@ -16,7 +16,7 @@ use crate::net::UdpPath;
 
 pub(crate) struct PolledStream {
     poller: Arc<Poller>,
-    stream: TcpStream,
+    stream: Option<TcpStream>,
     key: usize,
 }
 
@@ -30,30 +30,47 @@ impl PolledStream {
     ) -> io::Result<Self> {
         stream.set_nonblocking(true)?;
         // SAFETY: `Self` owns `stream` and deletes it from `poller` in `Drop`
-        // before `stream` is dropped and its OS handle is closed.
+        // (or `into_inner`) before `stream` is dropped and its OS handle is closed.
         unsafe {
             poller.add(&stream, Event::new(key, readable, writable))?;
         }
         Ok(Self {
             poller,
-            stream,
+            stream: Some(stream),
             key,
         })
     }
 
     pub(crate) fn get(&self) -> &TcpStream {
-        &self.stream
+        self.stream
+            .as_ref()
+            .expect("PolledStream always holds a stream until consumed")
     }
 
     pub(crate) fn rearm(&self, readable: bool, writable: bool) -> io::Result<()> {
         self.poller
-            .modify(&self.stream, Event::new(self.key, readable, writable))
+            .modify(self.get(), Event::new(self.key, readable, writable))
+    }
+
+    #[cfg_attr(
+        not(target_os = "linux"),
+        expect(dead_code, reason = "used by Linux active-open TCP connector")
+    )]
+    pub(crate) fn into_inner(mut self) -> TcpStream {
+        let stream = self
+            .stream
+            .take()
+            .expect("PolledStream always holds a stream until consumed");
+        let _ = self.poller.delete(&stream);
+        stream
     }
 }
 
 impl Drop for PolledStream {
     fn drop(&mut self) {
-        let _ = self.poller.delete(&self.stream);
+        if let Some(stream) = &self.stream {
+            let _ = self.poller.delete(stream);
+        }
     }
 }
 

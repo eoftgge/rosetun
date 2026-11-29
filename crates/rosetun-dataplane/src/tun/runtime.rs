@@ -13,6 +13,8 @@ use std::time::{Duration, Instant};
 use polling::{Events, Poller};
 use rosetun_config::ConnectionNetwork;
 use rosetun_engine::{EngineRoute, TrafficProbe};
+#[cfg(target_os = "linux")]
+use socket2::{Domain, Protocol, SockAddr, Socket, Type};
 
 use super::packet::udp_reply_into;
 use super::{
@@ -22,6 +24,8 @@ use super::{
 use crate::conntable::{ConnectionMeta, ConnectionTable, Registration};
 use crate::dns::DnsService;
 use crate::net::{Dialer, Host, Target, UdpPath};
+#[cfg(target_os = "linux")]
+use crate::poller::PolledStream;
 use crate::poller::PolledUdpPath;
 use crate::proxy::relay::{relay as native_relay, with_handoff_guard};
 use crate::proxy::{Outbounds, Verdict, server::Clients};
@@ -50,6 +54,10 @@ const MAX_CLIENTS: usize = 512;
 const DNS_WORKERS: usize = 4;
 const DNS_QUEUE_CAPACITY: usize = 128;
 const PACKET_BUDGET: usize = 64;
+#[cfg(target_os = "linux")]
+const ACTIVE_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+#[cfg(target_os = "linux")]
+const MAX_PENDING_ACTIVE_TCP: usize = MAX_CLIENTS * 2;
 
 /// Determines the owner of the original, untranslated local connection.
 pub trait ProcessLookup: Send + Sync {
@@ -434,11 +442,142 @@ impl DnsQueue {
     }
 }
 
+#[cfg(target_os = "linux")]
+struct PendingActiveTcp {
+    polled: PolledStream,
+    peer: SocketAddr,
+    opened: Instant,
+}
+
+/// Manages per-flow non-blocking outbound `connect()` handshakes on Linux so
+/// redirected client SYNs complete RFC 793 simultaneous open against an
+/// existing `nf_conntrack` `SYN_SENT` entry and pass `INPUT DROP` host
+/// firewalls (`ufw`, `firewalld`, etc.) without manual firewall rules.
+#[cfg(target_os = "linux")]
+struct ActiveTcpConnector {
+    poller: Arc<Poller>,
+    events: Events,
+    pending: HashMap<usize, PendingActiveTcp>,
+    next_key: usize,
+    last_sweep: Instant,
+}
+
+#[cfg(target_os = "linux")]
+impl ActiveTcpConnector {
+    fn new() -> io::Result<Self> {
+        let capacity = NonZeroUsize::new(PACKET_BUDGET).expect("PACKET_BUDGET is non-zero");
+        Ok(Self {
+            poller: Arc::new(Poller::new()?),
+            events: Events::with_capacity(capacity),
+            pending: HashMap::new(),
+            next_key: 1,
+            last_sweep: Instant::now(),
+        })
+    }
+
+    fn connect(&mut self, local_ip: IpAddr, peer: SocketAddr, now: Instant) -> Option<SocketAddr> {
+        if self.pending.len() >= MAX_PENDING_ACTIVE_TCP {
+            return None;
+        }
+        let domain = if peer.is_ipv4() {
+            Domain::IPV4
+        } else {
+            Domain::IPV6
+        };
+        let socket = Socket::new(domain, Type::STREAM, Some(Protocol::TCP)).ok()?;
+        socket.set_nonblocking(true).ok()?;
+        socket
+            .bind(&SockAddr::from(SocketAddr::new(local_ip, 0)))
+            .ok()?;
+        let local = socket.local_addr().ok()?.as_socket()?;
+        match socket.connect(&SockAddr::from(peer)) {
+            Ok(()) => {}
+            Err(error)
+                if error.kind() == io::ErrorKind::WouldBlock
+                    || error.raw_os_error() == Some(libc::EINPROGRESS) => {}
+            Err(error) => {
+                tracing::debug!(kind = ?error.kind(), "native active TCP connect failed");
+                return None;
+            }
+        }
+        let mut key = self.next_key;
+        while self.pending.contains_key(&key) {
+            key = key.wrapping_add(1).max(1);
+        }
+        self.next_key = key.wrapping_add(1).max(1);
+        let stream: TcpStream = socket.into();
+        stream.set_nodelay(true).ok();
+        let polled = PolledStream::new(Arc::clone(&self.poller), stream, key, false, true).ok()?;
+        self.pending.insert(
+            key,
+            PendingActiveTcp {
+                polled,
+                peer,
+                opened: now,
+            },
+        );
+        Some(local)
+    }
+
+    fn drain_ready(
+        &mut self,
+        now: Instant,
+        ready: &mut Vec<(TcpStream, SocketAddr)>,
+        failed: &mut Vec<SocketAddr>,
+    ) {
+        if now.saturating_duration_since(self.last_sweep) >= Duration::from_secs(1) {
+            self.last_sweep = now;
+            let expired: Vec<usize> = self
+                .pending
+                .iter()
+                .filter(|(_, entry)| {
+                    now.saturating_duration_since(entry.opened) >= ACTIVE_CONNECT_TIMEOUT
+                })
+                .map(|(&key, _)| key)
+                .collect();
+            for key in expired {
+                if let Some(entry) = self.pending.remove(&key) {
+                    failed.push(entry.peer);
+                }
+            }
+        }
+        if self.pending.is_empty() {
+            return;
+        }
+        self.events.clear();
+        if self
+            .poller
+            .wait(&mut self.events, Some(Duration::ZERO))
+            .is_err()
+        {
+            return;
+        }
+        let keys: Vec<usize> = self
+            .events
+            .iter()
+            .take(PACKET_BUDGET)
+            .map(|event| event.key)
+            .collect();
+        for key in keys {
+            let Some(entry) = self.pending.remove(&key) else {
+                continue;
+            };
+            let stream = entry.polled.into_inner();
+            match stream.take_error() {
+                Ok(None) => ready.push((stream, entry.peer)),
+                Ok(Some(_)) | Err(_) => failed.push(entry.peer),
+            }
+        }
+    }
+}
+
 struct Pump {
     device: Arc<dyn PacketDevice>,
     policy: Arc<TunnelPolicy>,
     table: ConnectionTable,
     listeners: Vec<TcpListener>,
+    #[cfg(target_os = "linux")]
+    active_tcp: Option<ActiveTcpConnector>,
     local_ips: Vec<IpAddr>,
     tcp: MixedTcp,
     udp: SyncSender<Datagram>,
@@ -551,18 +690,38 @@ impl TunnelRuntime {
         settings: &DeviceSettings,
         policy: Arc<TunnelPolicy>,
     ) -> io::Result<Self> {
-        let mut listeners = Vec::new();
-        let mut redirects = Vec::new();
-        for address in [Some(settings.ipv4), settings.ipv6].into_iter().flatten() {
-            let listener = TcpListener::bind(SocketAddr::new(address.local, 0))?;
-            listener.set_nonblocking(true)?;
-            redirects.push(TcpRedirect {
-                listener: listener.local_addr()?,
-                peer: address.peer,
-            });
-            listeners.push(listener);
-        }
-        let tcp = MixedTcp::new(redirects.iter().copied()).map_err(io::Error::other)?;
+        #[cfg(target_os = "linux")]
+        let (listeners, redirects, tcp, active_tcp) = {
+            let tcp = MixedTcp::new_active(
+                [Some(settings.ipv4), settings.ipv6]
+                    .into_iter()
+                    .flatten()
+                    .map(|address| (address.local, address.peer)),
+            )
+            .map_err(io::Error::other)?;
+            (
+                Vec::new(),
+                Vec::new(),
+                tcp,
+                Some(ActiveTcpConnector::new()?),
+            )
+        };
+        #[cfg(not(target_os = "linux"))]
+        let (listeners, redirects, tcp) = {
+            let mut listeners = Vec::new();
+            let mut redirects = Vec::new();
+            for address in [Some(settings.ipv4), settings.ipv6].into_iter().flatten() {
+                let listener = TcpListener::bind(SocketAddr::new(address.local, 0))?;
+                listener.set_nonblocking(true)?;
+                redirects.push(TcpRedirect {
+                    listener: listener.local_addr()?,
+                    peer: address.peer,
+                });
+                listeners.push(listener);
+            }
+            let tcp = MixedTcp::new(redirects.iter().copied()).map_err(io::Error::other)?;
+            (listeners, redirects, tcp)
+        };
         let mut runtime = Self {
             device,
             table: ConnectionTable::new(),
@@ -583,6 +742,8 @@ impl TunnelRuntime {
             policy,
             table: runtime.table.clone(),
             listeners,
+            #[cfg(target_os = "linux")]
+            active_tcp,
             local_ips: [
                 Some(settings.ipv4.local),
                 settings.ipv6.map(|address| address.local),
@@ -728,7 +889,7 @@ impl Pump {
             for peer in closed_rx.try_iter() {
                 self.tcp.close(peer, now);
             }
-            self.accept(&closed_tx);
+            self.accept(&closed_tx, now);
             for index in 0..PACKET_BUDGET {
                 let wait = if index == 0 {
                     PUMP_INTERVAL
@@ -761,55 +922,80 @@ impl Pump {
         Ok(())
     }
 
-    fn accept(&mut self, closed: &mpsc::Sender<SocketAddr>) {
+    fn accept(&mut self, closed: &mpsc::Sender<SocketAddr>, now: Instant) {
+        #[cfg(target_os = "linux")]
+        if let Some(active) = self.active_tcp.as_mut() {
+            let mut ready = Vec::new();
+            let mut failed = Vec::new();
+            active.drain_ready(now, &mut ready, &mut failed);
+            for peer in failed {
+                self.tcp.close(peer, now);
+            }
+            for (stream, peer) in ready {
+                self.spawn_tcp_worker(stream, peer, closed, now);
+            }
+        }
+        let mut accepted = Vec::new();
         for listener in &self.listeners {
             for _ in 0..PACKET_BUDGET {
-                let Ok((stream, peer)) = listener.accept() else {
+                let Ok(pair) = listener.accept() else {
                     break;
                 };
-                let Some(flow) = self.tcp.accept(peer) else {
-                    continue;
-                };
-                self.counters.accepted += 1;
-                let Some(client) = self.clients.track(&stream, MAX_CLIENTS) else {
-                    self.tcp.close(peer, Instant::now());
-                    continue;
-                };
-                let policy = Arc::clone(&self.policy);
-                let table = self.table.clone();
-                let stopped = Arc::clone(&self.stopped);
-                let closed = closed.clone();
-                if thread::Builder::new()
-                    .name("rosetun-tun-tcp".into())
-                    .stack_size(WORKER_STACK_BYTES)
-                    .spawn(move || {
-                        struct PeerCloseGuard {
-                            _client: crate::proxy::server::Client,
-                            closed: mpsc::Sender<SocketAddr>,
-                            peer: SocketAddr,
-                        }
-                        impl Drop for PeerCloseGuard {
-                            fn drop(&mut self) {
-                                let _ = self.closed.send(self.peer);
-                            }
-                        }
-                        let guard = PeerCloseGuard {
-                            _client: client,
-                            closed,
-                            peer,
-                        };
-                        with_handoff_guard(guard, || {
-                            if let Err(error) = tunnel_tcp(stream, flow, &policy, &table, &stopped)
-                            {
-                                tracing::debug!(kind = ?error.kind(), "native TCP worker ended with an error");
-                            }
-                        });
-                    })
-                    .is_err()
-                {
-                    self.tcp.close(peer, Instant::now());
-                }
+                accepted.push(pair);
             }
+        }
+        for (stream, peer) in accepted {
+            self.spawn_tcp_worker(stream, peer, closed, now);
+        }
+    }
+
+    fn spawn_tcp_worker(
+        &mut self,
+        stream: TcpStream,
+        peer: SocketAddr,
+        closed: &mpsc::Sender<SocketAddr>,
+        now: Instant,
+    ) {
+        let Some(flow) = self.tcp.accept(peer) else {
+            return;
+        };
+        self.counters.accepted += 1;
+        let Some(client) = self.clients.track(&stream, MAX_CLIENTS) else {
+            self.tcp.close(peer, now);
+            return;
+        };
+        let policy = Arc::clone(&self.policy);
+        let table = self.table.clone();
+        let stopped = Arc::clone(&self.stopped);
+        let closed = closed.clone();
+        if thread::Builder::new()
+            .name("rosetun-tun-tcp".into())
+            .stack_size(WORKER_STACK_BYTES)
+            .spawn(move || {
+                struct PeerCloseGuard {
+                    _client: crate::proxy::server::Client,
+                    closed: mpsc::Sender<SocketAddr>,
+                    peer: SocketAddr,
+                }
+                impl Drop for PeerCloseGuard {
+                    fn drop(&mut self) {
+                        let _ = self.closed.send(self.peer);
+                    }
+                }
+                let guard = PeerCloseGuard {
+                    _client: client,
+                    closed,
+                    peer,
+                };
+                with_handoff_guard(guard, || {
+                    if let Err(error) = tunnel_tcp(stream, flow, &policy, &table, &stopped) {
+                        tracing::debug!(kind = ?error.kind(), "native TCP worker ended with an error");
+                    }
+                });
+            })
+            .is_err()
+        {
+            self.tcp.close(peer, now);
         }
     }
 
@@ -832,14 +1018,37 @@ impl Pump {
             };
             let starts_connection = parsed.tcp_starts_connection();
             let is_rst = parsed.tcp_is_rst();
-            if let Ok(true) = self.tcp.redirect_in_place(
+            #[cfg(target_os = "linux")]
+            let redirected = if let Some(active) = self.active_tcp.as_mut() {
+                self.tcp.redirect_in_place_with(
+                    &mut frame[..length],
+                    offset,
+                    flow,
+                    starts_connection,
+                    is_rst,
+                    now,
+                    |local_ip, peer| active.connect(local_ip, peer, now),
+                )
+            } else {
+                self.tcp.redirect_in_place(
+                    &mut frame[..length],
+                    offset,
+                    flow,
+                    starts_connection,
+                    is_rst,
+                    now,
+                )
+            };
+            #[cfg(not(target_os = "linux"))]
+            let redirected = self.tcp.redirect_in_place(
                 &mut frame[..length],
                 offset,
                 flow,
                 starts_connection,
                 is_rst,
                 now,
-            ) {
+            );
+            if let Ok(true) = redirected {
                 if self.device.send(&frame[..length]).is_ok() {
                     self.counters.written += 1;
                 } else {
@@ -1679,6 +1888,8 @@ mod tests {
             policy,
             table,
             listeners: Vec::new(),
+            #[cfg(target_os = "linux")]
+            active_tcp: None,
             local_ips: vec![client.ip()],
             tcp: MixedTcp::new([TcpRedirect {
                 listener: "192.0.2.1:45000".parse().unwrap(),

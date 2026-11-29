@@ -123,6 +123,12 @@ impl LinuxRoutes {
             rules: Vec::new(),
             endpoint_priority: first_priority + 2,
         };
+        for ipv4 in [true, false] {
+            if !ipv4 && !ipv6 {
+                continue;
+            }
+            lease.reclaim_stale_rules(ipv4, first_priority);
+        }
         lease.capture = Some(RouteLease::install(lease.backend.clone(), routes)?);
         for ipv4 in [true, false] {
             if !ipv4 && !ipv6 {
@@ -196,17 +202,10 @@ impl LinuxRoutes {
         Ok(())
     }
 
-    fn check_free_priority(&self, rule: &Rule) -> io::Result<()> {
-        let priority = rule.priority.to_string();
+    fn inspect_priority(&self, ipv4: bool, priority: u16) -> io::Result<Vec<serde_json::Value>> {
+        let priority = priority.to_string();
         let output = Command::new(&self.backend.command)
-            .args([
-                family(rule.ipv4),
-                "-j",
-                "rule",
-                "show",
-                "priority",
-                &priority,
-            ])
+            .args([family(ipv4), "-j", "rule", "show", "priority", &priority])
             .stdin(Stdio::null())
             .stderr(Stdio::null())
             .output()?;
@@ -215,8 +214,102 @@ impl LinuxRoutes {
                 "could not inspect native policy rule priority",
             ));
         }
-        let rows: Vec<serde_json::Value> =
-            serde_json::from_slice(&output.stdout).map_err(io::Error::other)?;
+        serde_json::from_slice(&output.stdout).map_err(io::Error::other)
+    }
+
+    /// Removes leftover Rosetun-owned policy rules and capture-table routes if a
+    /// previous helper process died abruptly (`SIGKILL`). Foreign rules at the
+    /// same priorities are never touched and will still be rejected by
+    /// `check_free_priority`.
+    fn reclaim_stale_rules(&self, ipv4: bool, first_priority: u16) {
+        let mark = self.mark.get();
+        let table = self.backend.table.to_string();
+        let physical_rows = self
+            .inspect_priority(ipv4, first_priority)
+            .unwrap_or_default();
+        let unreachable_rows = self
+            .inspect_priority(ipv4, first_priority + 1)
+            .unwrap_or_default();
+        let capture_rows = self
+            .inspect_priority(ipv4, first_priority + 3)
+            .unwrap_or_default();
+
+        let has_stale_physical = physical_rows
+            .iter()
+            .any(|row| row_fwmark(row) == Some(mark) && row_table_is(row, "main"));
+        let has_stale_unreachable = unreachable_rows.iter().any(|row| {
+            row_fwmark(row) == Some(mark)
+                && row.get("action").and_then(serde_json::Value::as_str) == Some("unreachable")
+        });
+        let has_stale_capture = capture_rows.iter().any(|row| row_table_is(row, &table));
+
+        if !(has_stale_physical || has_stale_unreachable || has_stale_capture) {
+            return;
+        }
+        tracing::warn!(
+            ipv4,
+            first_priority,
+            table = self.backend.table.get(),
+            "reclaiming stale native policy rules from previous session"
+        );
+        if has_stale_physical {
+            let _ = self.change(
+                &Rule {
+                    ipv4,
+                    priority: first_priority,
+                    lookup: Lookup::Physical,
+                },
+                "del",
+            );
+        }
+        if has_stale_unreachable {
+            let _ = self.change(
+                &Rule {
+                    ipv4,
+                    priority: first_priority + 1,
+                    lookup: Lookup::Unreachable,
+                },
+                "del",
+            );
+        }
+        if has_stale_capture {
+            let _ = self.change(
+                &Rule {
+                    ipv4,
+                    priority: first_priority + 3,
+                    lookup: Lookup::Capture,
+                },
+                "del",
+            );
+        }
+        if let Ok(endpoint_rows) = self.inspect_priority(ipv4, self.endpoint_priority) {
+            for row in &endpoint_rows {
+                if row_table_is(row, "main")
+                    && let Some(ip) = row
+                        .get("dst")
+                        .and_then(serde_json::Value::as_str)
+                        .and_then(|s| s.parse::<IpAddr>().ok())
+                    && ip.is_ipv4() == ipv4
+                {
+                    let _ = self.change(
+                        &Rule {
+                            ipv4,
+                            priority: self.endpoint_priority,
+                            lookup: Lookup::Endpoint(ip),
+                        },
+                        "del",
+                    );
+                }
+            }
+        }
+        let _ = run(
+            &self.backend.command,
+            &[family(ipv4), "route", "flush", "table", &table],
+        );
+    }
+
+    fn check_free_priority(&self, rule: &Rule) -> io::Result<()> {
+        let rows = self.inspect_priority(rule.ipv4, rule.priority)?;
         if !rows.is_empty() {
             return Err(io::Error::new(
                 io::ErrorKind::AlreadyExists,
@@ -275,20 +368,54 @@ impl Drop for LinuxRoutes {
     }
 }
 
+fn row_fwmark(row: &serde_json::Value) -> Option<u32> {
+    let value = row.get("fwmark")?;
+    if let Some(number) = value.as_u64() {
+        return u32::try_from(number).ok();
+    }
+    let text = value.as_str()?.trim();
+    if let Some(hex) = text.strip_prefix("0x").or_else(|| text.strip_prefix("0X")) {
+        u32::from_str_radix(hex, 16).ok()
+    } else {
+        text.parse().ok()
+    }
+}
+
+fn row_table_is(row: &serde_json::Value, expected: &str) -> bool {
+    let Some(value) = row.get("table") else {
+        return false;
+    };
+    if let Some(text) = value.as_str() {
+        return text == expected;
+    }
+    if let Some(number) = value.as_u64()
+        && let Ok(expected_num) = expected.parse::<u64>()
+    {
+        return number == expected_num;
+    }
+    false
+}
+
 fn family(ipv4: bool) -> &'static str {
     if ipv4 { "-4" } else { "-6" }
 }
 
 fn run(command: &Path, args: &[&str]) -> io::Result<()> {
-    let status = Command::new(command)
+    let output = Command::new(command)
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()?;
-    if status.success() {
+        .output()?;
+    if output.status.success() {
         Ok(())
     } else {
-        Err(io::Error::other("could not update native policy routing"))
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let detail = stderr.lines().map(str::trim).find(|line| !line.is_empty());
+        match detail {
+            Some(detail) => Err(io::Error::other(format!(
+                "could not update native policy routing: {detail}"
+            ))),
+            None => Err(io::Error::other("could not update native policy routing")),
+        }
     }
 }
