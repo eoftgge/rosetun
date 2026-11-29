@@ -18,14 +18,18 @@ conflicts=('rosetun')
 options=('!strip' '!debug')
 install=rosetun-bin.install
 _release=0.5.0
-source=("$url/releases/download/v$_release/rosetun-$_release-linux-amd64.tar.gz")
+source=("$url/releases/download/v$_release/rosetun-$_release-linux-amd64.tar.gz"
+        'rosetun-remove.hook'
+        'pre-remove.sh')
 # Fail closed until the owner imports the checksum of the published release.
-sha256sums=('NOT_RELEASED_RUN_tools/arch/update-pkgbuild.sh')
+sha256sums=('NOT_RELEASED_RUN_tools/arch/update-pkgbuild.sh'
+            'f0f08999f5932a759f7635cd9be9b7cf35b61164c62e15b71f6c625530b871cb'
+            '6a4333a996f265d33a0c268a5244703411d68c2afd84afa449a6ed23469224ca')
 
 package() {
     cp -a "$srcdir/usr" "$pkgdir/"
-    install -Dm644 "$startdir/rosetun-remove.hook" \
+    install -Dm644 "$srcdir/rosetun-remove.hook" \
         "$pkgdir/usr/share/libalpm/hooks/10-rosetun-remove.hook"
-    install -Dm755 "$startdir/pre-remove.sh" \
+    install -Dm755 "$srcdir/pre-remove.sh" \
         "$pkgdir/usr/share/libalpm/scripts/rosetun-pre-remove"
 }

@@ -24,14 +24,14 @@ asset=rosetun-$version-linux-amd64.tar.gz
 hash=$(awk -v name="$asset" '$2 == name { print $1 }' "$work/sums")
 [[ $hash =~ ^[0-9a-f]{64}$ ]] || { echo "missing or ambiguous checksum for $asset" >&2; exit 1; }
 sed -e "s/^pkgver=.*/pkgver=$pkgver/" -e 's/^pkgrel=.*/pkgrel=1/' \
-    -e "s/^_release=.*/_release=$version/" -e "s/^sha256sums=.*/sha256sums=('$hash')/" PKGBUILD >"$work/PKGBUILD"
+    -e "s/^_release=.*/_release=$version/" -e "s/^sha256sums=(.*/sha256sums=('$hash'/" PKGBUILD >"$work/PKGBUILD"
 cp rosetun-bin.install rosetun-remove.hook pre-remove.sh "$work/"
 # Generate before modifying the recipe so a makepkg error leaves it intact.
 (cd "$work" && makepkg --printsrcinfo) >"$work/.SRCINFO"
 cp "$work/PKGBUILD" PKGBUILD
 cp "$work/.SRCINFO" .SRCINFO
 cat <<'COMMANDS'
-Review PKGBUILD and .SRCINFO, then run makepkg and namcap (see README.md).
+Review PKGBUILD and .SRCINFO, then run makepkg and namcap.
 Owner publication commands, from the repository root:
 git clone ssh://aur@aur.archlinux.org/rosetun-bin.git ../rosetun-bin-aur
 cp packaging/arch/{PKGBUILD,.SRCINFO,rosetun-bin.install,rosetun-remove.hook,pre-remove.sh} ../rosetun-bin-aur/

@@ -13,8 +13,8 @@ asset=${archive##*/}
 hash=$(sha256sum "$asset" | cut -d' ' -f1)
 # Only the source location changes for an unpublished CI artifact; package()
 # and all installation/removal files remain exactly the owner recipe.
-sed -i -e "s|^source=.*|source=('$asset')|" \
-    -e "s/^sha256sums=.*/sha256sums=('$hash')/" PKGBUILD
+sed -i -e "s|^source=(.*|source=('$asset'|" \
+    -e "s/^sha256sums=(.*/sha256sums=('$hash'/" PKGBUILD
 makepkg --printsrcinfo >.SRCINFO
 makepkg --nodeps --noconfirm
 namcap PKGBUILD ./*.pkg.tar.zst
