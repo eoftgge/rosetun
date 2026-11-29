@@ -579,9 +579,10 @@ class GuestWatchTests(SocketServing, unittest.TestCase):
                 if command == 'query-status':
                     status = statuses.pop(0) if len(statuses) > 1 else statuses[0]
                     reply = {'return': {'status': status, 'running': status == 'running'}}
-                stream.sendall(json.dumps(reply).encode() + b'\r\n')
                 if command == 'quit':
                     qemu.exited = True
+                stream.sendall(json.dumps(reply).encode() + b'\r\n')
+                if command == 'quit':
                     break
             stream.close()
         return self.serve(handler), seen
@@ -638,9 +639,10 @@ class GuestWatchTests(SocketServing, unittest.TestCase):
                 elif command == 'screendump':
                     frame = frames.pop(0) if len(frames) > 1 else frames[0]
                     Path(request['arguments']['filename']).write_bytes(frame)
-                stream.sendall(json.dumps(reply).encode() + b'\r\n')
                 if command == 'quit':
                     qemu.exited = True
+                stream.sendall(json.dumps(reply).encode() + b'\r\n')
+                if command == 'quit':
                     break
             stream.close()
         return self.serve(handler), seen
