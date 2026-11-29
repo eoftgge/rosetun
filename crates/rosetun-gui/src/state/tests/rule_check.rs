@@ -412,3 +412,33 @@ fn a_rule_that_is_not_in_the_set_is_not_shown() {
     assert!(state.rules.screen.selected_rules.is_empty());
     assert!(!state.rules.screen.reveal_selection);
 }
+
+#[test]
+fn process_rule_below_a_list_reads_lists_and_resolves_instead_of_unknown() {
+    let mut state = list_state();
+    state.config.rule_sets[1].rules.push(rule(
+        "cs2",
+        RuleMatcher::Process(ProcessMatch::Name("cs2.exe".into())),
+        RuleTarget::Direct,
+    ));
+    state.rules.screen.filter.search = "cs2.exe".into();
+
+    assert_eq!(state.rule_check().unwrap().text, tr!("rule-check-checking"));
+    let Some(Job::CheckLists { request, .. }) = state.take_check_lists() else {
+        panic!("lists above a process rule must be read");
+    };
+    let mut lists = rosetun_core::SessionLists::default();
+    lists.insert(&ListId::new("videos"), None, Some(&videos_payload()));
+    state.reduce(WorkerEvent::CheckLists {
+        request,
+        result: Ok(lists),
+    });
+
+    let line = state.rule_check().unwrap();
+    assert!(line.answer);
+    assert_eq!(line.target, Some(RuleTarget::Direct));
+    assert_eq!(
+        line.rule,
+        Some((tr!("rule-check-number", number = "2"), RuleId::new("cs2")))
+    );
+}

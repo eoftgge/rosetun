@@ -4,7 +4,7 @@
 //! memory only, until the lists or the list rules change. What is typed is
 //! never logged or saved.
 
-use rosetun_config::{DomainMatch, ListId, RuleId, RuleMatcher, RuleTarget};
+use rosetun_config::{DomainMatch, ListId, ProcessMatch, RuleId, RuleMatcher, RuleTarget};
 use rosetun_core::{
     Answer, ExplainedRoute, Explanation, Reason, RuleSource, SessionLists, StoreError, Subject,
     Unknown, check, rule_value_text,
@@ -102,14 +102,38 @@ impl State {
         ListsKey { rules, content }
     }
 
+    /// Whether checking `subject` may need the active set's list contents.
+    /// Lists can hold `process_name`/`process_path` rules and any unread list
+    /// above a process rule makes `explain` return `Unverifiable`.
+    fn needs_list_check(&self, subject: &Subject) -> bool {
+        if is_explicit_subject(subject) {
+            return true;
+        }
+        let Subject::ProgramName(name) = subject else {
+            return false;
+        };
+        let Some(set) = self.config.active_rules() else {
+            return false;
+        };
+        set.rules
+            .iter()
+            .chain(self.session.temporary_rules.iter())
+            .filter(|rule| rule.enabled)
+            .any(|rule| match &rule.matcher {
+                RuleMatcher::Process(ProcessMatch::Name(rule_name)) => {
+                    rule_name.eq_ignore_ascii_case(name)
+                }
+                RuleMatcher::Process(ProcessMatch::Path(_)) => true,
+                _ => false,
+            })
+    }
+
     fn checking(&self) -> bool {
         self.screen == Screen::Rules
             && self.lists.tab == RulesTab::Rules
             && self.rule_check_available()
-            && matches!(
-                Subject::parse(&self.rules.screen.filter.search),
-                Ok(Subject::Site(_) | Subject::Address(_))
-            )
+            && Subject::parse(&self.rules.screen.filter.search)
+                .is_ok_and(|subject| self.needs_list_check(&subject))
     }
 
     /// The lists of the rules the check goes through, read when the answer
@@ -154,7 +178,7 @@ impl State {
         }
         let request = self.check_request()?;
         let empty = SessionLists::default();
-        let lists = if matches!(subject, Subject::Site(_) | Subject::Address(_)) {
+        let lists = if self.needs_list_check(&subject) {
             let key = self.check_lists_key(&request);
             let cache = &self.rules.check;
             match (&cache.read, &cache.read_for) {
