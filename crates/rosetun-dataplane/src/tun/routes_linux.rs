@@ -54,6 +54,7 @@ enum Lookup {
     Physical,
     Unreachable,
     Endpoint(IpAddr),
+    SpecificMain,
     Capture,
 }
 
@@ -99,7 +100,7 @@ impl LinuxRoutes {
                 .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
             || interface.starts_with('-')
             || table.get() <= 255
-            || !(1..=32_763).contains(&first_priority)
+            || !(1..=32_761).contains(&first_priority)
         {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -146,9 +147,10 @@ impl LinuxRoutes {
             for (offset, lookup) in [
                 (0, Lookup::Physical),
                 (1, Lookup::Unreachable),
-                (3, Lookup::Capture),
+                (3, Lookup::SpecificMain),
+                (4, Lookup::Capture),
             ] {
-                if !capture && matches!(lookup, Lookup::Capture) {
+                if !capture && matches!(lookup, Lookup::SpecificMain | Lookup::Capture) {
                     continue;
                 }
                 let rule = Rule {
@@ -230,8 +232,11 @@ impl LinuxRoutes {
         let unreachable_rows = self
             .inspect_priority(ipv4, first_priority + 1)
             .unwrap_or_default();
-        let capture_rows = self
+        let specific_rows = self
             .inspect_priority(ipv4, first_priority + 3)
+            .unwrap_or_default();
+        let capture_rows = self
+            .inspect_priority(ipv4, first_priority + 4)
             .unwrap_or_default();
 
         let has_stale_physical = physical_rows
@@ -241,9 +246,22 @@ impl LinuxRoutes {
             row_fwmark(row) == Some(mark)
                 && row.get("action").and_then(serde_json::Value::as_str) == Some("unreachable")
         });
+        let has_stale_specific = specific_rows.iter().any(|row| {
+            row_table_is(row, "main")
+                && row
+                    .get("suppress_prefixlen")
+                    .and_then(serde_json::Value::as_u64)
+                    == Some(0)
+        });
+        let has_stale_legacy_capture = specific_rows.iter().any(|row| row_table_is(row, &table));
         let has_stale_capture = capture_rows.iter().any(|row| row_table_is(row, &table));
 
-        if !(has_stale_physical || has_stale_unreachable || has_stale_capture) {
+        if !(has_stale_physical
+            || has_stale_unreachable
+            || has_stale_specific
+            || has_stale_legacy_capture
+            || has_stale_capture)
+        {
             return;
         }
         tracing::warn!(
@@ -272,11 +290,31 @@ impl LinuxRoutes {
                 "del",
             );
         }
-        if has_stale_capture {
+        if has_stale_specific {
             let _ = self.change(
                 &Rule {
                     ipv4,
                     priority: first_priority + 3,
+                    lookup: Lookup::SpecificMain,
+                },
+                "del",
+            );
+        }
+        if has_stale_legacy_capture {
+            let _ = self.change(
+                &Rule {
+                    ipv4,
+                    priority: first_priority + 3,
+                    lookup: Lookup::Capture,
+                },
+                "del",
+            );
+        }
+        if has_stale_capture {
+            let _ = self.change(
+                &Rule {
+                    ipv4,
+                    priority: first_priority + 4,
                     lookup: Lookup::Capture,
                 },
                 "del",
@@ -329,6 +367,7 @@ impl LinuxRoutes {
         match rule.lookup {
             Lookup::Physical => args.extend(["fwmark", &mark, "lookup", "main"]),
             Lookup::Unreachable => args.extend(["fwmark", &mark, "type", "unreachable"]),
+            Lookup::SpecificMain => args.extend(["lookup", "main", "suppress_prefixlength", "0"]),
             Lookup::Capture => args.extend(["lookup", &table]),
             Lookup::Endpoint(ip) => {
                 endpoint = format!("{ip}/{}", if ip.is_ipv4() { 32 } else { 128 });

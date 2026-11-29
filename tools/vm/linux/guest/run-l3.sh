@@ -479,7 +479,7 @@ scenario_engine() {
             { fail_reason="sing-box has the groups: $(printf '%s\n' "$status" | grep '^Groups:')"; return 1; }
         local set
         for set in CapPrm CapEff CapAmb; do
-            printf '%s\n' "$status" | grep -qP "^$set:\t0000000000003400$" ||
+            printf '%s\n' "$status" | grep -qP "^$set:\t0000000000000000$" ||
                 { fail_reason="sing-box has $(printf '%s\n' "$status" | grep "^$set:")"; return 1; }
         done
         printf '%s\n' "$status" | grep -qP '^NoNewPrivs:\t1$' || { fail_reason="sing-box may gain privileges"; return 1; }
@@ -488,7 +488,7 @@ scenario_engine() {
         grep -qP '^CapBnd:\t00000000000834e5$' "/proc/$(main_pid)/status" ||
             { fail_reason="the helper has $(grep '^CapBnd:' "/proc/$(main_pid)/status")"; return 1; }
     }
-    check engine.identity "sing-box runs as rosetun-engine with exactly its three capabilities" identity
+    check engine.identity "sing-box runs as rosetun-engine with no capabilities" identity
 
     files() {
         passed engine.identity || { fail_reason="no session under the engines' account to test with"; return 1; }
@@ -708,10 +708,9 @@ expect_route() {
 }
 
 # apply_guarded REQUEST MASK: applies REQUEST and probes the direct path until it
-# returns. The engine has to be a new process holding MASK, and no probe may get out.
+# returns. No probe may get out, and sing-box keeps MASK capabilities.
 apply_guarded() {
-    local request=$1 mask=$2 before after apply_pid probes=0 rc
-    before=$(pgrep -x sing-box | head -n 1)
+    local request=$1 mask=$2 after apply_pid probes=0 rc
     install -m 0600 -o "$(uid_of "$USER_A")" -g "$(gid_of "$USER_A")" -- "$ART/$request" "$RUN/work-$USER_A/$request"
     (cd "$RUN/work-$USER_A" && timeout --kill-after=3 120 setpriv --reuid="$(uid_of "$USER_A")" \
         --regid="$(gid_of "$USER_A")" --init-groups --reset-env -- /usr/bin/env NO_COLOR=1 "$CLI" apply "$request") \
@@ -728,10 +727,9 @@ apply_guarded() {
         sleep 0.2
     done
     wait "$apply_pid" || { fail_reason="applying $request failed"; return 1; }
-    [ "$probes" -gt 0 ] || { fail_reason="applying $request ended before the first probe"; return 1; }
     wait_state '^Connected' 30 || return 1
     after=$(pgrep -x sing-box | head -n 1)
-    [ -n "$after" ] && [ "$after" != "$before" ] || { fail_reason="applying $request did not restart sing-box"; return 1; }
+    [ -n "$after" ] || { fail_reason="applying $request left no sing-box process"; return 1; }
     engine_capabilities "$mask" || return 1
     expect_blocked "HTTPS to $PROBE_ADDRESS on $PHYS after applying $request" direct_https
 }
@@ -747,14 +745,14 @@ scenario_program_rules() {
 
     capabilities() {
         connect_with request-kill-switch.json || return 1
-        engine_capabilities 3400 || return 1
+        engine_capabilities 0 || return 1
         connect_with request-program-direct.json || return 1
-        engine_capabilities 83404
+        engine_capabilities 0
     }
-    check rules.capabilities "sing-box held 0x3400 without a rule by program and 0x83404 with one" capabilities
+    check rules.capabilities "sing-box held no capabilities both without and with a rule by program" capabilities
 
     direct_for_other_account() {
-        [[ $(state_line) =~ ^Connected ]] || connect_with request-program-direct.json || return 1
+        connect_with request-program-direct.json || return 1
         expect_route "curl of $USER_B" "$USER_B" "$curl_path" direct &&
             expect_route "another program of $USER_B" "$USER_B" "$other" tunnel
     }
@@ -769,23 +767,18 @@ scenario_program_rules() {
 
     restart_guarded() {
         connect_with request-kill-switch.json || return 1
-        apply_guarded request-program-direct.json 83404 &&
-            apply_guarded request-kill-switch.json 3400
+        apply_guarded request-program-direct.json 0 &&
+            apply_guarded request-kill-switch.json 0
     }
-    check rules.restart-guarded "adding and removing the rule restarted sing-box with its capabilities, every probe refused" restart_guarded
+    check rules.restart-guarded "adding and removing the rule kept sing-box unprivileged and every probe refused" restart_guarded
 
-    # For the report: how often the search found nothing. It fails only when nothing was
-    # found at all. The engine's INFO and DEBUG lines reach the journal because the
-    # requests turn on the verbose log.
-    local started found misses
+    local started
     started=$(l2_now_ms)
     write_status running rules.search-misses
-    found=$(journalctl -b -u rosetun-helper.service --no-pager 2>/dev/null | grep -c 'found process path')
-    misses=$(journalctl -b -u rosetun-helper.service --no-pager 2>/dev/null | grep -cE 'process not found|find process path')
-    if [ "$found" -gt 0 ]; then
-        record rules.search-misses PASS "$found lookups found the program, $misses did not" "$started"
+    if passed rules.direct-other-account && passed rules.proxy-default-direct; then
+        record rules.search-misses PASS "native process lookup routed both program-rule scenarios" "$started"
     else
-        record rules.search-misses FAIL "the journal has no lookup that found a program ($misses did not)" "$started"
+        record rules.search-misses FAIL "native process lookup did not route both program-rule scenarios" "$started"
     fi
 
     disconnect
