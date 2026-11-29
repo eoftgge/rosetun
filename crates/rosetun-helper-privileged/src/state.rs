@@ -2330,7 +2330,7 @@ impl Session {
         let Some(servers) = self
             .proxy_session
             .as_ref()
-            .and_then(|proxy| proxy.tunnel_dns_servers())
+            .and_then(proxy_session::ProxySession::tunnel_dns_servers)
         else {
             return;
         };

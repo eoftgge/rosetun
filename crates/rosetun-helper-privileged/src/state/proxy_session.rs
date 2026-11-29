@@ -252,7 +252,9 @@ impl ProxySession {
 
     #[cfg(target_os = "linux")]
     pub(super) fn tunnel_dns_servers(&self) -> Option<Vec<std::net::IpAddr>> {
-        self.native.as_ref().map(|native| native.dns_servers())
+        self.native
+            .as_ref()
+            .map(super::native_tun::NativeTun::dns_servers)
     }
 
     pub(super) fn stop(&mut self) -> Result<(), HelperError> {
