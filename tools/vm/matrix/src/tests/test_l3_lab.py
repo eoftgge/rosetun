@@ -144,7 +144,7 @@ class DryRunTests(unittest.TestCase):
         with patch.object(execution, 'load_execution', return_value=self.config if config is None else config), \
                 patch('subprocess.Popen', side_effect=AssertionError('external program forbidden')), \
                 patch('sys.stdout', new_callable=io.StringIO) as output:
-            code = cli.main(['run', 'linux-l3', '--config', 'synthetic', *arguments])
+            code = cli.main(['run', 'linux-l3', '--config', 'synthetic', '--json', *arguments])
         return code, output.getvalue()
 
     def test_the_dry_run_describes_both_machines_and_starts_nothing(self):

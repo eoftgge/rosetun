@@ -284,7 +284,7 @@ class L3DryRunTests(unittest.TestCase):
         with patch.object(execution, 'load_execution', return_value=config), \
                 patch('subprocess.Popen', side_effect=AssertionError('external program forbidden')), \
                 patch('sys.stdout', new_callable=io.StringIO) as output:
-            code = cli.main(['run', suite, '--config', 'synthetic', '--dry-run'])
+            code = cli.main(['run', suite, '--config', 'synthetic', '--dry-run', '--json'])
         return code, output.getvalue()
 
     def test_dry_run_checks_the_content_without_writing_requests_or_state(self):

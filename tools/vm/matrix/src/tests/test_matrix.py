@@ -400,6 +400,47 @@ class FileAndCliTests(unittest.TestCase):
 
 
 class StandCliTests(unittest.TestCase):
+    def test_run_prints_the_stage_error_and_artifacts_in_text_by_default(self):
+        from tools.vm.matrix import execution, orchestrator
+
+        arguments = ['run', 'linux-proxy', '--config', 'synthetic']
+        result = dict(
+            exit_code=2,
+            configuration={'stand_id': 'stand', 'timeouts': {'job': 900}},
+            stages=[{'stage': 'receipt', 'state': 'completed'}, {'stage': 'job-create', 'state': 'error'}],
+            errors=[{'stage': 'job-create', 'kind': 'JobError', 'reason': 'l2-provenance-checkout-mismatch'}],
+            artifact_directories={'test': '/srv/runs/run-a-test'},
+            completion={'test': True},
+        )
+        with (patch.object(execution, 'load_execution', return_value={'suite': 'linux-proxy'}),
+              patch.object(orchestrator, 'run_linux_proxy', return_value=result)):
+            with contextlib.redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(2, main(arguments))
+            text = output.getvalue()
+            self.assertIn('linux-proxy  UNVERIFIED (exit 2)', text)
+            self.assertIn('1/2 completed', text)
+            self.assertIn('job-create  l2-provenance-checkout-mismatch', text)
+            self.assertIn('/srv/runs/run-a-test  (shutdown verified)', text)
+            self.assertNotIn('timeouts', text)
+            with contextlib.redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(2, main([*arguments, '--json']))
+            self.assertEqual(result, json.loads(output.getvalue()))
+
+    def test_text_summary_keeps_check_totals_and_bounds_the_problem_list(self):
+        from tools.vm.matrix.console import format_run
+
+        result = dict(execution=dict(
+            checks=[dict(id=f'check-{number}', result='FAIL') for number in range(8)]
+                   + [dict(id='baseline', result='PASS')],
+            findings=['check-failed:check-0', 'window-detected:session'],
+        ))
+        text = format_run(result, 'windows-proxy', 1)
+        self.assertIn('1 passed, 8 failed', text)
+        self.assertIn('FAIL  check-0', text)
+        self.assertIn('2 more in the run report', text)
+        self.assertIn('window-detected:session', text)
+        self.assertNotIn('check-failed:check-0', text)
+
     def test_stand_dry_run_validates_each_supported_suite(self):
         from tools.vm import stand
         from tools.vm.matrix import execution, windows_list_lab, windows_smoke
@@ -428,6 +469,7 @@ class StandCliTests(unittest.TestCase):
                       contextlib.redirect_stdout(io.StringIO()) as output):
                     code = main(['run', suite, '--stand', str(source), '--dry-run', *selection])
                     self.assertEqual(code, 0, output.getvalue())
+                    self.assertIn(f'{suite}  DRY RUN (exit 0)', output.getvalue())
                     preflight.assert_called_once()
                     config, = preflight.call_args.args
                     self.assertEqual(preflight.call_args.kwargs, {'dry_run': True})

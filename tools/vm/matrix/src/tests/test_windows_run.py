@@ -692,7 +692,7 @@ class CommandTests(Base):
     def command(self, *arguments):
         output = io.StringIO()
         with contextlib.redirect_stdout(output):
-            code = cli.main(list(arguments))
+            code = cli.main([*arguments, '--json'])
         return code, json.loads(output.getvalue())
 
     def test_the_dry_run_prints_the_plan_and_creates_nothing(self):

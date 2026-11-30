@@ -12,6 +12,7 @@ from .catalog import LINUX_ROOT, SUITES
 from .lab_protocol import CONTROLS
 from .l3_summary import CONTROLS as L3_CONTROLS
 from .config import PROTOCOLS_SUITE, TWOHOP_SUITE, UPGRADE_SUITE, load_profile, make_plan
+from .console import format_run
 from .report import ASSESSMENT_SCHEMA, assess_files
 from .resources import ArchiveRefused, archive_run, inspect_runs, recovery_plan
 
@@ -27,6 +28,14 @@ def doctor():
             "python_supported": supported, "files": files,
             "qemu": {"found_in_path": shutil.which("qemu-system-x86_64") is not None,
                      "qualified": False}, "ready": supported and all(files.values())}
+
+
+def _print_result(args, result, code):
+    if args.command in ('run', 'lab-smoke') and not args.json:
+        print(format_run(result, getattr(args, 'suite', args.command), code, dry_run=args.dry_run))
+    else:
+        print(json.dumps(result, ensure_ascii=True, sort_keys=True, indent=2))
+    return code
 
 
 def main(argv=None):
@@ -64,6 +73,8 @@ def main(argv=None):
     run.add_argument('--diagnostic', action='store_true',
                      help='with --lab, linux-l3 only: ask the engine to name destinations; the run is never a '
                           'qualification (exit 2 or more)')
+    for command in (run, lab):
+        command.add_argument('--json', action='store_true', help='print the full machine-readable result')
     attach = commands.add_parser('attach', help='connect to a live run whose controller died and finish it')
     attach.add_argument('--state-directory', required=True)
     attach.add_argument('--run-id', required=True)
@@ -217,28 +228,24 @@ def main(argv=None):
             code = 2 if result["validation"]["status"] == "ERROR" else 0 if result["acceptance"]["accepted"] else 1
     except KeyboardInterrupt:
         if args.command == 'lab-smoke':
-            print(json.dumps(dict(schema='rosetun.matrix.lab-summary.v1', exit_code=130,
-                                  qualified=False, security_invariants='UNVERIFIED', release_gate=False)))
-            return 130
+            return _print_result(args, dict(schema='rosetun.matrix.lab-summary.v1', exit_code=130,
+                                            qualified=False, security_invariants='UNVERIFIED', release_gate=False), 130)
         if args.command != 'run':
             raise
-        print(json.dumps(dict(schema='rosetun.matrix.execution-summary.v1', exit_code=130,
-                              error='interrupted before execution', release_gate=False,
-                              security_invariants='UNVERIFIED')))
-        return 130
+        return _print_result(args, dict(schema='rosetun.matrix.execution-summary.v1', exit_code=130,
+                                        error='interrupted before execution', release_gate=False,
+                                        security_invariants='UNVERIFIED'), 130)
     except (OSError, ValueError, TypeError, RecursionError):
         if args.command == 'lab-smoke':
-            print(json.dumps(dict(schema='rosetun.matrix.lab-summary.v1', exit_code=2,
-                  error='invalid lab configuration or prerequisites', qualified=False,
-                  security_invariants='UNVERIFIED', release_gate=False)))
-            return 2
+            return _print_result(args, dict(schema='rosetun.matrix.lab-summary.v1', exit_code=2,
+                                            error='invalid lab configuration or prerequisites', qualified=False,
+                                            security_invariants='UNVERIFIED', release_gate=False), 2)
         if args.command == 'run':
             result = dict(schema='rosetun.matrix.execution-summary.v1', exit_code=2,
                           error='invalid or unreadable execution configuration/local prerequisites',
                           mode='exploratory only; release unsupported',
                           security_invariants='UNVERIFIED', release_gate=False)
-            print(json.dumps(result, sort_keys=True, indent=2))
-            return 2
+            return _print_result(args, result, 2)
         if args.command == 'evidence':
             print(json.dumps({'schema': 'rosetun.matrix.release-evidence-result.v1', 'built': False,
                               'error': 'resource state is unreadable or invalid', 'release_gate': False,
@@ -252,5 +259,4 @@ def main(argv=None):
                   "problems": ["input is unreadable or violates the documented schema"]},
                   "acceptance": {"accepted": False, "release": False}}
         code = 2
-    print(json.dumps(result, ensure_ascii=True, sort_keys=True, indent=2))
-    return code
+    return _print_result(args, result, code)

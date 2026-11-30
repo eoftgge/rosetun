@@ -18,6 +18,9 @@ uv run --locked -m tools.vm.matrix run windows-proxy --stand ~/stand.toml
 ```
 
 `uv` installs the pinned QMP dependency. The dry run checks the local inputs and prints the plan.
+Runs and dry runs print a terminal summary. A finished run shows check totals, the main failures
+and the run directories. For the full report, open `execution-summary.json` in one of those
+directories. Pass `--json` to `run` or `lab-smoke` when a script needs to parse stdout.
 
 `--stand` supports `linux-l3`, `linux-proxy`, `windows-proxy`, `windows-failure`, and
 `windows-lockdown`. It selects the two-VM lab for the Linux suites automatically. Use

@@ -801,7 +801,7 @@ class SmokeDryRunTests(unittest.TestCase):
         with patch.object(execution, 'load_execution', return_value=self.config), \
                 patch('subprocess.Popen', side_effect=AssertionError('external program forbidden')), \
                 patch('sys.stdout', new_callable=io.StringIO) as output:
-            code = cli.main(['run', suite, '--config', 'synthetic', '--dry-run'])
+            code = cli.main(['run', suite, '--config', 'synthetic', '--dry-run', '--json'])
         return code, output.getvalue()
 
     def test_the_dry_run_checks_the_package_and_says_that_the_guest_reboots_once(self):

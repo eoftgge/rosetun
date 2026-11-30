@@ -324,7 +324,7 @@ class PreflightTests(unittest.TestCase):
              patch('builtins.__import__', side_effect=guarded), \
              patch('subprocess.Popen', side_effect=AssertionError('external program forbidden')), \
              patch('sys.stdout', new_callable=io.StringIO) as output:
-            self.assertEqual(0, cli.main(['run','linux-l2','--config','synthetic','--dry-run']))
+            self.assertEqual(0, cli.main(['run','linux-l2','--config','synthetic','--dry-run','--json']))
         self.assertTrue(json.loads(output.getvalue())['dry_run'])
         self.assertFalse(Path(self.config['state_directory']).exists())
 

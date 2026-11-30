@@ -307,7 +307,8 @@ class DnsSmoke(unittest.TestCase):
             code = cli.main(['lab-smoke', '--config', 'x', '--dry-run', '--dns'])
         self.assertEqual(2, code)
         self.assertEqual({'dns': True}, plan.call_args.kwargs)
-        self.assertIn('"exit_code": 2', output.getvalue())
+        self.assertIn('lab-smoke  UNVERIFIED (exit 2)', output.getvalue())
+        self.assertIn('invalid lab configuration or prerequisites', output.getvalue())
 
 
 class ClientTests(unittest.TestCase):

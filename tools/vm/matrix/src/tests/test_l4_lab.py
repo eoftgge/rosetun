@@ -477,7 +477,7 @@ class DryRunTests(unittest.TestCase):
         with patch.object(execution, 'load_execution', return_value=config), \
                 patch('subprocess.Popen', side_effect=AssertionError('external program forbidden')), \
                 patch('sys.stdout', new_callable=io.StringIO) as output:
-            code = cli.main(['run', 'linux-l4', '--config', 'synthetic', '--lab', '--dry-run'])
+            code = cli.main(['run', 'linux-l4', '--config', 'synthetic', '--lab', '--dry-run', '--json'])
         self.assertEqual(0, code, output.getvalue())
         plan = json.loads(output.getvalue())
         text = '\n'.join(plan['actions'] + plan['limitations'])

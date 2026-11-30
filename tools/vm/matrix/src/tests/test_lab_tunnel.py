@@ -310,7 +310,7 @@ class CommandLineTests(unittest.TestCase):
         with patch.object(lab, 'load_lab', return_value=config or {}), \
                 patch.object(lab, 'lab_smoke', smoke or default), \
                 contextlib.redirect_stdout(io.StringIO()) as output:
-            code = cli.main(['lab-smoke', '--config', 'unused.toml', *flags])
+            code = cli.main(['lab-smoke', '--config', 'unused.toml', '--json', *flags])
         return code, calls, output.getvalue()
 
     def test_the_tunnel_flag_reaches_lab_smoke_alone_and_with_the_canary(self):

@@ -346,6 +346,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument('--case', help='Optional case for windows-failure / windows-lockdown')
     parser.add_argument('--build', action='store_true', help='Build release binaries and copy them into the stand first')
     parser.add_argument('--dry-run', action='store_true', help='Validate config and print plan only')
+    parser.add_argument('--json', action='store_true', help='Print the full machine-readable result')
     parser.add_argument('--print-config', action='store_true', help='Print generated TOML and exit')
     parser.add_argument('--recover', action='store_true', help='Inspect stuck runs for this suite')
     args = parser.parse_args(argv)
@@ -383,6 +384,8 @@ def main(argv: list[str] | None = None) -> int:
             cmd.append('--lab')
         if args.dry_run:
             cmd.append('--dry-run')
+        if args.json:
+            cmd.append('--json')
         return subprocess.run(cmd, cwd=repo_root, check=False).returncode
     finally:
         config_path.unlink(missing_ok=True)
