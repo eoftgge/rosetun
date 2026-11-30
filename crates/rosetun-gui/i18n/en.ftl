@@ -958,8 +958,8 @@ group-ungrouped = { $count ->
     [one] Ungrouped { $n } rule
    *[other] Ungrouped { $n } rules
 }
-group-selected = Group
-group-add-to = Add to group
+group-selected = New group
+group-add-to = Add to an existing group
 group-ungroup = Ungroup
 group-edit = Edit group
 group-new = New group

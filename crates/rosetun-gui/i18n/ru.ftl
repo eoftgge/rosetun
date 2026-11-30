@@ -976,8 +976,8 @@ group-ungrouped = { $count ->
     [few] Разгруппировали: { $n } правила
    *[other] Разгруппировали: { $n } правил
 }
-group-selected = В группу
-group-add-to = Добавить в группу
+group-selected = В новую группу
+group-add-to = Добавить в существующую группу
 group-ungroup = Разгруппировать
 group-edit = Изменить группу
 group-new = Новая группа
