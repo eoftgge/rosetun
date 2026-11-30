@@ -11,6 +11,7 @@ import tomllib
 
 from . import stand
 from .matrix.linux_l2 import profile_of, validate_package
+from .matrix.resources import _identifier
 
 
 def generate(directory, settings):
@@ -46,6 +47,17 @@ def generate(directory, settings):
         path = locate(Path('images') / filename)
         result['images'][name] = {'identifier': path.stem, 'path': str(path),
                                   'size_bytes': path.stat().st_size, 'sha256': stand.sha256_file(path)}
+    identity = directory / 'images/linux.stand-id'
+    linux_image = result['images']['linux']
+    previous_image = settings.get('images', {}).get('linux', {})
+    stand_id = None
+    if identity.exists():
+        stand_id = identity.read_text(encoding='utf-8').strip()
+    elif all(previous_image.get(key) == linux_image[key] for key in ('path', 'sha256')):
+        stand_id = previous_image.get('stand_id')
+    if stand_id is not None:
+        _identifier(stand_id)
+        linux_image['stand_id'] = stand_id
     return result
 
 

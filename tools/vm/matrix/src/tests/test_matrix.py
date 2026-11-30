@@ -474,6 +474,8 @@ class StandCliTests(unittest.TestCase):
                     config, = preflight.call_args.args
                     self.assertEqual(preflight.call_args.kwargs, {'dry_run': True})
                     self.assertEqual(config['suite'], suite)
+                    stand_id = 'qga-linux-5b' if suite in stand.LINUX_LAB_SUITES else f'{suite}-stand'
+                    self.assertEqual(config['stand_id'], stand_id)
                     self.assertEqual(Path(config['state_directory']), root / 'stand-runs' / suite)
                     if selection:
                         self.assertEqual(config['lockdown']['case'], 'core')

@@ -541,32 +541,6 @@ function Write-ProxyRequests {
     }
 }
 
-function Install-LabWintun {
-    $length = 427552
-    $expected = 'E5DA8447DC2C320EDC0FC52FA01885C103DE8C118481F683643CACC3220DAFCE'
-    $engineBytes = [IO.File]::ReadAllBytes($singBoxPath)
-    $sha256 = [Security.Cryptography.SHA256]::Create()
-    try {
-        $offset = [Array]::IndexOf($engineBytes, [byte]0x4D, 0)
-        while ($offset -ge 0 -and $offset -le $engineBytes.Length - $length) {
-            if ($engineBytes[$offset + 1] -eq 0x5A) {
-                $hash = [BitConverter]::ToString($sha256.ComputeHash($engineBytes, $offset, $length)).Replace('-', '')
-                if ($hash -eq $expected) {
-                    $dll = [byte[]]::new($length)
-                    [Array]::Copy($engineBytes, $offset, $dll, 0, $length)
-                    [IO.File]::WriteAllBytes((Join-Path $bin 'wintun.dll'), $dll)
-                    return
-                }
-            }
-            $offset = [Array]::IndexOf($engineBytes, [byte]0x4D, $offset + 1)
-        }
-    }
-    finally {
-        $sha256.Dispose()
-    }
-    throw 'the supplied sing-box does not contain the pinned Wintun DLL'
-}
-
 $recorder = $null
 $runError = $false
 $helperStarted = $false
@@ -621,7 +595,7 @@ try {
     Set-RosetunRecorder -Recorder $recorder
 
     Set-RosetunRunnerStep -Step 'helper'
-    Install-LabWintun
+    Install-RosetunLabWintun -SingBoxPath $singBoxPath -BinDirectory $bin
     $command = "set ROSETUN_LOG=debug&& `"$helperPath`" > `"$(Join-Path $logs 'helper.log')`" 2>&1"
     $action = New-ScheduledTaskAction -Execute 'cmd.exe' -Argument "/c $command" -WorkingDirectory $bin
     $principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest

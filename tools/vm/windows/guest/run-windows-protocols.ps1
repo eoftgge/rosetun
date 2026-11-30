@@ -423,6 +423,7 @@ try {
     if (-not $realityPubKey) { throw 'missing-reality-public-key' }
 
     Set-RosetunRunnerStep -Step 'helper'
+    Install-RosetunLabWintun -SingBoxPath $singBoxPath -BinDirectory $bin
     Start-ProtoHelper
     $helperStarted = $true
     Write-ProtocolRequests -RealityPubKey $realityPubKey

@@ -36,6 +36,8 @@ resolves the links before recording paths in `stand.toml`.
 - `runs/` and `checkout/` for run state and the checkout used for new builds.
 - `images/linux.qcow2`, `images/lab-v5m.qcow2`, `images/lab-v5n.qcow2`,
   `images/windows/image.json`, and `images/ovmf/OVMF_CODE.fd`.
+- `images/linux.stand-id` containing the value of `/etc/rosetun-l2-stand-id` from the Linux test
+  image. The generator records it as `images.linux.stand_id` in `stand.toml`.
 - `lab/ca.crt`, `lab/https.crt`, and `lab/doh.crt` for the certificates installed in the lab.
 - `artifacts/linux-source/`, `artifacts/linux-l3/`, `artifacts/linux-proxy/`,
   `artifacts/windows/`, `artifacts/sing-box`, and `artifacts/sing-box.exe`.
@@ -45,6 +47,8 @@ uv run --locked -m tools.vm.prepare_stand ~/rosetun-qemu
 uv run --locked -m tools.vm.prepare_stand ~/rosetun-qemu --build linux-proxy --output /tmp/proxy-stand.toml
 uv run --locked -m tools.vm.matrix run linux-proxy --stand /tmp/proxy-stand.toml
 ```
+
+Run these module commands from the repository root. The local WSL launcher provides `./setup` from the stand directory.
 
 Generation calculates image sizes and SHA-256 hashes and preserves any QEMU settings and lab node port
 from the existing `stand.toml`. The build option stages the selected suite in a new directory under

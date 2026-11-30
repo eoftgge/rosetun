@@ -25,6 +25,8 @@ ca_sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
 
 [images.linux]
 identifier = "test-v6d"
+# Match /etc/rosetun-l2-stand-id inside this image.
+stand_id = "qga-linux-5b"
 path = "/home/user/qual-images/test-v6d.qcow2"
 sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
 

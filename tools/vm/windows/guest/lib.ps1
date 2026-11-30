@@ -12,6 +12,35 @@ $script:RunnerStatusPath = $null
 $script:RunnerRecorder = $null
 $script:RunnerResults = $null
 
+function Install-RosetunLabWintun {
+    param([Parameter(Mandatory)][string]$SingBoxPath, [Parameter(Mandatory)][string]$BinDirectory)
+
+    # The test medium pins sing-box, whose embedded driver also has to match the helper's pin.
+    $length = 427552
+    $expected = 'E5DA8447DC2C320EDC0FC52FA01885C103DE8C118481F683643CACC3220DAFCE'
+    $engineBytes = [IO.File]::ReadAllBytes($SingBoxPath)
+    $sha256 = [Security.Cryptography.SHA256]::Create()
+    try {
+        $offset = [Array]::IndexOf($engineBytes, [byte]0x4D, 0)
+        while ($offset -ge 0 -and $offset -le $engineBytes.Length - $length) {
+            if ($engineBytes[$offset + 1] -eq 0x5A) {
+                $hash = [BitConverter]::ToString($sha256.ComputeHash($engineBytes, $offset, $length)).Replace('-', '')
+                if ($hash -eq $expected) {
+                    $dll = [byte[]]::new($length)
+                    [Array]::Copy($engineBytes, $offset, $dll, 0, $length)
+                    [IO.File]::WriteAllBytes((Join-Path $BinDirectory 'wintun.dll'), $dll)
+                    return
+                }
+            }
+            $offset = [Array]::IndexOf($engineBytes, [byte]0x4D, $offset + 1)
+        }
+    }
+    finally {
+        $sha256.Dispose()
+    }
+    throw 'the supplied sing-box does not contain the pinned Wintun DLL'
+}
+
 function Get-RosetunUtcNow {
     return [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ss.fffZ')
 }

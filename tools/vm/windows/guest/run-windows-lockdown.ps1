@@ -723,6 +723,7 @@ try {
         [void](Write-FailureRequest -Name 'request-unprotected.json' -Request $unprotRequest)
 
         Set-RosetunRunnerStep -Step 'helper'
+        Install-RosetunLabWintun -SingBoxPath $singBoxPath -BinDirectory $bin
         $initReset = Invoke-RosetunNative -FilePath $helperPath -Arguments @('--reset-firewall') -TimeoutSeconds 60
         if ($initReset.ExitCode -ne 0) { throw "initial --reset-firewall failed: $($initReset.ExitCode)" }
         Start-LockdownHelper

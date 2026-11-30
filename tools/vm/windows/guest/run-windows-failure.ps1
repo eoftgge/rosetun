@@ -107,6 +107,7 @@ try {
     Set-RosetunRecorder -Recorder $recorder
 
     Set-RosetunRunnerStep -Step 'helper'
+    Install-RosetunLabWintun -SingBoxPath $singBoxPath -BinDirectory $bin
     $command = "set ROSETUN_LOG=debug&& `"$helperPath`" > `"$(Join-Path $logs 'helper.log')`" 2>&1"
     $action = New-ScheduledTaskAction -Execute 'cmd.exe' -Argument "/c $command" -WorkingDirectory $bin
     $principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest

@@ -135,6 +135,8 @@ def render_config(
     stand_id = f'{suite}-stand'
 
     if suite in ('linux-l3', 'linux-proxy'):
+        linux_image = stand['images']['linux']
+        stand_id = linux_image.get('stand_id', stand_id)
         content_key = 'linux_l3_content' if suite == 'linux-l3' else 'linux_proxy_content'
         section = 'l3'
         lab_key = 'lab_v5m'
@@ -150,7 +152,7 @@ def render_config(
                 f'content_directory = {q(stand[content_key])}',
                 f'source_checkout = {q(stand["linux_source"])}',
             ]),
-            image_block('image', stand['images']['linux']),
+            image_block('image', linux_image),
             '\n'.join([
                 '[qemu]',
                 'schema = "rosetun.matrix.qemu.v1"',
