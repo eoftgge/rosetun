@@ -42,6 +42,7 @@ enum UpdatePlatform {
     WindowsX64,
     LinuxX64Deb,
     MacosArm64Pkg,
+    MacosX86_64Pkg,
     Unsupported,
 }
 
@@ -53,6 +54,8 @@ impl UpdatePlatform {
             Self::LinuxX64Deb
         } else if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
             Self::MacosArm64Pkg
+        } else if cfg!(all(target_os = "macos", target_arch = "x86_64")) {
+            Self::MacosX86_64Pkg
         } else {
             Self::Unsupported
         }
@@ -160,6 +163,10 @@ fn installer_candidates(
             format!("rosetun-{version}-macos-arm64.pkg"),
             format!("rosetun-{version}-macos-arm64-experimental.pkg"),
         ]),
+        UpdatePlatform::MacosX86_64Pkg => Ok(vec![
+            format!("rosetun-{version}-macos-x86_64.pkg"),
+            format!("rosetun-{version}-macos-x86_64-experimental.pkg"),
+        ]),
         UpdatePlatform::Unsupported => Err(UpdateDownloadError::NotListed),
     }
 }
@@ -169,7 +176,10 @@ pub fn installer_name(version: &str) -> Result<String, UpdateDownloadError> {
     let mut candidates = installer_candidates(version, UpdatePlatform::current())?;
     // While macOS builds carry `-experimental`, return that canonical asset name
     // when inspected directly; `select_listed_installer` accepts both.
-    if UpdatePlatform::current() == UpdatePlatform::MacosArm64Pkg {
+    if matches!(
+        UpdatePlatform::current(),
+        UpdatePlatform::MacosArm64Pkg | UpdatePlatform::MacosX86_64Pkg
+    ) {
         Ok(candidates.pop().expect("macOS candidate list is non-empty"))
     } else {
         Ok(candidates.swap_remove(0))
@@ -485,7 +495,9 @@ fn is_rosetun_installer_artifact(name: &str) -> bool {
         || (base.starts_with("rosetun_") && base.ends_with("_amd64.deb"))
         || (base.starts_with("rosetun-")
             && (base.ends_with("-macos-arm64.pkg")
-                || base.ends_with("-macos-arm64-experimental.pkg")))
+                || base.ends_with("-macos-arm64-experimental.pkg")
+                || base.ends_with("-macos-x86_64.pkg")
+                || base.ends_with("-macos-x86_64-experimental.pkg")))
 }
 
 /// Older installers and unfinished downloads in the folder are only Rosetun's own.
@@ -614,6 +626,13 @@ mod tests {
                 "rosetun-0.8.0-beta.1-macos-arm64-experimental.pkg".to_owned(),
             ])
         );
+        assert_eq!(
+            installer_candidates("0.8.0-beta.1", UpdatePlatform::MacosX86_64Pkg),
+            Ok(vec![
+                "rosetun-0.8.0-beta.1-macos-x86_64.pkg".to_owned(),
+                "rosetun-0.8.0-beta.1-macos-x86_64-experimental.pkg".to_owned(),
+            ])
+        );
         for version in ["", "v0.7.0", "0.7.0/../x", "0.7.0\\x", "0.7 0", "0.7.0?x"] {
             assert_eq!(
                 installer_name(version),
@@ -626,9 +645,10 @@ mod tests {
     #[test]
     fn selects_deb_and_macos_pkg_assets_from_signed_sums() {
         let sums = format!(
-            "{}  rosetun_0.8.0_amd64.deb\n{}  rosetun-0.8.0-macos-arm64-experimental.pkg\n",
+            "{}  rosetun_0.8.0_amd64.deb\n{}  rosetun-0.8.0-macos-arm64-experimental.pkg\n{}  rosetun-0.8.0-macos-x86_64-experimental.pkg\n",
             "11".repeat(32),
             "22".repeat(32),
+            "44".repeat(32),
         );
         assert_eq!(
             select_listed_installer(sums.as_bytes(), "0.8.0", UpdatePlatform::LinuxX64Deb),
@@ -639,6 +659,13 @@ mod tests {
             Ok((
                 "rosetun-0.8.0-macos-arm64-experimental.pkg".to_owned(),
                 [0x22; 32]
+            ))
+        );
+        assert_eq!(
+            select_listed_installer(sums.as_bytes(), "0.8.0", UpdatePlatform::MacosX86_64Pkg),
+            Ok((
+                "rosetun-0.8.0-macos-x86_64-experimental.pkg".to_owned(),
+                [0x44; 32]
             ))
         );
         let stable_macos = format!("{}  rosetun-1.0.0-macos-arm64.pkg\n", "33".repeat(32));

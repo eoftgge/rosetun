@@ -203,6 +203,7 @@ jobs:
         run: |
           rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --component rustfmt
           rustup default "$RUST_TOOLCHAIN"
+          rustup target add x86_64-apple-darwin
           rustc -vV
       - name: Validate and test on macOS
         run: |
@@ -210,7 +211,9 @@ jobs:
           plutil -lint packaging/macos/io.github.eoftgge.rosetun.helper.plist
           sed -e 's/@SHORT_VERSION@/0.7.0/g' -e 's/@BUNDLE_VERSION@/0.7.0-beta.1/g' \
             packaging/macos/Info.plist.in | plutil -lint -
-          sed -e 's/@VERSION@/0.7.0-beta.1/g' \
+          sed -e 's/@VERSION@/0.7.0-beta.1/g' -e 's/@ARCH_LABEL@/Apple Silicon/g' -e 's/@HOST_ARCH@/arm64/g' \
+            packaging/macos/distribution.xml.in | xmllint --noout -
+          sed -e 's/@VERSION@/0.7.0-beta.1/g' -e 's/@ARCH_LABEL@/Intel/g' -e 's/@HOST_ARCH@/x86_64/g' \
             packaging/macos/distribution.xml.in | xmllint --noout -
           bash -n installer/macos/build-pkg.sh packaging/macos/uninstall.sh \
             packaging/macos/scripts/preinstall packaging/macos/scripts/postinstall
@@ -258,9 +261,11 @@ jobs:
               chmod 0600 "$api_key_path"
               export APPLE_API_KEY_PATH="$api_key_path"
             fi
-            bash installer/macos/build-pkg.sh --release
+            bash installer/macos/build-pkg.sh --arch arm64 --release
+            bash installer/macos/build-pkg.sh --arch x86_64 --release
           else
-            bash installer/macos/build-pkg.sh --release --allow-unsigned
+            bash installer/macos/build-pkg.sh --arch arm64 --release --allow-unsigned
+            bash installer/macos/build-pkg.sh --arch x86_64 --release --allow-unsigned
           fi
       - name: Clean up temporary signing credentials
         if: always()
@@ -272,7 +277,9 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: rosetun-macos
-          path: target/macos/rosetun-*-macos-arm64-experimental.pkg
+          path: |
+            target/macos/rosetun-*-macos-arm64-experimental.pkg
+            target/macos/rosetun-*-macos-x86_64-experimental.pkg
           if-no-files-found: error
           retention-days: 1
 
@@ -310,6 +317,7 @@ jobs:
             target/installer/rosetun_*_amd64.deb
             target/installer/rosetun-*-linux-amd64.tar.gz
             target/installer/rosetun-*-macos-arm64-experimental.pkg
+            target/installer/rosetun-*-macos-x86_64-experimental.pkg
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: github.event_name == 'workflow_dispatch'
         with:
@@ -319,6 +327,7 @@ jobs:
             ${{ steps.assemble.outputs.deb }}
             ${{ steps.assemble.outputs.archive }}
             ${{ steps.assemble.outputs.macos }}
+            ${{ steps.assemble.outputs.macos_x86_64 }}
             ${{ steps.assemble.outputs.sums }}
             ${{ steps.assemble.outputs.notes }}
           if-no-files-found: error
@@ -334,6 +343,7 @@ jobs:
           DEB: ${{ steps.assemble.outputs.deb }}
           ARCHIVE: ${{ steps.assemble.outputs.archive }}
           MACOS: ${{ steps.assemble.outputs.macos }}
+          MACOS_X86_64: ${{ steps.assemble.outputs.macos_x86_64 }}
           SING_BOX_SOURCE: ${{ steps.assemble.outputs.sing_box_source }}
           XRAY_SOURCE: ${{ steps.assemble.outputs.xray_source }}
           SUMS: ${{ steps.assemble.outputs.sums }}
@@ -345,6 +355,7 @@ jobs:
             "$DEB"
             "$ARCHIVE"
             "$MACOS"
+            "$MACOS_X86_64"
             "$SING_BOX_SOURCE"
             "$XRAY_SOURCE"
             "$SUMS"

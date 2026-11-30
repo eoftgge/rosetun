@@ -19,6 +19,7 @@ Includes sing-box {{sing_box_version}} and [Xray-core {{xray_version}}](https://
 - **Debian 13 amd64:** `{{deb}}`, SHA-256 `{{deb_sha256}}` (`sudo apt install ./{{deb}}`, `sudo usermod -aG rosetun "$USER"`, reboot; [Linux guide](https://eoftgge.github.io/rosetun/en/docs/install/#debian-13)).
 - **Arch Linux:** `rosetun-bin` recipe using `{{linux_archive}}`, SHA-256 `{{linux_archive_sha256}}` ([Arch guide](https://eoftgge.github.io/rosetun/en/docs/install/#arch-linux)).
 - **macOS (Apple Silicon) · experimental build:** `{{macos_pkg}}`, SHA-256 `{{macos_pkg_sha256}}` (macOS 14+, `arm64`; no kill switch or Lockdown; [macOS guide](https://eoftgge.github.io/rosetun/en/docs/install/#macos)).
+- **macOS (Intel) · experimental build:** `{{macos_x86_64_pkg}}`, SHA-256 `{{macos_x86_64_pkg_sha256}}` (macOS 14+, `x86_64`; no kill switch or Lockdown; [macOS guide](https://eoftgge.github.io/rosetun/en/docs/install/#macos)).
 
 Verify `SHA256SUMS.txt` with `SHA256SUMS.txt.minisig` (`minisign`), compare hashes and check provenance with `gh attestation verify <file> --repo eoftgge/rosetun` ([details](https://eoftgge.github.io/rosetun/en/docs/install/#verify-the-download)).
 
@@ -49,6 +50,7 @@ Engine sources: `sing-box-{{sing_box_version}}-source.tar.gz` (GPL-3.0-or-later)
 - **Debian 13 amd64:** `{{deb}}`, SHA-256 `{{deb_sha256}}` (`sudo apt install ./{{deb}}`, `sudo usermod -aG rosetun "$USER"`, перезагрузка; [установка на Linux](https://eoftgge.github.io/rosetun/docs/install/#debian-13)).
 - **Arch Linux:** рецепт `rosetun-bin` с архивом `{{linux_archive}}`, SHA-256 `{{linux_archive_sha256}}` ([установка на Arch](https://eoftgge.github.io/rosetun/docs/install/#arch-linux)).
 - **macOS (Apple Silicon) · экспериментальная сборка:** `{{macos_pkg}}`, SHA-256 `{{macos_pkg_sha256}}` (macOS 14+, `arm64`; без kill switch и Lockdown; [установка на macOS](https://eoftgge.github.io/rosetun/docs/install/#macos)).
+- **macOS (Intel) · экспериментальная сборка:** `{{macos_x86_64_pkg}}`, SHA-256 `{{macos_x86_64_pkg_sha256}}` (macOS 14+, `x86_64`; без kill switch и Lockdown; [установка на macOS](https://eoftgge.github.io/rosetun/docs/install/#macos)).
 
 Проверяйте подпись `SHA256SUMS.txt` через `SHA256SUMS.txt.minisig` (`minisign`), сверяйте хеши и проверяйте происхождение через `gh attestation verify <файл> --repo eoftgge/rosetun` ([инструкция](https://eoftgge.github.io/rosetun/docs/install/#verify-the-download)).
 

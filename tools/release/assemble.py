@@ -104,7 +104,8 @@ def assemble_release(directory: Path, manifest: Path) -> dict[str, str]:
     setup = find_single(directory, 'rosetun-*-setup.exe', 'Windows installer')
     deb = find_single(directory, 'rosetun_*_amd64.deb', 'Debian package')
     archive = find_single(directory, 'rosetun-*-linux-amd64.tar.gz', 'Linux archive')
-    macos = find_single(directory, 'rosetun-*-macos-arm64-experimental.pkg', 'macOS package')
+    macos = find_single(directory, 'rosetun-*-macos-arm64-experimental.pkg', 'macOS arm64 package')
+    macos_x86_64 = find_single(directory, 'rosetun-*-macos-x86_64-experimental.pkg', 'macOS x86_64 package')
     sing_box_source = find_single(directory, 'sing-box-*-source.tar.gz', 'sing-box source archive')
     xray_source = find_single(directory, 'xray-*-source.tar.gz', 'Xray source archive')
 
@@ -119,6 +120,7 @@ def assemble_release(directory: Path, manifest: Path) -> dict[str, str]:
     deb_hash = sha256_file(deb)
     archive_hash = sha256_file(archive)
     macos_hash = sha256_file(macos)
+    macos_x86_64_hash = sha256_file(macos_x86_64)
 
     sums_path = directory / 'SHA256SUMS.txt'
     sums_text = sums_path.read_text(encoding='utf-8')
@@ -128,6 +130,7 @@ def assemble_release(directory: Path, manifest: Path) -> dict[str, str]:
         f'{deb_hash}  {deb.name}\n'
         f'{archive_hash}  {archive.name}\n'
         f'{macos_hash}  {macos.name}\n'
+        f'{macos_x86_64_hash}  {macos_x86_64.name}\n'
     )
     sums_path.write_text(sums_text, encoding='utf-8', newline='\n')
 
@@ -140,6 +143,8 @@ def assemble_release(directory: Path, manifest: Path) -> dict[str, str]:
         '{{linux_archive_sha256}}': archive_hash,
         '{{macos_pkg}}': macos.name,
         '{{macos_pkg_sha256}}': macos_hash,
+        '{{macos_x86_64_pkg}}': macos_x86_64.name,
+        '{{macos_x86_64_pkg_sha256}}': macos_x86_64_hash,
     }
     for placeholder, value in replacements.items():
         if placeholder not in notes:
@@ -158,6 +163,7 @@ def assemble_release(directory: Path, manifest: Path) -> dict[str, str]:
         'deb': deb.as_posix(),
         'archive': archive.as_posix(),
         'macos': macos.as_posix(),
+        'macos_x86_64': macos_x86_64.as_posix(),
         'sing_box_source': sing_box_source.as_posix(),
         'xray_source': xray_source.as_posix(),
         'sums': sums_path.as_posix(),

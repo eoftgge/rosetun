@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <installer-gui-script minSpecVersion="2">
-    <title>Rosetun @VERSION@ (macOS Apple Silicon · Experimental)</title>
-    <options customize="never" require-scripts="false" hostArchitectures="arm64"/>
+    <title>Rosetun @VERSION@ (macOS @ARCH_LABEL@ · Experimental)</title>
+    <options customize="never" require-scripts="false" hostArchitectures="@HOST_ARCH@"/>
     <volume-check>
         <allowed-os-versions>
             <os-version min="14.0"/>

@@ -1,9 +1,10 @@
 #!/bin/bash
-# Builds rosetun-<version>-macos-arm64-experimental.pkg on Apple Silicon macOS.
+# Builds rosetun-<version>-macos-<arch>-experimental.pkg on macOS (arm64 or x86_64).
 # Run as an ordinary user.
 #
-#   installer/macos/build-pkg.sh [--release] [--allow-unsigned] [--skip-notarize]
+#   installer/macos/build-pkg.sh [--arch arm64|x86_64] [--release] [--allow-unsigned] [--skip-notarize]
 #
+# --arch             target architecture: arm64 (default) or x86_64
 # --release          installs the pinned cargo-about when it is missing
 # --allow-unsigned   builds an unsigned .pkg when Developer ID identities are unset
 # --skip-notarize    skips notarization even when Developer ID identities are set
@@ -17,7 +18,7 @@
 #     or
 #   APPLE_ID, APPLE_APP_PASSWORD, APPLE_TEAM_ID
 #
-# The result is <target>/macos/rosetun-<version>-macos-arm64-experimental.pkg.
+# The result is <target>/macos/rosetun-<version>-macos-<arch>-experimental.pkg.
 
 set -euo pipefail
 export LC_ALL=C TZ=UTC
@@ -26,9 +27,11 @@ umask 022
 # Update these together with installer/windows/build.ps1, installer/linux/build-deb.sh,
 # SUPPORTED_SING_BOX_VERSION and SUPPORTED_XRAY_VERSION.
 SING_BOX_VERSION=1.14.3
-SING_BOX_ARCHIVE_SHA256=0360ce634a04c26a6b4fd957517987bb4f6c8950f63435ce3c5af2fcae5860c5
+SING_BOX_ARM64_SHA256=0360ce634a04c26a6b4fd957517987bb4f6c8950f63435ce3c5af2fcae5860c5
+SING_BOX_X86_64_SHA256=6d002b74d03b478547349cc10af89e007868596e5aa931816d45da9f544715a9
 XRAY_VERSION=26.11.9
-XRAY_ARCHIVE_SHA256=233f0c66681cd0726f81a6b2b6ed6a5710869e312047b522e46ed53035bebd26
+XRAY_ARM64_SHA256=233f0c66681cd0726f81a6b2b6ed6a5710869e312047b522e46ed53035bebd26
+XRAY_X86_64_SHA256=488963e676e06f5e48547f9dd38116aaca8de4234959b4272ae8f284e658dfd0
 CARGO_ABOUT_VERSION=0.9.2
 PKG_IDENTIFIER=io.github.eoftgge.rosetun
 
@@ -37,11 +40,20 @@ die() {
     exit 1
 }
 
+arch=arm64
 release=false
 allow_unsigned=false
 skip_notarize=false
 while [ $# -gt 0 ]; do
     case $1 in
+    --arch)
+        [ $# -ge 2 ] || die '--arch requires a value (arm64 or x86_64)'
+        arch=$2
+        shift
+        ;;
+    --arch=*)
+        arch=${1#--arch=}
+        ;;
     --release) release=true ;;
     --allow-unsigned) allow_unsigned=true ;;
     --skip-notarize) skip_notarize=true ;;
@@ -50,8 +62,32 @@ while [ $# -gt 0 ]; do
     shift
 done
 
+case $arch in
+arm64)
+    rust_target=aarch64-apple-darwin
+    sing_box_arch=darwin-arm64
+    sing_box_sha256=$SING_BOX_ARM64_SHA256
+    xray_remote_name=Xray-macos-arm64-v8a.zip
+    xray_archive=Xray-$XRAY_VERSION-macos-arm64-v8a.zip
+    xray_sha256=$XRAY_ARM64_SHA256
+    arch_label='Apple Silicon'
+    ;;
+x86_64)
+    rust_target=x86_64-apple-darwin
+    sing_box_arch=darwin-amd64
+    sing_box_sha256=$SING_BOX_X86_64_SHA256
+    xray_remote_name=Xray-macos-64.zip
+    xray_archive=Xray-$XRAY_VERSION-macos-64.zip
+    xray_sha256=$XRAY_X86_64_SHA256
+    arch_label='Intel'
+    ;;
+*)
+    die "unsupported --arch $arch (expected arm64 or x86_64)"
+    ;;
+esac
+
 [ "$(id -u)" -ne 0 ] || die 'do not build as root'
-[ "$(uname -s)-$(uname -m)" = Darwin-arm64 ] || die 'needs Apple Silicon macOS (Darwin arm64)'
+[ "$(uname -s)" = Darwin ] || die 'needs macOS (Darwin)'
 if [ -d "$HOME/.cargo/bin" ]; then PATH=$HOME/.cargo/bin:$PATH; fi
 for tool in cargo codesign curl git iconutil pkgbuild pkgutil plutil productbuild shasum sips tar unzip; do
     command -v "$tool" >/dev/null 2>&1 || die "$tool is missing"
@@ -138,21 +174,20 @@ fetch() {
     mv -- "$file.download" "$file"
 }
 
-sing_box_name=sing-box-$SING_BOX_VERSION-darwin-arm64
+sing_box_name=sing-box-$SING_BOX_VERSION-$sing_box_arch
 sing_box_archive=$sing_box_name.tar.gz
-xray_archive=Xray-$XRAY_VERSION-macos-arm64-v8a.zip
 fetch "https://github.com/SagerNet/sing-box/releases/download/v$SING_BOX_VERSION/$sing_box_archive" \
-    "$sing_box_archive" "$SING_BOX_ARCHIVE_SHA256"
-fetch "https://github.com/XTLS/Xray-core/releases/download/v$XRAY_VERSION/Xray-macos-arm64-v8a.zip" \
-    "$xray_archive" "$XRAY_ARCHIVE_SHA256"
+    "$sing_box_archive" "$sing_box_sha256"
+fetch "https://github.com/XTLS/Xray-core/releases/download/v$XRAY_VERSION/$xray_remote_name" \
+    "$xray_archive" "$xray_sha256"
 
 # Keep build paths out of panic messages and strip debug symbols.
 export CARGO_PROFILE_RELEASE_STRIP=symbols
 export RUSTFLAGS="--remap-path-prefix=$repo=/rosetun --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo --remap-path-prefix=$target=/target"
 # Build the CLI separately so it does not inherit GUI crate features.
-cargo build -q --release --locked --target aarch64-apple-darwin -p rosetun-gui -p rosetun-helper-privileged
-cargo build -q --release --locked --target aarch64-apple-darwin -p rosetun
-release_dir=$target/aarch64-apple-darwin/release
+cargo build -q --release --locked --target "$rust_target" -p rosetun-gui -p rosetun-helper-privileged
+cargo build -q --release --locked --target "$rust_target" -p rosetun
+release_dir=$target/$rust_target/release
 
 work=$(mktemp -d "$out/stage.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
@@ -222,7 +257,7 @@ chmod 0644 "$root/$app_licenses/third-party.html"
 cat >"$root/$app_licenses/sing-box-source.txt" <<NOTICE
 sing-box $SING_BOX_VERSION is licensed under the GNU General Public License,
 version 3 or later (see sing-box.txt). Rosetun ships the unmodified official
-build $sing_box_archive, SHA-256 $SING_BOX_ARCHIVE_SHA256.
+build $sing_box_archive, SHA-256 $sing_box_sha256.
 
 Corresponding source:
 https://github.com/SagerNet/sing-box/tree/v$SING_BOX_VERSION
@@ -234,7 +269,7 @@ chmod 0644 "$root/$app_licenses/sing-box-source.txt"
 
 cat >"$root/$app_licenses/xray-source.txt" <<NOTICE
 Rosetun ships the unmodified official Xray-core $XRAY_VERSION executable,
-Xray-macos-arm64-v8a.zip SHA-256 $XRAY_ARCHIVE_SHA256, under the Mozilla Public License 2.0
+$xray_remote_name SHA-256 $xray_sha256, under the Mozilla Public License 2.0
 (see xray-mpl-2.0.txt). No Xray geoip.dat or geosite.dat files are installed.
 
 Corresponding source:
@@ -285,9 +320,12 @@ pkgbuild \
     "$component_pkg" >/dev/null
 
 distribution_xml=$work/distribution.xml
-sed -e "s/@VERSION@/$version/g" packaging/macos/distribution.xml.in >"$distribution_xml"
+sed -e "s/@VERSION@/$version/g" \
+    -e "s/@ARCH_LABEL@/$arch_label/g" \
+    -e "s/@HOST_ARCH@/$arch/g" \
+    packaging/macos/distribution.xml.in >"$distribution_xml"
 
-package=$out/rosetun-$version-macos-arm64-experimental.pkg
+package=$out/rosetun-$version-macos-$arch-experimental.pkg
 rm -f -- "$package"
 
 product_args=(
