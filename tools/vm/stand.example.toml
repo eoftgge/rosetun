@@ -1,0 +1,39 @@
+# Host stand description for tools/vm/stand.py.
+# Copy to ~/stand.toml on your Linux/WSL KVM host and adjust paths.
+
+state_root = "/home/user/stand-runs"
+win_bin = "/home/user/win-bin"
+sing_box_win = "/mnt/d/Repositories/rosetun/tools/sing-box.exe"
+windows_image_descriptor = "/home/user/win-image/image.json"
+ovmf_bios = "/home/user/ovmf-nosmm/out/OVMF_CODE.fd"
+linux_l3_content = "/home/user/l3-content"
+linux_proxy_content = "/home/user/proxy-content"
+linux_source = "/home/user/rosetun-src"
+
+[qemu]
+linux_vcpus = 2
+lab_vcpus = 2
+windows_vcpus = 4
+windows_memory_mib = 4096
+
+[lab]
+ca_certificate = "/home/user/rosetun-lab-pki/rosetun-lab-ca.crt"
+https_cert_sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+doh_cert_sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+sing_box_sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+ca_sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+
+[images.linux]
+identifier = "test-v6d"
+path = "/home/user/qual-images/test-v6d.qcow2"
+sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+
+[images.lab_v5m]
+identifier = "lab-v5m"
+path = "/home/user/qual-images/lab-v5m.qcow2"
+sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+
+[images.lab_v5n]
+identifier = "lab-v5n"
+path = "/home/user/qual-images/lab-v5n.qcow2"
+sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
