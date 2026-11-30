@@ -40,7 +40,7 @@ proxy chain guarantees are exercised in isolated virtual machines:
 
 ```sh
 # Cross-platform VM matrix unit tests (Linux & Windows)
-python3 -B -m unittest discover -s tools/vm/matrix/tests -t .
+python3 -B -m unittest tools.vm.matrix.tests
 
 # PowerShell argument-mode lint across all scripts in tools/vm/
 pwsh -NoProfile -File tools/vm/windows/tests/Test-RosetunScriptArguments.ps1

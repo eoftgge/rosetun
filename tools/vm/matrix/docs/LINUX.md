@@ -38,7 +38,7 @@ python3 -B -m tools.vm.matrix run linux-l2 --config /srv/execution-l2.toml --dry
 python3 -B -m tools.vm.matrix run linux-l2 --config /srv/execution-l2.toml
 ```
 
-- **Configuration:** [../execution.example.toml](../execution.example.toml), schema
+- **Configuration:** [execution.example.toml](../configs/execution.example.toml), schema
   `rosetun.matrix.execution.v1`.
 - **Execution flow:** takes a stand lease, builds and verifies the read-only ISO, boots the pinned
   Linux image, imports the package via QGA (`stage-l2.py`), starts the autonomous guest unit,
@@ -72,12 +72,12 @@ tested without a network.
 
 | Suite | Catalog rows (active / `not-run`) | Config schema / example | Summary schema | Reboots | Wire windows (`--lab`) |
 | --- | --- | --- | --- | --- | --- |
-| `linux-l2` | 34 (34 / 0) | `execution.v1` / [execution.example.toml](../execution.example.toml) | `execution-summary.v1` | 0 | Single VM (no lab) |
-| `linux-l3` | 63 (43 / 20) | `execution.v2` / `v3` / [execution-l3-lab.example.toml](../execution-l3-lab.example.toml) | `l3-summary.v1` | 0 | All kill-switch, DNS, route, LAN, IPv6, and stop windows judged |
+| `linux-l2` | 34 (34 / 0) | `execution.v1` / [execution.example.toml](../configs/execution.example.toml) | `execution-summary.v1` | 0 | Single VM (no lab) |
+| `linux-l3` | 63 (43 / 20) | `execution.v2` / `v3` / [execution-l3-lab.example.toml](../configs/execution-l3-lab.example.toml) | `l3-summary.v1` | 0 | All kill-switch, DNS, route, LAN, IPv6, and stop windows judged |
 | `linux-proxy` | 47 (27 / 20) | `execution.v2` / `v3` (`suite = "linux-proxy"`) | `proxy-summary.v1` | 0 | 7 windows (`proxy_open`, `strict`, `mode_change`, `share`, `share_off`, `lockdown_share`, `stopped`) |
 | `linux-l5` | 17 (17 / 0) | `execution.v2` / `v3` (`suite = "linux-l5"`) | `l5-summary.v1` | 0 | 2 windows (`upgrade_ks`, `upgrade_lockdown`) |
-| `linux-l4` | 27 (27 / 0) | `execution.v2` / `v3` / [execution-l4-lab.example.toml](../execution-l4-lab.example.toml) | `l4-summary.v1` | 2 (3 boots) | 1 coarse window (`lockdown`) |
-| `linux-reboot-smoke` | 3 (3 / 0) | `execution.v2` / [execution-reboot-smoke.example.toml](../execution-reboot-smoke.example.toml) | `execution-summary.v1` | 1 (2 boots) | Single VM (reboot controller smoke) |
+| `linux-l4` | 27 (27 / 0) | `execution.v2` / `v3` / [execution-l4-lab.example.toml](../configs/execution-l4-lab.example.toml) | `l4-summary.v1` | 2 (3 boots) | 1 coarse window (`lockdown`) |
+| `linux-reboot-smoke` | 3 (3 / 0) | `execution.v2` / [execution-reboot-smoke.example.toml](../configs/execution-reboot-smoke.example.toml) | `execution-summary.v1` | 1 (2 boots) | Single VM (reboot controller smoke) |
 
 ### Suite-specific contracts
 

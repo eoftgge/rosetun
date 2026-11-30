@@ -43,8 +43,8 @@ test VM (MAC 00:00:5e:00:53:61)             lab VM (MAC 00:00:5e:00:53:62, route
 ## `lab-smoke` and observer controls
 
 `lab-smoke` qualifies the two-VM wire and observer without running Rosetun. It uses its own config
-schema (`lab.v1` in [../lab.example.toml](../lab.example.toml) or `lab.v2` in
-[../lab-tunnel.example.toml](../lab-tunnel.example.toml)).
+schema (`lab.v1` in [lab.example.toml](../configs/lab.example.toml) or `lab.v2` in
+[lab-tunnel.example.toml](../configs/lab-tunnel.example.toml)).
 
 ```sh
 python3 -B -m tools.vm.matrix lab-smoke --config /srv/lab.toml --dry-run
@@ -119,7 +119,7 @@ Window verdicts:
 ## Lab image progression and fixtures
 
 The lab helper consists of `tools/vm/linux/guest/lab-entry.py` installed at
-`/usr/local/libexec/rosetun-lab/entry` and `tools/vm/matrix/lab_protocol.py` beside it (root-owned,
+`/usr/local/libexec/rosetun-lab/entry` and `tools/vm/matrix/src/lab_protocol.py` beside it (root-owned,
 non-writable by ordinary users; `/etc/rosetun-lab-role` set to `lab`, `systemd-networkd` and SSH
 masked).
 

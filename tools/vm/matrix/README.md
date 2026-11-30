@@ -8,7 +8,7 @@ and [../windows/README.md](../windows/README.md) remain supported.
 
 ## Quick start
 
-On the Linux KVM host, copy [stand.example.toml](../stand.example.toml) to `~/stand.toml`
+On the Linux KVM host, copy [stand.example.toml](configs/stand.example.toml) to `~/stand.toml`
 and fill in the absolute paths and image and lab hashes for your stand. Prepare the guest images and
 suite artifacts using the Linux and Windows guides below. With `uv` installed, run from the repository root.
 
@@ -56,6 +56,8 @@ with the [Windows image builder](../windows-image/README.md).
 
 ## Documentation index
 
+The controller and its tests live in [src/](src/). Example configurations live in [configs/](configs/).
+
 | Document | Contents |
 | --- | --- |
 | [docs/CONTROLLER.md](docs/CONTROLLER.md) | Stand leases, resource ledgers, blocked-stand recovery, Stage W run-state & `attach`, QEMU/QGA lifecycle, planned reboots & `power_cycle`, image digest cache, offline `plan`/`report` schemas & limits |
@@ -70,35 +72,35 @@ with the [Windows image builder](../windows-image/README.md).
 
 | Suite | Checks (active / `not-run`) | Config schema / example | Scope |
 | --- | --- | --- | --- |
-| `linux-l2` | 34 / 0 | `execution.v1` / [execution.example.toml](execution.example.toml) | Single-VM IPC transport & helper unit tests |
-| `linux-l3` | 43 / 20 | `execution.v2`–`v3` / [execution-l3-lab.example.toml](execution-l3-lab.example.toml) | Kill switch, DNS lock, routing, LAN, IPv6 (`--lab`) |
+| `linux-l2` | 34 / 0 | `execution.v1` / [execution.example.toml](configs/execution.example.toml) | Single-VM IPC transport & helper unit tests |
+| `linux-l3` | 43 / 20 | `execution.v2`–`v3` / [execution-l3-lab.example.toml](configs/execution-l3-lab.example.toml) | Kill switch, DNS lock, routing, LAN, IPv6 (`--lab`) |
 | `linux-proxy` | 27 / 20 | `execution.v2`–`v3` (`suite = "linux-proxy"`) | System proxy, strict KS, LAN sharing, Lockdown (`--lab`) |
 | `linux-l5` | 17 / 0 | `execution.v2`–`v3` (`suite = "linux-l5"`) | `.deb` install, upgrade under KS/Lockdown, remove, purge (`--lab`) |
-| `linux-l4` | 27 / 0 | `execution.v2`–`v3` / [execution-l4-lab.example.toml](execution-l4-lab.example.toml) | Lockdown persistence across 2 planned reboots / 3 boots (`--lab`) |
-| `linux-reboot-smoke` | 3 / 0 | `execution.v2` / [execution-reboot-smoke.example.toml](execution-reboot-smoke.example.toml) | Single-VM planned reboot controller smoke (1 reboot) |
+| `linux-l4` | 27 / 0 | `execution.v2`–`v3` / [execution-l4-lab.example.toml](configs/execution-l4-lab.example.toml) | Lockdown persistence across 2 planned reboots / 3 boots (`--lab`) |
+| `linux-reboot-smoke` | 3 / 0 | `execution.v2` / [execution-reboot-smoke.example.toml](configs/execution-reboot-smoke.example.toml) | Single-VM planned reboot controller smoke (1 reboot) |
 
 ### Windows smokes and lab matrices
 
 | Suite | Checks | Config schema / example | Lab image | Scope |
 | --- | --- | --- | --- | --- |
-| `windows-boot-smoke` | — | `execution.windows.v1` / [execution-windows-boot-smoke.example.toml](execution-windows-boot-smoke.example.toml) | — | Single-VM UEFI + `swtpm` boot, screendump, ACPI shutdown |
-| `windows-reboot-smoke` | — | `execution.windows.v1` / [execution-windows-reboot-smoke.example.toml](execution-windows-reboot-smoke.example.toml) | — | Single-VM Windows QGA (`BootId`, UTF-8) + 1 planned restart |
-| `windows-lab-smoke` | 10 probes | `execution.windows.v2` / [execution-windows-lab-smoke.example.toml](execution-windows-lab-smoke.example.toml) | `lab-v5m` | Two-VM wire probes (`probes`) + 600 s noise report (`rest`) |
-| `windows-list` | 11 | `execution.windows.v3` / [execution-windows-list.example.toml](execution-windows-list.example.toml) | `lab-v5m` | Text & compiled SRS rule-set list routing (Stage 10a) |
-| `windows-failure` | 12–18 / case | `execution.windows.v4` / [execution-windows-failure.example.toml](execution-windows-failure.example.toml) | `lab-v5m`/`v5n` | 7 failure core cases: crash, no-network, apply, reconnect, temp, DNS lock (Stage 10b) |
-| `windows-lockdown` | 57 / 18–24 / 72 | `execution.windows.v5` / [execution-windows-lockdown.example.toml](execution-windows-lockdown.example.toml) | `lab-v5m` | Lockdown `core`, `reboot`, `full` (8 boots: 1 reboot + 6 `power_cycle` cuts, Stage 10c) |
-| `windows-proxy` | 46 | `execution.windows.v6` / [execution-windows-proxy.example.toml](execution-windows-proxy.example.toml) | `lab-v5n` | System proxy, WinINet desktop settings, LAN sharing, Lockdown (Stage 10d) |
-| `windows-lan` | 72 | `execution.windows.v7` / [execution-windows-lan.example.toml](execution-windows-lan.example.toml) | `lab-v5n` | Local network, mDNS/SSDP/broadcast, 600 s session, live IP change (Stage 10d) |
-| `windows-upgrade` | 45 | `execution.windows.v8` / [execution-windows-upgrade.example.toml](execution-windows-upgrade.example.toml) | `lab-v5n` | Inno Setup silent upgrade under Lockdown, KS hold, no-KS, interrupted setup (Stage 10e) |
-| `windows-protocols` | 17 | `execution.windows.v9` / [execution-windows-protocols.example.toml](execution-windows-protocols.example.toml) | `lab-v5o` | Hysteria2, TUIC outage, AnyTLS, Xray REALITY/XHTTP, 2nd node, DHCP renew (Stage 10f) |
-| `windows-twohop` | 40 | `execution.windows.v10` / [execution-windows-twohop.example.toml](execution-windows-twohop.example.toml) | `lab-v5o` | 20 two-hop proxy chain scenarios x 2 modes (`tun` + `system-proxy`, Stage 10f) |
+| `windows-boot-smoke` | — | `execution.windows.v1` / [execution-windows-boot-smoke.example.toml](configs/execution-windows-boot-smoke.example.toml) | — | Single-VM UEFI + `swtpm` boot, screendump, ACPI shutdown |
+| `windows-reboot-smoke` | — | `execution.windows.v1` / [execution-windows-reboot-smoke.example.toml](configs/execution-windows-reboot-smoke.example.toml) | — | Single-VM Windows QGA (`BootId`, UTF-8) + 1 planned restart |
+| `windows-lab-smoke` | 10 probes | `execution.windows.v2` / [execution-windows-lab-smoke.example.toml](configs/execution-windows-lab-smoke.example.toml) | `lab-v5m` | Two-VM wire probes (`probes`) + 600 s noise report (`rest`) |
+| `windows-list` | 11 | `execution.windows.v3` / [execution-windows-list.example.toml](configs/execution-windows-list.example.toml) | `lab-v5m` | Text & compiled SRS rule-set list routing (Stage 10a) |
+| `windows-failure` | 12–18 / case | `execution.windows.v4` / [execution-windows-failure.example.toml](configs/execution-windows-failure.example.toml) | `lab-v5m`/`v5n` | 7 failure core cases: crash, no-network, apply, reconnect, temp, DNS lock (Stage 10b) |
+| `windows-lockdown` | 57 / 18–24 / 72 | `execution.windows.v5` / [execution-windows-lockdown.example.toml](configs/execution-windows-lockdown.example.toml) | `lab-v5m` | Lockdown `core`, `reboot`, `full` (8 boots: 1 reboot + 6 `power_cycle` cuts, Stage 10c) |
+| `windows-proxy` | 46 | `execution.windows.v6` / [execution-windows-proxy.example.toml](configs/execution-windows-proxy.example.toml) | `lab-v5n` | System proxy, WinINet desktop settings, LAN sharing, Lockdown (Stage 10d) |
+| `windows-lan` | 72 | `execution.windows.v7` / [execution-windows-lan.example.toml](configs/execution-windows-lan.example.toml) | `lab-v5n` | Local network, mDNS/SSDP/broadcast, 600 s session, live IP change (Stage 10d) |
+| `windows-upgrade` | 45 | `execution.windows.v8` / [execution-windows-upgrade.example.toml](configs/execution-windows-upgrade.example.toml) | `lab-v5n` | Inno Setup silent upgrade under Lockdown, KS hold, no-KS, interrupted setup (Stage 10e) |
+| `windows-protocols` | 17 | `execution.windows.v9` / [execution-windows-protocols.example.toml](configs/execution-windows-protocols.example.toml) | `lab-v5o` | Hysteria2, TUIC outage, AnyTLS, Xray REALITY/XHTTP, 2nd node, DHCP renew (Stage 10f) |
+| `windows-twohop` | 40 | `execution.windows.v10` / [execution-windows-twohop.example.toml](configs/execution-windows-twohop.example.toml) | `lab-v5o` | 20 two-hop proxy chain scenarios x 2 modes (`tun` + `system-proxy`, Stage 10f) |
 
 ## CLI quick reference
 
 ```sh
 # Offline diagnostics, planning, and assessment
 python3 -B -m tools.vm.matrix doctor
-python3 -B -m tools.vm.matrix plan <suite> --config tools/vm/matrix/example.toml --profile exploratory
+python3 -B -m tools.vm.matrix plan <suite> --config tools/vm/matrix/configs/example.toml --profile exploratory
 python3 -B -m tools.vm.matrix report <report.json> --plan <plan.json>
 
 # Stand inspection, recovery, and reattach
@@ -146,7 +148,7 @@ for full details.
 `.github/workflows/vm-matrix.yml` runs the offline test suite without KVM on two runners:
 
 ```sh
-python -m unittest discover -s tools/vm/matrix/tests -t .
+python -m unittest tools.vm.matrix.tests
 ```
 
 - **Ubuntu 24.04 (Python 3.13, stand version):** runs the full controller, lab, Linux, Windows

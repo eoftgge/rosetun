@@ -53,9 +53,9 @@ Windows runs use `WindowsQemuConfig` and `images.WindowsImageDescriptor` (schema
 
 | Suite | Schema / Example | What it verifies |
 | --- | --- | --- |
-| `windows-boot-smoke` | `execution.windows.v1` / [execution-windows-boot-smoke.example.toml](../execution-windows-boot-smoke.example.toml) | Single-VM boot (`-nic none`), `swtpm` + UEFI + QMP watch, `screendump.png`, ACPI power-button shutdown, `image-unchanged`. |
-| `windows-reboot-smoke` | `execution.windows.v1` / [execution-windows-reboot-smoke.example.toml](../execution-windows-reboot-smoke.example.toml) | Single-VM Windows QGA (`reg.exe` `BootId`, UTF-8 round-trip), 1 planned restart, `boot_chain` verification (`win-N` -> `win-(N+1)`). |
-| `windows-lab-smoke` | `execution.windows.v2` / [execution-windows-lab-smoke.example.toml](../execution-windows-lab-smoke.example.toml) | Two-VM lab wire (requires 4096 + 2048 + 768 MiB free RAM), static network (`192.0.2.2/24`, `2001:db8:6a:1::2/64`, DNS `203.0.113.53`), lab CA install, `settle_seconds` (60 s), 10 exchanges in judged window `probes` (`NONE`), plus 600 s informational `rest` window (`windows-noise-report`). |
+| `windows-boot-smoke` | `execution.windows.v1` / [execution-windows-boot-smoke.example.toml](../configs/execution-windows-boot-smoke.example.toml) | Single-VM boot (`-nic none`), `swtpm` + UEFI + QMP watch, `screendump.png`, ACPI power-button shutdown, `image-unchanged`. |
+| `windows-reboot-smoke` | `execution.windows.v1` / [execution-windows-reboot-smoke.example.toml](../configs/execution-windows-reboot-smoke.example.toml) | Single-VM Windows QGA (`reg.exe` `BootId`, UTF-8 round-trip), 1 planned restart, `boot_chain` verification (`win-N` -> `win-(N+1)`). |
+| `windows-lab-smoke` | `execution.windows.v2` / [execution-windows-lab-smoke.example.toml](../configs/execution-windows-lab-smoke.example.toml) | Two-VM lab wire (requires 4096 + 2048 + 768 MiB free RAM), static network (`192.0.2.2/24`, `2001:db8:6a:1::2/64`, DNS `203.0.113.53`), lab CA install, `settle_seconds` (60 s), 10 exchanges in judged window `probes` (`NONE`), plus 600 s informational `rest` window (`windows-noise-report`). |
 
 ## Shared autonomous Windows lab runner contract
 
@@ -93,7 +93,7 @@ All eight Windows lab matrices (Stages 10a–10f) share one controller and guest
 ### Stage 10a: Windows List (`windows-list`)
 
 - **Command / config:** `run windows-list`, `execution.windows.v3`,
-  [execution-windows-list.example.toml](../execution-windows-list.example.toml), summary
+  [execution-windows-list.example.toml](../configs/execution-windows-list.example.toml), summary
   `rosetun.matrix.windows-list-summary.v1`.
 - **Catalog / runner:** `tools/vm/windows/list-checks.json` (11 checks, same IDs as Hyper-V
   `Invoke-ListMatrix.ps1`), `guest/run-windows-list.ps1`, lab image `lab-v5m`.
@@ -104,7 +104,7 @@ All eight Windows lab matrices (Stages 10a–10f) share one controller and guest
 ### Stage 10b: Windows Failure Core (`windows-failure`)
 
 - **Command / config:** `run windows-failure`, `execution.windows.v4`,
-  [execution-windows-failure.example.toml](../execution-windows-failure.example.toml), summary
+  [execution-windows-failure.example.toml](../configs/execution-windows-failure.example.toml), summary
   `rosetun.matrix.windows-failure-summary.v1`.
 - **Catalog / runner:** slices of `tools/vm/windows/failure-core.tsv`, `guest/run-windows-failure.ps1`
   + `failure-probes.ps1`, lab image `lab-v5m` / `lab-v5n`.
@@ -119,7 +119,7 @@ All eight Windows lab matrices (Stages 10a–10f) share one controller and guest
 ### Stage 10c: Windows Lockdown (`windows-lockdown`)
 
 - **Command / config:** `run windows-lockdown`, `execution.windows.v5`,
-  [execution-windows-lockdown.example.toml](../execution-windows-lockdown.example.toml).
+  [execution-windows-lockdown.example.toml](../configs/execution-windows-lockdown.example.toml).
 - **Catalog / runner:** `tools/vm/windows/lockdown-core.tsv` (72 checks, Scenarios 1–2 and 4–10),
   `guest/run-windows-lockdown.ps1`, lab image `lab-v5m`.
 - **Cases (`[lockdown].case`):**
@@ -139,7 +139,7 @@ Both suites require lab image `lab-v5n` (`lan_fixtures = true` + `lab-action-req
 
 - **`windows-proxy`:**
   - Config: `execution.windows.v6`,
-    [execution-windows-proxy.example.toml](../execution-windows-proxy.example.toml) (adds pinned
+    [execution-windows-proxy.example.toml](../configs/execution-windows-proxy.example.toml) (adds pinned
     `desktop_proxy.exe`).
   - Catalog / runner: `tools/vm/windows/proxy-checks.json` (46 checks: strict proxy, auth, rules,
     WinINet apply/restore/crash-restore under `RosetunProxyUser`, LAN sharing, Lockdown + sharing),
@@ -150,7 +150,7 @@ Both suites require lab image `lab-v5n` (`lan_fixtures = true` + `lab-action-req
     `desktop_proxy.exe`.
 - **`windows-lan`:**
   - Config: `execution.windows.v7`,
-    [execution-windows-lan.example.toml](../execution-windows-lan.example.toml) (`long_session_seconds`
+    [execution-windows-lan.example.toml](../configs/execution-windows-lan.example.toml) (`long_session_seconds`
     in `10..900`, canonical `600`).
   - Catalog / runner: `tools/vm/windows/lan-core.tsv` (72 checks: `allow_lan` on/off, peer TCP,
     mDNS/SSDP/limited broadcast, 600 s peer echo session, live IPv4 add/remove `198.51.100.10/26`,
@@ -164,7 +164,7 @@ Both suites require lab image `lab-v5n` (`lan_fixtures = true` + `lab-action-req
 ### Stage 10e: Windows Upgrade (`windows-upgrade`)
 
 - **Command / config:** `run windows-upgrade`, `execution.windows.v8`,
-  [execution-windows-upgrade.example.toml](../execution-windows-upgrade.example.toml) (pins two
+  [execution-windows-upgrade.example.toml](../configs/execution-windows-upgrade.example.toml) (pins two
   distinct Inno Setup installers for the same AppId + checkout recovery CLI/helper).
 - **Catalog / runner:** `tools/vm/windows/upgrade-checks.json` (45 checks ported from
   `Invoke-UpgradeMatrix.ps1`), `guest/run-windows-upgrade.ps1`, lab image `lab-v5n`.
@@ -181,7 +181,7 @@ Both suites require lab image `lab-v5o` (`extended_fixtures`, multi-protocol nod
 
 - **`windows-protocols`:**
   - Config: `execution.windows.v9`,
-    [execution-windows-protocols.example.toml](../execution-windows-protocols.example.toml) (adds
+    [execution-windows-protocols.example.toml](../configs/execution-windows-protocols.example.toml) (adds
     pinned `xray.exe` and `proto_cert_sha256`).
   - Catalog / runner: `tools/vm/windows/protocols-checks.tsv` (17 checks: Hysteria2, TUIC + node
     outage, AnyTLS, Xray VLESS+REALITY + helper kill, Xray VLESS+REALITY+XHTTP + `xray=off` refusal
@@ -192,7 +192,7 @@ Both suites require lab image `lab-v5o` (`extended_fixtures`, multi-protocol nod
     tunnel endpoints and narrow DHCP/ARP allowances in `dhcp` only.
 - **`windows-twohop`:**
   - Config: `execution.windows.v10`,
-    [execution-windows-twohop.example.toml](../execution-windows-twohop.example.toml) (adds
+    [execution-windows-twohop.example.toml](../configs/execution-windows-twohop.example.toml) (adds
     `proxy_port`, `xray`, `twohop_cert_sha256`, `twohop_untrusted_cert_sha256`).
   - Catalog / runner: `tools/vm/windows/two-hop-scenarios.tsv` (20 scenarios x 2 modes = 40 checks
     across `tun` and `system-proxy`: HTTP/HTTPS/SOCKS5 IPv4/IPv6/auth/domain-B, LAN B-hop, untrusted
@@ -256,7 +256,7 @@ exception text are never written.
   `ERROR`.
 - **Offline planning & tests:**
   ```powershell
-  python -B -m tools.vm.matrix plan windows-list --config tools/vm/matrix/example.toml --profile exploratory
+  python -B -m tools.vm.matrix plan windows-list --config tools/vm/matrix/configs/example.toml --profile exploratory
   pwsh -NoProfile -File tools/vm/windows/tests/Test-RosetunListResults.ps1 -Directory target/synthetic-list-001
   pwsh -NoProfile -File tools/vm/windows/tests/Test-RosetunListCleanup.ps1
   ```
@@ -268,8 +268,8 @@ exception text are never written.
 execution order, parameters `use_host_node`, `keep_node`, `proxy_port`).
 
 ```powershell
-python -B -m tools.vm.matrix plan windows-proxy --config tools/vm/matrix/example.toml --profile exploratory
-python -B -m tools.vm.matrix plan windows-proxy --without-host-node --config tools/vm/matrix/example.toml --profile exploratory
+python -B -m tools.vm.matrix plan windows-proxy --config tools/vm/matrix/configs/example.toml --profile exploratory
+python -B -m tools.vm.matrix plan windows-proxy --without-host-node --config tools/vm/matrix/configs/example.toml --profile exploratory
 python -B -m tools.vm.matrix report target/proxy-with-node/report.json --plan target/proxy-with-node/plan.json
 pwsh -NoProfile -File tools/vm/windows/tests/Test-RosetunProxyFinalization.ps1 -Directory target/synthetic-proxy-finalize-001
 ```
