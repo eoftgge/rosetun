@@ -418,12 +418,11 @@ impl Session {
         let Some(settings) = self.request.as_ref().map(|request| &request.settings) else {
             return;
         };
-        let tunnel_dns = self
-            .engines
-            .get(settings.engine)
-            .is_some_and(|backend| backend.tunnel_dns_server(&settings.tun).is_some());
-        self.protection
-            .release_forced_kill_switch(settings, tunnel_dns, self.lan.access());
+        self.protection.release_forced_kill_switch(
+            settings,
+            self.tunnel_dns.is_some(),
+            self.lan.access(),
+        );
     }
 }
 

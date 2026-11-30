@@ -303,17 +303,12 @@ impl WfpProtectionSession {
             RoutingError::Route("the WFP protection session has been torn down".to_owned())
         })
     }
-}
 
-/// WFP engine handles are not shared concurrently. A `RoutingGuard` owns the
-/// session and may move with its helper session, but it is never `Sync`.
-unsafe impl Send for WfpProtectionSession {}
-
-impl ProtectionSession for WfpProtectionSession {
-    fn prepare_reconnect(
+    fn replace_policy(
         &mut self,
         plan: &RoutingPlan,
         engine_binaries: &[&Path],
+        discard_tunnel: bool,
     ) -> Result<(), RoutingError> {
         self.set_lockdown(plan.lockdown)?;
         let policy = BootstrapPolicy::from_plan(plan, engine_binaries);
@@ -322,8 +317,10 @@ impl ProtectionSession for WfpProtectionSession {
         let session = self.active_session()?;
         let transaction = session.transaction()?;
 
-        for &id in &self.tunnel_filter_ids {
-            filters::delete_rule(session, id)?;
+        if discard_tunnel {
+            for &id in &self.tunnel_filter_ids {
+                filters::delete_rule(session, id)?;
+            }
         }
 
         let mut replacement_ids = Vec::new();
@@ -344,10 +341,34 @@ impl ProtectionSession for WfpProtectionSession {
             self.bootstrap_policy = policy;
             self.bootstrap_filter_ids = replacement_ids;
         }
-        self.tunnel_filter_ids.clear();
-        self.native_rules.clear();
-        self.tunnel_luid = None;
+        if discard_tunnel {
+            self.tunnel_filter_ids.clear();
+            self.native_rules.clear();
+            self.tunnel_luid = None;
+        }
         Ok(())
+    }
+}
+
+/// WFP engine handles are not shared concurrently. A `RoutingGuard` owns the
+/// session and may move with its helper session, but it is never `Sync`.
+unsafe impl Send for WfpProtectionSession {}
+
+impl ProtectionSession for WfpProtectionSession {
+    fn prepare_reconnect(
+        &mut self,
+        plan: &RoutingPlan,
+        engine_binaries: &[&Path],
+    ) -> Result<(), RoutingError> {
+        self.replace_policy(plan, engine_binaries, true)
+    }
+
+    fn update_live_policy(
+        &mut self,
+        plan: &RoutingPlan,
+        engine_binaries: &[&Path],
+    ) -> Result<(), RoutingError> {
+        self.replace_policy(plan, engine_binaries, false)
     }
 
     fn authorize_tunnel(&mut self, tunnel: &TunnelInterface) -> Result<(), RoutingError> {

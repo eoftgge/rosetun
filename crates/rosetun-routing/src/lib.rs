@@ -351,6 +351,14 @@ pub(crate) trait ProtectionSession: std::fmt::Debug + Send {
         plan: &RoutingPlan,
         engine_binaries: &[&std::path::Path],
     ) -> Result<(), RoutingError>;
+    /// Changes bootstrap protection while preserving the active tunnel's authorization.
+    fn update_live_policy(
+        &mut self,
+        _plan: &RoutingPlan,
+        _engine_binaries: &[&std::path::Path],
+    ) -> Result<(), RoutingError> {
+        Err(RoutingError::Unsupported)
+    }
     fn authorize_tunnel(&mut self, tunnel: &TunnelInterface) -> Result<(), RoutingError>;
     fn authorize_native_listeners(
         &mut self,
@@ -450,6 +458,18 @@ impl RoutingGuard {
             .prepare_reconnect(plan, engine_binaries)
     }
 
+    /// Changes the policy of a running session without clearing its tunnel permits.
+    pub fn update_live_policy(
+        &mut self,
+        plan: &RoutingPlan,
+        engine_binaries: &[&std::path::Path],
+    ) -> Result<(), RoutingError> {
+        self.session
+            .as_mut()
+            .ok_or_else(|| RoutingError::Route("routing protection is not active".to_owned()))?
+            .update_live_policy(plan, engine_binaries)
+    }
+
     /// Adds phase-2 authorization after the engine has created its TUN adapter.
     pub fn authorize_tunnel(&mut self, tunnel: &TunnelInterface) -> Result<(), RoutingError> {
         match self.session.as_mut() {
@@ -532,6 +552,14 @@ impl std::fmt::Debug for ClosureSession {
 
 impl ProtectionSession for ClosureSession {
     fn prepare_reconnect(
+        &mut self,
+        plan: &RoutingPlan,
+        engine_binaries: &[&std::path::Path],
+    ) -> Result<(), RoutingError> {
+        (self.prepare)(plan, engine_binaries)
+    }
+
+    fn update_live_policy(
         &mut self,
         plan: &RoutingPlan,
         engine_binaries: &[&std::path::Path],

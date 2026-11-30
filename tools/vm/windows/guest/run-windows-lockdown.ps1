@@ -570,8 +570,14 @@ function Invoke-TailScenariosAndRecovery {
         }
         $offUnprot = Invoke-LockdownCmd 'off'
         $tunnelUnprot = Wait-TunnelEgress -Url "https://$unlisted/"
-        Test-Step -Id 'off-unprotected.succeeds-and-releases' -Scenario '8 off unprotected' -Expectation 'lockdown off releases forced kill switch while tunnel stays alive' -Note "exit $($offUnprot.ExitCode)" {
-            $offUnprot.ExitCode -eq 0 -and (Test-DirectEgress) -and $tunnelUnprot.Ok
+        $directExit = 'not-run'
+        if ($offUnprot.ExitCode -eq 0) {
+            try { $directExit = Get-DirectEgressCode }
+            catch { $directExit = 'probe-error' }
+        }
+        $note = "off=$($offUnprot.ExitCode) direct-curl=$directExit tunnel-curl=$($tunnelUnprot.CurlExit) tunnel-ok=$($tunnelUnprot.Ok)"
+        Test-Step -Id 'off-unprotected.succeeds-and-releases' -Scenario '8 off unprotected' -Expectation 'lockdown off releases forced kill switch while tunnel stays alive' -Note $note {
+            $offUnprot.ExitCode -eq 0 -and $directExit -eq 0 -and $tunnelUnprot.Ok
         }
         if (-not (Disconnect-LockdownSession)) { throw 'scenario 8 unprotected disconnect failed' }
 

@@ -8122,6 +8122,50 @@ impl RoutingBackend for WholeLockdownRouting {
     }
 }
 
+#[test]
+fn disabling_lockdown_keeps_the_live_native_dns_lock_and_tunnel_permits() {
+    let helper = Helper::new(
+        EngineRegistry::new(),
+        Box::new(WholeLockdownRouting),
+        VerboseGate::default(),
+    );
+    let caller = Caller::fake(b"admin", true);
+    helper.set_lockdown_as(&caller, true, false, false).unwrap();
+    let mut request = connect_request();
+    request.settings.connection_mode = ConnectionMode::Tun;
+    request.settings.kill_switch = false;
+    let scopes = Arc::new(Mutex::new(Vec::new()));
+    let recorded = Arc::clone(&scopes);
+    {
+        let mut session = helper.session().unwrap();
+        session.request = Some(request);
+        session.tunnel_dns = Some("127.0.0.1:53".parse().unwrap());
+        session.protection.install_for_test(
+            RoutingGuard::new_with_reconnector(
+                move |plan, _| {
+                    assert!(!plan.lockdown);
+                    recorded.lock().unwrap().push(plan.scope);
+                    Ok(())
+                },
+                |_| panic!("the running tunnel must stay authorized"),
+                || Ok(()),
+            ),
+            ProtectionScope::AllTraffic,
+        );
+    }
+
+    helper
+        .set_lockdown_as(&caller, false, false, false)
+        .unwrap();
+
+    assert!(!helper.status().lockdown);
+    assert_eq!(*scopes.lock().unwrap(), [ProtectionScope::DnsOnly]);
+    assert_eq!(
+        helper.session().unwrap().protection.scope(),
+        Some(ProtectionScope::DnsOnly)
+    );
+}
+
 /// Says a client has ended, however it ended.
 struct Finished(Sender<()>);
 

@@ -809,6 +809,23 @@ impl ProtectionSession for NftSession {
         })
     }
 
+    fn update_live_policy(
+        &mut self,
+        plan: &RoutingPlan,
+        _engine_binaries: &[&Path],
+    ) -> Result<(), RoutingError> {
+        self.require_armed()?;
+        let mut shared = self.table.lock();
+        let session = shared
+            .session
+            .as_ref()
+            .ok_or_else(|| RoutingError::Route("routing protection is not active".to_owned()))?;
+        let replacement = SessionRules::of(plan, session.tunnel.clone());
+        self.table.change(&mut shared, |next| {
+            next.session = Some(replacement);
+        })
+    }
+
     fn authorize_tunnel(&mut self, tunnel: &TunnelInterface) -> Result<(), RoutingError> {
         self.require_armed()?;
         let name = InterfaceName::new(&tunnel.alias)?;

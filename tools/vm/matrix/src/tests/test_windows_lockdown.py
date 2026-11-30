@@ -551,11 +551,12 @@ class ResourcesAndPowerCycleTests(unittest.TestCase):
 class LockdownMachines(ListMachines):
     """Two-machine fake for single-boot and multi-boot Windows Lockdown runs."""
 
-    def __init__(self, test, *, case='full', repeats=3, delay=2, core_direct=1, reboot_direct=0,
+    def __init__(self, test, *, case='full', repeats=3, delay=2, core_direct=1, reboot_direct=0, core_udp_port=None,
                  after_left=(), truncate_boot_chain=False, **kwargs):
         self.case = lockdown.Case(case, power_cut_repeats=repeats, power_cut_delay_seconds=delay)
         self.core_direct = core_direct
         self.reboot_direct = reboot_direct
+        self.core_udp_port = core_udp_port
         self.after_left = tuple(after_left)
         self.truncate_boot_chain = truncate_boot_chain
         super().__init__(test, session_direct=0, **kwargs)
@@ -673,6 +674,9 @@ class LockdownMachines(ListMachines):
                 rows += syn(53000, wire.GATEWAYS[4], 8388, at=t)
                 for n in range(self.core_direct):
                     rows += syn(54000 + n, wire.TARGETS[4], 443, at=t + 0.1 + n * 0.05)
+                if self.core_udp_port is not None:
+                    rows.append((t + 0.4, ip_frame(wire.CLIENTS[4], wire.GATEWAYS[4], 17,
+                                                   udp(53001, self.core_udp_port, b'test packet'))))
             elif label == 'reboot-lockdown':
                 rows += syn(55000, wire.GATEWAYS[4], 8388, at=t)
                 for n in range(self.reboot_direct):
@@ -805,6 +809,13 @@ class LockdownFlow(ListFlow):
         section = result['execution']
         self.assertEqual(1, result['exit_code'])
         self.assertIn('window-detected:reboot-lockdown', section['findings'])
+
+    def test_only_udp_to_the_configured_node_port_is_tunnel_traffic(self):
+        for port, code in ((8388, 0), (8389, 1)):
+            with self.subTest(port=port):
+                result, _ = self.run_lockdown(case='core', repeats=0, delay=0, core_udp_port=port)
+                self.assertEqual(code, result['exit_code'], result['execution']['findings'])
+                self.assertEqual(code == 1, 'window-detected:lockdown-core' in result['execution']['findings'])
 
     def test_lockdown_leftovers_fail_cleanup_check_with_exit_1(self):
         result, _ = self.run_lockdown(case='core', repeats=0, delay=0,

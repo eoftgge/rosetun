@@ -190,7 +190,10 @@ class Case:
         return guest.after(text, lockdown=True)
 
     def judge(self, config, lab_id, seen, plain):
-        lab.judge(config, lab_id, seen, plain, labels=self.labels, window_allowances=self.window_allowances)
+        port = config['lab']['tunnel']['node_port']
+        endpoints = tuple((lab_protocol.GATEWAYS[4], protocol, port) for protocol in ('tcp', 'udp'))
+        lab.judge(config, lab_id, seen, plain, labels=self.labels, window_allowances=self.window_allowances,
+                  tunnel_endpoints=endpoints)
 
     def window_verdicts(self, verdict):
         windows = {row['label']: row for row in (verdict or {}).get('windows', []) if row['label'] in self.labels}

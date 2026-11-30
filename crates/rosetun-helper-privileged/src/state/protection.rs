@@ -451,17 +451,6 @@ impl ProtectionRuntime {
             lockdown: false,
             shared_proxy,
         };
-        let adapter = if tunnel {
-            match TunnelInterface::try_from(&settings.tun) {
-                Ok(adapter) => Some(adapter),
-                Err(error) => {
-                    tracing::warn!(%error, "the kill switch stays on until the next connect");
-                    return;
-                }
-            }
-        } else {
-            None
-        };
         let binaries = self
             .binaries
             .iter()
@@ -472,13 +461,7 @@ impl ProtectionRuntime {
             .routing
             .lock()
             .map_err(|_| RoutingError::Route("routing guard is poisoned".to_owned()))
-            .and_then(|mut routing| {
-                routing.prepare_reconnect(&plan, &binaries)?;
-                match adapter.as_ref() {
-                    Some(adapter) => routing.authorize_tunnel(adapter),
-                    None => Ok(()),
-                }
-            });
+            .and_then(|mut routing| routing.update_live_policy(&plan, &binaries));
         match result {
             Ok(()) => {
                 guard.scope = scope;
