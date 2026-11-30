@@ -10,6 +10,13 @@ use super::DeviceSettings;
 
 const MAX_CAPTURE_ROUTES: usize = 1024;
 
+// Darwin's interface-scoped lookups fall back to the route with an all-zero
+// key. Leave that key for the physical default. These ranges cover the IPv4
+// "this network" block and the reserved zero-first-hextet IPv6 addresses,
+// including IPv4-mapped addresses (which travel as IPv4).
+const MACOS_CAPTURE_EXCLUSIONS: [IpPrefix; 2] =
+    [IpPrefix::v4([0; 4], 8), IpPrefix::v6([0; 8], 16)];
+
 /// Routes that take precedence over the physical default while leaving more
 /// specific connected routes (and the local routing table) available.
 pub struct CaptureRoutes {
@@ -32,6 +39,19 @@ impl CaptureRoutes {
     }
 
     pub fn plan(settings: &DeviceSettings, lan: &[IpPrefix]) -> io::Result<Self> {
+        let reserved: &[IpPrefix] = if cfg!(target_os = "macos") {
+            &MACOS_CAPTURE_EXCLUSIONS
+        } else {
+            &[]
+        };
+        Self::plan_excluding(settings, lan, reserved)
+    }
+
+    fn plan_excluding(
+        settings: &DeviceSettings,
+        lan: &[IpPrefix],
+        reserved: &[IpPrefix],
+    ) -> io::Result<Self> {
         let mut prefixes = vec![IpPrefix::v4([0; 4], 1), IpPrefix::v4([128, 0, 0, 0], 1)];
         if settings.ipv6.is_some() {
             prefixes.extend([
@@ -43,6 +63,7 @@ impl CaptureRoutes {
             IpPrefix::v4([127, 0, 0, 0], 8),
             IpPrefix::v6([0, 0, 0, 0, 0, 0, 0, 1], 128),
         ];
+        exclusions.extend_from_slice(reserved);
         for address in [Some(settings.ipv4), settings.ipv6].into_iter().flatten() {
             let prefix = IpPrefix::new(address.local, address.prefix).ok_or_else(|| {
                 io::Error::new(io::ErrorKind::InvalidInput, "invalid tunnel prefix")
@@ -524,6 +545,27 @@ mod tests {
         }
         assert!(captures("203.0.113.14"));
         assert!(captures("2001:db8:12::8"));
+    }
+
+    #[test]
+    fn macos_capture_leaves_default_route_keys_available() {
+        let settings = DeviceSettings::try_from(&rosetun_config::TunSettings {
+            ipv6: Some("2001:db8:1::1/64".into()),
+            ..rosetun_config::TunSettings::default()
+        })
+        .unwrap();
+        let routes = CaptureRoutes::plan_excluding(&settings, &[], &MACOS_CAPTURE_EXCLUSIONS)
+            .unwrap();
+        assert!(
+            routes
+                .prefixes()
+                .iter()
+                .all(|prefix| !prefix.address().is_unspecified())
+        );
+        for ip in ["1.0.0.1", "192.0.2.1", "64:ff9b::c000:201", "2001:db8:2::1"] {
+            let ip: IpAddr = ip.parse().unwrap();
+            assert!(routes.prefixes().iter().any(|prefix| prefix.contains(ip)));
+        }
     }
 
     #[test]
