@@ -14,8 +14,7 @@ const MAX_CAPTURE_ROUTES: usize = 1024;
 // key. Leave that key for the physical default. These ranges cover the IPv4
 // "this network" block and the reserved zero-first-hextet IPv6 addresses,
 // including IPv4-mapped addresses (which travel as IPv4).
-const MACOS_CAPTURE_EXCLUSIONS: [IpPrefix; 2] =
-    [IpPrefix::v4([0; 4], 8), IpPrefix::v6([0; 8], 16)];
+const MACOS_CAPTURE_EXCLUSIONS: [IpPrefix; 2] = [IpPrefix::v4([0; 4], 8), IpPrefix::v6([0; 8], 16)];
 
 /// Routes that take precedence over the physical default while leaving more
 /// specific connected routes (and the local routing table) available.
@@ -554,8 +553,8 @@ mod tests {
             ..rosetun_config::TunSettings::default()
         })
         .unwrap();
-        let routes = CaptureRoutes::plan_excluding(&settings, &[], &MACOS_CAPTURE_EXCLUSIONS)
-            .unwrap();
+        let routes =
+            CaptureRoutes::plan_excluding(&settings, &[], &MACOS_CAPTURE_EXCLUSIONS).unwrap();
         assert!(
             routes
                 .prefixes()
