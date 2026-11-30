@@ -18,7 +18,7 @@ RELEASES = f'https://github.com/{REPOSITORY}/releases/download/'
 DATA = Path('site/data/release.json')
 KEYS = {
     'version', 'installer', 'download_url', 'checksum_url', 'sha256_line',
-    'deb', 'deb_url', 'macos', 'macos_url', 'banner',
+    'deb', 'deb_url', 'macos', 'macos_url', 'macos_x86_64', 'macos_x86_64_url', 'banner',
 }
 
 
@@ -43,17 +43,19 @@ def fetch(url, api=False):
     return body
 
 
-def banner(version, linux, macos=False):
+def banner(version, linux, macos=False, macos_x86_64=False):
     """The documentation banner of each language, from the stable version and its platforms."""
     release = tuple(map(int, version.split('.')))
+    macos_arch = ', '.join(name for name, available in (('Apple Silicon', macos), ('Intel', macos_x86_64))
+                          if available)
     result = {}
     for lang, label, platforms, macos_platforms, baseline in (
         ('ru', 'Стабильный выпуск', 'Windows и Linux',
-         'Windows, Linux и macOS (Apple Silicon, экспериментальная сборка)', 'Документация: 0.7'),
+         f'Windows, Linux и macOS ({macos_arch}, экспериментальная сборка)', 'Документация: 0.7'),
         ('en', 'Stable release', 'Windows and Linux',
-         'Windows, Linux and macOS (Apple Silicon, experimental)', 'Documentation: 0.7'),
+         f'Windows, Linux and macOS ({macos_arch}, experimental)', 'Documentation: 0.7'),
     ):
-        if macos and linux and release >= (0, 7, 0):
+        if macos_arch and linux and release >= (0, 7, 0):
             supported = macos_platforms
         elif linux and release >= (0, 5, 0):
             supported = platforms
@@ -91,22 +93,21 @@ def replacements(release, sums):
             matching.append(line)
     if len(matching) != 1:
         raise ValueError('expected exactly one installer checksum')
-    deb = f'rosetun_{version}_amd64.deb'
-    deb_url = ''
-    if any(a['name'] == deb for a in assets):
-        deb_url = asset_url(deb)
-        if not any(re.fullmatch(r'[0-9a-fA-F]{64} [ *]' + re.escape(deb), line) for line in sums.splitlines()):
-            raise ValueError('expected a checksum of the Debian package')
-    macos = f'rosetun-{version}-macos-arm64-experimental.pkg'
-    macos_url = ''
-    if any(a['name'] == macos for a in assets):
-        macos_url = asset_url(macos)
-        if not any(re.fullmatch(r'[0-9a-fA-F]{64} [ *]' + re.escape(macos), line) for line in sums.splitlines()):
-            raise ValueError('expected a checksum of the macOS package')
+    def package(name):
+        if not any(a['name'] == name for a in assets):
+            return '', ''
+        url = asset_url(name)
+        if not any(re.fullmatch(r'[0-9a-fA-F]{64} [ *]' + re.escape(name), line) for line in sums.splitlines()):
+            raise ValueError(f'expected a checksum for {name}')
+        return name, url
+
+    deb, deb_url = package(f'rosetun_{version}_amd64.deb')
+    macos, macos_url = package(f'rosetun-{version}-macos-arm64-experimental.pkg')
+    macos_x86_64, macos_x86_64_url = package(f'rosetun-{version}-macos-x86_64-experimental.pkg')
     return dict(version=version, installer=installer, download_url=download, checksum_url=checksums,
-                sha256_line=matching[0], deb=deb if deb_url else '', deb_url=deb_url,
-                macos=macos if macos_url else '', macos_url=macos_url,
-                banner=banner(version, bool(deb_url), bool(macos_url)))
+                sha256_line=matching[0], deb=deb, deb_url=deb_url, macos=macos, macos_url=macos_url,
+                macos_x86_64=macos_x86_64, macos_x86_64_url=macos_x86_64_url,
+                banner=banner(version, bool(deb_url), bool(macos_url), bool(macos_x86_64_url)))
 
 
 def write(output, values):
@@ -124,6 +125,8 @@ def preview_values(version, linux, macos=False):
         names.append(f'rosetun_{version}_amd64.deb')
     if macos:
         names.append(f'rosetun-{version}-macos-arm64-experimental.pkg')
+        if tuple(map(int, version.split('.'))) >= (0, 8, 0):
+            names.append(f'rosetun-{version}-macos-x86_64-experimental.pkg')
     release = dict(tag_name=f'v{version}', draft=False, prerelease=False, assets=[
         dict(name=name, browser_download_url=f'{RELEASES}v{version}/{name}') for name in names
     ])
@@ -141,6 +144,7 @@ def published_values(manifest):
             f'rosetun-{version}-setup.exe',
             f'rosetun_{version}_amd64.deb',
             f'rosetun-{version}-macos-arm64-experimental.pkg',
+            f'rosetun-{version}-macos-x86_64-experimental.pkg',
         )
     ))
     sums = fetch(provisional['checksum_url']).decode('utf-8-sig')

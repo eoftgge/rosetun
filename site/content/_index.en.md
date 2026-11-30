@@ -8,7 +8,7 @@ headline = 'Your traffic. Your rules.'
 lead = 'VPN client for Windows and Linux: subscriptions, rules, kill switch and Lockdown.'
 download_windows = 'Download for Windows'
 download_linux = 'Download for Linux'
-download_macos = 'macOS (Apple Silicon) · experimental build'
+download_macos = 'macOS · experimental builds'
 all_releases = 'All releases'
 verify_download = 'Verify download'
 features_eyebrow = 'MADE FOR YOUR ROUTINE'
@@ -106,6 +106,6 @@ For public tagged releases, the workflow creates an installer provenance attesta
 gh attestation verify .\{{ r?.installer or "rosetun-VERSION-setup.exe" }} --repo eoftgge/rosetun
 ```
 
-<p>The Debian package and the experimental macOS package are in SHA256SUMS.txt and have attestations too: <a href="docs/install/#debian-13">Debian 13</a>, <a href="docs/install/#macos">macOS (Apple Silicon)</a>.</p>
+<p>The Debian and macOS packages are listed in SHA256SUMS.txt and have build attestations. See <a href="docs/install/#debian-13">Debian 13</a> and <a href="docs/install/#macos">macOS</a>.</p>
 
 <p><a href="help/">Installation and first launch</a></p>

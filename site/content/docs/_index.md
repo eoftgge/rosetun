@@ -15,7 +15,7 @@ toc_labels = { "history" = "История" }
 - Смена сервера, правил и DNS проходит на лету, без разрыва TUN. На Linux туннель работает с `ufw` и `firewalld` без ручных правил, а системный DNS транзакционно взаимодействует с `systemd-resolved` и NetworkManager и восстанавливается после сбоя.
 - В окне "Добавить сервер" появилась вкладка "Конфиг" (выбор файла или вставка текста), а в CLI добавлена команда `rosetun sub import` для Xray JSON (включая балансировщики и `burstObservatory`), sing-box JSON, WireGuard `.conf` и списков ссылок. В режиме "Автоматически (Xray + sing-box)" все поддерживаемые Xray протоколы идут напрямую в Xray. [Подписки и серверы](../docs/subscriptions/)
 - Проверка подписи `minisign` и SHA-256 и установка обновлений из приложения работают на Windows (`.exe`), Linux (`.deb`) и macOS (`.pkg`). [Установка и обновление](../docs/install/)
-- На Windows и Linux с Lockdown снята пометка "экспериментально". Сборка для [macOS (Apple Silicon)](../docs/macos/) пока остаётся экспериментальной, без Kill Switch и Lockdown.
+- На Windows и Linux с Lockdown снята пометка «экспериментально». Для macOS доступны экспериментальные пакеты на Apple Silicon и Intel. Kill switch и Lockdown на macOS недоступны. [Поддержка macOS](../docs/macos/)
 
 ## История документации {#history}
 

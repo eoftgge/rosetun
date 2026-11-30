@@ -8,7 +8,7 @@ group = "Справка"
 overview = "Поддержка macOS"
 +++
 
-**macOS (Apple Silicon) · экспериментальная сборка.** Пакет `.pkg` собран для Apple Silicon (`arm64`) и требует macOS 14 Sonoma или новее. Mac на Intel не поддерживаются. Сборка проверена на сборочных и тестовых сценариях в CI, но не прошла автоматическую матрицу сбоев на реальных Mac; сообщайте о проблемах в [Issues](https://github.com/eoftgge/rosetun/issues).
+**macOS · экспериментальные сборки.** Для Apple Silicon (`arm64`) и Intel (`x86_64`) есть отдельные пакеты `.pkg`. Оба требуют macOS 14 Sonoma или новее. CI собирает оба пакета. Автоматические проверки сбоев на реальных Mac ещё впереди. Сообщайте о проблемах в [Issues](https://github.com/eoftgge/rosetun/issues).
 
 ## Что работает {#what-works}
 

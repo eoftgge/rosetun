@@ -126,6 +126,18 @@ class ReleaseData(unittest.TestCase):
         self.assertEqual(values['macos'], name)
         self.assertEqual(values['macos_url'], f'{RELEASES}v1.2.3/{name}')
 
+    def test_the_intel_package_needs_its_own_checksum(self):
+        name = 'rosetun-1.2.3-macos-x86_64-experimental.pkg'
+        release = copy.deepcopy(self.release)
+        url = f'{RELEASES}v1.2.3/{name}'
+        release['assets'].append(dict(name=name, browser_download_url=url))
+        with self.assertRaisesRegex(ValueError, re.escape(name)):
+            replacements(release, self.sums)
+        values = replacements(release, self.sums + 'd' * 64 + f'  {name}\n')
+        self.assertEqual(values['macos_x86_64'], name)
+        self.assertEqual(values['macos_x86_64_url'], url)
+        self.assertEqual(values['macos_url'], '')
+
     def test_the_banner_names_the_stable_version_and_its_platforms(self):
         self.assertEqual(banner('0.7.0', True), {'ru': 'Стабильный выпуск: 0.7.0 · Windows и Linux.',
                                                  'en': 'Stable release: 0.7.0 · Windows and Linux.'})
@@ -242,15 +254,22 @@ class SiteBuild(unittest.TestCase):
             self.assertTrue((without_macos / f'{prefix}docs/macos/index.html').is_file())
         self.assertTrue((without_macos / 'ru/docs/macos/index.html').is_file())
 
-        with tempfile.TemporaryDirectory() as directory:
-            with_macos = build(directory, preview_values('0.7.0', True, True))
-            quiet_check(with_macos, rendered=True)
-            pkg = 'rosetun-0.7.0-macos-arm64-experimental.pkg'
-            for prefix in ('en/', ''):
-                install = read(with_macos, f'{prefix}docs/install/index.html')
-                self.assertIn(f'href="{RELEASES}v0.7.0/{pkg}"', install)
-                self.assertIn(f'sudo installer -pkg ./{pkg} -target /', install)
-                self.assertIn(f'gh attestation verify {pkg} --repo eoftgge/rosetun', install)
+        for version, architectures in (('0.7.0', ('arm64',)), ('0.8.0', ('arm64', 'x86_64'))):
+            with self.subTest(version=version), tempfile.TemporaryDirectory() as directory:
+                with_macos = build(directory, preview_values(version, True, True))
+                quiet_check(with_macos, rendered=True)
+                for prefix in ('en/', ''):
+                    install = read(with_macos, f'{prefix}docs/install/index.html')
+                    for arch in architectures:
+                        pkg = f'rosetun-{version}-macos-{arch}-experimental.pkg'
+                        self.assertIn(f'href="{RELEASES}v{version}/{pkg}"', install)
+                        self.assertIn(f'sudo installer -pkg ./{pkg} -target /', install)
+                        self.assertIn(f'gh attestation verify {pkg} --repo eoftgge/rosetun', install)
+                    if version == '0.7.0':
+                        self.assertNotIn('rosetun-0.7.0-macos-x86_64-experimental.pkg', install)
+                    else:
+                        self.assertIn('Apple Silicon, Intel', install)
+                        self.assertIn('config.v13.json', install)
 
     def test_rendered_site_passes_and_gate_rejects_bad_links_and_resources(self):
         output = self.built()

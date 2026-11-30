@@ -10,7 +10,7 @@ the key (Windows or Linux; needs Python 3, `gh` logged in, and `minisign` on
 PATH):
 
 ```sh
-python3 tools/release/sign.py --version 0.7.0 --secret-key <path to the secret key>
+python3 tools/release/sign.py --version 0.8.0 --secret-key path/to/rosetun.key
 ```
 
 On Windows, use `python` instead of `python3` if needed.

@@ -7,7 +7,7 @@ group = "Reference"
 overview = "macOS support"
 +++
 
-**macOS (Apple Silicon) · experimental build.** The `.pkg` installer targets Apple Silicon (`arm64`) and requires macOS 14 Sonoma or later. Intel Macs are not supported. The build passes macOS CI tests, but has not gone through an automated real-hardware failure matrix yet; report issues in [Issues](https://github.com/eoftgge/rosetun/issues).
+**macOS · experimental builds.** Separate `.pkg` installers are available for Apple Silicon (`arm64`) and Intel (`x86_64`). Both require macOS 14 Sonoma or later. CI builds both packages. Automated failure tests on real Macs are still pending. Report problems in [Issues](https://github.com/eoftgge/rosetun/issues).
 
 ## What works {#what-works}
 

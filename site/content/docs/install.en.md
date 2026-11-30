@@ -4,7 +4,7 @@ weight = 1
 
 [extra]
 group = "Getting started"
-toc_labels = { "debian-13" = "Debian 13", "macos" = "macOS (Apple Silicon)" }
+toc_labels = { "debian-13" = "Debian 13", "macos" = "macOS" }
 +++
 
 {%- set r = load_data(path="data/release.json", required=false) -%}
@@ -14,7 +14,7 @@ toc_labels = { "debian-13" = "Debian 13", "macos" = "macOS (Apple Silicon)" }
 
 **Linux:** amd64 with systemd, nftables and cgroup v2. Debian 13 is the reference distribution. With polkit (`pkexec`, `polkitd`) you can change Lockdown in the app. You can also run `sudo rosetun lockdown on` or `sudo rosetun lockdown off` in a terminal.
 
-**macOS (Apple Silicon) · experimental build:** macOS 14 Sonoma or later on Apple Silicon (`arm64`). Intel Macs are not supported. Kill switch and Lockdown are unavailable on macOS.
+**macOS · experimental builds:** macOS 14 Sonoma or later on Apple Silicon (`arm64`) or Intel (`x86_64`). Kill switch and Lockdown are unavailable.
 
 ## Windows {#windows}
 
@@ -97,17 +97,33 @@ The tunnel's DNS should appear under **DNS Servers**. If it appears but the look
 
 **Validation status.** The GUI has had a manual check on Arch. The automated Linux system matrices cover Debian 13.
 
-## macOS (Apple Silicon) · experimental build {#macos}
+## macOS · experimental builds {#macos}
 
-This experimental build is for Apple Silicon (`arm64`) Macs running macOS 14 or later. **Kill switch and Lockdown are unavailable on macOS:** if the tunnel drops, traffic may go direct. See [macOS support](../macos/) for details and limits.
+**Kill switch and Lockdown are unavailable on macOS.** Traffic may go direct if the tunnel drops. See [macOS support](../macos/) for details.
+
+{% if r?.macos_url or r?.macos_x86_64_url %}
+
+Download the package for your processor, [verify it](../install/#verify-the-download), and open the `.pkg` installer. You can also install it from Terminal using the command below.
 
 {% if r?.macos_url %}
 
-Download `{{ r.macos }}` from [Releases]({{ r.macos_url }}), [verify it](../install/#verify-the-download) and open the `.pkg` installer (or install from Terminal):
+**Apple Silicon (`arm64`).** [Download `{{ r.macos }}`]({{ r.macos_url }}).
 
 ```
 sudo installer -pkg ./{{ r.macos }} -target /
 ```
+
+{% endif %}
+
+{% if r?.macos_x86_64_url %}
+
+**Intel (`x86_64`).** [Download `{{ r.macos_x86_64 }}`]({{ r.macos_x86_64_url }}).
+
+```
+sudo installer -pkg ./{{ r.macos_x86_64 }} -target /
+```
+
+{% endif %}
 
 {% else %}
 
@@ -129,18 +145,20 @@ sudo /usr/local/libexec/rosetun/uninstall.sh
 
 The script stops the `launchd` service, removes `Rosetun.app`, the CLI, helper, engines, runtime socket, `/private/var/log/rosetun-helper.log` and the `pkgutil` receipt. User settings in `~/.config/rosetun` stay. Pass `--purge` to also remove helper state and lists in `/Library/Application Support/Rosetun`.
 
-## Updating from 0.6 {#update}
+## Updating from 0.7 to 0.8 {#update}
 
-Before updating, copy your settings folder. The default path is `%APPDATA%\Rosetun` on Windows and `~/.config/rosetun` on Linux. The backup contains your subscription URLs. Keep it private.
+Before updating, copy your settings folder. The default path is `%APPDATA%\Rosetun` on Windows and `~/.config/rosetun` on Linux and macOS. The backup contains your subscription URLs. Keep it private.
 
-Use the update procedure for your platform above to carry over settings and Lockdown. The first settings save in 0.7 converts format 9 to **format 13** and leaves the previous file beside it (`config.v9.json` from 0.6, or `config.v12.json` from 0.7.0-beta.1). Rosetun 0.6 and 0.7.0-beta.1 refuse to open a format 13 file and leave it intact.
+Follow the update steps for your platform above. The first settings save in 0.8 converts format 13 to **format 14** and keeps the old file beside it as `config.v13.json`. Rosetun 0.7 cannot open format 14 settings.
 
-## Going back to 0.6 {#rollback}
+## Going back to 0.7 {#rollback}
 
-1. Disconnect in 0.7 so your own proxy settings come back.
-2. Uninstall 0.7 and keep your settings. On Debian, use `apt remove` to retain data that `apt purge` would remove.
-3. Install 0.6 and close Rosetun.
-4. If your configuration was saved in format 13, restore a copy of your pre-update `config.json`. You can also copy `config.v9.json` to `config.json` in the settings folder if that backup exists. Keep a separate copy of the format 13 file if you want to retain your 0.7 changes.
+On macOS, rollback is available on Apple Silicon Macs.
+
+1. Disconnect in 0.8 to restore your system proxy settings.
+2. Uninstall 0.8 and keep your settings. On Debian, use `apt remove` to retain data that `apt purge` would remove.
+3. If 0.8 has already saved your settings, restore your pre-update `config.json`. You can copy `config.v13.json` to `config.json` if that backup exists. Keep a copy of the format 14 file if you want to retain your 0.8 changes.
+4. Install 0.7.
 5. Re-enable autostart and Lockdown if you used them.
 
 ## Verify the download {#verify-the-download}
@@ -180,6 +198,17 @@ macOS (Apple Silicon):
 ```
 shasum -a 256 {{ r.macos }}
 gh attestation verify {{ r.macos }} --repo eoftgge/rosetun
+```
+
+{% endif %}
+
+{% if r?.macos_x86_64_url %}
+
+macOS (Intel):
+
+```
+shasum -a 256 {{ r.macos_x86_64 }}
+gh attestation verify {{ r.macos_x86_64 }} --repo eoftgge/rosetun
 ```
 
 {% endif %}

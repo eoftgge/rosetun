@@ -14,7 +14,7 @@ toc_labels = { "history" = "History" }
 - Switching servers, rules or DNS applies live without dropping TUN. On Linux, TUN works with `ufw` and `firewalld` without manual firewall rules, and system DNS handles `systemd-resolved` and NetworkManager transactionally with crash recovery.
 - "Add server" has a "Config" tab (file picker or paste) alongside `rosetun sub import` in the CLI for Xray JSON (including balancers and `burstObservatory`), sing-box JSON, WireGuard `.conf` and link lists. In "Automatically (Xray + sing-box)" mode, all Xray-supported protocols go straight to Xray. [Subscriptions and servers](../docs/subscriptions/)
 - Signed (`minisign` + SHA-256) in-app updates work on Windows (`.exe`), Linux (`.deb`) and macOS (`.pkg`). [Install and update](../docs/install/)
-- Lockdown is no longer marked experimental on Windows and Linux. The [macOS (Apple Silicon)](../docs/macos/) build remains experimental, without Kill Switch or Lockdown.
+- Lockdown is now a standard feature on Windows and Linux. Experimental macOS packages are available for Apple Silicon and Intel. Kill switch and Lockdown are unavailable on macOS. [macOS support](../docs/macos/)
 
 ## Documentation history {#history}
 

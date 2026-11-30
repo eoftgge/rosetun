@@ -37,7 +37,7 @@ Rosetun is maintained by one developer with help from coding agents. Problems ca
 - Windows 11 x64: download the `-setup.exe` installer from the release linked above. [Windows installation](https://eoftgge.github.io/rosetun/en/docs/install/#windows)
 - Debian 13 amd64: install the `.deb` package, add your account to the `rosetun` group and restart the computer. The guide lists requirements for Ubuntu and Linux Mint. [Debian installation](https://eoftgge.github.io/rosetun/en/docs/install/#debian-13)
 - Arch Linux: build `rosetun-bin` with the recipe in this repository. [Arch installation](https://eoftgge.github.io/rosetun/en/docs/install/#arch-linux)
-- macOS (Apple Silicon), experimental build: install the `.pkg` on macOS 14+ (`arm64`). Kill switch and Lockdown are unavailable on macOS: traffic may go direct if the tunnel drops. [macOS installation](https://eoftgge.github.io/rosetun/en/docs/install/#macos) · [macOS support](https://eoftgge.github.io/rosetun/en/docs/macos/)
+- macOS, experimental builds: choose the Apple Silicon (`arm64`) or Intel (`x86_64`) `.pkg` for macOS 14 or later. Kill switch and Lockdown are unavailable on macOS. Traffic may go direct if the tunnel drops. [macOS installation](https://eoftgge.github.io/rosetun/en/docs/install/#macos) · [macOS support](https://eoftgge.github.io/rosetun/en/docs/macos/)
 
 ## Documentation
 

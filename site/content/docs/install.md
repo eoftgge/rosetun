@@ -5,7 +5,7 @@ aliases = ["/ru/docs/install/"]
 
 [extra]
 group = "Начало"
-toc_labels = { "debian-13" = "Debian 13", "macos" = "macOS (Apple Silicon)" }
+toc_labels = { "debian-13" = "Debian 13", "macos" = "macOS" }
 +++
 
 {%- set r = load_data(path="data/release.json", required=false) -%}
@@ -15,7 +15,7 @@ toc_labels = { "debian-13" = "Debian 13", "macos" = "macOS (Apple Silicon)" }
 
 **Linux:** amd64 с systemd, nftables и cgroup v2. Проверки проходят на Debian 13. С polkit (`pkexec`, `polkitd`) можно менять Lockdown в приложении. В терминале для этого есть `sudo rosetun lockdown on` и `sudo rosetun lockdown off`.
 
-**macOS (Apple Silicon) · экспериментальная сборка:** macOS 14 Sonoma или новее на процессоре Apple Silicon (`arm64`). Intel Mac не поддерживаются. Kill switch и Lockdown на macOS недоступны.
+**macOS · экспериментальные сборки:** macOS 14 Sonoma или новее на Mac с Apple Silicon (`arm64`) или Intel (`x86_64`). Kill switch и Lockdown недоступны.
 
 ## Windows {#windows}
 
@@ -98,17 +98,33 @@ timeout 5s getent ahosts example.org
 
 **Статус проверки.** Интерфейс проверяли вручную на Arch. Автоматические системные матрицы Linux охватывают Debian 13.
 
-## macOS (Apple Silicon) · экспериментальная сборка {#macos}
+## macOS · экспериментальные сборки {#macos}
 
-Экспериментальная сборка предназначена только для Mac на Apple Silicon (`arm64`) с macOS 14 или новее. **Kill switch и Lockdown на macOS недоступны:** при обрыве туннеля трафик может пойти напрямую. Подробности и ограничения описаны на странице [Поддержка macOS](../macos/).
+**Kill switch и Lockdown на macOS недоступны.** При обрыве туннеля трафик может пойти напрямую. Подробности на странице [Поддержка macOS](../macos/).
+
+{% if r?.macos_url or r?.macos_x86_64_url %}
+
+Скачайте пакет для своего процессора, [проверьте его](../install/#verify-the-download) и откройте установщик `.pkg`. Команды ниже устанавливают пакет из терминала.
 
 {% if r?.macos_url %}
 
-Скачайте `{{ r.macos }}` со страницы [Releases]({{ r.macos_url }}), [проверьте его](../install/#verify-the-download) и откройте установщик `.pkg` (или установите из терминала):
+**Apple Silicon (`arm64`).** [Скачать `{{ r.macos }}`]({{ r.macos_url }}).
 
 ```
 sudo installer -pkg ./{{ r.macos }} -target /
 ```
+
+{% endif %}
+
+{% if r?.macos_x86_64_url %}
+
+**Intel (`x86_64`).** [Скачать `{{ r.macos_x86_64 }}`]({{ r.macos_x86_64_url }}).
+
+```
+sudo installer -pkg ./{{ r.macos_x86_64 }} -target /
+```
+
+{% endif %}
 
 {% else %}
 
@@ -130,18 +146,20 @@ sudo /usr/local/libexec/rosetun/uninstall.sh
 
 Скрипт останавливает службу `launchd`, удаляет `Rosetun.app`, CLI, службу, ядра, сокет, журнал `/private/var/log/rosetun-helper.log` и запись `pkgutil`. Настройки в `~/.config/rosetun` остаются. Добавьте `--purge`, чтобы дополнительно удалить состояние службы и списки из `/Library/Application Support/Rosetun`.
 
-## Переход с 0.6 {#update}
+## Обновление с 0.7 до 0.8 {#update}
 
-Перед обновлением скопируйте папку настроек. На Windows настройки по умолчанию находятся в `%APPDATA%\Rosetun`. На Linux они находятся в `~/.config/rosetun`. В копии остаются ссылки подписок, поэтому храните её у себя.
+Перед обновлением скопируйте папку настроек. На Windows это `%APPDATA%\Rosetun`. На Linux и macOS скопируйте `~/.config/rosetun`. В копии остаются ссылки подписок, поэтому храните её у себя.
 
-Обновитесь по инструкции для своей системы выше, чтобы сохранить настройки и Lockdown. При первом сохранении 0.7 переводит настройки из формата 9 в **формат 13** и оставляет прежний файл рядом (`config.v9.json` после 0.6 или `config.v12.json` после 0.7.0-beta.1). Rosetun 0.6 и 0.7.0-beta.1 отказываются открывать файл формата 13 и оставляют его целым.
+Обновитесь по инструкции для своей системы. При первом сохранении 0.8 переводит настройки из формата 13 в **формат 14** и сохраняет прежний файл рядом под именем `config.v13.json`. Rosetun 0.7 не открывает настройки в формате 14.
 
-## Возврат к 0.6 {#rollback}
+## Возврат к 0.7 {#rollback}
 
-1. Отключитесь в 0.7, чтобы восстановить свои настройки прокси.
-2. Удалите 0.7, сохранив настройки. На Debian используйте `apt remove`, чтобы сохранить данные, которые удаляет `apt purge`.
-3. Установите 0.6 и закройте Rosetun.
-4. Если настройки были сохранены в формате 13, восстановите `config.json` из копии, сделанной перед обновлением. Если в папке настроек есть `config.v9.json`, можно скопировать его под именем `config.json`. Чтобы сохранить изменения из 0.7, сделайте отдельную копию файла формата 13.
+На macOS откат доступен на Mac с Apple Silicon.
+
+1. Отключитесь в 0.8, чтобы восстановить настройки системного прокси.
+2. Удалите 0.8, сохранив настройки. На Debian используйте `apt remove`, чтобы сохранить данные, которые удаляет `apt purge`.
+3. Если 0.8 уже сохранила настройки, восстановите прежний `config.json` из резервной копии. Можно скопировать `config.v13.json` под именем `config.json`. Сохраните отдельную копию файла формата 14, если хотите оставить изменения из 0.8.
+4. Установите 0.7.
 5. Включите заново автозапуск и Lockdown, если пользовались ими.
 
 ## Проверка загрузки {#verify-the-download}
@@ -181,6 +199,17 @@ macOS (Apple Silicon):
 ```
 shasum -a 256 {{ r.macos }}
 gh attestation verify {{ r.macos }} --repo eoftgge/rosetun
+```
+
+{% endif %}
+
+{% if r?.macos_x86_64_url %}
+
+macOS (Intel):
+
+```
+shasum -a 256 {{ r.macos_x86_64 }}
+gh attestation verify {{ r.macos_x86_64 }} --repo eoftgge/rosetun
 ```
 
 {% endif %}

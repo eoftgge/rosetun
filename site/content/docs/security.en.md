@@ -35,7 +35,7 @@ What Rosetun protects, what counts as a vulnerability and what does not. To repo
 - **The `.deb` package:** a maintainer script that opens the network during an upgrade, removes the way out before Lockdown is gone, or leaves a file others can write; an upgrade marker in `/run/rosetun` that an ordinary account can set.
 - **`rosetun://` links through the socket** in `$XDG_RUNTIME_DIR`: another account delivering a link to your Rosetun, or the `.desktop` handler running anything but `rosetun-gui --open-url`.
 
-**On macOS (Apple Silicon · experimental build):**
+**On macOS (experimental builds):**
 
 - **The service socket** (`/private/var/run/rosetun/helper.sock`, `root:staff`, mode 0660): one account controlling another account's tunnel, or a program posing as the service (the client verifies the service runs as `root`).
 - **Installation and engine verification:** `/usr/local/libexec/rosetun` or installed engines writable without `root`, or the service launching an engine that fails ownership and permission verification.
