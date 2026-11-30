@@ -3,9 +3,11 @@
 import argparse
 import json
 import os
+from pathlib import Path
 import shutil
 import sys
 
+from .. import stand
 from .catalog import LINUX_ROOT, SUITES
 from .lab_protocol import CONTROLS
 from .l3_summary import CONTROLS as L3_CONTROLS
@@ -28,7 +30,7 @@ def doctor():
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="Plan, assess, inspect or explicitly execute exploratory Linux L2 or L3")
+    parser = argparse.ArgumentParser(description="Plan, run, inspect or assess Rosetun VM suites")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("doctor", help="inspect local prerequisites without executing binaries")
     lab = commands.add_parser('lab-smoke', help='qualify the isolated two-VM infrastructure only')
@@ -44,13 +46,16 @@ def main(argv=None):
                      help='also qualify the lab resolver and DoH target with sing-box (needs --tunnel)')
     lab.add_argument('--evidence-disk', action='store_true',
                      help='keep the capture on a separate disk of the lab machine and read it after it stops')
-    run = commands.add_parser('run', help='execute exploratory Linux L2 or L3 on an explicitly selected stand')
+    run = commands.add_parser('run', help='execute a Linux or Windows VM suite on a selected stand')
     run.add_argument('suite', choices=['linux-l2', 'linux-l3', 'linux-proxy', 'linux-l5', 'linux-l4',
                                        'linux-reboot-smoke', 'windows-boot-smoke', 'windows-reboot-smoke',
                                        'windows-lab-smoke', 'windows-list', 'windows-failure', 'windows-lockdown',
                                        'windows-proxy', 'windows-lan', UPGRADE_SUITE, PROTOCOLS_SUITE, TWOHOP_SUITE])
-    run.add_argument('--config', required=True)
-    run.add_argument('--dry-run', action='store_true')
+    source = run.add_mutually_exclusive_group(required=True)
+    source.add_argument('--config', help='suite-specific execution TOML')
+    source.add_argument('--stand', type=Path, help='shared stand TOML for ' + ', '.join(stand.SUITES))
+    run.add_argument('--case', help='select a windows-failure or windows-lockdown case with --stand')
+    run.add_argument('--dry-run', action='store_true', help='validate the inputs and print a plan without starting VMs')
     run.add_argument('--lab', action='store_true',
                      help='run linux-l3, linux-proxy, linux-l5 or linux-l4 inside the two-machine lab (needs an '
                           'execution.v3 configuration)')
@@ -90,11 +95,21 @@ def main(argv=None):
             command.add_argument("--close", action="store_true",
                                  help="connect to one live run, quit its VM and record completion")
     args = parser.parse_args(argv)
+    if args.command == 'run':
+        if args.stand is not None and args.suite not in stand.SUITES:
+            run.error('this suite requires --config')
+        if args.case is not None and (args.stand is None or args.suite not in ('windows-failure', 'windows-lockdown')):
+            run.error('--case requires --stand and windows-failure or windows-lockdown')
+        if args.stand is not None and args.suite in stand.LINUX_LAB_SUITES:
+            args.lab = True
     if args.command == "recover" and (args.archive and args.close or bool(args.archive or args.close) != bool(args.run_id)):
         parser.error("--run-id goes with exactly one of --archive and --close")
     if args.command == 'lab-smoke' and args.control and (args.canary or args.tunnel):
         parser.error('--control cannot go with --canary or --tunnel')
     try:
+        stand_config = None
+        if args.command == 'run' and args.stand is not None:
+            stand_config = stand.load_execution(args.stand, args.suite, case=args.case)
         if args.command == 'lab-smoke':
             from .lab import load_lab, plan_lab, lab_smoke
             config = load_lab(args.config)
@@ -113,7 +128,7 @@ def main(argv=None):
                            windows_protocols, windows_proxy_lab, windows_smoke, windows_twohop, windows_upgrade)
             if args.lab or args.control or args.diagnostic:
                 raise ValueError('--lab, --control and --diagnostic are not for the Windows suites')
-            config = windows_smoke.load(args.config)
+            config = windows_smoke.load(args.config) if stand_config is None else windows_smoke.validate(stand_config)
             if config['suite'] != args.suite:
                 raise ValueError('configuration is for another suite')
             if args.dry_run:
@@ -133,8 +148,8 @@ def main(argv=None):
                 result = run(config)
                 code = result['exit_code']
         elif args.command == 'run':
-            from .execution import lab_of, load_execution, preflight, suite_of
-            config = load_execution(args.config)
+            from .execution import lab_of, load_execution, preflight, suite_of, validate
+            config = load_execution(args.config) if stand_config is None else validate(stand_config)
             if suite_of(config) != args.suite:
                 raise ValueError('configuration is for another suite')
             # A version 3 configuration is the lab's and nothing else's; versions 1 and 2 never are.

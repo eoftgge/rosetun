@@ -6,6 +6,49 @@ Live QEMU/KVM execution requires Linux x86_64 with KVM, QEMU 10.0.13, `qemu.qmp=
 and (for Windows guests) `swtpm`. Legacy Hyper-V matrices in [../linux/README.md](../linux/README.md)
 and [../windows/README.md](../windows/README.md) remain supported.
 
+## Quick start
+
+On the Linux KVM host, copy [stand.example.toml](../stand.example.toml) to `~/stand.toml`
+and fill in the absolute paths and image and lab hashes for your stand. Prepare the guest images and
+suite artifacts using the Linux and Windows guides below. With `uv` installed, run from the repository root.
+
+```sh
+uv run --locked -m tools.vm.matrix run windows-proxy --stand ~/stand.toml --dry-run
+uv run --locked -m tools.vm.matrix run windows-proxy --stand ~/stand.toml
+```
+
+`uv` installs the pinned QMP dependency. The dry run checks the local inputs and prints the plan.
+
+`--stand` supports `linux-l3`, `linux-proxy`, `windows-proxy`, `windows-failure`, and
+`windows-lockdown`. It selects the two-VM lab for the Linux suites automatically. Use
+`--case` for Windows Failure or Lockdown (defaults to `dns-lock` and `full`, respectively).
+Run state is stored in `<state_root>/<suite>`. For the other suites or custom execution
+settings, pass a suite-specific TOML with `--config`.
+
+### Generate a stand configuration
+
+Prepare a directory with the following files or links to existing files. The generator
+resolves the links before recording paths in `stand.toml`.
+
+- `runs/` and `checkout/` for run state and the checkout used for new builds.
+- `images/linux.qcow2`, `images/lab-v5m.qcow2`, `images/lab-v5n.qcow2`,
+  `images/windows/image.json`, and `images/ovmf/OVMF_CODE.fd`.
+- `lab/ca.crt`, `lab/https.crt`, and `lab/doh.crt` for the certificates installed in the lab.
+- `artifacts/linux-source/`, `artifacts/linux-l3/`, `artifacts/linux-proxy/`,
+  `artifacts/windows/`, `artifacts/sing-box`, and `artifacts/sing-box.exe`.
+
+```sh
+uv run --locked -m tools.vm.prepare_stand ~/rosetun-qemu
+uv run --locked -m tools.vm.prepare_stand ~/rosetun-qemu --build linux-proxy --output /tmp/proxy-stand.toml
+uv run --locked -m tools.vm.matrix run linux-proxy --stand /tmp/proxy-stand.toml
+```
+
+Generation calculates image sizes and SHA-256 hashes and preserves any QEMU settings and lab node port
+from the existing `stand.toml`. The build option stages the selected suite in a new directory under
+`builds/`. Linux needs the supported Debian and Rust toolchain. Windows builds under WSL use native
+`cargo.exe` and need a checkout on a Windows drive. A base Windows image can be prepared separately
+with the [Windows image builder](../windows-image/README.md).
+
 > **Important:** Internal QEMU qualification, offline tests, and evidence packs **never grant
 > release acceptance**. Every assessment and evidence manifest keeps `release_gate: false` and
 > `security_invariants: "UNVERIFIED"`. Parity judgment and release sign-off remain exclusively with

@@ -1,5 +1,6 @@
 import contextlib
 import copy
+import hashlib
 import io
 import json
 from pathlib import Path
@@ -395,6 +396,46 @@ class FileAndCliTests(unittest.TestCase):
             self.assertEqual(first.returncode, 0, first.stderr)
             self.assertEqual(first.stdout, second.stdout)
             self.assertNotIn("run_id", json.loads(first.stdout)["policy"])
+
+
+class StandCliTests(unittest.TestCase):
+    def test_stand_dry_run_validates_each_supported_suite(self):
+        from tools.vm import stand
+        from tools.vm.matrix import execution, windows_list_lab, windows_smoke
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            for directory in ('win-bin', 'qual-images'):
+                (root / directory).mkdir()
+            for name in ('rosetun.exe', 'rosetun-helper-privileged.exe', 'desktop_proxy.exe'):
+                (root / 'win-bin' / name).write_bytes(b'test artifact')
+            for name in ('test-v6d', 'lab-v5m', 'lab-v5n'):
+                (root / 'qual-images' / f'{name}.qcow2').write_bytes(b'test image')
+            (root / 'sing-box.exe').write_bytes(b'test artifact')
+            sample = (ROOT / 'tools/vm/stand.example.toml').read_text(encoding='utf-8')
+            sample = sample.replace('/home/user', root.as_posix()).replace(
+                '/mnt/d/Repositories/rosetun/tools', root.as_posix())
+            source = root / 'stand.toml'
+            source.write_text(sample, encoding='utf-8')
+
+            for suite in stand.SUITES:
+                controller = execution if suite in stand.LINUX_LAB_SUITES else windows_smoke
+                selection = ['--case', 'core'] if suite == 'windows-lockdown' else []
+                with (self.subTest(suite=suite),
+                      patch.object(windows_list_lab, 'SING_BOX_SHA256', hashlib.sha256(b'test artifact').hexdigest()),
+                      patch.object(controller, 'preflight', return_value={}) as preflight,
+                      contextlib.redirect_stdout(io.StringIO()) as output):
+                    code = main(['run', suite, '--stand', str(source), '--dry-run', *selection])
+                    self.assertEqual(code, 0, output.getvalue())
+                    preflight.assert_called_once()
+                    config, = preflight.call_args.args
+                    self.assertEqual(preflight.call_args.kwargs, {'dry_run': True})
+                    self.assertEqual(config['suite'], suite)
+                    self.assertEqual(Path(config['state_directory']), root / 'stand-runs' / suite)
+                    if selection:
+                        self.assertEqual(config['lockdown']['case'], 'core')
+                        self.assertEqual(config['lockdown']['power_cut_repeats'], 0)
+            self.assertFalse((root / 'stand-runs').exists())
 
 
 class RecoverArchiveCliTests(unittest.TestCase):

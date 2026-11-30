@@ -1,0 +1,23 @@
+version = 1
+revision = 5
+requires-python = ">=3.11"
+
+[[package]]
+name = "qemu-qmp"
+version = "0.0.6"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/ea/20/f3fa6bfbcd570a09d5ec65a5398be9251d2bf07398874d2a2c97a05cbdeb/qemu_qmp-0.0.6.tar.gz", hash = "sha256:a3c25d871fab549122b2340810de1f99481002c942a2132476b062aacdbf6e92", size = 81799, upload-time = "2026-03-31T16:50:35.77Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/47/8e/0d41329b82879ee1d4b522566c6d06368119650f8143168f3c3edf2a8afe/qemu_qmp-0.0.6-py3-none-any.whl", hash = "sha256:5d7c5af0e9de427696e3bf72e333965c3a697929f77f6b7ddc30c989fc7b539b", size = 72379, upload-time = "2026-03-31T16:50:34.454Z" },
+]
+
+[[package]]
+name = "rosetun-vm-tools"
+version = "0.0.0"
+source = { virtual = "." }
+dependencies = [
+    { name = "qemu-qmp" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "qemu-qmp", specifier = "==0.0.6" }]

@@ -36,7 +36,7 @@ LINUX_LAB_SUITES = {'linux-l3', 'linux-proxy'}
 
 def sha256_file(path: Path) -> str:
     if not path.is_file():
-        raise SystemExit(f'stand.py: missing required file: {path}')
+        raise FileNotFoundError(f'missing required file: {path}')
     digest = hashlib.sha256()
     with path.open('rb') as handle:
         for chunk in iter(lambda: handle.read(1024 * 1024), b''):
@@ -237,7 +237,7 @@ def render_config(
         suite_block = '\n'.join([
             '[lockdown]',
             f'case = {q(case or "full")}',
-            'power_cut_repeats = 3',
+            f'power_cut_repeats = {0 if case == "core" else 3}',
             'power_cut_delay_seconds = 2',
             'agent_wait_seconds = 180',
             'script_seconds = 120',
@@ -272,6 +272,17 @@ def render_config(
         lab_common_blocks(stand, lab_key, include_ca=True, include_qemu=True),
     ]
     return '\n\n'.join(parts) + '\n'
+
+
+def load_execution(path: Path, suite: str, *, case: str | None = None) -> dict[str, Any]:
+    with path.open('rb') as handle:
+        stand = tomllib.load(handle)
+    try:
+        state_dir = Path(stand['state_root']) / suite
+        rendered = render_config(suite, stand, state_dir, case=case)
+    except KeyError:
+        raise ValueError('missing required stand setting') from None
+    return tomllib.loads(rendered)
 
 
 def build_and_stage(suite: str, stand: dict[str, Any], repo_root: Path) -> None:
@@ -353,7 +364,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.build:
         build_and_stage(args.suite, stand, repo_root)
 
-    rendered = render_config(args.suite, stand, state_dir, case=args.case)
+    try:
+        rendered = render_config(args.suite, stand, state_dir, case=args.case)
+    except FileNotFoundError as error:
+        parser.exit(2, f'stand.py: {error}\n')
     if args.print_config:
         sys.stdout.write(rendered)
         return 0

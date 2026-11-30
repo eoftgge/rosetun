@@ -1,4 +1,4 @@
-# Host stand description for tools/vm/stand.py.
+# Host stand description for tools.vm.matrix run --stand and tools/vm/stand.py.
 # Copy to ~/stand.toml on your Linux/WSL KVM host and adjust paths.
 
 state_root = "/home/user/stand-runs"
