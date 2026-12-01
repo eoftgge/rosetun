@@ -133,11 +133,11 @@ impl Palette {
     /// Rose Garden — deep evergreen forest surfaces paired with signature crimson-rose accents.
     pub(crate) const ROSE_GARDEN: Self = Self {
         light: false,
-        bg: rgb(0x0E1612),
-        panel: rgb(0x121B16),
-        card: rgb(0x16211B),
-        modal: rgb(0x19251F),
-        input: rgb(0x202F27),
+        bg: rgb(0x0C1310),
+        panel: rgb(0x101814),
+        card: rgb(0x131D18),
+        modal: rgb(0x17221C),
+        input: rgb(0x1E2C24),
         border: rgb(0x24362C),
         border_strong: rgb(0x354F41),
         text: rgb(0xEAF2EC),

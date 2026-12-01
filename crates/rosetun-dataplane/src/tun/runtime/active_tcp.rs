@@ -1,13 +1,14 @@
 use std::collections::HashMap;
 use std::io;
 use std::net::{IpAddr, SocketAddr, TcpStream};
+use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use polling::{Events, Poller};
 use socket2::{Domain, Protocol, SockAddr, Socket, Type};
 
-use super::MAX_CLIENTS;
+use super::{MAX_CLIENTS, PACKET_BUDGET};
 use crate::poller::PolledStream;
 
 const ACTIVE_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
@@ -92,7 +93,7 @@ impl ActiveTcpConnector {
         Some(local)
     }
 
-    fn drain_ready(
+    pub(super) fn drain_ready(
         &mut self,
         now: Instant,
         ready: &mut Vec<(TcpStream, SocketAddr)>,
