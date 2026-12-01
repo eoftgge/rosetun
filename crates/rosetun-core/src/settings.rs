@@ -563,8 +563,8 @@ mod tests {
         expected.interface.language = LanguageSetting::Russian;
         assert_eq!(store.load().unwrap(), expected);
 
-        set_accent(&store, AccentPreset::Lilac).unwrap();
-        expected.interface.accent = AccentPreset::Lilac;
+        set_accent(&store, AccentPreset::TokyoNight).unwrap();
+        expected.interface.accent = AccentPreset::TokyoNight;
         assert_eq!(store.load().unwrap(), expected);
 
         let dns = parse_dns_input("1.1.1.1", "cloudflare-dns.com", "443", "/dns-query").unwrap();

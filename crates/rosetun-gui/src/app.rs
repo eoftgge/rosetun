@@ -1244,8 +1244,8 @@ mod tests",
         let store = Store::at(&path);
         assert_eq!(initial_accent(&store), AccentPreset::Rose);
 
-        fs::write(&path, r#"{"interface":{"accent":"teal"}}"#).unwrap();
-        assert_eq!(initial_accent(&store), AccentPreset::Teal);
+        fs::write(&path, r#"{"interface":{"accent":"tokyo_night"}}"#).unwrap();
+        assert_eq!(initial_accent(&store), AccentPreset::TokyoNight);
         fs::write(&path, r#"{"interface":{"scale_percent":125}}"#).unwrap();
         assert_eq!(initial_accent(&store), AccentPreset::Rose);
         fs::write(&path, r#"{"interface":{"accent":"violet"}}"#).unwrap();

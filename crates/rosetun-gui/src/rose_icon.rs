@@ -643,7 +643,7 @@ mod tests {
 
     #[test]
     fn black_and_white_palettes_keep_distinct_tray_states_and_white_marks() {
-        for palette in [&Palette::BLACK, &Palette::WHITE] {
+        for palette in [&Palette::PURE_BLACK, &Palette::ONE_LIGHT] {
             let images =
                 TRAY_STATES.map(|state| rose_icon_rgba(32, RoseIcon::Tray(state), palette));
             assert_eq!(

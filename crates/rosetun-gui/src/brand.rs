@@ -376,7 +376,7 @@ mod tests {
         assert_eq!(scaled.size(), [60, 60]);
         assert_eq!(rasterizations.get(), 2);
 
-        let teal = make_texture(size, AccentPreset::Teal);
+        let teal = make_texture(size, AccentPreset::TokyoNight);
         assert_ne!(teal.id(), first.id());
         assert_eq!(rasterizations.get(), 3);
         assert_eq!(make_texture(size, AccentPreset::Rose).id(), first.id());

@@ -62,7 +62,7 @@ use serde_json::{Map, Value};
 
 /// Bump for every serialized format change, including defaulted fields older releases drop on save.
 /// Add a Value migration and a new fixture; never edit fixtures of released formats.
-pub const CONFIG_VERSION: u32 = 14;
+pub const CONFIG_VERSION: u32 = 15;
 
 pub const EXIT_TRACE_IP: &str = "1.1.1.1";
 pub const EXIT_TRACE_PORT: u16 = 443;
@@ -89,31 +89,32 @@ pub enum LanguageSetting {
 
 /// A ready colour scheme of the client: the accent and the surfaces tinted to match.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "snake_case")]
 pub enum AccentPreset {
     #[default]
     Rose,
-    /// Shown as "Graphite rose"; the stored name stays short.
-    Graphite,
-    Cocoa,
-    Lilac,
-    Teal,
-    Amber,
-    Black,
-    White,
+    RosePine,
+    RosePineDawn,
+    CatppuccinMocha,
+    TokyoNight,
+    Kanagawa,
+    Dracula,
+    PureBlack,
+    OneLight,
 }
 
 impl AccentPreset {
     /// In the order the settings show them.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Rose,
-        Self::Graphite,
-        Self::Cocoa,
-        Self::Lilac,
-        Self::Teal,
-        Self::Amber,
-        Self::Black,
-        Self::White,
+        Self::RosePine,
+        Self::RosePineDawn,
+        Self::CatppuccinMocha,
+        Self::TokyoNight,
+        Self::Kanagawa,
+        Self::Dracula,
+        Self::PureBlack,
+        Self::OneLight,
     ];
 }
 
@@ -434,6 +435,7 @@ pub fn from_json(bytes: &[u8]) -> Result<(AppConfig, Option<u32>), FormatError> 
             11 => migrate_11_to_12(config),
             12 => migrate_12_to_13(config),
             13 => migrate_13_to_14(config),
+            14 => migrate_14_to_15(config),
             _ => return Err(FormatError::UnexpectedValue),
         }
         version += 1;
@@ -449,21 +451,61 @@ pub fn from_json(bytes: &[u8]) -> Result<(AppConfig, Option<u32>), FormatError> 
     ))
 }
 
-fn migrate_13_to_14(config: &mut Map<String, Value>) {
-    if let Some(tun) = config
-        .get_mut("settings")
-        .and_then(|settings| settings.get_mut("tun"))
-        .and_then(Value::as_object_mut)
-    {
-        // The old format treated this field as unknown. Its contents cannot
-        // select a backend during an upgrade.
-        tun.remove("backend");
+fn migrate_1_to_2(_config: &mut Map<String, Value>) {
+    // New fields are supplied by serde defaults; updating the version prevents older writers from dropping them.
+}
+
+fn migrate_2_to_3(config: &mut Map<String, Value>) {
+    config.insert("lists".to_owned(), Value::Array(Vec::new()));
+}
+
+fn migrate_3_to_4(config: &mut Map<String, Value>) {
+    if let Some(settings) = config.get_mut("settings").and_then(Value::as_object_mut) {
+        if settings.get("engine").and_then(Value::as_str) == Some("xray") {
+            settings.insert("engine".to_owned(), Value::from("sing-box"));
+        }
+        settings.insert("xray".to_owned(), Value::from("auto"));
     }
 }
 
-fn migrate_12_to_13(_config: &mut Map<String, Value>) {
-    // Format 13 adds Xray balancer outbounds, stream finalmask, and TLS session resumption;
+fn migrate_4_to_5(config: &mut Map<String, Value>) {
+    config.insert("exits".to_owned(), Value::Array(Vec::new()));
+}
+
+fn migrate_5_to_6(_config: &mut Map<String, Value>) {
+    // Format 6 adds the XHTTP transport; an older release would drop such nodes on save.
+}
+
+fn migrate_6_to_7(config: &mut Map<String, Value>) {
+    // Subscriptions added before format 7 keep the machine-wide device ID, or the
+    // provider's panel would count the computer as a new device.
+    let Some(subscriptions) = config
+        .get_mut("subscriptions")
+        .and_then(Value::as_array_mut)
+    else {
+        return;
+    };
+    for subscription in subscriptions.iter_mut().filter_map(Value::as_object_mut) {
+        subscription.insert("hwid_scope".to_owned(), Value::from("machine"));
+    }
+}
+
+fn migrate_7_to_8(_config: &mut Map<String, Value>) {
+    // Format 8 adds external proxy outbounds; older writers must refuse this file.
+}
+
+fn migrate_8_to_9(_config: &mut Map<String, Value>) {
+    // Missing dependencies retain the standalone path, and a missing
+    // `interface.delay_mode` reads as the default.
+}
+
+fn migrate_9_to_10(_config: &mut Map<String, Value>) {
+    // Format 10 adds the country flag preference (serde default) and TUIC / AnyTLS outbounds;
     // older writers must refuse this file.
+}
+
+fn migrate_10_to_11(_config: &mut Map<String, Value>) {
+    // Format 11 adds WireGuard outbounds; older writers must refuse this file.
 }
 
 fn migrate_11_to_12(config: &mut Map<String, Value>) {
@@ -508,61 +550,45 @@ fn migrate_11_to_12(config: &mut Map<String, Value>) {
     }
 }
 
-fn migrate_10_to_11(_config: &mut Map<String, Value>) {
-    // Format 11 adds WireGuard outbounds; older writers must refuse this file.
-}
-
-fn migrate_9_to_10(_config: &mut Map<String, Value>) {
-    // Format 10 adds the country flag preference (serde default) and TUIC / AnyTLS outbounds;
+fn migrate_12_to_13(_config: &mut Map<String, Value>) {
+    // Format 13 adds Xray balancer outbounds, stream finalmask, and TLS session resumption;
     // older writers must refuse this file.
 }
 
-fn migrate_8_to_9(_config: &mut Map<String, Value>) {
-    // Missing dependencies retain the standalone path, and a missing
-    // `interface.delay_mode` reads as the default.
-}
-
-fn migrate_7_to_8(_config: &mut Map<String, Value>) {
-    // Format 8 adds external proxy outbounds; older writers must refuse this file.
-}
-
-fn migrate_1_to_2(_config: &mut Map<String, Value>) {
-    // New fields are supplied by serde defaults; updating the version prevents older writers from dropping them.
-}
-
-fn migrate_2_to_3(config: &mut Map<String, Value>) {
-    config.insert("lists".to_owned(), Value::Array(Vec::new()));
-}
-
-fn migrate_3_to_4(config: &mut Map<String, Value>) {
-    if let Some(settings) = config.get_mut("settings").and_then(Value::as_object_mut) {
-        if settings.get("engine").and_then(Value::as_str) == Some("xray") {
-            settings.insert("engine".to_owned(), Value::from("sing-box"));
-        }
-        settings.insert("xray".to_owned(), Value::from("auto"));
+fn migrate_13_to_14(config: &mut Map<String, Value>) {
+    if let Some(tun) = config
+        .get_mut("settings")
+        .and_then(|settings| settings.get_mut("tun"))
+        .and_then(Value::as_object_mut)
+    {
+        // The old format treated this field as unknown. Its contents cannot
+        // select a backend during an upgrade.
+        tun.remove("backend");
     }
 }
 
-fn migrate_4_to_5(config: &mut Map<String, Value>) {
-    config.insert("exits".to_owned(), Value::Array(Vec::new()));
-}
-
-fn migrate_5_to_6(_config: &mut Map<String, Value>) {
-    // Format 6 adds the XHTTP transport; an older release would drop such nodes on save.
-}
-
-fn migrate_6_to_7(config: &mut Map<String, Value>) {
-    // Subscriptions added before format 7 keep the machine-wide device ID, or the
-    // provider's panel would count the computer as a new device.
-    let Some(subscriptions) = config
-        .get_mut("subscriptions")
-        .and_then(Value::as_array_mut)
+fn migrate_14_to_15(config: &mut Map<String, Value>) {
+    let Some(accent_mut) = config
+        .get_mut("interface")
+        .and_then(|interface| interface.get_mut("accent"))
     else {
         return;
     };
-    for subscription in subscriptions.iter_mut().filter_map(Value::as_object_mut) {
-        subscription.insert("hwid_scope".to_owned(), Value::from("machine"));
-    }
+
+    let migrated = match accent_mut.as_str().unwrap_or_default() {
+        "rose" => "rose",
+        "graphite" | "rose_pine" => "rose_pine",
+        "lilac" | "catppuccin_mocha" => "catppuccin_mocha",
+        "teal" | "tokyo_night" => "tokyo_night",
+        "cocoa" | "amber" | "kanagawa" => "kanagawa",
+        "dracula" => "dracula",
+        "black" | "pure_black" => "pure_black",
+        "white" | "one_light" => "one_light",
+        "rose_pine_dawn" => "rose_pine_dawn",
+        _ => "rose",
+    };
+
+    *accent_mut = Value::String(migrated.into());
 }
 
 impl AppConfig {

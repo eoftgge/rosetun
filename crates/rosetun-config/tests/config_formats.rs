@@ -29,6 +29,7 @@ const V11: &[u8] = include_bytes!("fixtures/v11.json");
 const V12: &[u8] = include_bytes!("fixtures/v12.json");
 const V13: &[u8] = include_bytes!("fixtures/v13.json");
 const V14: &[u8] = include_bytes!("fixtures/v14.json");
+const V15: &[u8] = include_bytes!("fixtures/v15.json");
 
 #[test]
 fn subscription_vpn_updates_are_enabled_when_migrating_released_settings() {
@@ -195,7 +196,7 @@ fn format_six_config() -> AppConfig {
 fn format_seven_config() -> AppConfig {
     let mut config = format_six_config();
     config.subscriptions[1].hwid_scope = HwidScope::Provider;
-    config.interface.accent = AccentPreset::Teal;
+    config.interface.accent = AccentPreset::TokyoNight;
     config.interface.recent_servers = vec![
         Selection {
             subscription: SubscriptionId::new("subscription-one"),
@@ -224,10 +225,85 @@ fn value(bytes: &[u8]) -> Value {
     serde_json::from_slice(bytes).expect("fixture contains JSON")
 }
 
+fn with_migrated_accent(mut config: Value) -> Value {
+    if let Some(accent) = config
+        .get_mut("interface")
+        .and_then(|interface| interface.get_mut("accent"))
+    {
+        let migrated = match accent.as_str().unwrap_or_default() {
+            "rose" => "rose",
+            "graphite" | "rose_pine" => "rose_pine",
+            "lilac" | "catppuccin_mocha" => "catppuccin_mocha",
+            "teal" | "tokyo_night" => "tokyo_night",
+            "cocoa" | "amber" | "kanagawa" => "kanagawa",
+            "dracula" => "dracula",
+            "black" | "pure_black" => "pure_black",
+            "white" | "one_light" => "one_light",
+            _ => "rose",
+        };
+        *accent = json!(migrated);
+    }
+    config
+}
+
+#[test]
+fn migration_from_fourteen_remaps_accents_to_format_fifteen() {
+    let (migrated, migrated_from) = from_json(V14).expect("version fourteen should migrate");
+    let (current, current_migrated) = from_json(V15).expect("version fifteen should load");
+    assert_eq!(migrated_from, Some(14));
+    assert_eq!(current_migrated, None);
+    assert_eq!(migrated.version, CONFIG_VERSION);
+    assert_eq!(migrated, current);
+
+    for (legacy, expected_preset, expected_key) in [
+        ("rose", AccentPreset::Rose, "rose"),
+        ("graphite", AccentPreset::RosePine, "rose_pine"),
+        ("lilac", AccentPreset::CatppuccinMocha, "catppuccin_mocha"),
+        ("teal", AccentPreset::TokyoNight, "tokyo_night"),
+        ("cocoa", AccentPreset::Kanagawa, "kanagawa"),
+        ("amber", AccentPreset::Kanagawa, "kanagawa"),
+        ("black", AccentPreset::PureBlack, "pure_black"),
+        ("white", AccentPreset::OneLight, "one_light"),
+        ("unknown_legacy", AccentPreset::Rose, "rose"),
+    ] {
+        let mut input = value(V14);
+        input["interface"]["accent"] = json!(legacy);
+
+        let (config, migrated_from) =
+            from_json(&serde_json::to_vec(&input).unwrap()).expect("version fourteen migrates");
+        assert_eq!(migrated_from, Some(14));
+        assert_eq!(config.interface.accent, expected_preset);
+        assert_eq!(
+            serde_json::to_value(&config).unwrap()["interface"]["accent"],
+            json!(expected_key),
+            "legacy accent {legacy} must serialize as {expected_key}"
+        );
+    }
+
+    for (preset, key) in [
+        (AccentPreset::Rose, "rose"),
+        (AccentPreset::RosePine, "rose_pine"),
+        (AccentPreset::CatppuccinMocha, "catppuccin_mocha"),
+        (AccentPreset::TokyoNight, "tokyo_night"),
+        (AccentPreset::Kanagawa, "kanagawa"),
+        (AccentPreset::Dracula, "dracula"),
+        (AccentPreset::PureBlack, "pure_black"),
+        (AccentPreset::OneLight, "one_light"),
+    ] {
+        let mut input = value(V15);
+        input["interface"]["accent"] = json!(key);
+
+        let (config, migrated_from) =
+            from_json(&serde_json::to_vec(&input).unwrap()).expect("version fifteen loads");
+        assert_eq!(migrated_from, None);
+        assert_eq!(config.interface.accent, preset);
+    }
+}
+
 #[test]
 fn released_configurations_migrate_to_the_expected_configuration() {
     assert_eq!(
-        CONFIG_VERSION, 14,
+        CONFIG_VERSION, 15,
         "update the current fixture when bumping the settings format"
     );
     let expected = expected_migrated_legacy_config();
@@ -462,7 +538,7 @@ fn current_configuration_fixture_guards_the_serialized_format() {
     });
     expected.interface.auto_update_lists = false;
     expected.lists[0].auto_update = false;
-    let (loaded, migrated_from) = from_json(V14).expect("current fixture should load");
+    let (loaded, migrated_from) = from_json(V15).expect("current fixture should load");
 
     assert_eq!(migrated_from, None);
     assert_eq!(loaded, expected);
@@ -494,7 +570,7 @@ fn current_configuration_fixture_guards_the_serialized_format() {
     );
     assert_eq!(
         serde_json::to_value(&expected).expect("serialize expected configuration"),
-        value(V14),
+        value(V15),
         "the serialized configuration shape changed; keep the current fixture in sync"
     );
 }
@@ -518,7 +594,7 @@ fn saved_tun_backend_names_are_ignored() {
 fn migration_from_twelve_preserves_saved_settings() {
     let (config, migrated_from) = from_json(V12).unwrap();
     assert_eq!(migrated_from, Some(12));
-    let mut expected = value(V12);
+    let mut expected = with_migrated_accent(value(V12));
     expected["version"] = json!(CONFIG_VERSION);
     assert_eq!(serde_json::to_value(config).unwrap(), expected);
 }
@@ -548,7 +624,7 @@ fn with_migrated_templates(mut config: Value) -> Value {
             }
         }
     }
-    config
+    with_migrated_accent(config)
 }
 
 #[test]
@@ -765,13 +841,13 @@ fn a_format_seven_interface_without_recent_servers_has_none() {
 fn every_accent_keeps_its_stored_name() {
     for (accent, name) in [
         (AccentPreset::Rose, "rose"),
-        (AccentPreset::Graphite, "graphite"),
-        (AccentPreset::Cocoa, "cocoa"),
-        (AccentPreset::Lilac, "lilac"),
-        (AccentPreset::Teal, "teal"),
-        (AccentPreset::Amber, "amber"),
-        (AccentPreset::Black, "black"),
-        (AccentPreset::White, "white"),
+        (AccentPreset::RosePine, "rose_pine"),
+        (AccentPreset::CatppuccinMocha, "catppuccin_mocha"),
+        (AccentPreset::TokyoNight, "tokyo_night"),
+        (AccentPreset::Kanagawa, "kanagawa"),
+        (AccentPreset::Dracula, "dracula"),
+        (AccentPreset::PureBlack, "pure_black"),
+        (AccentPreset::OneLight, "one_light"),
     ] {
         assert_eq!(serde_json::to_value(accent).unwrap(), json!(name));
     }

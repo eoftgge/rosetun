@@ -173,13 +173,14 @@ fn language_label(setting: LanguageSetting) -> String {
 fn accent_label(accent: AccentPreset) -> String {
     match accent {
         AccentPreset::Rose => tr!("accent-rose"),
-        AccentPreset::Graphite => tr!("accent-graphite-rose"),
-        AccentPreset::Cocoa => tr!("accent-cocoa"),
-        AccentPreset::Lilac => tr!("accent-lilac"),
-        AccentPreset::Teal => tr!("accent-teal"),
-        AccentPreset::Amber => tr!("accent-amber"),
-        AccentPreset::Black => tr!("accent-black"),
-        AccentPreset::White => tr!("accent-white"),
+        AccentPreset::RosePine => tr!("accent-rose-pine"),
+        AccentPreset::RosePineDawn => tr!("accent-rose-pine-dawn"),
+        AccentPreset::CatppuccinMocha => tr!("accent-catppuccin-mocha"),
+        AccentPreset::TokyoNight => tr!("accent-tokyo-night"),
+        AccentPreset::Kanagawa => tr!("accent-kanagawa"),
+        AccentPreset::Dracula => tr!("accent-dracula"),
+        AccentPreset::PureBlack => tr!("accent-pure-black"),
+        AccentPreset::OneLight => tr!("accent-one-light"),
     }
 }
 
@@ -2207,7 +2208,6 @@ mod pending_notice_tests {
                     assert!(rect.right() <= size.x, "{mode:?}: {rect:?}");
                 }
                 screen.click_text(&delay_mode_label(other), &mut show);
-                drop(show);
                 assert!(
                     actions.iter().any(
                         |action| matches!(action, Action::SetDelayMode(mode) if *mode == other)

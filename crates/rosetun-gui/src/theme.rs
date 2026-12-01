@@ -129,142 +129,173 @@ impl Palette {
         accent_light: rgb(0xE86A80),
         accent_pale: rgb(0xF4B6C1),
     };
-    pub(crate) const LILAC: Self = Self {
+
+    /// Rosé Pine (Main) — deep indigo-plum surfaces with Love / Rose accents.
+    pub(crate) const ROSE_PINE: Self = Self {
         light: false,
-        bg: rgb(0x120F17),
-        panel: rgb(0x16121B),
-        card: rgb(0x1B1622),
-        modal: rgb(0x1D1724),
-        input: rgb(0x261F30),
-        border: rgb(0x2E2639),
-        border_strong: rgb(0x3D324B),
-        text: rgb(0xEFEBF3),
-        text_muted: rgb(0xB3ABBF),
-        text_dim: rgb(0x9A90A8),
-        on_accent: rgb(0xEFEBF3),
-        accent_dark: rgb(0x4E3178),
-        accent_base: rgb(0x7A4DB8),
-        accent_bright: rgb(0x8C60CC),
-        accent_light: rgb(0xB48CE8),
-        accent_pale: rgb(0xDCC6F4),
+        bg: rgb(0x15131F),
+        panel: rgb(0x191724),
+        card: rgb(0x1C1A28),
+        modal: rgb(0x201D2D),
+        input: rgb(0x262336),
+        border: rgb(0x2E2A40),
+        border_strong: rgb(0x403B56),
+        text: rgb(0xE0DEF4),
+        text_muted: rgb(0xACA8C6),
+        text_dim: rgb(0x908CAA),
+        on_accent: rgb(0xFAF4ED),
+        accent_dark: rgb(0x8C314C),
+        accent_base: rgb(0xB54263),
+        accent_bright: rgb(0xCC5275),
+        accent_light: rgb(0xEB6F92),
+        accent_pale: rgb(0xEBBCBA),
     };
-    pub(crate) const TEAL: Self = Self {
-        light: false,
-        bg: rgb(0x0D1414),
-        panel: rgb(0x111818),
-        card: rgb(0x141D1E),
-        modal: rgb(0x151F20),
-        input: rgb(0x1C2829),
-        border: rgb(0x233132),
-        border_strong: rgb(0x2F4142),
-        text: rgb(0xEAF2F1),
-        text_muted: rgb(0xA6B8B6),
-        text_dim: rgb(0x859896),
-        on_accent: rgb(0xEAF2F1),
-        accent_dark: rgb(0x134A45),
-        accent_base: rgb(0x1E7870),
-        accent_bright: rgb(0x279086),
-        accent_light: rgb(0x5FC4B9),
-        accent_pale: rgb(0xB5EAE4),
-    };
-    /// Neutral surfaces with the rose accent.
-    pub(crate) const GRAPHITE: Self = Self {
-        light: false,
-        bg: rgb(0x121214),
-        panel: rgb(0x161618),
-        card: rgb(0x1A1A1D),
-        modal: rgb(0x1C1C1F),
-        input: rgb(0x242428),
-        border: rgb(0x2C2C31),
-        border_strong: rgb(0x3A3A41),
-        text: rgb(0xEEEEF0),
-        text_muted: rgb(0xB1B1B9),
-        text_dim: rgb(0x8F8F99),
-        on_accent: rgb(0xEEEEF0),
-        accent_dark: rgb(0x8C2338),
-        accent_base: rgb(0xC2374F),
-        accent_bright: rgb(0xD9475F),
-        accent_light: rgb(0xE86A80),
-        accent_pale: rgb(0xF4B6C1),
-    };
-    /// Warm dark greys with a muted cocoa rose.
-    pub(crate) const COCOA: Self = Self {
-        light: false,
-        bg: rgb(0x141211),
-        panel: rgb(0x181615),
-        card: rgb(0x1C1A18),
-        modal: rgb(0x1E1C1A),
-        input: rgb(0x262320),
-        border: rgb(0x2F2B28),
-        border_strong: rgb(0x3D3834),
-        text: rgb(0xF0ECE9),
-        text_muted: rgb(0xB6AEA8),
-        text_dim: rgb(0x958C85),
-        on_accent: rgb(0xF0ECE9),
-        accent_dark: rgb(0x5A3A30),
-        accent_base: rgb(0x8A5646),
-        accent_bright: rgb(0x9E6656),
-        accent_light: rgb(0xC99A88),
-        accent_pale: rgb(0xE8D2C8),
-    };
-    pub(crate) const AMBER: Self = Self {
-        light: false,
-        bg: rgb(0x15100B),
-        panel: rgb(0x19140E),
-        card: rgb(0x1F1912),
-        modal: rgb(0x211A13),
-        input: rgb(0x2B2219),
-        border: rgb(0x352A1F),
-        border_strong: rgb(0x45372A),
-        text: rgb(0xF4EEE6),
-        text_muted: rgb(0xBEB1A1),
-        text_dim: rgb(0x9C8D7B),
-        on_accent: rgb(0xF4EEE6),
-        accent_dark: rgb(0x6B4210),
-        accent_base: rgb(0x99601A),
-        accent_bright: rgb(0xB37224),
-        accent_light: rgb(0xE3A04A),
-        accent_pale: rgb(0xF6DAA8),
-    };
-    /// Deep OLED obsidian with a calm steel-graphite accent and crisp white text.
-    pub(crate) const BLACK: Self = Self {
-        light: false,
-        bg: rgb(0x050506),
-        panel: rgb(0x09090B),
-        card: rgb(0x0E0E11),
-        modal: rgb(0x121216),
-        input: rgb(0x17171C),
-        border: rgb(0x23232A),
-        border_strong: rgb(0x363642),
-        text: rgb(0xF2F2F5),
-        text_muted: rgb(0xA9A9B5),
-        text_dim: rgb(0x868694),
-        on_accent: rgb(0xF2F2F5),
-        accent_dark: rgb(0x3E4250),
-        accent_base: rgb(0x585D70),
-        accent_bright: rgb(0x70768C),
-        accent_light: rgb(0xB2B8C9),
-        accent_pale: rgb(0xE0E4F0),
-    };
-    /// Soft porcelain white with the signature rose accent.
-    pub(crate) const WHITE: Self = Self {
+
+    /// Rosé Pine Dawn — warm parchment surfaces with deep indigo text and Dawn Love accent.
+    pub(crate) const ROSE_PINE_DAWN: Self = Self {
         light: true,
-        bg: rgb(0xF6F3F5),
-        panel: rgb(0xFAF8F9),
+        bg: rgb(0xF5EEE8),
+        panel: rgb(0xFCF8F3),
+        card: rgb(0xFFFAF3),
+        modal: rgb(0xFFFAF3),
+        input: rgb(0xF2E9E1),
+        border: rgb(0xE9E0DA),
+        border_strong: rgb(0xCEC4BE),
+        text: rgb(0x3B3754),
+        text_muted: rgb(0x575279),
+        text_dim: rgb(0x6A6587),
+        on_accent: rgb(0xFFFAF3),
+        accent_dark: rgb(0x822E47),
+        accent_base: rgb(0xAD4F6A),
+        accent_bright: rgb(0xBD5D78),
+        accent_light: rgb(0x983C57),
+        accent_pale: rgb(0xF6E6EA),
+    };
+
+    /// Catppuccin Mocha — Crust/Mantle/Base surfaces with calm deep Mauve fills and canonical Mauve links.
+    pub(crate) const CATPPUCCIN_MOCHA: Self = Self {
+        light: false,
+        bg: rgb(0x11111B),
+        panel: rgb(0x161623),
+        card: rgb(0x1A1A28),
+        modal: rgb(0x1F1F30),
+        input: rgb(0x26263A),
+        border: rgb(0x2E3044),
+        border_strong: rgb(0x45475A),
+        text: rgb(0xCDD6F4),
+        text_muted: rgb(0xA6ADC8),
+        text_dim: rgb(0x8F95B0),
+        on_accent: rgb(0xF5F0FF),
+        accent_dark: rgb(0x5B3D8F),
+        accent_base: rgb(0x7852BA),
+        accent_bright: rgb(0x8F6AD1),
+        accent_light: rgb(0xCBA6F7),
+        accent_pale: rgb(0xE6D5FC),
+    };
+
+    /// Tokyo Night — nocturnal navy surfaces with blue0 fills and Tokyo Night blue highlights.
+    pub(crate) const TOKYO_NIGHT: Self = Self {
+        light: false,
+        bg: rgb(0x13141D),
+        panel: rgb(0x171824),
+        card: rgb(0x191B28),
+        modal: rgb(0x1E2131),
+        input: rgb(0x24283B),
+        border: rgb(0x2B3045),
+        border_strong: rgb(0x414868),
+        text: rgb(0xC0CAF5),
+        text_muted: rgb(0xA3AED6),
+        text_dim: rgb(0x8B94BD),
+        on_accent: rgb(0xEEF2FF),
+        accent_dark: rgb(0x2B4075),
+        accent_base: rgb(0x3D59A1),
+        accent_bright: rgb(0x4F6EC2),
+        accent_light: rgb(0x7AA2F7),
+        accent_pale: rgb(0xB4CDFC),
+    };
+
+    /// Kanagawa (Wave) — sumi-ink surfaces, fujiWhite text, deep ochre fills and carpYellow highlights.
+    pub(crate) const KANAGAWA: Self = Self {
+        light: false,
+        bg: rgb(0x14141B),
+        panel: rgb(0x181820),
+        card: rgb(0x1B1B24),
+        modal: rgb(0x1F1F2A),
+        input: rgb(0x262633),
+        border: rgb(0x2F2F3E),
+        border_strong: rgb(0x444459),
+        text: rgb(0xDCD7BA),
+        text_muted: rgb(0xB3AE98),
+        text_dim: rgb(0x969384),
+        on_accent: rgb(0xF5F2E6),
+        accent_dark: rgb(0x6A4B1B),
+        accent_base: rgb(0x8A6022),
+        accent_bright: rgb(0xA3732B),
+        accent_light: rgb(0xE6C384),
+        accent_pale: rgb(0xF3DFB8),
+    };
+
+    /// Dracula — dark slate-indigo surfaces with calm deep purple fills and Dracula Purple highlights.
+    pub(crate) const DRACULA: Self = Self {
+        light: false,
+        bg: rgb(0x14151D),
+        panel: rgb(0x171821),
+        card: rgb(0x1A1B25),
+        modal: rgb(0x1F202C),
+        input: rgb(0x262836),
+        border: rgb(0x2F3142),
+        border_strong: rgb(0x44475A),
+        text: rgb(0xF8F8F2),
+        text_muted: rgb(0xB4BCD6),
+        text_dim: rgb(0x8F98BA),
+        on_accent: rgb(0xF8F8F2),
+        accent_dark: rgb(0x56398F),
+        accent_base: rgb(0x764EC2),
+        accent_bright: rgb(0x8C64D8),
+        accent_light: rgb(0xBD93F9),
+        accent_pale: rgb(0xE2CEFD),
+    };
+
+    /// Pure Black — true #000000 OLED canvas with calm steel-graphite accent.
+    pub(crate) const PURE_BLACK: Self = Self {
+        light: false,
+        bg: rgb(0x000000),
+        panel: rgb(0x060608),
+        card: rgb(0x0C0C0F),
+        modal: rgb(0x111115),
+        input: rgb(0x16161B),
+        border: rgb(0x222229),
+        border_strong: rgb(0x363642),
+        text: rgb(0xF5F5F7),
+        text_muted: rgb(0xA6A6B2),
+        text_dim: rgb(0x868694),
+        on_accent: rgb(0xF5F5F7),
+        accent_dark: rgb(0x3A3E4C),
+        accent_base: rgb(0x525769),
+        accent_bright: rgb(0x6B7187),
+        accent_light: rgb(0xB4BACB),
+        accent_pale: rgb(0xE2E6F2),
+    };
+
+    /// Atom One Light — crisp neutral light surfaces with signature One Light blue.
+    pub(crate) const ONE_LIGHT: Self = Self {
+        light: true,
+        bg: rgb(0xF3F3F5),
+        panel: rgb(0xFAFAFA),
         card: rgb(0xFFFFFF),
         modal: rgb(0xFFFFFF),
-        input: rgb(0xF3EFF2),
-        border: rgb(0xE6DFE3),
-        border_strong: rgb(0xCCC2C8),
-        text: rgb(0x1B1519),
-        text_muted: rgb(0x594C54),
-        text_dim: rgb(0x6F6169),
+        input: rgb(0xEFEFF2),
+        border: rgb(0xE4E4EA),
+        border_strong: rgb(0xC6C6CE),
+        text: rgb(0x383A42),
+        text_muted: rgb(0x545763),
+        text_dim: rgb(0x646775),
         on_accent: rgb(0xFFFFFF),
-        accent_dark: rgb(0x8A1E34),
-        accent_base: rgb(0xC2374F),
-        accent_bright: rgb(0xD4445D),
-        accent_light: rgb(0x9E263D),
-        accent_pale: rgb(0xFBE8EC),
+        accent_dark: rgb(0x1E449E),
+        accent_base: rgb(0x2F62D6),
+        accent_bright: rgb(0x4078F2),
+        accent_light: rgb(0x2451BA),
+        accent_pale: rgb(0xE8F0FE),
     };
 
     pub(crate) const fn disabled(&self) -> Color32 {
@@ -328,15 +359,16 @@ impl Palette {
 }
 
 /// In the order of `AccentPreset::ALL`.
-static PALETTES: [Palette; 8] = [
+static PALETTES: [Palette; 9] = [
     Palette::ROSE,
-    Palette::GRAPHITE,
-    Palette::COCOA,
-    Palette::LILAC,
-    Palette::TEAL,
-    Palette::AMBER,
-    Palette::BLACK,
-    Palette::WHITE,
+    Palette::ROSE_PINE,
+    Palette::ROSE_PINE_DAWN,
+    Palette::CATPPUCCIN_MOCHA,
+    Palette::TOKYO_NIGHT,
+    Palette::KANAGAWA,
+    Palette::DRACULA,
+    Palette::PURE_BLACK,
+    Palette::ONE_LIGHT,
 ];
 
 /// Index into `PALETTES`; changed between frames, read on every paint.
@@ -363,13 +395,14 @@ pub(crate) fn palette_of(accent: AccentPreset) -> &'static Palette {
 fn palette_index(accent: AccentPreset) -> u8 {
     match accent {
         AccentPreset::Rose => 0,
-        AccentPreset::Graphite => 1,
-        AccentPreset::Cocoa => 2,
-        AccentPreset::Lilac => 3,
-        AccentPreset::Teal => 4,
-        AccentPreset::Amber => 5,
-        AccentPreset::Black => 6,
-        AccentPreset::White => 7,
+        AccentPreset::RosePine => 1,
+        AccentPreset::RosePineDawn => 2,
+        AccentPreset::CatppuccinMocha => 3,
+        AccentPreset::TokyoNight => 4,
+        AccentPreset::Kanagawa => 5,
+        AccentPreset::Dracula => 6,
+        AccentPreset::PureBlack => 7,
+        AccentPreset::OneLight => 8,
     }
 }
 
@@ -737,11 +770,11 @@ mod tests {
             assert_eq!(usize::from(palette_index(accent)), index);
             assert!(std::ptr::eq(palette_of(accent), &PALETTES[index]));
         }
-        assert_eq!(palette_of(AccentPreset::Teal), &Palette::TEAL);
-        assert_eq!(palette_of(AccentPreset::Cocoa), &Palette::COCOA);
-        assert_eq!(palette_of(AccentPreset::Amber), &Palette::AMBER);
-        assert_eq!(palette_of(AccentPreset::Black), &Palette::BLACK);
-        assert_eq!(palette_of(AccentPreset::White), &Palette::WHITE);
+        assert_eq!(palette_of(AccentPreset::Dracula), &Palette::DRACULA);
+        assert_eq!(palette_of(AccentPreset::PureBlack), &Palette::PURE_BLACK);
+        assert_eq!(palette_of(AccentPreset::RosePine), &Palette::ROSE_PINE);
+        assert_eq!(palette_of(AccentPreset::Kanagawa), &Palette::KANAGAWA);
+        assert_eq!(palette_of(AccentPreset::OneLight), &Palette::ONE_LIGHT);
     }
 
     #[test]
