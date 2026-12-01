@@ -327,7 +327,11 @@ fn choosing_an_accent_saves_it_and_switches_the_palette_it_selects() {
 
     let mut state = State::default();
 
-    assert!(state.act(Action::SetAccent(AccentPreset::TokyoNight)).is_none());
+    assert!(
+        state
+            .act(Action::SetAccent(AccentPreset::TokyoNight))
+            .is_none()
+    );
 
     state.config_ready = true;
     assert_eq!(state.config.interface.accent, AccentPreset::Rose);
@@ -337,7 +341,11 @@ fn choosing_an_accent_saves_it_and_switches_the_palette_it_selects() {
         Some(Job::SetAccent(AccentPreset::TokyoNight))
     ));
     assert!(state.operations.settings.is_some());
-    assert!(state.act(Action::SetAccent(AccentPreset::Kanagawa)).is_none());
+    assert!(
+        state
+            .act(Action::SetAccent(AccentPreset::Kanagawa))
+            .is_none()
+    );
 
     state.reduce(WorkerEvent::SetAccent(Ok(())));
     assert!(state.operations.settings.is_none());
@@ -350,8 +358,15 @@ fn choosing_an_accent_saves_it_and_switches_the_palette_it_selects() {
     });
 
     assert_eq!(state.config.interface.accent, AccentPreset::TokyoNight);
-    assert_eq!(palette_of(state.config.interface.accent), &Palette::TOKYO_NIGHT);
-    assert!(state.act(Action::SetAccent(AccentPreset::TokyoNight)).is_none());
+    assert_eq!(
+        palette_of(state.config.interface.accent),
+        &Palette::TOKYO_NIGHT
+    );
+    assert!(
+        state
+            .act(Action::SetAccent(AccentPreset::TokyoNight))
+            .is_none()
+    );
 }
 
 #[test]
@@ -1091,7 +1106,11 @@ fn repeated_clicks_on_one_setting_save_only_the_last() {
         state.act(Action::SetAccent(AccentPreset::TokyoNight)),
         Some(Job::SetAccent(AccentPreset::TokyoNight))
     ));
-    assert!(state.act(Action::SetAccent(AccentPreset::Everforest)).is_none());
+    assert!(
+        state
+            .act(Action::SetAccent(AccentPreset::Everforest))
+            .is_none()
+    );
     assert!(state.act(Action::SetAccent(AccentPreset::Rose)).is_none());
 
     let mut config = state.config.clone();
@@ -1128,7 +1147,11 @@ fn different_settings_queued_during_a_save_go_out_in_order() {
         Some(Job::Setting(SettingChange::ReduceMotion(true)))
     ));
     assert!(state.act(Action::SetCheckUpdates(false)).is_none());
-    assert!(state.act(Action::SetAccent(AccentPreset::Everforest)).is_none());
+    assert!(
+        state
+            .act(Action::SetAccent(AccentPreset::Everforest))
+            .is_none()
+    );
     state.reduce(WorkerEvent::Setting(
         SettingChange::ReduceMotion(true),
         Ok(()),
@@ -1159,7 +1182,11 @@ fn a_failed_save_keeps_its_error_and_the_queue_behind_it() {
         state.act(Action::SetReduceMotion(true)),
         Some(Job::Setting(SettingChange::ReduceMotion(true)))
     ));
-    assert!(state.act(Action::SetAccent(AccentPreset::Everforest)).is_none());
+    assert!(
+        state
+            .act(Action::SetAccent(AccentPreset::Everforest))
+            .is_none()
+    );
     state.reduce(WorkerEvent::Setting(
         SettingChange::ReduceMotion(true),
         Err(rosetun_core::SettingsError::Store(StoreError::NoConfigDir)),

@@ -275,7 +275,7 @@ impl Default for State {
     }
 }
 
-#[allow(dead_code)]
+#[allow(dead_code, reason = "Perhaps some actions will come in handy in the future")]
 pub(crate) enum Action {
     ShowConnection,
     OpenTraffic,
