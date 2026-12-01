@@ -106,6 +106,23 @@ impl fmt::Debug for MixedTcp {
     }
 }
 
+/// Outcome of in-place TCP NAT translation for a packet read from TUN.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TcpAction {
+    /// The packet was rewritten in place and should be injected back into TUN.
+    Forward,
+    /// The packet should be silently dropped.
+    Drop,
+    /// The packet is an orphaned non-SYN client segment; inject a synthetic RST.
+    Reset,
+}
+
+enum RedirectPlan {
+    Forward(SocketAddr, SocketAddr),
+    Drop,
+    Reset,
+}
+
 impl MixedTcp {
     pub fn new(redirects: impl IntoIterator<Item = TcpRedirect>) -> Result<Self, RedirectError> {
         Self::from_configs(redirects.into_iter().map(|redirect| {
@@ -255,7 +272,7 @@ impl MixedTcp {
         is_rst: bool,
         now: Instant,
         open_local: F,
-    ) -> Result<Option<(SocketAddr, SocketAddr)>, RedirectError>
+    ) -> Result<RedirectPlan, RedirectError>
     where
         F: FnOnce(IpAddr, SocketAddr) -> Option<SocketAddr>,
     {
@@ -275,7 +292,7 @@ impl MixedTcp {
                     // bare SYN (SYN without ACK) only exists to prime
                     // nf_conntrack and must never be forwarded to the client.
                     if config.listener_port.is_none() && starts_connection {
-                        return Ok(None);
+                        return Ok(RedirectPlan::Drop);
                     }
                     mapping.saw_reply = true;
                     if is_rst {
@@ -287,16 +304,16 @@ impl MixedTcp {
                             State::Pending | State::Accepted => State::Closed { until: rst_until },
                         };
                     }
-                    return Ok(Some((original.destination, original.source)));
+                    return Ok(RedirectPlan::Forward(original.destination, original.source));
                 }
-                return Ok(None);
+                return Ok(RedirectPlan::Drop);
             }
             if config
                 .listener_port
                 .is_some_and(|port| flow.source.port() == port)
             {
                 // Only this listener can send a segment on the reverse mapping.
-                return Ok(None);
+                return Ok(RedirectPlan::Drop);
             }
         }
         if flow.source.ip() != config.local
@@ -304,7 +321,7 @@ impl MixedTcp {
             || flow.destination.ip() == config.local
             || !unicast(flow.destination.ip())
         {
-            return Ok(None);
+            return Ok(RedirectPlan::Drop);
         }
         if let Some(mapped) = self.flows.get_mut(&flow) {
             let peer = mapped.peer;
@@ -320,7 +337,7 @@ impl MixedTcp {
                             until: until.min(now + RST_COOLDOWN),
                         };
                     }
-                    return Ok(Some((peer, local)));
+                    return Ok(RedirectPlan::Forward(peer, local));
                 }
             } else {
                 if is_rst {
@@ -328,18 +345,23 @@ impl MixedTcp {
                         until: now + RST_COOLDOWN,
                     };
                 }
-                return Ok(Some((peer, local)));
+                return Ok(RedirectPlan::Forward(peer, local));
             }
         }
         if !starts_connection {
-            return Ok(None);
+            // Never reply with RST to an incoming RST (avoids RST loops).
+            return Ok(if is_rst {
+                RedirectPlan::Drop
+            } else {
+                RedirectPlan::Reset
+            });
         }
         let peer = self.allocate_peer(config.peer, now)?;
         let local = match config.listener_port {
             Some(port) => SocketAddr::new(config.local, port),
             None => {
                 let Some(local) = open_local(config.local, peer) else {
-                    return Ok(None);
+                    return Ok(RedirectPlan::Drop);
                 };
                 if local.ip() != config.local || local.port() == 0 {
                     return Err(RedirectError::Address);
@@ -358,7 +380,7 @@ impl MixedTcp {
                 state: State::Pending,
             },
         );
-        Ok(Some((peer, local)))
+        Ok(RedirectPlan::Forward(peer, local))
     }
 
     /// Translates a parsed TCP packet in place without allocating a new buffer.
@@ -370,7 +392,7 @@ impl MixedTcp {
         starts_connection: bool,
         is_rst: bool,
         now: Instant,
-    ) -> Result<bool, RedirectError> {
+    ) -> Result<TcpAction, RedirectError> {
         self.redirect_in_place_with(
             frame,
             offset,
@@ -398,15 +420,16 @@ impl MixedTcp {
         is_rst: bool,
         now: Instant,
         open_local: F,
-    ) -> Result<bool, RedirectError>
+    ) -> Result<TcpAction, RedirectError>
     where
         F: FnOnce(IpAddr, SocketAddr) -> Option<SocketAddr>,
     {
-        let Some((new_source, new_destination)) =
-            self.plan_redirect_with(flow, starts_connection, is_rst, now, open_local)?
-        else {
-            return Ok(false);
-        };
+        let (new_source, new_destination) =
+            match self.plan_redirect_with(flow, starts_connection, is_rst, now, open_local)? {
+                RedirectPlan::Forward(src, dst) => (src, dst),
+                RedirectPlan::Drop => return Ok(TcpAction::Drop),
+                RedirectPlan::Reset => return Ok(TcpAction::Reset),
+            };
         rewrite_endpoints_in_place(
             frame,
             offset,
@@ -416,7 +439,7 @@ impl MixedTcp {
             new_source,
             new_destination,
         )?;
-        Ok(true)
+        Ok(TcpAction::Forward)
     }
 }
 
@@ -433,7 +456,7 @@ impl TcpStack for MixedTcp {
             source: packet.source(),
             destination: packet.destination(),
         };
-        let Some((new_source, new_destination)) = self.plan_redirect_with(
+        let RedirectPlan::Forward(new_source, new_destination) = self.plan_redirect_with(
             flow,
             packet.tcp_starts_connection(),
             packet.tcp_is_rst(),
@@ -686,14 +709,15 @@ mod tests {
                 source: parsed.source(),
                 destination: parsed.destination(),
             };
-            assert!(
+            assert_eq!(
                 nat.redirect_in_place_with(&mut syn, offset, flow, true, false, now, |ip, peer| {
                     opens += 1;
                     assert_eq!(ip, local_ip);
                     assert_eq!(peer.ip(), peer_ip);
                     Some(helper_local)
                 })
-                .unwrap()
+                .unwrap(),
+                TcpAction::Forward
             );
             assert_eq!(opens, 1);
             let injected = Packet::parse(&syn).unwrap();
@@ -704,7 +728,7 @@ mod tests {
             // 2. Retransmitted user SYN reuses the same mapping without opening a second socket.
             let mut syn_retransmit = tcp_test_packet(client, destination, 0x02);
             let offset = Packet::parse(&syn_retransmit).unwrap().header_offset();
-            assert!(
+            assert_eq!(
                 nat.redirect_in_place_with(
                     &mut syn_retransmit,
                     offset,
@@ -717,7 +741,8 @@ mod tests {
                         Some(SocketAddr::new(local_ip, helper_port + 1))
                     }
                 )
-                .unwrap()
+                .unwrap(),
+                TcpAction::Forward
             );
             assert_eq!(opens, 1);
             let injected_retransmit = Packet::parse(&syn_retransmit).unwrap();
@@ -731,17 +756,19 @@ mod tests {
                 source: helper_local,
                 destination: synthetic_peer,
             };
-            assert!(
-                !nat.redirect_in_place(&mut helper_syn, offset, rev_flow, true, false, now)
-                    .unwrap()
+            assert_eq!(
+                nat.redirect_in_place(&mut helper_syn, offset, rev_flow, true, false, now)
+                    .unwrap(),
+                TcpAction::Drop
             );
 
             // 4. Helper's SYN+ACK is rewritten back to destination -> client.
             let mut helper_syn_ack = tcp_test_packet(helper_local, synthetic_peer, 0x12);
             let offset = Packet::parse(&helper_syn_ack).unwrap().header_offset();
-            assert!(
+            assert_eq!(
                 nat.redirect_in_place(&mut helper_syn_ack, offset, rev_flow, false, false, now)
-                    .unwrap()
+                    .unwrap(),
+                TcpAction::Forward
             );
             let to_client = Packet::parse(&helper_syn_ack).unwrap();
             assert_eq!(to_client.source(), destination);
@@ -750,9 +777,10 @@ mod tests {
             // 5. Client ACK is rewritten to synthetic_peer -> helper_local.
             let mut client_ack = tcp_test_packet(client, destination, 0x10);
             let offset = Packet::parse(&client_ack).unwrap().header_offset();
-            assert!(
+            assert_eq!(
                 nat.redirect_in_place(&mut client_ack, offset, flow, false, false, now)
-                    .unwrap()
+                    .unwrap(),
+                TcpAction::Forward
             );
             let to_helper = Packet::parse(&client_ack).unwrap();
             assert_eq!(to_helper.source(), synthetic_peer);
@@ -780,23 +808,86 @@ mod tests {
         };
         let mut syn = tcp_test_packet(client, dns_dest, 0x02);
         let offset = Packet::parse(&syn).unwrap().header_offset();
-        assert!(
-            !nat.redirect_in_place_with(&mut syn, offset, flow, true, false, now, |_, _| None)
-                .unwrap()
+        assert_eq!(
+            nat.redirect_in_place_with(&mut syn, offset, flow, true, false, now, |_, _| None)
+                .unwrap(),
+            TcpAction::Drop
         );
         assert!(nat.flows.is_empty());
         assert!(nat.by_peer.is_empty());
 
         // Successful active connect to 172.19.0.2:53 redirects cleanly.
         let helper_local = SocketAddr::new(local_ip, 52_000);
-        assert!(
+        assert_eq!(
             nat.redirect_in_place_with(&mut syn, offset, flow, true, false, now, |_, _| {
                 Some(helper_local)
             })
-            .unwrap()
+            .unwrap(),
+            TcpAction::Forward
         );
         let injected = Packet::parse(&syn).unwrap();
         assert_eq!(injected.destination(), helper_local);
         assert_eq!(nat.accept(injected.source()), Some(flow));
+    }
+
+    #[test]
+    fn orphaned_non_syn_client_segment_triggers_reset_while_rst_is_dropped() {
+        let now = Instant::now();
+        let mut nat = MixedTcp::new([
+            TcpRedirect {
+                listener: "172.19.0.1:45000".parse().unwrap(),
+                peer: "172.19.0.2".parse().unwrap(),
+            },
+            TcpRedirect {
+                listener: "[fd00:1::1]:45000".parse().unwrap(),
+                peer: "fd00:1::2".parse().unwrap(),
+            },
+        ])
+        .unwrap();
+
+        for (client, destination) in [
+            ("172.19.0.1:50000", "198.51.100.7:443"),
+            ("[fd00:1::1]:50000", "[2001:db8::7]:443"),
+        ] {
+            let client: SocketAddr = client.parse().unwrap();
+            let destination: SocketAddr = destination.parse().unwrap();
+            let flow = TcpFlow {
+                source: client,
+                destination,
+            };
+
+            // Orphaned ACK from an established socket after tunnel restart -> Reset.
+            let mut ack = tcp_test_packet(client, destination, 0x10);
+            let offset = Packet::parse(&ack).unwrap().header_offset();
+            assert_eq!(
+                nat.redirect_in_place(&mut ack, offset, flow, false, false, now)
+                    .unwrap(),
+                TcpAction::Reset
+            );
+
+            // Incoming RST for an unknown flow MUST be dropped to avoid RST loops.
+            let mut rst = tcp_test_packet(client, destination, 0x04);
+            let offset = Packet::parse(&rst).unwrap().header_offset();
+            assert_eq!(
+                nat.redirect_in_place(&mut rst, offset, flow, false, true, now)
+                    .unwrap(),
+                TcpAction::Drop
+            );
+        }
+
+        // Reverse segment from the local listener with no mapping is dropped, never reset.
+        let listener: SocketAddr = "172.19.0.1:45000".parse().unwrap();
+        let unknown_peer: SocketAddr = "172.19.0.2:49152".parse().unwrap();
+        let rev_flow = TcpFlow {
+            source: listener,
+            destination: unknown_peer,
+        };
+        let mut rev_ack = tcp_test_packet(listener, unknown_peer, 0x10);
+        let offset = Packet::parse(&rev_ack).unwrap().header_offset();
+        assert_eq!(
+            nat.redirect_in_place(&mut rev_ack, offset, rev_flow, false, false, now)
+                .unwrap(),
+            TcpAction::Drop
+        );
     }
 }

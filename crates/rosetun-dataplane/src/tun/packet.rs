@@ -6,6 +6,9 @@ const IPV6_HEADER: usize = 40;
 const UDP_HEADER: usize = 8;
 const TCP_HEADER: usize = 20;
 
+/// Maximum byte length of a synthetic TCP RST packet (IPv6 header + TCP header).
+pub(crate) const MAX_TCP_RST_PACKET: usize = IPV6_HEADER + TCP_HEADER;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Transport {
     Tcp,
@@ -304,6 +307,76 @@ pub(crate) fn udp_reply_into(
     Ok(())
 }
 
+/// Builds a synthetic TCP RST reply for an orphaned non-SYN client segment
+/// (RFC 9293 §3.5.3) into a fixed stack buffer with no heap allocation.
+pub(crate) fn tcp_rst_reply(
+    incoming: &[u8],
+    offset: usize,
+    client: SocketAddr,
+    remote: SocketAddr,
+    out: &mut [u8; MAX_TCP_RST_PACKET],
+) -> Result<usize, PacketError> {
+    if client.is_ipv4() != remote.is_ipv4() {
+        return Err(PacketError::AddressFamily);
+    }
+    let segment = incoming.get(offset..).ok_or(PacketError::Malformed)?;
+    if segment.len() < TCP_HEADER {
+        return Err(PacketError::Malformed);
+    }
+    let tcp_header_len = usize::from(segment[12] >> 4) * 4;
+    if !(TCP_HEADER..=segment.len()).contains(&tcp_header_len) {
+        return Err(PacketError::Malformed);
+    }
+    let flags = segment[13];
+    let seq = u32::from_be_bytes([segment[4], segment[5], segment[6], segment[7]]);
+    let ack = u32::from_be_bytes([segment[8], segment[9], segment[10], segment[11]]);
+    let payload_len = (segment.len() - tcp_header_len) as u32;
+
+    let (rst_flags, rst_seq, rst_ack) = if flags & 0x10 != 0 {
+        // Incoming ACK set: send RST with SEQ = SEG.ACK so established sockets reset immediately.
+        (0x04u8, ack, 0u32)
+    } else {
+        // Incoming ACK unset: send RST|ACK with ACK = SEG.SEQ + SEG.LEN.
+        let seg_len = payload_len
+            .wrapping_add(u32::from(flags & 0x02 != 0))
+            .wrapping_add(u32::from(flags & 0x01 != 0));
+        (0x14u8, 0u32, seq.wrapping_add(seg_len))
+    };
+
+    let ip_offset = if client.is_ipv4() {
+        IPV4_HEADER
+    } else {
+        IPV6_HEADER
+    };
+    let length = ip_offset + TCP_HEADER;
+    out[..length].fill(0);
+    if client.is_ipv4() {
+        out[0] = 0x45;
+        out[2..4].copy_from_slice(&(length as u16).to_be_bytes());
+        out[6] = 0x40;
+        out[8] = 64;
+        out[9] = Transport::Tcp.number();
+    } else {
+        out[0] = 0x60;
+        out[4..6].copy_from_slice(&(TCP_HEADER as u16).to_be_bytes());
+        out[6] = Transport::Tcp.number();
+        out[7] = 64;
+    }
+    let reply = &mut out[ip_offset..length];
+    reply[4..8].copy_from_slice(&rst_seq.to_be_bytes());
+    reply[8..12].copy_from_slice(&rst_ack.to_be_bytes());
+    reply[12] = 0x50; // 20-byte TCP header
+    reply[13] = rst_flags;
+    set_endpoints(
+        &mut out[..length],
+        ip_offset,
+        Transport::Tcp,
+        remote,
+        client,
+    );
+    Ok(length)
+}
+
 fn update_tcp_endpoints_incremental(
     packet: &mut [u8],
     offset: usize,
@@ -504,6 +577,64 @@ mod tests {
             let reparsed = Packet::parse(&incremental).unwrap();
             assert_eq!(reparsed.source(), new_src);
             assert_eq!(reparsed.destination(), new_dst);
+        }
+    }
+
+    #[test]
+    fn tcp_rst_reply_builds_valid_rfc_rst_for_ipv4_and_ipv6() {
+        for (client, remote) in [
+            ("172.19.0.1:41000", "198.51.100.10:443"),
+            ("[fd00:1::1]:41000", "[2001:db8::10]:443"),
+        ] {
+            let client: SocketAddr = client.parse().unwrap();
+            let remote: SocketAddr = remote.parse().unwrap();
+
+            // 1. Incoming ACK segment (established socket after tunnel restart):
+            //    reply must be RST (0x04) with SEQ = incoming ACK, ACK = 0.
+            let mut incoming_ack = tcp_test_packet(client, remote, 0x10);
+            let offset = Packet::parse(&incoming_ack).unwrap().header_offset();
+            incoming_ack[offset + 4..offset + 8].copy_from_slice(&1000u32.to_be_bytes());
+            incoming_ack[offset + 8..offset + 12].copy_from_slice(&5555u32.to_be_bytes());
+            set_endpoints(&mut incoming_ack, offset, Transport::Tcp, client, remote);
+
+            let mut out = [0u8; MAX_TCP_RST_PACKET];
+            let len = tcp_rst_reply(&incoming_ack, offset, client, remote, &mut out).unwrap();
+            let reply = Packet::parse(&out[..len]).unwrap();
+            assert_eq!(reply.source(), remote);
+            assert_eq!(reply.destination(), client);
+            assert!(reply.tcp_is_rst());
+            let r_off = reply.header_offset();
+            assert_eq!(out[r_off + 13], 0x04);
+            assert_eq!(
+                u32::from_be_bytes(out[r_off + 4..r_off + 8].try_into().unwrap()),
+                5555
+            );
+            assert_eq!(
+                u32::from_be_bytes(out[r_off + 8..r_off + 12].try_into().unwrap()),
+                0
+            );
+
+            // 2. Incoming FIN without ACK:
+            //    reply must be RST|ACK (0x14) with SEQ = 0, ACK = incoming SEQ + 1.
+            let mut incoming_fin = tcp_test_packet(client, remote, 0x01);
+            incoming_fin[offset + 4..offset + 8].copy_from_slice(&2000u32.to_be_bytes());
+            set_endpoints(&mut incoming_fin, offset, Transport::Tcp, client, remote);
+
+            let len = tcp_rst_reply(&incoming_fin, offset, client, remote, &mut out).unwrap();
+            let reply = Packet::parse(&out[..len]).unwrap();
+            assert_eq!(reply.source(), remote);
+            assert_eq!(reply.destination(), client);
+            assert!(reply.tcp_is_rst());
+            let r_off = reply.header_offset();
+            assert_eq!(out[r_off + 13], 0x14);
+            assert_eq!(
+                u32::from_be_bytes(out[r_off + 4..r_off + 8].try_into().unwrap()),
+                0
+            );
+            assert_eq!(
+                u32::from_be_bytes(out[r_off + 8..r_off + 12].try_into().unwrap()),
+                2001
+            );
         }
     }
 }

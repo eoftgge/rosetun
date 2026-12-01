@@ -24,7 +24,8 @@ use dns_queue::DnsQueue;
 pub use policy::{ProcessLookup, TunnelPolicy};
 use udp::{BufferPool, Datagram, UDP_MAPPINGS, UdpPump};
 
-use super::packet::udp_reply_into;
+use super::mixed::TcpAction;
+use super::packet::{MAX_TCP_RST_PACKET, tcp_rst_reply, udp_reply_into};
 use super::{
     DeviceSettings, MixedTcp, Packet, PacketDevice, PacketError, TcpFlow, TcpRedirect, TcpStack,
     Transport,
@@ -480,12 +481,31 @@ impl Pump {
                 is_rst,
                 now,
             );
-            if let Ok(true) = redirected {
-                if self.device.send(&frame[..length]).is_ok() {
-                    self.counters.written += 1;
-                } else {
-                    self.counters.write_errors += 1;
+            match redirected {
+                Ok(TcpAction::Forward) => {
+                    if self.device.send(&frame[..length]).is_ok() {
+                        self.counters.written += 1;
+                    } else {
+                        self.counters.write_errors += 1;
+                    }
                 }
+                Ok(TcpAction::Reset) => {
+                    let mut rst = [0u8; MAX_TCP_RST_PACKET];
+                    if let Ok(rst_len) = tcp_rst_reply(
+                        &frame[..length],
+                        offset,
+                        flow.source,
+                        flow.destination,
+                        &mut rst,
+                    ) {
+                        if self.device.send(&rst[..rst_len]).is_ok() {
+                            self.counters.written += 1;
+                        } else {
+                            self.counters.write_errors += 1;
+                        }
+                    }
+                }
+                Ok(TcpAction::Drop) | Err(_) => {}
             }
             return;
         }
