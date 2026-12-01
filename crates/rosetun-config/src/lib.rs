@@ -98,7 +98,7 @@ pub enum AccentPreset {
     CatppuccinMocha,
     TokyoNight,
     Kanagawa,
-    Dracula,
+    Everforest,
     PureBlack,
     OneLight,
 }
@@ -112,7 +112,7 @@ impl AccentPreset {
         Self::CatppuccinMocha,
         Self::TokyoNight,
         Self::Kanagawa,
-        Self::Dracula,
+        Self::Everforest,
         Self::PureBlack,
         Self::OneLight,
     ];
@@ -581,7 +581,7 @@ fn migrate_14_to_15(config: &mut Map<String, Value>) {
         "lilac" | "catppuccin_mocha" => "catppuccin_mocha",
         "teal" | "tokyo_night" => "tokyo_night",
         "cocoa" | "amber" | "kanagawa" => "kanagawa",
-        "dracula" => "dracula",
+        "everforest" | "dracula" => "everforest",
         "black" | "pure_black" => "pure_black",
         "white" | "one_light" => "one_light",
         "rose_pine_dawn" => "rose_pine_dawn",

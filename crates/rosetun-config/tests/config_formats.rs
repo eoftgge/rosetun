@@ -286,7 +286,7 @@ fn migration_from_fourteen_remaps_accents_to_format_fifteen() {
         (AccentPreset::CatppuccinMocha, "catppuccin_mocha"),
         (AccentPreset::TokyoNight, "tokyo_night"),
         (AccentPreset::Kanagawa, "kanagawa"),
-        (AccentPreset::Dracula, "dracula"),
+        (AccentPreset::Everforest, "everforest"),
         (AccentPreset::PureBlack, "pure_black"),
         (AccentPreset::OneLight, "one_light"),
     ] {
@@ -845,7 +845,7 @@ fn every_accent_keeps_its_stored_name() {
         (AccentPreset::CatppuccinMocha, "catppuccin_mocha"),
         (AccentPreset::TokyoNight, "tokyo_night"),
         (AccentPreset::Kanagawa, "kanagawa"),
-        (AccentPreset::Dracula, "dracula"),
+        (AccentPreset::Everforest, "everforest"),
         (AccentPreset::PureBlack, "pure_black"),
         (AccentPreset::OneLight, "one_light"),
     ] {

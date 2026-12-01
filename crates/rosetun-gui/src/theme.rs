@@ -235,25 +235,25 @@ impl Palette {
         accent_pale: rgb(0xF3DFB8),
     };
 
-    /// Dracula — dark slate-indigo surfaces with calm deep purple fills and Dracula Purple highlights.
-    pub(crate) const DRACULA: Self = Self {
+    /// Everforest (Dark Hard) — warm forest slate surfaces, cream text, and sage-pine accents.
+    pub(crate) const EVERFOREST: Self = Self {
         light: false,
-        bg: rgb(0x14151D),
-        panel: rgb(0x171821),
-        card: rgb(0x1A1B25),
-        modal: rgb(0x1F202C),
-        input: rgb(0x262836),
-        border: rgb(0x2F3142),
-        border_strong: rgb(0x44475A),
-        text: rgb(0xF8F8F2),
-        text_muted: rgb(0xB4BCD6),
-        text_dim: rgb(0x8F98BA),
-        on_accent: rgb(0xF8F8F2),
-        accent_dark: rgb(0x56398F),
-        accent_base: rgb(0x764EC2),
-        accent_bright: rgb(0x8C64D8),
-        accent_light: rgb(0xBD93F9),
-        accent_pale: rgb(0xE2CEFD),
+        bg: rgb(0x121615),
+        panel: rgb(0x151A18),
+        card: rgb(0x181C1A),
+        modal: rgb(0x1B201E),
+        input: rgb(0x222926),
+        border: rgb(0x2A322E),
+        border_strong: rgb(0x3B4640),
+        text: rgb(0xD3C6AA),
+        text_muted: rgb(0xA9B0A0),
+        text_dim: rgb(0x8B9485),
+        on_accent: rgb(0xEFF2E6),
+        accent_dark: rgb(0x384F2A),
+        accent_base: rgb(0x4E6B3C),
+        accent_bright: rgb(0x60824A),
+        accent_light: rgb(0xA7C080),
+        accent_pale: rgb(0xD8E6C0),
     };
 
     /// Pure Black — true #000000 OLED canvas with calm steel-graphite accent.
@@ -366,7 +366,7 @@ static PALETTES: [Palette; 9] = [
     Palette::CATPPUCCIN_MOCHA,
     Palette::TOKYO_NIGHT,
     Palette::KANAGAWA,
-    Palette::DRACULA,
+    Palette::EVERFOREST,
     Palette::PURE_BLACK,
     Palette::ONE_LIGHT,
 ];
@@ -400,7 +400,7 @@ fn palette_index(accent: AccentPreset) -> u8 {
         AccentPreset::CatppuccinMocha => 3,
         AccentPreset::TokyoNight => 4,
         AccentPreset::Kanagawa => 5,
-        AccentPreset::Dracula => 6,
+        AccentPreset::Everforest => 6,
         AccentPreset::PureBlack => 7,
         AccentPreset::OneLight => 8,
     }
@@ -770,7 +770,7 @@ mod tests {
             assert_eq!(usize::from(palette_index(accent)), index);
             assert!(std::ptr::eq(palette_of(accent), &PALETTES[index]));
         }
-        assert_eq!(palette_of(AccentPreset::Dracula), &Palette::DRACULA);
+        assert_eq!(palette_of(AccentPreset::Everforest), &Palette::EVERFOREST);
         assert_eq!(palette_of(AccentPreset::PureBlack), &Palette::PURE_BLACK);
         assert_eq!(palette_of(AccentPreset::RosePine), &Palette::ROSE_PINE);
         assert_eq!(palette_of(AccentPreset::Kanagawa), &Palette::KANAGAWA);

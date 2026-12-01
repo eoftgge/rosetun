@@ -1091,7 +1091,7 @@ fn repeated_clicks_on_one_setting_save_only_the_last() {
         state.act(Action::SetAccent(AccentPreset::TokyoNight)),
         Some(Job::SetAccent(AccentPreset::TokyoNight))
     ));
-    assert!(state.act(Action::SetAccent(AccentPreset::Dracula)).is_none());
+    assert!(state.act(Action::SetAccent(AccentPreset::Everforest)).is_none());
     assert!(state.act(Action::SetAccent(AccentPreset::Rose)).is_none());
 
     let mut config = state.config.clone();
@@ -1128,7 +1128,7 @@ fn different_settings_queued_during_a_save_go_out_in_order() {
         Some(Job::Setting(SettingChange::ReduceMotion(true)))
     ));
     assert!(state.act(Action::SetCheckUpdates(false)).is_none());
-    assert!(state.act(Action::SetAccent(AccentPreset::Dracula)).is_none());
+    assert!(state.act(Action::SetAccent(AccentPreset::Everforest)).is_none());
     state.reduce(WorkerEvent::Setting(
         SettingChange::ReduceMotion(true),
         Ok(()),
@@ -1143,7 +1143,7 @@ fn different_settings_queued_during_a_save_go_out_in_order() {
     ));
     assert!(matches!(
         state.take_queued_setting(),
-        Some(Job::SetAccent(AccentPreset::Dracula))
+        Some(Job::SetAccent(AccentPreset::Everforest))
     ));
 }
 
@@ -1159,7 +1159,7 @@ fn a_failed_save_keeps_its_error_and_the_queue_behind_it() {
         state.act(Action::SetReduceMotion(true)),
         Some(Job::Setting(SettingChange::ReduceMotion(true)))
     ));
-    assert!(state.act(Action::SetAccent(AccentPreset::Dracula)).is_none());
+    assert!(state.act(Action::SetAccent(AccentPreset::Everforest)).is_none());
     state.reduce(WorkerEvent::Setting(
         SettingChange::ReduceMotion(true),
         Err(rosetun_core::SettingsError::Store(StoreError::NoConfigDir)),
@@ -1169,7 +1169,7 @@ fn a_failed_save_keeps_its_error_and_the_queue_behind_it() {
 
     assert!(matches!(
         state.take_queued_setting(),
-        Some(Job::SetAccent(AccentPreset::Dracula))
+        Some(Job::SetAccent(AccentPreset::Everforest))
     ));
     assert_eq!(state.operation_error.as_deref(), error);
     state.reduce(WorkerEvent::SetAccent(Ok(())));

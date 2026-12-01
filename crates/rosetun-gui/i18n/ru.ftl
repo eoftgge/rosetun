@@ -1122,7 +1122,7 @@ accent-rose-pine-dawn = Rose Pine Dawn
 accent-catppuccin-mocha = Catppuccin Mocha
 accent-tokyo-night = Tokyo Night
 accent-kanagawa = Kanagawa
-accent-dracula = Dracula
+accent-everforest = Everforest
 accent-pure-black = Pure Black
 accent-one-light = One Light
 

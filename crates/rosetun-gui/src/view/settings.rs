@@ -178,7 +178,7 @@ fn accent_label(accent: AccentPreset) -> String {
         AccentPreset::CatppuccinMocha => tr!("accent-catppuccin-mocha"),
         AccentPreset::TokyoNight => tr!("accent-tokyo-night"),
         AccentPreset::Kanagawa => tr!("accent-kanagawa"),
-        AccentPreset::Dracula => tr!("accent-dracula"),
+        AccentPreset::Everforest => tr!("accent-everforest"),
         AccentPreset::PureBlack => tr!("accent-pure-black"),
         AccentPreset::OneLight => tr!("accent-one-light"),
     }
