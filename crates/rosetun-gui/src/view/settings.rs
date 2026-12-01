@@ -321,26 +321,6 @@ fn connection_mode(ui: &mut egui::Ui, state: &mut State, actions: &mut Vec<Actio
                 }
             },
         );
-        if state.connection_mode_next_connect() {
-            card.body(|ui| {
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(
-                        RichText::new(tr!("next-connect"))
-                            .small()
-                            .color(theme::palette().text_muted),
-                    );
-                    if widgets::link(
-                        ui,
-                        &tr!("reconnect-now"),
-                        state.can_change_temporary() && editable,
-                    )
-                    .clicked()
-                    {
-                        actions.push(Action::ApplyConnectionMode);
-                    }
-                });
-            });
-        }
         // Closing rows stay on screen for a moment, and take no more input.
         let editable = editable && proxy;
         let form = &mut state.settings.screen;
