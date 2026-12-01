@@ -750,7 +750,10 @@ impl Session {
     }
 
     #[cfg(all(windows, target_arch = "x86_64"))]
-    fn authorize_native_listeners(&self, dataplane: &Dataplane) -> Result<(), HelperError> {
+    pub(super) fn authorize_native_listeners(
+        &self,
+        dataplane: &Dataplane,
+    ) -> Result<(), HelperError> {
         let guard = self.protection.routing().ok_or_else(|| {
             super::native_tun::route_error("missing routing guard for native listeners")
         })?;

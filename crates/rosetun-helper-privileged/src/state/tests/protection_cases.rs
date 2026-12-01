@@ -167,6 +167,52 @@ fn rules_that_cannot_be_checked_show_in_the_status_until_they_can() {
 }
 
 #[test]
+fn enabling_lockdown_on_live_native_tun_keeps_helper_permit_and_uses_live_policy() {
+    let helper = Helper::new(
+        EngineRegistry::new(),
+        Box::new(WholeLockdownRouting),
+        VerboseGate::default(),
+    );
+    let caller = Caller::fake(b"admin", true);
+    let mut request = connect_request();
+    request.settings.connection_mode = ConnectionMode::Tun;
+    request.settings.kill_switch = false;
+    let updates = Arc::new(Mutex::new(Vec::new()));
+    let recorded = Arc::clone(&updates);
+    {
+        let mut session = helper.session().unwrap();
+        session.request = Some(request);
+        session.tunnel_dns = Some("127.0.0.1:53".parse().unwrap());
+        session.protection.install_for_test(
+            RoutingGuard::new_with_live_policy(
+                |_, _| panic!("enabling Lockdown must update live policy without discarding the tunnel"),
+                move |plan, _| {
+                    assert!(plan.lockdown);
+                    assert!(
+                        plan.proxy_application.is_some(),
+                        "native TUN requires the helper application permit for direct traffic and DoH"
+                    );
+                    recorded.lock().unwrap().push(plan.scope);
+                    Ok(())
+                },
+                |_| Ok(()),
+                || Ok(()),
+            ),
+            ProtectionScope::DnsOnly,
+        );
+    }
+
+    helper.set_lockdown_as(&caller, true, false, false).unwrap();
+
+    assert!(helper.status().lockdown);
+    assert_eq!(*updates.lock().unwrap(), [ProtectionScope::AllTraffic]);
+    assert_eq!(
+        helper.session().unwrap().protection.scope(),
+        Some(ProtectionScope::AllTraffic)
+    );
+}
+
+#[test]
 fn disabling_lockdown_keeps_the_live_native_dns_lock_and_tunnel_permits() {
     let helper = Helper::new(
         EngineRegistry::new(),
@@ -185,9 +231,18 @@ fn disabling_lockdown_keeps_the_live_native_dns_lock_and_tunnel_permits() {
         session.request = Some(request);
         session.tunnel_dns = Some("127.0.0.1:53".parse().unwrap());
         session.protection.install_for_test(
-            RoutingGuard::new_with_reconnector(
+            RoutingGuard::new_with_live_policy(
+                |_, _| {
+                    panic!(
+                        "disabling Lockdown must update live policy without discarding the tunnel"
+                    )
+                },
                 move |plan, _| {
                     assert!(!plan.lockdown);
+                    assert!(
+                        plan.proxy_application.is_some(),
+                        "native TUN keeps the helper application permit in DnsOnly"
+                    );
                     recorded.lock().unwrap().push(plan.scope);
                     Ok(())
                 },

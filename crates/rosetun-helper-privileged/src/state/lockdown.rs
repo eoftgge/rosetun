@@ -317,7 +317,16 @@ impl Session {
             self.request.as_ref(),
             self.lan.access(),
             &read(&self.lockdown),
-        )
+        )?;
+        #[cfg(all(windows, target_arch = "x86_64"))]
+        if !cfg!(test)
+            && let Some(request) = self.request.as_ref()
+            && super::native_tun_requested(request)
+            && let Some(proxy) = self.proxy_session.as_ref()
+        {
+            self.authorize_native_listeners(&proxy.dataplane)?;
+        }
+        Ok(())
     }
 
     /// The session's filters move back to the Rosetun sublayer first, so

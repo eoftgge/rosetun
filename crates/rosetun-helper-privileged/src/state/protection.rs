@@ -359,7 +359,7 @@ impl ProtectionRuntime {
             (ProtectionScope::DnsOnly | ProtectionScope::SharedProxy, Some(request)) => {
                 let (plan, tunnel) = all_traffic(request, lan, state)?;
                 routing
-                    .prepare_reconnect(&plan, &binaries)
+                    .update_live_policy(&plan, &binaries)
                     .map_err(routing_failed)?;
                 if let Some(tunnel) = tunnel.as_ref() {
                     routing.authorize_tunnel(tunnel).map_err(routing_failed)?;
@@ -432,8 +432,8 @@ impl ProtectionRuntime {
             tracing::info!("kill switch released with Lockdown");
             return;
         };
-        let proxy_application = match (!tunnel).then(local_proxy::application).transpose() {
-            Ok(application) => application,
+        let proxy_application = match local_proxy::application() {
+            Ok(application) => Some(application),
             Err(error) => {
                 tracing::warn!(code = ?error.code, "cannot identify the proxy service");
                 return;
@@ -527,10 +527,7 @@ fn all_traffic(
     };
     Ok((
         RoutingPlan {
-            proxy_application: tunnel
-                .is_none()
-                .then(local_proxy::application)
-                .transpose()?,
+            proxy_application: Some(local_proxy::application()?),
             scope: ProtectionScope::AllTraffic,
             allow_lan: request.settings.allow_lan,
             lan: lan.clone(),

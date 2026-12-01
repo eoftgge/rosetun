@@ -414,6 +414,30 @@ impl RoutingGuard {
         Self {
             session: Some(Box::new(ClosureSession {
                 prepare: Box::new(prepare),
+                live_policy: None,
+                authorize: Box::new(authorize),
+                lockdown: Box::new(|_| Ok(())),
+                revert: Some(Box::new(revert)),
+            })),
+        }
+    }
+
+    /// Creates a guard whose `update_live_policy` uses a dedicated closure so
+    /// tests can distinguish in-place policy updates from `prepare_reconnect`.
+    pub fn new_with_live_policy(
+        prepare: impl FnMut(&RoutingPlan, &[&std::path::Path]) -> Result<(), RoutingError>
+        + Send
+        + 'static,
+        live_policy: impl FnMut(&RoutingPlan, &[&std::path::Path]) -> Result<(), RoutingError>
+        + Send
+        + 'static,
+        authorize: impl FnMut(&TunnelInterface) -> Result<(), RoutingError> + Send + 'static,
+        revert: impl FnOnce() -> Result<(), RoutingError> + Send + 'static,
+    ) -> Self {
+        Self {
+            session: Some(Box::new(ClosureSession {
+                prepare: Box::new(prepare),
+                live_policy: Some(Box::new(live_policy)),
                 authorize: Box::new(authorize),
                 lockdown: Box::new(|_| Ok(())),
                 revert: Some(Box::new(revert)),
@@ -429,6 +453,7 @@ impl RoutingGuard {
         Self {
             session: Some(Box::new(ClosureSession {
                 prepare: Box::new(|_, _| Ok(())),
+                live_policy: None,
                 authorize: Box::new(|_| Ok(())),
                 lockdown: Box::new(lockdown),
                 revert: Some(Box::new(|| Ok(()))),
@@ -537,6 +562,7 @@ impl Drop for RoutingGuard {
 
 struct ClosureSession {
     prepare: PrepareClosure,
+    live_policy: Option<PrepareClosure>,
     authorize: AuthorizeClosure,
     lockdown: Box<dyn FnMut(bool) -> Result<(), RoutingError> + Send>,
     revert: Option<Box<dyn FnOnce() -> Result<(), RoutingError> + Send>>,
@@ -564,7 +590,10 @@ impl ProtectionSession for ClosureSession {
         plan: &RoutingPlan,
         engine_binaries: &[&std::path::Path],
     ) -> Result<(), RoutingError> {
-        (self.prepare)(plan, engine_binaries)
+        match self.live_policy.as_mut() {
+            Some(live_policy) => live_policy(plan, engine_binaries),
+            None => (self.prepare)(plan, engine_binaries),
+        }
     }
 
     fn authorize_tunnel(&mut self, tunnel: &TunnelInterface) -> Result<(), RoutingError> {
