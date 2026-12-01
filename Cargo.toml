@@ -93,6 +93,7 @@ strip = "symbols"
 [workspace.lints.rust]
 missing_debug_implementations = "warn"
 unreachable_pub = "warn"
+unused_qualifications = "warn"
 
 [workspace.lints.clippy]
 todo = "allow"
