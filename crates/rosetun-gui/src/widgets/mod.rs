@@ -18,9 +18,7 @@ mod text_field;
 mod toggle;
 mod transitions;
 
-pub(crate) use action_notice::{
-    NoticeAction, PendingNotice, PendingNoticeClick, action_notice, pending_notice,
-};
+pub(crate) use action_notice::{NoticeAction, PendingNotice, PendingNoticeClick, pending_notice};
 pub(crate) use buttons::{
     button_fill, button_fill_icon, link, link_body, outline_button, outline_button_compact,
     outline_button_full, outline_button_icon, outline_button_menu,

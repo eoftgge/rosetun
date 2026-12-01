@@ -23,9 +23,10 @@ pub(crate) struct PendingNotice<'a> {
     pub(crate) secondary: Option<NoticeAction<'a>>,
 }
 
+const BOTTOM_NOTICE_ID: &str = "bottom_action_notice";
+
 pub(crate) fn pending_notice(
     ctx: &egui::Context,
-    id: &str,
     notice: PendingNotice<'_>,
 ) -> Option<PendingNoticeClick> {
     let mut actions = Vec::with_capacity(2);
@@ -38,12 +39,12 @@ pub(crate) fn pending_notice(
         actions.push(secondary);
         slots.push(PendingNoticeClick::Secondary);
     }
-    action_notice(ctx, id, notice.text, &actions).map(|index| slots[index])
+    action_notice(ctx, BOTTOM_NOTICE_ID, notice.text, &actions).map(|index| slots[index])
 }
 
 /// A short notice at the bottom of the window with actions after it, as
 /// "Rule deleted · Undo · Apply". Returns the index of the clicked action.
-pub(crate) fn action_notice(
+fn action_notice(
     ctx: &egui::Context,
     id: &str,
     text: &str,
@@ -55,6 +56,8 @@ pub(crate) fn action_notice(
             egui::vec2(0.0, -theme::space::XL),
         )
         .order(egui::Order::Foreground)
+        .movable(false)
+        .fade_in(false)
         .show(ctx, |ui| {
             modal_frame()
                 .inner_margin(theme::margin::symmetric(theme::space::XL, theme::space::L))

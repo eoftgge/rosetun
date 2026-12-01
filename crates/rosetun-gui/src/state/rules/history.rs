@@ -281,14 +281,18 @@ impl State {
         })
     }
 
-    pub(crate) fn can_revert_rules(&self) -> bool {
-        self.can_restore_rules()
-            && matches!(
-                self.visible_status().map(|status| &status.state),
-                Some(ConnectionState::Connected)
-            )
-            && self.pending_reconnect(SessionPart::Rules)
+    /// Whether a revert button belongs on the apply pill, ignoring transient
+    /// saves so reordering rules does not collapse the pill.
+    pub(crate) fn can_show_revert_rules(&self) -> bool {
+        matches!(
+            self.visible_status().map(|status| &status.state),
+            Some(ConnectionState::Connected)
+        ) && self.pending_reconnect(SessionPart::Rules)
             && self.revert_snapshot().is_some()
+    }
+
+    pub(crate) fn can_revert_rules(&self) -> bool {
+        self.can_restore_rules() && self.can_show_revert_rules()
     }
 
     pub(in crate::state) fn act_rule_history(&mut self, action: Action) -> Option<Job> {

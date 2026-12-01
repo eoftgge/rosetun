@@ -68,7 +68,6 @@ fn settings_pending_notice(ctx: &egui::Context, state: &State, actions: &mut Vec
         let apply_hint = tr!("apply-hint-live");
         if widgets::pending_notice(
             ctx,
-            "settings_apply_notice",
             widgets::PendingNotice {
                 text: &text,
                 apply: Some(widgets::NoticeAction {
@@ -90,7 +89,6 @@ fn settings_pending_notice(ctx: &egui::Context, state: &State, actions: &mut Vec
     let text = tr!("next-connect");
     widgets::pending_notice(
         ctx,
-        "settings_reconnect_notice",
         widgets::PendingNotice {
             text: &text,
             apply: None,

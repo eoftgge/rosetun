@@ -463,8 +463,14 @@ impl State {
             && matches!(self.status.state, ConnectionState::Connected)
     }
 
+    /// Whether live apply is available for the current pending edits, ignoring
+    /// transient config saves so the bottom apply pill does not flicker.
+    pub(crate) fn can_show_apply(&self) -> bool {
+        self.can_change_temporary() && self.has_pending_apply()
+    }
+
     pub(crate) fn can_apply(&self) -> bool {
-        self.can_change_temporary() && !self.saving_config_shown() && self.has_pending_apply()
+        self.can_show_apply() && !self.saving_config_shown()
     }
 
     pub(super) fn start_apply(&mut self, temporary_before: Option<Vec<Rule>>) {

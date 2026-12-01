@@ -327,23 +327,6 @@ pub(crate) fn show(ctx: &egui::Context, state: &mut State, actions: &mut Vec<Act
             actions.push(Action::CancelRulesExchange);
         }
     }
-    if let Some(notice) = &state.rules.exchange.notice {
-        let done = tr!("done");
-        if widgets::action_notice(
-            ctx,
-            "rules_export_notice",
-            notice,
-            &[widgets::NoticeAction {
-                label: &done,
-                hint: None,
-                enabled: true,
-            }],
-        )
-        .is_some()
-        {
-            actions.push(Action::CancelRulesExchange);
-        }
-    }
 }
 
 #[cfg(test)]

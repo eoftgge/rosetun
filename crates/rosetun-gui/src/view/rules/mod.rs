@@ -115,8 +115,32 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &mut State, actions: &mut Vec<Actio
         state.config.interface.reduce_motion,
     );
     widgets::appear(ui, shown, |ui| tab_body(ui, state, actions));
-    if state.rules.exchange.notice.is_none() && !undo_notice(ui.ctx(), state, actions) {
-        pending_apply_notice(ui.ctx(), state, actions);
+    rules_bottom_notice(ui.ctx(), state, actions);
+}
+
+fn rules_bottom_notice(ctx: &egui::Context, state: &State, actions: &mut Vec<Action>) {
+    if let Some(notice) = &state.rules.exchange.notice {
+        let done = tr!("done");
+        if widgets::pending_notice(
+            ctx,
+            widgets::PendingNotice {
+                text: notice,
+                apply: Some(widgets::NoticeAction {
+                    label: &done,
+                    hint: None,
+                    enabled: true,
+                }),
+                secondary: None,
+            },
+        )
+        .is_some()
+        {
+            actions.push(Action::CancelRulesExchange);
+        }
+        return;
+    }
+    if !undo_notice(ctx, state, actions) {
+        pending_apply_notice(ctx, state, actions);
     }
 }
 
@@ -139,11 +163,11 @@ fn undo_notice(ctx: &egui::Context, state: &State, actions: &mut Vec<Action>) ->
     let undo = tr!("undo");
     let apply_now = tr!("apply-now");
     let apply_hint = tr!("apply-hint-live");
-    let apply = (state.can_apply() && state.pending_reconnect(SessionPart::Rules)).then_some(
+    let apply = (state.can_show_apply() && state.pending_reconnect(SessionPart::Rules)).then_some(
         widgets::NoticeAction {
             label: &apply_now,
             hint: Some(&apply_hint),
-            enabled: true,
+            enabled: state.can_apply(),
         },
     );
     let secondary = Some(widgets::NoticeAction {
@@ -153,7 +177,6 @@ fn undo_notice(ctx: &egui::Context, state: &State, actions: &mut Vec<Action>) ->
     });
     match widgets::pending_notice(
         ctx,
-        "rules_undo_notice",
         widgets::PendingNotice {
             text: &text,
             apply,
@@ -182,7 +205,9 @@ fn pending_apply_notice(ctx: &egui::Context, state: &State, actions: &mut Vec<Ac
     let apply_hint = tr!("apply-hint-live");
     show_apply_notice(
         ctx,
+        state.can_show_apply(),
         state.can_apply(),
+        state.can_show_revert_rules(),
         state.can_revert_rules(),
         &apply_hint,
         actions,
@@ -191,12 +216,14 @@ fn pending_apply_notice(ctx: &egui::Context, state: &State, actions: &mut Vec<Ac
 
 fn show_apply_notice(
     ctx: &egui::Context,
-    can_apply: bool,
-    can_revert: bool,
+    show_apply: bool,
+    apply_enabled: bool,
+    show_revert: bool,
+    revert_enabled: bool,
     apply_hint: &str,
     actions: &mut Vec<Action>,
 ) {
-    let text = if can_apply {
+    let text = if show_apply {
         tr!("apply-on-leave")
     } else {
         tr!("next-connect")
@@ -204,19 +231,18 @@ fn show_apply_notice(
     let apply_now = tr!("apply-now");
     let revert = tr!("revert-rules");
     let revert_hint = tr!("revert-rules-hint");
-    let apply = can_apply.then_some(widgets::NoticeAction {
+    let apply = show_apply.then_some(widgets::NoticeAction {
         label: &apply_now,
         hint: Some(apply_hint),
-        enabled: true,
+        enabled: apply_enabled,
     });
-    let secondary = can_revert.then_some(widgets::NoticeAction {
+    let secondary = show_revert.then_some(widgets::NoticeAction {
         label: &revert,
         hint: Some(&revert_hint),
-        enabled: true,
+        enabled: revert_enabled,
     });
     match widgets::pending_notice(
         ctx,
-        "rules_apply_notice",
         widgets::PendingNotice {
             text: &text,
             apply,
