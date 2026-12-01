@@ -124,7 +124,7 @@ impl State {
         let stage = status.connect_stage?;
         let seconds = now_unix.saturating_sub(status.stage_since_unix.unwrap_or(now_unix));
         Some(StageLine {
-            text: crate::i18n::connection_stage(stage, status.xray, seconds),
+            text: crate::i18n::connection_stage(stage, seconds),
             hint: (stage == ConnectStage::CheckingEngine && seconds > ENGINE_CHECK_HINT_AFTER_SECS)
                 .then(|| tr!("stage-checking-engine-hint")),
         })
@@ -138,7 +138,7 @@ impl State {
             .visible_status()
             .filter(|status| status.state.is_transitional())?;
         (status.connect_stage == Some(ConnectStage::CheckingEngine))
-            .then(|| crate::i18n::stage_label(ConnectStage::CheckingEngine, status.xray))
+            .then(|| crate::i18n::stage_label(ConnectStage::CheckingEngine))
     }
 
     /// The failure's technical reason as shown and copied. Users paste it into

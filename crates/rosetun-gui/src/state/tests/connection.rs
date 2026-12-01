@@ -1216,23 +1216,19 @@ fn checking_engine(xray: bool, since: u64) -> State {
 }
 
 #[test]
-fn the_engine_check_names_sing_box_or_both_engines() {
+fn the_engine_check_reports_preparing_the_tunnel_and_tray_label() {
     use rosetun_config::ConnectStage;
     let line = checking_engine(false, 100).stage_line(103).unwrap();
     assert_eq!(
         line.text,
-        crate::i18n::connection_stage(ConnectStage::CheckingEngine, false, 3)
-    );
-    assert_ne!(
-        crate::i18n::stage_label(ConnectStage::CheckingEngine, false),
-        crate::i18n::stage_label(ConnectStage::CheckingEngine, true)
+        crate::i18n::connection_stage(ConnectStage::CheckingEngine, 3)
     );
     let line = checking_engine(true, 100).stage_line(100).unwrap();
-    assert!(line.text.contains(&tr!("stage-checking-engines")));
+    assert!(line.text.contains(&tr!("stage-checking-engine")));
 
     assert_eq!(
         checking_engine(true, 100).tray_stage_label(),
-        Some(tr!("stage-checking-engines"))
+        Some(tr!("stage-checking-engine"))
     );
     let mut starting = checking_engine(false, 100);
     starting.status.connect_stage = Some(ConnectStage::StartingEngine);
