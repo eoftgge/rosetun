@@ -911,7 +911,8 @@ mod tests {
         assert!(interaction.hover > 0.0 && interaction.hover < 1.0);
         near(interaction.press, 0.0);
 
-        assert!(!interaction.step(0.5, true, true, false));
+        assert!(interaction.step(0.15, true, true, false));
+        assert!(!interaction.step(0.25, true, true, false));
         near(interaction.hover, 1.0);
         near(interaction.press, 1.0);
     }

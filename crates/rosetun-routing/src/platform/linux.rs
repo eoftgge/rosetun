@@ -633,7 +633,7 @@ impl RoutingBackend for NftBackend {
     /// until the hold ends.
     fn enable_lockdown(
         &self,
-        lan: Option<&crate::lan::LanAccess>,
+        lan: Option<&LanAccess>,
         apps: &LockdownApps,
     ) -> Result<LockdownStatus, RoutingError> {
         let wanted = LockdownRules {

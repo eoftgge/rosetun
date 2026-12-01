@@ -1,9 +1,7 @@
 #[cfg(target_os = "linux")]
 pub(crate) mod host;
 
-#[cfg(windows)]
-use std::sync::mpsc;
-use std::sync::mpsc::Receiver;
+use std::sync::mpsc::{self, Receiver};
 use std::time::Duration;
 #[cfg(any(windows, target_os = "linux"))]
 use std::time::Instant;

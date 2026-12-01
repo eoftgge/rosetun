@@ -193,7 +193,7 @@ pub(super) fn leave_upgrade_stop(path: &Path) {
 pub(super) fn take_upgrade_stop(path: &Path) -> bool {
     match std::fs::remove_file(path) {
         Ok(()) => true,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => false,
         Err(error) => {
             tracing::warn!(%error, "could not remove the note of a stop for an upgrade");
             false
