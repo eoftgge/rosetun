@@ -378,14 +378,8 @@ impl ConnectRequest {
                     || self.settings.engine != rosetun_config::EngineKind::SingBox
                     || self.settings.tls_fragment.enabled
                     || rosetun_config::uses_xray(&extra.node, &self.settings)
-                    || !matches!(
-                        extra.node.outbound,
-                        Outbound::Http(_) | Outbound::Socks5(_)
-                    )
-                    || matches!(
-                        parent.node.outbound,
-                        Outbound::Unknown { .. }
-                    )
+                    || !matches!(extra.node.outbound, Outbound::Http(_) | Outbound::Socks5(_))
+                    || matches!(parent.node.outbound, Outbound::Unknown { .. })
                     || extra.node.server.parse::<std::net::IpAddr>().is_err()
                 {
                     return Err(ConnectRequestError::UnsupportedExitChain);
@@ -706,8 +700,7 @@ mod tests {
     #[test]
     fn chain_support_is_checked_from_endpoints_and_settings() {
         let mut config = selected_config();
-        config.subscriptions[0].nodes[0].outbound =
-            Outbound::Http(Default::default());
+        config.subscriptions[0].nodes[0].outbound = Outbound::Http(Default::default());
         config.subscriptions[0].nodes[0].server = "192.0.2.1".into();
         let mut request = ConnectRequest::from_config(&config).unwrap();
         let node = request.node.clone();
@@ -743,8 +736,7 @@ mod tests {
     #[test]
     fn a_first_hop_through_xray_is_accepted_only_where_sing_box_reaches_it() {
         let mut config = selected_config();
-        config.subscriptions[0].nodes[0].outbound =
-            Outbound::Http(Default::default());
+        config.subscriptions[0].nodes[0].outbound = Outbound::Http(Default::default());
         config.subscriptions[0].nodes[0].server = "198.51.100.2".into();
         let mut request = ConnectRequest::from_config(&config).unwrap();
         let mut first = request.node.clone();
@@ -865,10 +857,7 @@ mod tests {
             .unwrap(),
             lockdown
         );
-        assert_eq!(
-            serde_json::from_str::<Request>(&encoded).unwrap(),
-            lockdown
-        );
+        assert_eq!(serde_json::from_str::<Request>(&encoded).unwrap(), lockdown);
     }
 
     #[test]
@@ -1064,8 +1053,7 @@ mod tests {
     #[test]
     fn chained_exit_collects_its_parent_even_on_the_primary_node() {
         let mut config = selected_config();
-        config.subscriptions[0].nodes[0].outbound =
-            Outbound::Socks5(Default::default());
+        config.subscriptions[0].nodes[0].outbound = Outbound::Socks5(Default::default());
         config.subscriptions[0].nodes[0].server = "192.0.2.1".into();
         let selection = config.active.clone().unwrap();
         let parent = ExitId::new("parent");

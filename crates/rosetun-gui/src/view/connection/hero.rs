@@ -838,9 +838,7 @@ pub(super) fn hero_card(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Acti
                                 } else {
                                     ui.vertical(|ui| {
                                         ui.add(egui::Label::new(engine.as_str()).truncate())
-                                            .on_hover_text(i18n::engine_detail(
-                                                engine.as_str(),
-                                            ));
+                                            .on_hover_text(i18n::engine_detail(engine.as_str()));
                                         if let Some(status) = visible_status {
                                             unfragmented_note(ui, status);
                                         }

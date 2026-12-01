@@ -653,9 +653,7 @@ mod tests {
         }
     }
 
-    fn parsed_from_template(
-        subscription: &Subscription,
-    ) -> rosetun_subscription::Parsed {
+    fn parsed_from_template(subscription: &Subscription) -> rosetun_subscription::Parsed {
         rosetun_subscription::Parsed {
             format: rosetun_subscription::Format::Links { base64: false },
             nodes: subscription.nodes.clone(),

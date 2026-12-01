@@ -1211,12 +1211,7 @@ fn rule_value(
     } else {
         let full_value = state.text(&rosetun_core::rule_value_text(&rule.matcher));
         rosetun_core::rule_value_ascii(&rule.matcher)
-            .map(|ascii| {
-                format!(
-                    "{full_value}\n{}",
-                    i18n::stored_as(&state.text(&ascii))
-                )
-            })
+            .map(|ascii| format!("{full_value}\n{}", i18n::stored_as(&state.text(&ascii))))
             .unwrap_or(full_value)
     };
     let font = egui::FontId::new(

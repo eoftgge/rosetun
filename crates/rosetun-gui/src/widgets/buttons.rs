@@ -207,8 +207,7 @@ fn compact_button(
     full_width: bool,
 ) -> egui::Response {
     let font = theme::font::semibold(theme::font::CAPTION);
-    let button =
-        egui::Button::new(RichText::new(text).font(font)).min_size(egui::vec2(0.0, 28.0));
+    let button = egui::Button::new(RichText::new(text).font(font)).min_size(egui::vec2(0.0, 28.0));
     let button = if full_width {
         button
             .min_size(egui::vec2(ui.available_width(), 28.0))

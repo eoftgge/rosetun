@@ -571,8 +571,7 @@ pub fn stop_raw_mouse_input() -> io::Result<()> {
     };
     // SAFETY: one initialized RAWINPUTDEVICE on this stack frame with its exact size; the call
     // reads it and keeps no pointer. Removing a registration only changes this process's input.
-    let removed =
-        unsafe { RegisterRawInputDevices(&mouse, 1, size_of::<RAWINPUTDEVICE>() as u32) };
+    let removed = unsafe { RegisterRawInputDevices(&mouse, 1, size_of::<RAWINPUTDEVICE>() as u32) };
     if removed == 0 {
         return Err(io::Error::last_os_error());
     }
@@ -896,9 +895,8 @@ mod tests {
             hwndTarget: window.0,
         };
         // SAFETY: one initialized device of the given size; the window is this thread's.
-        let registered = unsafe {
-            RegisterRawInputDevices(&mouse, 1, size_of::<RAWINPUTDEVICE>() as u32)
-        };
+        let registered =
+            unsafe { RegisterRawInputDevices(&mouse, 1, size_of::<RAWINPUTDEVICE>() as u32) };
         assert_ne!(registered, 0, "could not register raw mouse input");
         assert!(registered_mouse_input());
 

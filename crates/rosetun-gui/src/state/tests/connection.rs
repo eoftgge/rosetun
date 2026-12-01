@@ -1106,9 +1106,7 @@ fn reconnect_runs_once_and_only_while_connected() {
 #[test]
 fn a_refused_reconnect_shows_why_and_a_failed_engine_leaves_it_to_the_status() {
     let refused = |code, message: &str| {
-        HelperCommandError::Client(ClientError::Helper(
-            HelperError::new(code, message),
-        ))
+        HelperCommandError::Client(ClientError::Helper(HelperError::new(code, message)))
     };
     let mut state = connected_state_for_apply();
     assert!(state.act(Action::Reconnect).is_some());

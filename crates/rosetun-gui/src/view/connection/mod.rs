@@ -631,10 +631,7 @@ mod conflict_names_tests {
 
     #[test]
     fn a_bypass_warning_does_not_claim_a_saved_kill_switch_is_already_installed() {
-        for language in [
-            i18n::Language::English,
-            i18n::Language::Russian,
-        ] {
+        for language in [i18n::Language::English, i18n::Language::Russian] {
             i18n::in_language(language, || {
                 let mut state = State::default();
                 state.config_ready = true;
@@ -767,10 +764,7 @@ mod update_strip_tests {
 
     #[test]
     fn the_longest_offer_fits_the_smallest_window_in_both_languages() {
-        for language in [
-            i18n::Language::English,
-            i18n::Language::Russian,
-        ] {
+        for language in [i18n::Language::English, i18n::Language::Russian] {
             i18n::in_language(language, || {
                 let state = offering(ready());
                 let mut screen = crate::test_ui::TestScreen::new(egui::vec2(960.0, 640.0));
@@ -807,10 +801,7 @@ mod update_strip_tests {
                 rosetun_core::UpdateDownloadError::Mismatch,
             ),
         };
-        for language in [
-            i18n::Language::English,
-            i18n::Language::Russian,
-        ] {
+        for language in [i18n::Language::English, i18n::Language::Russian] {
             i18n::in_language(language, || {
                 for (download, required_labels) in [
                     (
@@ -889,10 +880,7 @@ mod update_strip_tests {
 
     #[test]
     fn install_confirmation_dialog_fits_both_languages() {
-        for language in [
-            i18n::Language::English,
-            i18n::Language::Russian,
-        ] {
+        for language in [i18n::Language::English, i18n::Language::Russian] {
             i18n::in_language(language, || {
                 let mut actions = Vec::new();
                 let mut screen = crate::test_ui::TestScreen::new(egui::vec2(960.0, 640.0));
@@ -920,10 +908,7 @@ mod update_strip_tests {
 
     #[test]
     fn connection_screen_warns_when_kill_switch_and_lockdown_are_unavailable() {
-        for language in [
-            i18n::Language::English,
-            i18n::Language::Russian,
-        ] {
+        for language in [i18n::Language::English, i18n::Language::Russian] {
             i18n::in_language(language, || {
                 let mut state = State::default();
                 state.config_ready = true;
@@ -961,10 +946,7 @@ mod update_strip_tests {
 
     #[test]
     fn service_banner_warning_badge_is_centred_on_text() {
-        for language in [
-            i18n::Language::English,
-            i18n::Language::Russian,
-        ] {
+        for language in [i18n::Language::English, i18n::Language::Russian] {
             i18n::in_language(language, || {
                 let state = State::default();
                 let mut screen = crate::test_ui::TestScreen::new(egui::vec2(960.0, 640.0));

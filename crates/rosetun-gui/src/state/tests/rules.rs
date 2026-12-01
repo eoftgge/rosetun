@@ -922,9 +922,7 @@ fn group_editor_parses_address_suffixes_exact_domains_and_batches() {
     assert_eq!(
         &dialog.items[4..],
         &[
-            RuleMatcher::Domain(DomainMatch::Exact(
-                "exact.example.org".into()
-            )),
+            RuleMatcher::Domain(DomainMatch::Exact("exact.example.org".into())),
             RuleMatcher::Domain(DomainMatch::Suffix("xn--p1ai".into())),
         ]
     );
@@ -959,9 +957,7 @@ fn group_editor_process_mode_handles_dotted_linux_binaries_and_paths() {
             RuleMatcher::Process(ProcessMatch::Name("python3.12".into())),
             RuleMatcher::Process(ProcessMatch::Name("game.x86_64".into())),
             RuleMatcher::Process(ProcessMatch::Name("app.AppImage".into())),
-            RuleMatcher::Process(ProcessMatch::Path(
-                PathBuf::from("/usr/bin/python3.12")
-            )),
+            RuleMatcher::Process(ProcessMatch::Path(PathBuf::from("/usr/bin/python3.12"))),
         ]
     );
 }
@@ -1387,9 +1383,7 @@ fn editing_an_exit_rule_keeps_its_exit() {
         via: None,
         id: exit.clone(),
         name: "Netherlands".into(),
-        target: ExitTarget::Country(
-            rosetun_config::CountryCode::parse("NL").unwrap(),
-        ),
+        target: ExitTarget::Country(rosetun_config::CountryCode::parse("NL").unwrap()),
     });
     let id = state.config.rule_sets[1].rules[0].id.clone();
     state.config.rule_sets[1].rules[0].matcher =

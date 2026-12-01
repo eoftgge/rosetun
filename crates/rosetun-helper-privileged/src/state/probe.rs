@@ -608,12 +608,9 @@ impl Helper {
                     &PROBE_URLS,
                     PROBE_TIMEOUT,
                 ),
-                DelayMode::Repeated => repeated_delay_any(
-                    entry.address,
-                    account,
-                    &PROBE_URLS,
-                    PROBE_TIMEOUT,
-                ),
+                DelayMode::Repeated => {
+                    repeated_delay_any(entry.address, account, &PROBE_URLS, PROBE_TIMEOUT)
+                }
             })
         };
         // The main node and every exit are checked at once.

@@ -433,10 +433,7 @@ impl EngineBackend for UnsupportedRuleEngine {
         }
     }
 
-    fn tunnel_dns_server(
-        &self,
-        _tun: &rosetun_config::TunSettings,
-    ) -> Option<SocketAddr> {
+    fn tunnel_dns_server(&self, _tun: &rosetun_config::TunSettings) -> Option<SocketAddr> {
         None
     }
 
@@ -477,10 +474,7 @@ impl EngineBackend for StubEngine {
         }
     }
 
-    fn tunnel_dns_server(
-        &self,
-        _tun: &rosetun_config::TunSettings,
-    ) -> Option<SocketAddr> {
+    fn tunnel_dns_server(&self, _tun: &rosetun_config::TunSettings) -> Option<SocketAddr> {
         None
     }
 
@@ -539,10 +533,7 @@ impl EngineBackend for SpawnSignalingEngine {
         }
     }
 
-    fn tunnel_dns_server(
-        &self,
-        _tun: &rosetun_config::TunSettings,
-    ) -> Option<SocketAddr> {
+    fn tunnel_dns_server(&self, _tun: &rosetun_config::TunSettings) -> Option<SocketAddr> {
         None
     }
 
@@ -602,10 +593,7 @@ impl EngineBackend for ExitedEngine {
         }
     }
 
-    fn tunnel_dns_server(
-        &self,
-        _tun: &rosetun_config::TunSettings,
-    ) -> Option<SocketAddr> {
+    fn tunnel_dns_server(&self, _tun: &rosetun_config::TunSettings) -> Option<SocketAddr> {
         None
     }
 
@@ -666,10 +654,7 @@ impl EngineBackend for RunningThenExitedEngine {
         }
     }
 
-    fn tunnel_dns_server(
-        &self,
-        _tun: &rosetun_config::TunSettings,
-    ) -> Option<SocketAddr> {
+    fn tunnel_dns_server(&self, _tun: &rosetun_config::TunSettings) -> Option<SocketAddr> {
         None
     }
 
@@ -762,10 +747,7 @@ impl EngineBackend for ControlledEngine {
         }
     }
 
-    fn tunnel_dns_server(
-        &self,
-        _tun: &rosetun_config::TunSettings,
-    ) -> Option<SocketAddr> {
+    fn tunnel_dns_server(&self, _tun: &rosetun_config::TunSettings) -> Option<SocketAddr> {
         self.dns_server
     }
 
@@ -1083,10 +1065,7 @@ impl EngineBackend for DnsEngine {
         }
     }
 
-    fn tunnel_dns_server(
-        &self,
-        _tun: &rosetun_config::TunSettings,
-    ) -> Option<SocketAddr> {
+    fn tunnel_dns_server(&self, _tun: &rosetun_config::TunSettings) -> Option<SocketAddr> {
         self.server
     }
 
@@ -1157,10 +1136,7 @@ impl EngineBackend for TrafficEngine {
         }
     }
 
-    fn tunnel_dns_server(
-        &self,
-        _tun: &rosetun_config::TunSettings,
-    ) -> Option<SocketAddr> {
+    fn tunnel_dns_server(&self, _tun: &rosetun_config::TunSettings) -> Option<SocketAddr> {
         None
     }
 
@@ -4372,8 +4348,7 @@ fn apply_resolver_slot_wait_respects_the_deadline() {
     node.server = "localhost".to_owned();
     let timeout = Duration::from_millis(250);
     let started = Instant::now();
-    let address =
-        probe::resolve_for_apply_with_timeout(&node, NameLookup::System, timeout);
+    let address = probe::resolve_for_apply_with_timeout(&node, NameLookup::System, timeout);
     let elapsed = started.elapsed();
     release_tx.send(()).unwrap();
     holder.join().unwrap();
@@ -5260,8 +5235,7 @@ fn a_repeated_delay_asks_the_entry_with_the_account_of_each_outbound() {
     let completed = Arc::new(AtomicUsize::new(0));
     let (helper, dir, entry) = session_with_one_exit(Arc::clone(&completed));
     // The entry takes the right accounts and then closes, so no check has a time.
-    let fake =
-        repeated::fake::FakeEntry::start(None, accounts_of(&entry), Vec::new(), false);
+    let fake = repeated::fake::FakeEntry::start(None, accounts_of(&entry), Vec::new(), false);
     helper
         .session()
         .unwrap()
@@ -5316,8 +5290,7 @@ fn a_repeated_delay_without_an_answering_entry_does_not_fall_back_to_the_full_ch
 #[test]
 fn a_full_delay_uses_the_authenticated_entry() {
     let (helper, dir, entry) = session_with_one_exit(Arc::new(AtomicUsize::new(0)));
-    let fake =
-        repeated::fake::FakeEntry::start(None, accounts_of(&entry), Vec::new(), false);
+    let fake = repeated::fake::FakeEntry::start(None, accounts_of(&entry), Vec::new(), false);
     helper
         .session()
         .unwrap()
@@ -8400,11 +8373,10 @@ fn a_first_hop_through_xray_connects_and_b_gets_no_direct_path() {
     let (helper, _, runner, binaries, _, _) = xray_chain_helper();
     let mut request = native_exit_chain_request();
     request.extra_nodes[1].node.stream.tls = reality_request().node.stream.tls;
-    request.extra_nodes[1].node.outbound =
-        Outbound::Vless(VlessParams {
-            uuid: "00000000-0000-0000-0000-000000000000".into(),
-            flow: None,
-        });
+    request.extra_nodes[1].node.outbound = Outbound::Vless(VlessParams {
+        uuid: "00000000-0000-0000-0000-000000000000".into(),
+        flow: None,
+    });
     assert!(validate_request(&request).is_ok());
     helper.connect(&request).unwrap();
 

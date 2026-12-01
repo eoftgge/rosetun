@@ -2539,15 +2539,20 @@ mod tests {
             route["rules"][OWN_RULES + 1],
             json!({"rule_set": [tag], "action": "reject"})
         );
-        assert_eq!(route_section_with_lists(
-            &set,
-            RuleCapabilities::NONE,
-            None,
-            NO_PRIVATE,
-            &[],
-            &[],
-            false,
-        ).1.len(), 2);
+        assert_eq!(
+            route_section_with_lists(
+                &set,
+                RuleCapabilities::NONE,
+                None,
+                NO_PRIVATE,
+                &[],
+                &[],
+                false,
+            )
+            .1
+            .len(),
+            2
+        );
     }
 
     #[test]

@@ -283,16 +283,12 @@ fn connection_routes_name_the_exit() {
         via: None,
         id: ExitId::new("work"),
         name: "Work".to_owned(),
-        target: ExitTarget::Country(
-            rosetun_config::CountryCode::parse("NL").unwrap(),
-        ),
+        target: ExitTarget::Country(rosetun_config::CountryCode::parse("NL").unwrap()),
     });
     let label = |route| state.connection_route_label(&route);
 
     assert_eq!(
-        label(rosetun_config::ConnectionRoute::Exit(
-            ExitId::new("work")
-        )),
+        label(rosetun_config::ConnectionRoute::Exit(ExitId::new("work"))),
         "Work"
     );
     assert_eq!(label(rosetun_config::ConnectionRoute::Proxy), tr!("proxy"));
@@ -301,9 +297,7 @@ fn connection_routes_name_the_exit() {
         tr!("direct")
     );
     assert_eq!(
-        label(rosetun_config::ConnectionRoute::Exit(
-            ExitId::new("gone")
-        )),
+        label(rosetun_config::ConnectionRoute::Exit(ExitId::new("gone"))),
         tr!("target-exit-any")
     );
     assert_eq!(

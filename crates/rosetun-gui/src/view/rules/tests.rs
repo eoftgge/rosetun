@@ -15,9 +15,7 @@ fn drag_set() -> RuleSet {
         .map(|index| Rule {
             id: RuleId::new(index.to_string()),
             enabled: true,
-            matcher: RuleMatcher::Domain(DomainMatch::Exact(format!(
-                "{index}.example"
-            ))),
+            matcher: RuleMatcher::Domain(DomainMatch::Exact(format!("{index}.example"))),
             target: RuleTarget::Proxy,
             exit: None,
         })
@@ -99,10 +97,7 @@ fn toolbar_controls_do_not_overlap_at_minimum_window_scales() {
         target: RuleTarget::Direct,
         exit: None,
     });
-    for language in [
-        i18n::Language::English,
-        i18n::Language::Russian,
-    ] {
+    for language in [i18n::Language::English, i18n::Language::Russian] {
         for (width, scale) in [(960.0, 1.0), (960.0, 1.25), (960.0, 1.5), (1920.0, 1.0)] {
             let (rects, field_height) = render_toolbar(&set, width, scale, language);
             let right = width / scale - theme::space::XXL;

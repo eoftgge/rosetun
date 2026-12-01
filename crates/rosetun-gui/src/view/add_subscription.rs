@@ -717,8 +717,7 @@ mod tests {
         let original = height(&mut dialog);
         for _ in 0..3 {
             assert!(dialog.select_proxy_tab(true));
-            dialog.proxy.as_mut().unwrap().stream.tls =
-                TlsMode::Tls(Default::default());
+            dialog.proxy.as_mut().unwrap().stream.tls = TlsMode::Tls(Default::default());
             height(&mut dialog);
             assert!(dialog.select_proxy_tab(false));
             let restored = height(&mut dialog);

@@ -306,13 +306,7 @@ fn details(
         let used = i18n::bytes(info.upload.saturating_add(info.download));
         let traffic = info.total.map_or_else(
             || tr!("quota-used", used = &used),
-            |total| {
-                tr!(
-                    "quota-used-of",
-                    used = &used,
-                    total = i18n::bytes(total)
-                )
-            },
+            |total| tr!("quota-used-of", used = &used, total = i18n::bytes(total)),
         );
         egui::Sides::new().shrink_left().show(
             ui,
@@ -407,12 +401,8 @@ fn details(
     {
         ui.add(
             egui::Label::new(
-                RichText::new(i18n::updated(
-                    report.added,
-                    report.removed,
-                    report.retained,
-                ))
-                .color(theme::palette().accent_light),
+                RichText::new(i18n::updated(report.added, report.removed, report.retained))
+                    .color(theme::palette().accent_light),
             )
             .wrap(),
         );

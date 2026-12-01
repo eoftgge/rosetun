@@ -323,9 +323,7 @@ mod tests {
 
     /// The colour selected letters and the selection behind them end up with, as the
     /// tessellator paints the text shapes of a frame.
-    fn selection_colours(
-        shapes: &[epaint::ClippedShape],
-    ) -> Vec<(egui::Color32, egui::Color32)> {
+    fn selection_colours(shapes: &[epaint::ClippedShape]) -> Vec<(egui::Color32, egui::Color32)> {
         fn collect(shape: &egui::Shape, out: &mut Vec<epaint::TextShape>) {
             match shape {
                 egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| collect(shape, out)),
@@ -426,10 +424,7 @@ mod tests {
             };
             let rect = field.expect("the field was shown");
             let frame = &painted_frames(&shapes, &[rect])[0];
-            assert_eq!(
-                frame.stroke,
-                Stroke::new(theme::stroke::HAIRLINE, focused)
-            );
+            assert_eq!(frame.stroke, Stroke::new(theme::stroke::HAIRLINE, focused));
         }
     }
 

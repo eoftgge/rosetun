@@ -23,10 +23,12 @@ pub(crate) mod hold_exit {
 }
 
 pub(crate) fn hold_for_upgrade(install_dir: &Path) -> ExitCode {
-    let code = decide().and_then(|decision| act(decision, install_dir)).unwrap_or_else(|error| {
-        println!("could not hold the network for the upgrade: {error}");
-        hold_exit::FAILED
-    });
+    let code = decide()
+        .and_then(|decision| act(decision, install_dir))
+        .unwrap_or_else(|error| {
+            println!("could not hold the network for the upgrade: {error}");
+            hold_exit::FAILED
+        });
     ExitCode::from(code)
 }
 

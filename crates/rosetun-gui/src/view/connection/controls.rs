@@ -161,11 +161,9 @@ fn rules_card(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>, heigh
                     return;
                 }
                 ui.label(
-                    RichText::new(i18n::temporary_count(
-                        state.session.temporary_rules.len(),
-                    ))
-                    .small()
-                    .color(theme::palette().text_dim),
+                    RichText::new(i18n::temporary_count(state.session.temporary_rules.len()))
+                        .small()
+                        .color(theme::palette().text_dim),
                 )
                 .on_hover_text(tr!("temporary-hint"));
             },

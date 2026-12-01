@@ -895,11 +895,10 @@ fn cancelling_a_new_set_import_does_not_create_a_set() {
 fn changing_import_destination_recalculates_duplicates_without_activating_it() {
     let mut state = rules_state();
     let other = RuleSetId::new("99");
-    state.config.rule_sets.push(RuleSet::new(
-        other.clone(),
-        "Other",
-        RuleTarget::Proxy,
-    ));
+    state
+        .config
+        .rule_sets
+        .push(RuleSet::new(other.clone(), "Other", RuleTarget::Proxy));
     let mut saved = Saved::new(&state);
     state.reduce(WorkerEvent::RulesRead(Ok(Some(import_document()))));
     saved.act(&mut state, Action::ConfirmRulesImport(false));

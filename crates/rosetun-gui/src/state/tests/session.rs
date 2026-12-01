@@ -579,9 +579,7 @@ fn keep_failure_leaves_temporary_rule_in_place() {
         state.act(Action::KeepTemporary(rule.id.clone())),
         Some(Job::AddRules(_, _, _))
     ));
-    state.reduce(WorkerEvent::AddRules(Err(
-        RuleSetError::DuplicateRule,
-    )));
+    state.reduce(WorkerEvent::AddRules(Err(RuleSetError::DuplicateRule)));
     assert!(state.take_keep_apply().is_none());
     assert_eq!(state.session.temporary_rules, vec![rule]);
     assert!(state.operation_error.is_some());
@@ -1274,9 +1272,9 @@ fn failed_disk_rollback_does_not_claim_the_rules_were_restored() {
         ClientError::Helper(HelperError::new(ErrorCode::Busy, "busy")),
     ))));
     assert!(matches!(state.take_restore(), Some(Job::RestoreApplied(_))));
-    state.reduce(WorkerEvent::RestoreApplied(Err(
-        RuleSetError::Store(StoreError::NoConfigDir),
-    )));
+    state.reduce(WorkerEvent::RestoreApplied(Err(RuleSetError::Store(
+        StoreError::NoConfigDir,
+    ))));
     assert!(state.session.apply_failure().is_none());
     assert!(state.session.failed_edits().is_none());
     assert!(

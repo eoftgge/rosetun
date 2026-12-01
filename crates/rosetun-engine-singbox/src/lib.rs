@@ -637,10 +637,7 @@ mod tests {
         let deadline = AtomicU64::new(100);
         assert_eq!(safe_output_line(closed, &deadline, 100), None);
         assert_eq!(safe_output_line(timeout, &deadline, 100), None);
-        assert_eq!(
-            safe_output_line(started, &deadline, 100).unwrap(),
-            started
-        );
+        assert_eq!(safe_output_line(started, &deadline, 100).unwrap(), started);
         for line in [closed, timeout, started] {
             assert_eq!(safe_output_line(line, &deadline, 99).unwrap(), line);
         }
@@ -1816,10 +1813,7 @@ mod tests {
             verbose_log: false,
             local_proxy: None,
         };
-        assert!(matches!(
-            render(&request),
-            Err(EngineError::Unsupported(_))
-        ));
+        assert!(matches!(render(&request), Err(EngineError::Unsupported(_))));
     }
 
     #[test]

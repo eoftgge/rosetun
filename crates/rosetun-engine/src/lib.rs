@@ -330,10 +330,7 @@ pub trait EngineBackend: Send + Sync + std::fmt::Debug {
     fn kind(&self) -> EngineKind;
     fn integration(&self) -> EngineIntegration;
     fn capabilities(&self) -> EngineCapabilities;
-    fn tunnel_dns_server(
-        &self,
-        _tun: &rosetun_config::TunSettings,
-    ) -> Option<SocketAddr> {
+    fn tunnel_dns_server(&self, _tun: &rosetun_config::TunSettings) -> Option<SocketAddr> {
         None
     }
     fn locate_binary(&self) -> Result<PathBuf, EngineError>;

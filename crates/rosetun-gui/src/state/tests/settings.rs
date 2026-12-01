@@ -507,8 +507,7 @@ fn local_network_hint_requires_a_known_active_request_with_a_different_value() {
     assert!(state.allow_lan_next_connect());
     state.session.session_request = None;
     assert!(!state.allow_lan_next_connect());
-    state.session.session_request =
-        Some(ConnectRequest::from_config(&state.config).unwrap());
+    state.session.session_request = Some(ConnectRequest::from_config(&state.config).unwrap());
     state.config.settings.allow_lan = !state.config.settings.allow_lan;
     assert!(state.allow_lan_next_connect());
     state.status.state = ConnectionState::Disconnected;
@@ -1035,17 +1034,11 @@ fn a_short_save_leaves_the_settings_looking_available() {
     assert!(!state.settings_busy_shown(10_399));
     assert!(state.settings_busy_shown(10_400));
     assert!(state.can_edit_settings());
-    assert_eq!(
-        state.settings_busy_wake(),
-        Some(Duration::from_millis(400))
-    );
+    assert_eq!(state.settings_busy_wake(), Some(Duration::from_millis(400)));
 
     state.set_frame_time(10_250);
     assert!(state.can_edit_settings());
-    assert_eq!(
-        state.settings_busy_wake(),
-        Some(Duration::from_millis(150))
-    );
+    assert_eq!(state.settings_busy_wake(), Some(Duration::from_millis(150)));
 
     state.set_frame_time(10_400);
     assert!(!state.can_edit_settings());
@@ -1378,9 +1371,7 @@ fn the_kill_switch_of_the_tunnel_mode_and_turning_it_off_ask_nothing() {
 fn a_change_of_mode_waits_until_an_explicit_protected_apply() {
     let mut state = connected_state_for_apply();
     assert!(state.take_local_proxy_apply().is_none());
-    let job = state.act(Action::SetConnectionMode(
-        ConnectionMode::SystemProxy,
-    ));
+    let job = state.act(Action::SetConnectionMode(ConnectionMode::SystemProxy));
     assert!(matches!(
         job,
         Some(Job::Setting(SettingChange::ConnectionMode(_)))
@@ -1447,9 +1438,7 @@ fn a_port_below_the_allowed_range_is_not_saved() {
     assert!(state.act(Action::SetLocalProxyPort(80)).is_none());
     assert!(matches!(
         state.act(Action::SetLocalProxyPort(20808)),
-        Some(Job::Setting(SettingChange::LocalProxyPort(
-            20808
-        )))
+        Some(Job::Setting(SettingChange::LocalProxyPort(20808)))
     ));
 }
 
