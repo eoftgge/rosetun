@@ -85,6 +85,7 @@ pub fn lists_due_for_auto_update(config: &rosetun_config::AppConfig, now_unix: u
     if !config.interface.auto_update_lists {
         return Vec::new();
     }
+    let interval_secs = config.interface.list_auto_update_interval_secs();
     config
         .lists
         .iter()
@@ -93,7 +94,7 @@ pub fn lists_due_for_auto_update(config: &rosetun_config::AppConfig, now_unix: u
                 && matches!(list.source, ListSource::Url(_))
                 && list
                     .updated_at
-                    .is_none_or(|at| now_unix.saturating_sub(at) >= LIST_AUTO_UPDATE_SECS)
+                    .is_none_or(|at| now_unix.saturating_sub(at) >= interval_secs)
         })
         .map(|list| list.id.clone())
         .collect()

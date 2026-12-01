@@ -1,3 +1,4 @@
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
@@ -41,9 +42,9 @@ impl TrafficMonitor {
         let thread = thread::Builder::new()
             .name("engine-traffic".to_owned())
             .spawn(move || {
-                let mut previous: Option<(TrafficTotals, Instant)> = None;
+                let mut window: VecDeque<(TrafficTotals, Instant)> = VecDeque::with_capacity(8);
                 let mut failed = false;
-                let mut polled = Instant::now();
+                let mut next_poll = Instant::now();
                 loop {
                     let watched = loop {
                         if worker_stop.load(Ordering::Acquire) {
@@ -54,12 +55,19 @@ impl TrafficMonitor {
                             .lock()
                             .unwrap_or_else(std::sync::PoisonError::into_inner)
                             .watched(now);
-                        if now.saturating_duration_since(polled) >= poll_interval(watched) {
+                        let interval = poll_interval(watched);
+                        // If a caller starts watching, shorten the wait to the watched cadence.
+                        let target = next_poll.min(now + interval);
+                        if now >= target {
+                            next_poll = if now.saturating_duration_since(next_poll) > interval {
+                                now + interval
+                            } else {
+                                next_poll + interval
+                            };
                             break watched;
                         }
-                        thread::sleep(MONITOR_TICK);
+                        thread::sleep(MONITOR_TICK.min(target.saturating_duration_since(now)));
                     };
-                    polled = Instant::now();
 
                     match probe.sample(watched) {
                         Ok(sample) => {
@@ -80,34 +88,48 @@ impl TrafficMonitor {
                                 tracing::info!("engine traffic polling recovered");
                                 failed = false;
                             }
-                            let current = (totals, Instant::now());
+                            let now = Instant::now();
+                            window.push_back((totals, now));
+                            while window.len() > 2
+                                && now.saturating_duration_since(window[1].1) >= RATE_WINDOW
+                            {
+                                window.pop_front();
+                            }
+                            let (up_bps, down_bps, direct_up_bps, direct_down_bps) =
+                                if window.len() >= 2 {
+                                    let first = window[0];
+                                    let last = (totals, now);
+                                    let (up, down) = rates(first, last);
+                                    let (direct_up, direct_down) = direct_rates(first, last);
+                                    (up, down, direct_up, direct_down)
+                                } else {
+                                    (0, 0, 0, 0)
+                                };
                             let mut status = worker_status
                                 .lock()
                                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-                            match previous {
-                                Some(start)
-                                    if current.1.saturating_duration_since(start.1)
-                                        < RATE_WINDOW => {}
-                                _ => {
-                                    (status.traffic.up_bps, status.traffic.down_bps) = previous
-                                        .map(|previous| rates(previous, current))
-                                        .unwrap_or_default();
-                                    previous = Some(current);
-                                }
-                            }
+                            status.traffic.up_bps = up_bps;
+                            status.traffic.down_bps = down_bps;
                             status.traffic.up_total = totals.up;
                             status.traffic.down_total = totals.down;
+                            status.traffic.direct_up_bps = direct_up_bps;
+                            status.traffic.direct_down_bps = direct_down_bps;
+                            status.traffic.direct_up_total = totals.direct_up;
+                            status.traffic.direct_down_total = totals.direct_down;
                         }
                         Err(error) => {
                             if !failed {
                                 tracing::warn!(%error, "engine traffic polling failed");
                                 failed = true;
                             }
+                            window.clear();
                             let mut status = worker_status
                                 .lock()
                                 .unwrap_or_else(std::sync::PoisonError::into_inner);
                             status.traffic.up_bps = 0;
                             status.traffic.down_bps = 0;
+                            status.traffic.direct_up_bps = 0;
+                            status.traffic.direct_down_bps = 0;
                         }
                     }
                 }
@@ -175,5 +197,27 @@ pub(super) fn rates(
     (
         rate(previous.0.up, current.0.up),
         rate(previous.0.down, current.0.down),
+    )
+}
+
+fn direct_rates(
+    previous: (TrafficTotals, Instant),
+    current: (TrafficTotals, Instant),
+) -> (u64, u64) {
+    let elapsed = current
+        .1
+        .checked_duration_since(previous.1)
+        .unwrap_or_default()
+        .as_nanos();
+    if elapsed == 0 {
+        return (0, 0);
+    }
+    let rate = |before: u64, after: u64| {
+        let bytes = u128::from(after.saturating_sub(before));
+        u64::try_from(bytes * 1_000_000_000 / elapsed).unwrap_or(u64::MAX)
+    };
+    (
+        rate(previous.0.direct_up, current.0.direct_up),
+        rate(previous.0.direct_down, current.0.direct_down),
     )
 }

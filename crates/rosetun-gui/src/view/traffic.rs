@@ -63,14 +63,17 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) 
         )
         .then_some(&status.traffic)
     });
-    let (down, up, down_total, up_total) = traffic.map_or((0, 0, 0, 0), |traffic| {
-        (
-            traffic.down_bps,
-            traffic.up_bps,
-            traffic.down_total,
-            traffic.up_total,
-        )
-    });
+    let (down, up, down_total, up_total, direct_down_total, direct_up_total) =
+        traffic.map_or((0, 0, 0, 0, 0, 0), |traffic| {
+            (
+                traffic.down_bps,
+                traffic.up_bps,
+                traffic.down_total,
+                traffic.up_total,
+                traffic.direct_down_total,
+                traffic.direct_up_total,
+            )
+        });
     let range = state.traffic.traffic_range;
     let reduce_motion = state.config.interface.reduce_motion;
     let travel = (!reduce_motion)
@@ -170,6 +173,29 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) 
                             )
                             .on_hover_text(totals);
                         });
+                        if direct_down_total > 0 || direct_up_total > 0 {
+                            ui.add_space(theme::space::XXS);
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    RichText::new(tr!("traffic-direct-session"))
+                                        .small()
+                                        .color(theme::palette().text_dim),
+                                );
+                                let direct_totals = crate::i18n::traffic_rates(
+                                    &crate::i18n::bytes(direct_down_total),
+                                    &crate::i18n::bytes(direct_up_total),
+                                );
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(&direct_totals)
+                                            .small()
+                                            .color(theme::palette().text_dim),
+                                    )
+                                    .truncate(),
+                                )
+                                .on_hover_text(direct_totals);
+                            });
+                        }
                     },
                 );
                 ui.add_space(if narrow {

@@ -588,7 +588,11 @@ fn traffic_probe_reads_content_length_and_chunked_totals() {
         assert_eq!(
             probe_against_server(200, chunked, false).expect("traffic totals"),
             TrafficSample {
-                totals: TrafficTotals { up: 10, down: 20 },
+                totals: TrafficTotals {
+                    up: 10,
+                    down: 20,
+                    ..TrafficTotals::default()
+                },
                 connections: None,
             }
         );
@@ -600,7 +604,11 @@ fn traffic_probe_parses_connections_only_when_asked() {
     assert_eq!(
         probe_against_server(200, false, true).expect("traffic sample"),
         TrafficSample {
-            totals: TrafficTotals { up: 10, down: 20 },
+            totals: TrafficTotals {
+                up: 10,
+                down: 20,
+                ..TrafficTotals::default()
+            },
             connections: Some(Vec::new()),
         }
     );

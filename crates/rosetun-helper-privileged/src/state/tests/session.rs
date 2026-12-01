@@ -259,7 +259,14 @@ fn without_a_reader_the_engine_is_polled_once_a_second() {
 #[test]
 fn rates_handle_elapsed_time_resets_and_zero_interval() {
     let instant = Instant::now();
-    let first = (TrafficTotals { up: 500, down: 900 }, instant);
+    let first = (
+        TrafficTotals {
+            up: 500,
+            down: 900,
+            ..TrafficTotals::default()
+        },
+        instant,
+    );
     let later = instant + Duration::from_millis(500);
     assert_eq!(
         rates(
@@ -267,7 +274,8 @@ fn rates_handle_elapsed_time_resets_and_zero_interval() {
             (
                 TrafficTotals {
                     up: 1500,
-                    down: 1900
+                    down: 1900,
+                    ..TrafficTotals::default()
                 },
                 later
             )
@@ -275,7 +283,17 @@ fn rates_handle_elapsed_time_resets_and_zero_interval() {
         (2000, 2000)
     );
     assert_eq!(
-        rates(first, (TrafficTotals { up: 100, down: 200 }, later)),
+        rates(
+            first,
+            (
+                TrafficTotals {
+                    up: 100,
+                    down: 200,
+                    ..TrafficTotals::default()
+                },
+                later
+            )
+        ),
         (0, 0)
     );
     assert_eq!(
@@ -284,7 +302,8 @@ fn rates_handle_elapsed_time_resets_and_zero_interval() {
             (
                 TrafficTotals {
                     up: 1500,
-                    down: 1900
+                    down: 1900,
+                    ..TrafficTotals::default()
                 },
                 instant
             )

@@ -331,10 +331,11 @@ fn mixed_proxy_routes_http_connect_and_socks5_across_direct_block_proxy_and_exit
     assert_eq!(proxy_socks.hits.load(Ordering::Acquire), 1);
     assert_eq!(exit_socks.hits.load(Ordering::Acquire), 1);
 
-    // Totals recorded every forwarded byte.
+    // Totals recorded every forwarded byte, split across VPN and Direct.
     let totals = table.totals();
-    assert!(totals.up >= 14);
-    assert!(totals.down >= 32);
+    assert!(totals.up > 0 && totals.direct_up > 0);
+    assert!(totals.up + totals.direct_up >= 14);
+    assert!(totals.down + totals.direct_down >= 32);
 
     server.shutdown();
 }
@@ -578,8 +579,10 @@ fn socks5_udp_associate_relays_direct_and_drops_blocked() {
     assert!(udp_path.recv_from(&mut reply).is_err());
 
     let totals = table.totals();
-    assert_eq!(totals.up, 5);
-    assert_eq!(totals.down, 9);
+    assert_eq!(totals.up, 0);
+    assert_eq!(totals.down, 0);
+    assert_eq!(totals.direct_up, 5);
+    assert_eq!(totals.direct_down, 9);
 
     let active = table.active();
     assert_eq!(active.len(), 1);

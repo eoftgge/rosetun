@@ -70,6 +70,8 @@ pub struct TableFull;
 struct Totals {
     up: AtomicU64,
     down: AtomicU64,
+    direct_up: AtomicU64,
+    direct_down: AtomicU64,
 }
 
 struct Entry {
@@ -80,6 +82,7 @@ struct Entry {
 
 /// State a registration and the table both reach.
 struct Shared {
+    direct: bool,
     up: AtomicU64,
     down: AtomicU64,
     closed: AtomicBool,
@@ -137,6 +140,7 @@ impl ConnectionTable {
     /// [`Registration`] is dropped.
     pub fn register(&self, meta: ConnectionMeta) -> Result<Registration, TableFull> {
         let shared = Arc::new(Shared {
+            direct: meta.route == EngineRoute::Direct,
             up: AtomicU64::new(0),
             down: AtomicU64::new(0),
             closed: AtomicBool::new(false),
@@ -171,6 +175,8 @@ impl ConnectionTable {
         TrafficTotals {
             up: self.inner.totals.up.load(Ordering::Relaxed),
             down: self.inner.totals.down.load(Ordering::Relaxed),
+            direct_up: self.inner.totals.direct_up.load(Ordering::Relaxed),
+            direct_down: self.inner.totals.direct_down.load(Ordering::Relaxed),
         }
     }
 
@@ -390,13 +396,23 @@ impl Counters {
     /// Client to server.
     pub fn add_up(&self, bytes: u64) {
         self.shared.up.fetch_add(bytes, Ordering::Relaxed);
-        self.table.totals.up.fetch_add(bytes, Ordering::Relaxed);
+        let counter = if self.shared.direct {
+            &self.table.totals.direct_up
+        } else {
+            &self.table.totals.up
+        };
+        counter.fetch_add(bytes, Ordering::Relaxed);
     }
 
     /// Server to client.
     pub fn add_down(&self, bytes: u64) {
         self.shared.down.fetch_add(bytes, Ordering::Relaxed);
-        self.table.totals.down.fetch_add(bytes, Ordering::Relaxed);
+        let counter = if self.shared.direct {
+            &self.table.totals.direct_down
+        } else {
+            &self.table.totals.down
+        };
+        counter.fetch_add(bytes, Ordering::Relaxed);
     }
 
     pub fn is_closed(&self) -> bool {
@@ -473,7 +489,7 @@ mod tests {
             ip: Some("192.0.2.10".parse().unwrap()),
             port: 443,
             network: ConnectionNetwork::Tcp,
-            route: EngineRoute::Direct,
+            route: EngineRoute::Proxy,
         }
     }
 
@@ -485,9 +501,22 @@ mod tests {
         first.add_up(10);
         first.add_down(20);
         second.counters().add_up(5);
-        assert_eq!(table.totals(), TrafficTotals { up: 15, down: 20 });
+        let mut direct_meta = meta("direct.example.com");
+        direct_meta.route = EngineRoute::Direct;
+        let direct = table.register(direct_meta).unwrap();
+        direct.add_up(70);
+        direct.add_down(300);
+        assert_eq!(
+            table.totals(),
+            TrafficTotals {
+                up: 15,
+                down: 20,
+                direct_up: 70,
+                direct_down: 300,
+            }
+        );
         let active = table.active();
-        assert_eq!(active.len(), 2);
+        assert_eq!(active.len(), 3);
         let found = active.iter().find(|c| c.id == first.id()).unwrap();
         assert_eq!((found.upload, found.download), (10, 20));
         assert_eq!(found.ip.as_deref(), Some("192.0.2.10"));

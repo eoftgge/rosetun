@@ -156,6 +156,7 @@ fn waits_for_save(action: &Action) -> bool {
             | crate::state::SettingsAction::SetSubscriptionsViaVpn(_)
             | crate::state::SettingsAction::SetAutoUpdateSubscriptions(_)
             | crate::state::SettingsAction::SetAutoUpdateLists(_)
+            | crate::state::SettingsAction::SetListAutoUpdateHours(_)
             | crate::state::SettingsAction::SetCheckUpdates(_)
             | crate::state::SettingsAction::SaveDns
             | crate::state::SettingsAction::SetDnsPreset(_)
@@ -833,6 +834,19 @@ impl State {
                 if self.can_edit_settings() && self.config.interface.auto_update_lists != enabled {
                     return self.start_settings(Job::Settings(crate::state::SettingsJob::Setting(
                         SettingChange::AutoUpdateLists(enabled),
+                    )));
+                }
+            }
+            Action::Settings(crate::state::SettingsAction::SetListAutoUpdateHours(hours)) => {
+                let clamped = hours.clamp(
+                    rosetun_config::LIST_AUTO_UPDATE_HOURS_MIN,
+                    rosetun_config::LIST_AUTO_UPDATE_HOURS_MAX,
+                );
+                if self.can_edit_settings()
+                    && self.config.interface.list_auto_update_hours != clamped
+                {
+                    return self.start_settings(Job::Settings(crate::state::SettingsJob::Setting(
+                        SettingChange::ListAutoUpdateHours(clamped),
                     )));
                 }
             }

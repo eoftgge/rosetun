@@ -405,6 +405,31 @@ pub(super) fn connection(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Act
                 crate::state::SettingsAction::SetAutoUpdateLists(auto_update_lists),
             ));
         }
+        let interval_hours = state.config.interface.list_auto_update_hours;
+        card.row(
+            tr!("list-auto-update-interval"),
+            Some(&tr!("list-auto-update-interval-detail")),
+            |ui| {
+                if let Some(hours) = widgets::segmented(
+                    ui,
+                    "list_auto_update_hours",
+                    interval_hours,
+                    &[
+                        (6, tr!("list-interval-6h")),
+                        (12, tr!("list-interval-12h")),
+                        (24, tr!("list-interval-24h")),
+                        (48, tr!("list-interval-48h")),
+                        (168, tr!("list-interval-7d")),
+                    ],
+                    false,
+                    editable && auto_update_lists,
+                ) {
+                    actions.push(Action::Settings(
+                        crate::state::SettingsAction::SetListAutoUpdateHours(hours),
+                    ));
+                }
+            },
+        );
     });
 }
 

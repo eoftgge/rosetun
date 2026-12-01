@@ -208,6 +208,12 @@ pub struct InterfaceSettings {
     /// Format 14: URL-backed rule lists are refreshed in the background when they get old.
     #[serde(default = "default_true", skip_serializing_if = "is_true")]
     pub auto_update_lists: bool,
+    /// Format 15: hours between background auto-updates of URL-backed rule lists.
+    #[serde(
+        default = "default_list_auto_update_hours",
+        skip_serializing_if = "is_default_list_auto_update_hours"
+    )]
+    pub list_auto_update_hours: u32,
     /// Format 9: connected subscription requests use the main VPN outbound.
     #[serde(default = "default_true")]
     pub subscriptions_via_vpn: bool,
@@ -274,6 +280,28 @@ where
     Ok(DelayMode::deserialize(value).unwrap_or_default())
 }
 
+pub const LIST_AUTO_UPDATE_HOURS_MIN: u32 = 1;
+pub const LIST_AUTO_UPDATE_HOURS_MAX: u32 = 168;
+pub const DEFAULT_LIST_AUTO_UPDATE_HOURS: u32 = 24;
+
+fn default_list_auto_update_hours() -> u32 {
+    DEFAULT_LIST_AUTO_UPDATE_HOURS
+}
+
+fn is_default_list_auto_update_hours(value: &u32) -> bool {
+    *value == DEFAULT_LIST_AUTO_UPDATE_HOURS
+}
+
+impl InterfaceSettings {
+    /// Clamped background auto-update interval for URL-backed rule lists, in seconds.
+    pub fn list_auto_update_interval_secs(&self) -> u64 {
+        u64::from(
+            self.list_auto_update_hours
+                .clamp(LIST_AUTO_UPDATE_HOURS_MIN, LIST_AUTO_UPDATE_HOURS_MAX),
+        ) * 3600
+    }
+}
+
 fn default_scale_percent() -> u16 {
     100
 }
@@ -290,6 +318,7 @@ impl Default for InterfaceSettings {
             connect_on_start: false,
             auto_update_subscriptions: true,
             auto_update_lists: true,
+            list_auto_update_hours: DEFAULT_LIST_AUTO_UPDATE_HOURS,
             subscriptions_via_vpn: true,
             check_updates: true,
             skipped_version: None,

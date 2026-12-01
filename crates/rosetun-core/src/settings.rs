@@ -68,6 +68,7 @@ pub enum SettingChange {
     PrivateNetworks(bool),
     AutoUpdateSubscriptions(bool),
     AutoUpdateLists(bool),
+    ListAutoUpdateHours(u32),
     SubscriptionsViaVpn(bool),
     CheckUpdates(bool),
     QuitAction(QuitAction),
@@ -99,6 +100,12 @@ pub fn change_setting(store: &Store, change: SettingChange) -> Result<(), Settin
             }
             SettingChange::AutoUpdateLists(enabled) => {
                 config.interface.auto_update_lists = enabled;
+            }
+            SettingChange::ListAutoUpdateHours(hours) => {
+                config.interface.list_auto_update_hours = hours.clamp(
+                    rosetun_config::LIST_AUTO_UPDATE_HOURS_MIN,
+                    rosetun_config::LIST_AUTO_UPDATE_HOURS_MAX,
+                );
             }
             SettingChange::SubscriptionsViaVpn(enabled) => {
                 config.interface.subscriptions_via_vpn = enabled;

@@ -25,6 +25,8 @@ impl Totals {
         TrafficTotals {
             up: self.upload_total,
             down: self.download_total,
+            direct_up: 0,
+            direct_down: 0,
         }
     }
 }

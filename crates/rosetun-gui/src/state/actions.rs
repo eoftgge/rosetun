@@ -264,6 +264,7 @@ pub(crate) enum SettingsAction {
     EnableXrayAutoAndConnect,
     SetAutoUpdateSubscriptions(bool),
     SetAutoUpdateLists(bool),
+    SetListAutoUpdateHours(u32),
     SetSubscriptionsViaVpn(bool),
     SetCheckUpdates(bool),
     SaveDns,

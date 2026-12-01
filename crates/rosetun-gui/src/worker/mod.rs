@@ -309,6 +309,8 @@ pub(crate) fn start(store: Store, tx: Sender<WorkerEvent>, repaint: Repaint) -> 
                         }
                         let mut last_status = None;
                         let mut quiet = 0;
+                        let status_interval = Duration::from_secs(1);
+                        let mut next_poll = Instant::now();
                         loop {
                             match client.status() {
                                 Ok(status) => {
@@ -345,7 +347,17 @@ pub(crate) fn start(store: Store, tx: Sender<WorkerEvent>, repaint: Repaint) -> 
                                     break;
                                 }
                             }
-                            thread::sleep(Duration::from_secs(1));
+                            let now = Instant::now();
+                            next_poll =
+                                if now.saturating_duration_since(next_poll) > status_interval {
+                                    now + status_interval
+                                } else {
+                                    next_poll + status_interval
+                                };
+                            let sleep_for = next_poll.saturating_duration_since(now);
+                            if !sleep_for.is_zero() {
+                                thread::sleep(sleep_for);
+                            }
                         }
                     }
                     Err(error) => {

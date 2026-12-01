@@ -1090,7 +1090,11 @@ fn wait_for_polls(polls: &Polls, count: usize) -> Vec<(Instant, bool)> {
 fn connections_helper(asked: &Arc<AtomicUsize>) -> Helper {
     let mut engines = EngineRegistry::new();
     engines.register(Box::new(TrafficEngine {
-        totals: TrafficTotals { up: 1, down: 2 },
+        totals: TrafficTotals {
+            up: 1,
+            down: 2,
+            ..TrafficTotals::default()
+        },
         dropped: Arc::default(),
         asked: Arc::clone(asked),
         controls: Arc::default(),

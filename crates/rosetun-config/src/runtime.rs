@@ -90,6 +90,14 @@ pub struct Traffic {
     pub down_bps: u64,
     pub up_total: u64,
     pub down_total: u64,
+    #[serde(default)]
+    pub direct_up_bps: u64,
+    #[serde(default)]
+    pub direct_down_bps: u64,
+    #[serde(default)]
+    pub direct_up_total: u64,
+    #[serde(default)]
+    pub direct_down_total: u64,
 }
 
 /// The protection the helper's routing backend implements, reported in

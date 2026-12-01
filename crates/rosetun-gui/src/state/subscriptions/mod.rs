@@ -66,12 +66,17 @@ pub(in crate::state) fn update_due(
         && last_attempt.is_none_or(|attempt| now.saturating_sub(attempt) >= AUTO_UPDATE_RETRY)
 }
 
-pub(in crate::state) fn list_update_due(list: &List, now: u64, last_attempt: Option<u64>) -> bool {
+pub(in crate::state) fn list_update_due(
+    list: &List,
+    now: u64,
+    last_attempt: Option<u64>,
+    interval_secs: u64,
+) -> bool {
     list.auto_update
         && matches!(&list.source, ListSource::Url(_))
         && list
             .updated_at
-            .is_none_or(|updated| now.saturating_sub(updated) >= AUTO_UPDATE_HOURS * 60 * 60)
+            .is_none_or(|updated| now.saturating_sub(updated) >= interval_secs)
         && last_attempt.is_none_or(|attempt| now.saturating_sub(attempt) >= AUTO_UPDATE_RETRY)
 }
 
@@ -411,6 +416,7 @@ impl State {
         if !self.config.interface.auto_update_lists {
             return None;
         }
+        let interval_secs = self.config.interface.list_auto_update_interval_secs();
         let id = self
             .config
             .lists
@@ -424,6 +430,7 @@ impl State {
                             .list_auto_update_attempts
                             .get(&list.id)
                             .copied(),
+                        interval_secs,
                     )
             })?
             .id

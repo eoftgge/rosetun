@@ -174,11 +174,14 @@ impl std::fmt::Debug for DelayAccount {
     }
 }
 
-/// Bytes the engine has carried since it started.
+/// Bytes the engine has carried since it started, split between VPN
+/// (`Proxy` / `Exit`) and `Direct` routes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct TrafficTotals {
     pub up: u64,
     pub down: u64,
+    pub direct_up: u64,
+    pub direct_down: u64,
 }
 
 /// Where the engine routed a connection, by the outbound tag it reports.

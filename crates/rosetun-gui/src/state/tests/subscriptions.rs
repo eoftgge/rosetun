@@ -207,20 +207,27 @@ fn list_update_due_uses_default_interval_retries_failures_and_skips_files() {
         sha256: None,
         categories: vec![],
     };
-    assert!(list_update_due(&list, now, None));
+    let interval = 12 * 60 * 60;
+    assert!(list_update_due(&list, now, None, interval));
     list.auto_update = false;
-    assert!(!list_update_due(&list, now, None));
+    assert!(!list_update_due(&list, now, None, interval));
     list.auto_update = true;
     list.updated_at = Some(now - 11 * 60 * 60);
-    assert!(!list_update_due(&list, now, None));
+    assert!(!list_update_due(&list, now, None, interval));
+    assert!(list_update_due(&list, now, None, 6 * 60 * 60));
     list.updated_at = Some(now - 12 * 60 * 60);
-    assert!(list_update_due(&list, now, None));
-    assert!(!list_update_due(&list, now, Some(now - 10 * 60)));
-    assert!(list_update_due(&list, now, Some(now - 2 * 60 * 60)));
+    assert!(list_update_due(&list, now, None, interval));
+    assert!(!list_update_due(&list, now, Some(now - 10 * 60), interval));
+    assert!(list_update_due(
+        &list,
+        now,
+        Some(now - 2 * 60 * 60),
+        interval
+    ));
     list.source = ListSource::File {
         original_name: "list.txt".into(),
     };
-    assert!(!list_update_due(&list, now, None));
+    assert!(!list_update_due(&list, now, None, interval));
 }
 
 #[test]
