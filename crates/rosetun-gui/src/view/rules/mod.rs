@@ -197,19 +197,19 @@ fn show_apply_notice(
     let mut choices = Vec::new();
     let mut apply_index = None;
     let mut revert_index = None;
-    if can_apply {
-        apply_index = Some(choices.len());
-        choices.push(widgets::NoticeAction {
-            label: &apply_now,
-            hint: Some(apply_hint),
-            enabled: true,
-        });
-    }
     if can_revert {
         revert_index = Some(choices.len());
         choices.push(widgets::NoticeAction {
             label: &revert,
             hint: Some(&revert_hint),
+            enabled: true,
+        });
+    }
+    if can_apply {
+        apply_index = Some(choices.len());
+        choices.push(widgets::NoticeAction {
+            label: &apply_now,
+            hint: Some(apply_hint),
             enabled: true,
         });
     }

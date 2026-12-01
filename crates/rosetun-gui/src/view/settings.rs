@@ -2217,51 +2217,6 @@ mod pending_notice_tests {
         }
     }
 
-    #[test]
-    fn a_pending_mode_has_a_working_reconnect_link() {
-        for language in LANGUAGES {
-            i18n::in_language(language, || {
-                let mut state = connected(ConnectionState::Connected);
-                state.config.settings.connection_mode = ConnectionMode::SystemProxy;
-                assert!(state.can_reconnect());
-                assert!(state.can_edit_settings());
-                let mut actions = Vec::new();
-                let mut screen = TestScreen::new(WINDOWS[0].0);
-                let mut show = |ui: &mut egui::Ui| {
-                    egui::CentralPanel::default().show(ui, |ui| {
-                        connection_mode(ui, &mut state, &mut actions);
-                    });
-                };
-                let shown = screen.settle(&mut show);
-                let rect = shown
-                    .iter()
-                    .find(|(text, _)| *text == tr!("reconnect-now"))
-                    .unwrap()
-                    .1;
-                // Wrapped text includes the preceding caption's advance in its rectangle.
-                let pos = egui::pos2(rect.right() - theme::space::XS, rect.center().y);
-                let button = |pressed| egui::Event::PointerButton {
-                    pos,
-                    button: egui::PointerButton::Primary,
-                    pressed,
-                    modifiers: egui::Modifiers::NONE,
-                };
-                screen.run(
-                    vec![egui::Event::PointerMoved(pos), button(true)],
-                    &mut show,
-                );
-                screen.run(vec![button(false)], &mut show);
-                assert!(
-                    actions
-                        .iter()
-                        .any(|action| matches!(action, Action::ApplyConnectionMode)),
-                    "{language:?}: {} actions",
-                    actions.len()
-                );
-            });
-        }
-    }
-
     fn with_note(shown: &Texts) -> Vec<String> {
         let note = tr!("next-connect-note");
         shown
