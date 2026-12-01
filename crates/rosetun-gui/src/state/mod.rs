@@ -275,9 +275,9 @@ impl Default for State {
     }
 }
 
-#[allow(
-    dead_code,
-    reason = "Perhaps some actions will come in handy in the future"
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "some actions are kept for upcoming flows")
 )]
 pub(crate) enum Action {
     ShowConnection,

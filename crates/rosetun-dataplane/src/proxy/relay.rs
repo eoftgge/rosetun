@@ -297,7 +297,8 @@ impl Slab {
 }
 
 fn run_shard(poller: Arc<Poller>, queue: Arc<Mutex<VecDeque<RelayTask>>>) {
-    let mut events = Events::with_capacity(NonZeroUsize::new(256).unwrap());
+    let mut events =
+        Events::with_capacity(const { NonZeroUsize::new(256).expect("non-zero capacity") });
     let mut slab = Slab::new();
     let mut buf_pool = BufPool::default();
     let mut scratch = Box::new([0u8; BUFFER_BYTES]);

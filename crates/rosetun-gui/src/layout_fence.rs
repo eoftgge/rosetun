@@ -65,7 +65,7 @@ struct Allowed {
 
 const ALLOWED: [Allowed; 8] = [
     Allowed {
-        file: "view/settings.rs",
+        file: "view/settings/about.rs",
         call: "set_min_width(",
         function: None,
         arguments: Some("(width-32.0).max(0.0)"),

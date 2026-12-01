@@ -1,0 +1,432 @@
+use std::collections::HashMap;
+use std::net::{Ipv4Addr, UdpSocket};
+use std::sync::Mutex;
+use std::sync::mpsc::Receiver;
+
+use rosetun_config::{
+    DnsSettings, ProcessMatch, Rule, RuleId, RuleMatcher, RuleSet, RuleSetId, RuleTarget,
+};
+use rustls::pki_types::CertificateDer;
+
+use super::*;
+use crate::dns::{DnsOptions, testcerts};
+use crate::net::DirectDialer;
+use crate::net::{Dialer, UdpPath};
+use crate::proxy::Outbounds;
+use crate::rules::RuleEngine;
+use crate::rules::RulePlan;
+use crate::tun::udp_reply;
+
+#[derive(Default)]
+struct MockTun(Mutex<Vec<Vec<u8>>>);
+
+impl PacketDevice for MockTun {
+    fn receive(&self, _: &mut [u8], _: Duration) -> io::Result<usize> {
+        Err(io::ErrorKind::WouldBlock.into())
+    }
+
+    fn send(&self, packet: &[u8]) -> io::Result<()> {
+        self.0.lock().unwrap().push(packet.to_vec());
+        Ok(())
+    }
+
+    fn interrupt(&self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+fn outbounds() -> Outbounds {
+    Outbounds {
+        direct: Arc::new(DirectDialer::default()),
+        proxy: None,
+        exits: HashMap::new(),
+    }
+}
+
+fn policy(with_process: bool) -> Arc<TunnelPolicy> {
+    let mut rules = RuleSet::new(RuleSetId::new("test"), "Test", RuleTarget::Block);
+    if with_process {
+        rules.rules.push(Rule {
+            id: RuleId::new("permit"),
+            enabled: true,
+            matcher: RuleMatcher::Process(ProcessMatch::Name("example.exe".into())),
+            target: RuleTarget::Direct,
+            exit: None,
+        });
+    }
+    let rules = RuleEngine::compile(&RulePlan {
+        rules,
+        temporary_count: 0,
+        allow_lan: false,
+        lan_segment: Vec::new(),
+        lan_servers: Vec::new(),
+        private_networks: false,
+        exits: Vec::new(),
+        lists: Vec::new(),
+    })
+    .unwrap();
+    let root = testcerts::CA_CERT_HEX.join("");
+    let bytes: Vec<_> = (0..root.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&root[i..i + 2], 16).unwrap())
+        .collect();
+    let dns = DnsService::with_roots(
+        &DnsSettings {
+            server: "192.0.2.53".parse().unwrap(),
+            server_name: "doh.example.com".into(),
+            port: None,
+            path: None,
+        },
+        Arc::new(DirectDialer::default()),
+        DnsOptions::default(),
+        vec![CertificateDer::from(bytes)],
+    )
+    .unwrap();
+    Arc::new(TunnelPolicy::new(
+        rules,
+        outbounds(),
+        Arc::new(dns),
+        Arc::new(|_: &TcpFlow, _: ConnectionNetwork| Some("example.exe".into())),
+    ))
+}
+
+#[test]
+fn a_tunnel_udp_packet_uses_process_policy_and_replies_through_the_virtual_device() {
+    let upstream = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    upstream
+        .set_read_timeout(Some(Duration::from_secs(2)))
+        .unwrap();
+    let target = upstream.local_addr().unwrap();
+    let client: SocketAddr = "192.0.2.1:49151".parse().unwrap();
+    let tun = Arc::new(MockTun::default());
+    let stopped = Arc::new(AtomicBool::new(false));
+    let mut pump = UdpPump::new(
+        tun.clone(),
+        policy(true),
+        ConnectionTable::new(),
+        8,
+        Arc::new(BufferPool::default()),
+        Arc::clone(&stopped),
+        1500,
+    )
+    .unwrap();
+    let datagram = Datagram {
+        flow: TcpFlow {
+            source: client,
+            destination: target,
+        },
+        payload: b"data".to_vec(),
+    };
+    pump.send(&datagram, Instant::now());
+    let mut buffer = [0; 16];
+    let (length, mapped_peer) = upstream.recv_from(&mut buffer).unwrap();
+    assert_eq!(&buffer[..length], b"data");
+    upstream.send_to(b"reply", mapped_peer).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while tun.0.lock().unwrap().is_empty() {
+        assert!(Instant::now() < deadline);
+        thread::sleep(Duration::from_millis(1));
+    }
+    let frames = tun.0.lock().unwrap();
+    let response = Packet::parse(&frames[0]).unwrap();
+    assert_eq!(response.source(), target);
+    assert_eq!(response.destination(), client);
+    assert_eq!(response.udp_payload(), Some(&b"reply"[..]));
+    let entries = pump.table.active();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].process.as_deref(), Some("example.exe"));
+    stopped.store(true, Ordering::Release);
+    pump.shutdown_readers();
+}
+
+#[test]
+fn repeated_udp_datagrams_reuse_cached_policy_until_policy_changes() {
+    use std::sync::atomic::AtomicUsize;
+
+    let upstream = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    upstream
+        .set_read_timeout(Some(Duration::from_secs(2)))
+        .unwrap();
+    let target = upstream.local_addr().unwrap();
+    let client: SocketAddr = "192.0.2.1:49152".parse().unwrap();
+    let lookups = Arc::new(AtomicUsize::new(0));
+    let lookups_for_policy = Arc::clone(&lookups);
+    let rules = RuleEngine::compile(&RulePlan {
+        rules: RuleSet::new(RuleSetId::new("test"), "Test", RuleTarget::Direct),
+        temporary_count: 0,
+        allow_lan: false,
+        lan_segment: Vec::new(),
+        lan_servers: Vec::new(),
+        private_networks: false,
+        exits: Vec::new(),
+        lists: Vec::new(),
+    })
+    .unwrap();
+    let base_policy = policy(false);
+    let test_policy = Arc::new(TunnelPolicy::new(
+        rules,
+        outbounds(),
+        Arc::clone(&base_policy.dns),
+        Arc::new(move |_: &TcpFlow, _: ConnectionNetwork| {
+            lookups_for_policy.fetch_add(1, Ordering::Relaxed);
+            Some("game.exe".into())
+        }),
+    ));
+    let stopped = Arc::new(AtomicBool::new(false));
+    let mut pump = UdpPump::new(
+        Arc::new(MockTun::default()),
+        Arc::clone(&test_policy),
+        ConnectionTable::new(),
+        8,
+        Arc::new(BufferPool::default()),
+        Arc::clone(&stopped),
+        1500,
+    )
+    .unwrap();
+    let datagram = Datagram {
+        flow: TcpFlow {
+            source: client,
+            destination: target,
+        },
+        payload: b"tick".to_vec(),
+    };
+    let now = Instant::now();
+    for _ in 0..5 {
+        pump.send(&datagram, now);
+    }
+    assert_eq!(
+        lookups.load(Ordering::Relaxed),
+        1,
+        "policy lookup should run once per cached UDP flow"
+    );
+    let new_rules = RuleEngine::compile(&RulePlan {
+        rules: RuleSet::new(RuleSetId::new("test"), "Test", RuleTarget::Direct),
+        temporary_count: 0,
+        allow_lan: false,
+        lan_segment: Vec::new(),
+        lan_servers: Vec::new(),
+        private_networks: false,
+        exits: Vec::new(),
+        lists: Vec::new(),
+    })
+    .unwrap();
+    test_policy.replace_rules(new_rules);
+    pump.send(&datagram, now);
+    assert_eq!(
+        lookups.load(Ordering::Relaxed),
+        2,
+        "policy generation bump must invalidate cached UDP flow"
+    );
+    stopped.store(true, Ordering::Release);
+    pump.shutdown_readers();
+}
+
+#[test]
+fn a_slow_udp_association_does_not_hold_up_the_tcp_device_reader() {
+    #[derive(Debug)]
+    struct SlowUdp {
+        entered: SyncSender<()>,
+        release: Mutex<Receiver<()>>,
+    }
+
+    impl Dialer for SlowUdp {
+        fn connect(&self, _: &Target, _: Duration) -> io::Result<TcpStream> {
+            Err(io::ErrorKind::Unsupported.into())
+        }
+
+        fn udp(&self, timeout: Duration) -> io::Result<UdpPath> {
+            let _ = self.entered.send(());
+            let _ = self.release.lock().unwrap().recv_timeout(timeout);
+            Err(io::ErrorKind::TimedOut.into())
+        }
+    }
+
+    let (entered, opening) = mpsc::sync_channel(1);
+    let (release, blocked) = mpsc::sync_channel(1);
+    let policy = policy(true);
+    policy.policy.write().unwrap().outbounds = Arc::new(Outbounds {
+        direct: Arc::new(SlowUdp {
+            entered,
+            release: Mutex::new(blocked),
+        }),
+        ..outbounds()
+    });
+    let client: SocketAddr = "192.0.2.1:55100".parse().unwrap();
+    let destination: SocketAddr = "198.51.100.2:443".parse().unwrap();
+    let device = Arc::new(MockTun::default());
+    let stopped = Arc::new(AtomicBool::new(false));
+    let (sender, receiver) = mpsc::sync_channel(UDP_QUEUE);
+    let table = ConnectionTable::new();
+    let udp_pool = Arc::new(BufferPool::default());
+    let mut udp = UdpPump::new(
+        device.clone(),
+        Arc::clone(&policy),
+        table.clone(),
+        8,
+        Arc::clone(&udp_pool),
+        Arc::clone(&stopped),
+        1500,
+    )
+    .unwrap();
+    let mut pump = Pump {
+        device: device.clone(),
+        policy,
+        table,
+        listeners: Vec::new(),
+        #[cfg(target_os = "linux")]
+        active_tcp: None,
+        local_ips: vec![client.ip()],
+        tcp: MixedTcp::new([TcpRedirect {
+            listener: "192.0.2.1:45000".parse().unwrap(),
+            peer: "192.0.2.2".parse().unwrap(),
+        }])
+        .unwrap(),
+        udp: sender,
+        udp_pool,
+        dns: Arc::new(DnsQueue::new(DNS_QUEUE_CAPACITY)),
+        clients: Arc::new(Clients::default()),
+        stopped: Arc::clone(&stopped),
+        mtu: 1500,
+        counters: PumpCounters::default(),
+    };
+    let worker = thread::spawn(move || udp.run(&receiver));
+    let mut datagram = udp_reply(client, destination, b"first datagram", 1500).unwrap();
+    pump.dispatch(&mut datagram, Instant::now());
+    opening.recv_timeout(Duration::from_secs(2)).unwrap();
+    let mut syn = crate::tun::packet::tcp_test_packet(client, destination, 0x02);
+    pump.dispatch(&mut syn, Instant::now());
+    let written = device.0.lock().unwrap().len();
+    stopped.store(true, Ordering::Release);
+    release.send(()).unwrap();
+    worker.join().unwrap();
+    assert_eq!(written, 1, "the SYN was redirected before UDP was released");
+}
+
+#[test]
+fn tunnel_tcp_dns_answers_through_the_builtin_resolver_under_a_block_policy() {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    client
+        .set_read_timeout(Some(Duration::from_secs(2)))
+        .unwrap();
+    let (stream, _) = listener.accept().unwrap();
+    let flow = TcpFlow {
+        source: "192.0.2.1:5000".parse().unwrap(),
+        destination: "198.51.100.53:53".parse().unwrap(),
+    };
+    let worker = thread::spawn(move || {
+        tunnel_tcp(
+            stream,
+            flow,
+            &policy(false),
+            &ConnectionTable::new(),
+            &AtomicBool::new(false),
+        )
+    });
+    let query = b"\x00\x01\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00\x03doh\x07example\x03com\x00\x00\x01\x00\x01";
+    client
+        .write_all(&(query.len() as u16).to_be_bytes())
+        .unwrap();
+    client.write_all(query).unwrap();
+    let mut size = [0; 2];
+    client.read_exact(&mut size).unwrap();
+    let mut reply = vec![0; usize::from(u16::from_be_bytes(size))];
+    client.read_exact(&mut reply).unwrap();
+    assert_eq!(&reply[..2], &[0, 1]);
+    assert_eq!(&reply[6..8], &[0, 1]);
+    assert!(reply.ends_with(&[192, 0, 2, 53]));
+    drop(client);
+    assert_eq!(
+        worker.join().unwrap().unwrap_err().kind(),
+        io::ErrorKind::UnexpectedEof
+    );
+}
+
+#[test]
+fn udp_flow_cache_reclassifies_when_later_datagram_carries_quic_sni() {
+    let server = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    server
+        .set_read_timeout(Some(Duration::from_millis(200)))
+        .unwrap();
+    let destination = server.local_addr().unwrap();
+    let client: SocketAddr = "192.0.2.1:50000".parse().unwrap();
+
+    // Default is Direct, but `blocked.example.com` is explicitly Blocked.
+    let mut rules = RuleSet::new(RuleSetId::new("reclass"), "Reclass", RuleTarget::Direct);
+    rules.rules.push(Rule {
+        id: RuleId::new("block-quic"),
+        enabled: true,
+        matcher: RuleMatcher::Domain(rosetun_config::DomainMatch::Exact(
+            "blocked.example.com".into(),
+        )),
+        target: RuleTarget::Block,
+        exit: None,
+    });
+    let compiled = RuleEngine::compile(&RulePlan {
+        rules,
+        temporary_count: 0,
+        allow_lan: false,
+        lan_segment: Vec::new(),
+        lan_servers: Vec::new(),
+        private_networks: false,
+        exits: Vec::new(),
+        lists: Vec::new(),
+    })
+    .unwrap();
+    let base_policy = policy(false);
+    let test_policy = Arc::new(TunnelPolicy::new(
+        compiled,
+        outbounds(),
+        Arc::clone(&base_policy.dns),
+        Arc::new(|_: &TcpFlow, _| None),
+    ));
+
+    let device: Arc<dyn PacketDevice> = Arc::new(MockTun::default());
+    let table = ConnectionTable::new();
+    let stopped = Arc::new(AtomicBool::new(false));
+    let mut udp = UdpPump::new(
+        device,
+        test_policy,
+        table.clone(),
+        UDP_MAPPINGS,
+        Arc::new(BufferPool::default()),
+        Arc::clone(&stopped),
+        1500,
+    )
+    .unwrap();
+
+    let flow = TcpFlow {
+        source: client,
+        destination,
+    };
+    let now = Instant::now();
+
+    // 1st packet has no SNI -> cached as Direct and delivered to `server`.
+    udp.send(
+        &Datagram {
+            flow,
+            payload: b"stun-probe".to_vec(),
+        },
+        now,
+    );
+    let mut buf = [0u8; 64];
+    assert_eq!(server.recv(&mut buf).unwrap(), 10);
+    assert_eq!(table.active_count(), 1);
+
+    // 2nd packet on the SAME cached flow carries QUIC Initial SNI for
+    // `blocked.example.com` -> flow cache reclassifies to Block, drops the
+    // packet, and closes the active connection!
+    let quic = crate::sniff::testing::quic_v1_initial_datagram("blocked.example.com");
+    udp.send(
+        &Datagram {
+            flow,
+            payload: quic,
+        },
+        now,
+    );
+    assert!(server.recv(&mut buf).is_err());
+    assert_eq!(table.active_count(), 0);
+
+    stopped.store(true, Ordering::Release);
+    udp.shutdown_readers();
+}

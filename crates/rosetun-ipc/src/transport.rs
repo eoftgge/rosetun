@@ -183,12 +183,19 @@ impl Connection {
                 if self.read_watch.is_none() {
                     self.read_watch = Some(platform::ReadWatch::new()?);
                 }
-                self.read_watch.as_ref().unwrap().arm(deadline);
+                self.read_watch
+                    .as_ref()
+                    .expect("read watch initialized above")
+                    .arm(deadline);
             }
 
             let chunk = self.reader.fill_buf();
             #[cfg(windows)]
-            let expired = self.read_watch.as_ref().unwrap().disarm();
+            let expired = self
+                .read_watch
+                .as_ref()
+                .expect("read watch initialized above")
+                .disarm();
             #[cfg(unix)]
             let expired = false;
             if expired || Instant::now() >= deadline {

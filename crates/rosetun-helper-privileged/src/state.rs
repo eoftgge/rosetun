@@ -3,6 +3,7 @@ mod bypass;
 mod connections;
 mod dns;
 mod dns_cache;
+mod endpoints;
 mod exits;
 mod lan;
 mod local_proxy;
@@ -21,58 +22,73 @@ mod protection;
 mod proxy_session;
 mod repeated;
 mod session_lock;
+mod startup;
 #[cfg(target_os = "linux")]
 mod system_dns_linux;
 #[cfg(target_os = "macos")]
 mod system_dns_macos;
 #[cfg(test)]
 mod tests;
+mod traffic;
+mod validate;
 mod watchdog;
 
 use std::collections::HashMap;
-use std::net::{IpAddr, SocketAddr, ToSocketAddrs};
+use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::thread::{self, JoinHandle};
+use std::thread;
+#[cfg(test)]
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime};
 
+#[cfg(test)]
+use rosetun_config::list_tag;
 use rosetun_config::{
-    ConnectionState, ExitId, ListRef, LiveConnection, LocalProxySettings, Node,
-    ProtectionCapabilities, Rule, RuleMatcher, RuleTarget, Status, Traffic, list_tag,
+    ConnectionState, ExitId, ListRef, LiveConnection, Node, ProtectionCapabilities, Rule, Status,
+    Traffic,
 };
 use rosetun_engine::{
-    EngineProcess, EngineRegistry, EngineRights, RenderedConfig, TrafficProbe, TrafficTotals,
-    errors::EngineError,
+    EngineProcess, EngineRegistry, EngineRights, RenderedConfig, errors::EngineError,
 };
+#[cfg(test)]
+use rosetun_engine::{TrafficProbe, TrafficTotals};
 use rosetun_engine_xray::{SocksEndpoint, XrayHelper};
 use rosetun_ipc::transport::{AccountIdentity, PeerIdentity};
-use rosetun_ipc::{
-    ConnectRequest, ErrorCode, HelperError, ListFormat, MAX_EXTRA_NODES, MAX_TEMPORARY_RULES,
-    SessionExit,
-};
+use rosetun_ipc::{ConnectRequest, ErrorCode, HelperError, ListFormat, SessionExit};
+#[cfg(test)]
+use rosetun_ipc::{MAX_EXTRA_NODES, MAX_TEMPORARY_RULES};
 use rosetun_routing::{LockdownApps, ProtectionScope, RoutingBackend, RoutingPlan};
 
-use crate::list_store::{ListChunk, ListStore, valid_hash, valid_tag};
+use crate::list_store::{ListChunk, ListStore, valid_tag};
 use crate::log_gate::VerboseGate;
 use connections::{ConnectionBook, Translation};
+#[cfg(not(test))]
+use endpoints::network_down;
+#[cfg(test)]
+use endpoints::protected_endpoint;
+use endpoints::{
+    NameLookup, ResolvedNodeEndpoints, SuccessfulEndpoint, Unresolved, lookup_name,
+    node_with_endpoint, node_with_endpoints, normalize_server, protected_endpoints, resolve_quiet,
+    select_endpoint,
+};
 use session_lock::{Acquired, SESSION_POLL, SESSION_WAIT, SessionGuard, SessionHolder};
+use startup::{
+    TUNNEL_READY_POLL_INTERVAL, TUNNEL_READY_TIMEOUT, check_cancelled, failure_kind,
+    sleep_cancellable, wait_for_engine_ready, wait_for_engine_ready_from,
+    wait_for_previous_adapter_cancellable,
+};
+#[cfg(test)]
+use startup::{startup_timeout, wait_for_previous_adapter};
+use traffic::TrafficMonitor;
+#[cfg(test)]
+use traffic::{MONITOR_TICK, TRAFFIC_POLL_INTERVAL, rates};
+use validate::{native_tun_requested, validate_request, validate_tun_name};
 use watchdog::{DnsWatchdog, WatchdogTiming};
 
-const TUNNEL_READY_TIMEOUT: Duration = Duration::from_secs(15);
-const SLOW_START_READY_TIMEOUT: Duration = Duration::from_secs(45);
-const TUNNEL_READY_POLL_INTERVAL: Duration = Duration::from_millis(100);
 const TUNNEL_DNS_TIMEOUT: Duration = Duration::from_secs(60);
 const TUNNEL_DNS_ATTEMPT_TIMEOUT: Duration = Duration::from_secs(1);
-const TRAFFIC_POLL_INTERVAL: Duration = Duration::from_secs(1);
-/// A connection that opens and closes between two polls is never seen, so
-/// the list is polled more often while someone reads it.
-const WATCHED_POLL_INTERVAL: Duration = Duration::from_millis(250);
-/// Rates span about a second whatever the poll interval, so a quicker poll
-/// does not make them jump; a little under the idle interval so that the idle
-/// poll's jitter does not skip a window.
-const RATE_WINDOW: Duration = Duration::from_millis(900);
-const MONITOR_TICK: Duration = Duration::from_millis(50);
 /// Starts repeated when the engine reports that Windows is still removing the
 /// previous tunnel adapter; the next start one or two seconds later succeeds.
 const WATCHDOG_TIMING: WatchdogTiming = WatchdogTiming {
@@ -106,10 +122,6 @@ const NETWORK_WAIT: Duration = Duration::from_secs(30);
 const NETWORK_WAIT_INTERVAL: Duration = Duration::from_secs(2);
 #[cfg(test)]
 const NETWORK_WAIT_INTERVAL: Duration = Duration::from_millis(10);
-/// How long a connect asks the network's DNS servers whether the network is
-/// up after the system resolver failed.
-#[cfg(not(test))]
-const NETWORK_PROBE_TIMEOUT: Duration = Duration::from_secs(2);
 
 #[cfg(test)]
 fn test_physical_interface(_: &str) -> Option<String> {
@@ -207,77 +219,6 @@ struct StartOptions {
     /// Extra node addresses in request order; `None` resolves them for `mode`.
     extra_endpoints: Option<Vec<Option<ResolvedNodeEndpoints>>>,
     dns_timeout: Duration,
-}
-
-#[derive(Debug, Clone)]
-pub(super) struct SuccessfulEndpoint {
-    server: String,
-    address: IpAddr,
-    /// Normalized host -> IP for all resolved hosts of this node (used by Xray balancers).
-    members: HashMap<String, IpAddr>,
-}
-
-impl SuccessfulEndpoint {
-    pub(super) fn lookup(&self, server: &str) -> Option<IpAddr> {
-        let key = normalize_server(server);
-        self.members
-            .get(&key)
-            .copied()
-            .or_else(|| (self.server == key).then_some(self.address))
-    }
-
-    pub(super) fn contains_address(&self, address: IpAddr) -> bool {
-        self.address == address || self.members.values().any(|&ip| ip == address)
-    }
-}
-
-/// Resolved IP addresses for one node (single server or all resolved members of
-/// an [`rosetun_config::Outbound::XrayBalancer`]).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct ResolvedNodeEndpoints {
-    pub(super) primary: IpAddr,
-    pub(super) members: HashMap<String, IpAddr>,
-}
-
-impl ResolvedNodeEndpoints {
-    pub(super) fn single(server: &str, address: IpAddr) -> Self {
-        let mut members = HashMap::new();
-        members.insert(normalize_server(server), address);
-        Self {
-            primary: address,
-            members,
-        }
-    }
-
-    pub(super) fn from_members(primary: IpAddr, members: HashMap<String, IpAddr>) -> Self {
-        Self { primary, members }
-    }
-
-    pub(super) fn ip_for(&self, server: &str) -> Option<IpAddr> {
-        server
-            .parse::<IpAddr>()
-            .ok()
-            .or_else(|| self.members.get(&normalize_server(server)).copied())
-    }
-
-    pub(super) fn push_unique_ips(&self, out: &mut Vec<IpAddr>) {
-        if !out.contains(&self.primary) {
-            out.push(self.primary);
-        }
-        for &ip in self.members.values() {
-            if !out.contains(&ip) {
-                out.push(ip);
-            }
-        }
-    }
-
-    pub(super) fn into_successful(self, server: &str) -> SuccessfulEndpoint {
-        SuccessfulEndpoint {
-            server: normalize_server(server),
-            address: self.primary,
-            members: self.members,
-        }
-    }
 }
 
 /// A pending automatic reconnect.
@@ -1602,159 +1543,6 @@ fn report_log_error(_: std::io::Error) -> HelperError {
     )
 }
 
-fn validate_tun_name(name: &str) -> Result<(), HelperError> {
-    if !(1..=64).contains(&name.len())
-        || !name
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b' ' | b'_' | b'.' | b'-'))
-    {
-        return Err(HelperError::new(
-            ErrorCode::InvalidState,
-            "TUN name must contain 1 to 64 characters from [A-Za-z0-9 _.-]",
-        ));
-    }
-    Ok(())
-}
-
-fn native_tun_requested(request: &ConnectRequest) -> bool {
-    request.settings.connection_mode == rosetun_config::ConnectionMode::Tun
-}
-
-fn validate_request(request: &ConnectRequest) -> Result<(), HelperError> {
-    if native_tun_requested(request)
-        && !cfg!(any(
-            target_os = "linux",
-            target_os = "macos",
-            all(windows, target_arch = "x86_64")
-        ))
-    {
-        return Err(HelperError::new(
-            ErrorCode::ProtectionUnavailable,
-            "native TUN is unavailable on this platform",
-        ));
-    }
-    for node in
-        std::iter::once(&request.node).chain(request.extra_nodes.iter().map(|extra| &extra.node))
-    {
-        node.validate_proxy()
-            .map_err(|message| HelperError::new(ErrorCode::InvalidRequest, message))?;
-    }
-    validate_tun_name(&request.settings.tun.name)?;
-    if !LocalProxySettings::port_is_valid(request.settings.local_proxy.port) {
-        return Err(HelperError::new(
-            ErrorCode::InvalidRequest,
-            "the local proxy port is outside the allowed range",
-        ));
-    }
-    if request
-        .rule_set
-        .rules
-        .iter()
-        .any(|rule| matches!(rule.matcher, RuleMatcher::Group { .. }))
-    {
-        return Err(HelperError::new(
-            ErrorCode::UnsupportedRules,
-            "rule set contains a group; expand groups before sending the request",
-        ));
-    }
-    if request.temporary_rules.len() > MAX_TEMPORARY_RULES
-        || request
-            .temporary_rules
-            .iter()
-            .any(|rule| matches!(rule.matcher, RuleMatcher::Group { .. }))
-    {
-        return Err(HelperError::new(
-            ErrorCode::UnsupportedRules,
-            "temporary rules exceed the limit or contain a group",
-        ));
-    }
-    if request.lists.len() > MAX_TEMPORARY_RULES {
-        return Err(HelperError::new(
-            ErrorCode::InvalidState,
-            "too many list references",
-        ));
-    }
-    if request.extra_nodes.len() > MAX_EXTRA_NODES {
-        return Err(HelperError::new(
-            ErrorCode::InvalidRequest,
-            "too many extra nodes",
-        ));
-    }
-    let mut exits = std::collections::HashSet::new();
-    if request
-        .extra_nodes
-        .iter()
-        .any(|extra| !exits.insert(&extra.exit))
-    {
-        return Err(HelperError::new(
-            ErrorCode::InvalidRequest,
-            "duplicate extra node for an exit",
-        ));
-    }
-    for extra in &request.extra_nodes {
-        if let Some(via) = &extra.via {
-            let parent = request.extra_nodes.iter().find(|entry| &entry.exit == via);
-            if via == &extra.exit || parent.is_none_or(|entry| entry.via.is_some()) {
-                return Err(HelperError::new(
-                    ErrorCode::InvalidRequest,
-                    "invalid exit dependency graph",
-                ));
-            }
-        }
-    }
-    request
-        .validate_exit_chains()
-        .map_err(|error| HelperError::new(ErrorCode::UnsupportedRules, error.to_string()))?;
-    let rules = request.effective_rule_set();
-    if rules.enabled().any(|rule| {
-        rule.target == RuleTarget::Exit && rule.exit.as_ref().is_none_or(|id| !exits.contains(id))
-    }) {
-        return Err(HelperError::new(
-            ErrorCode::InvalidRequest,
-            "exit rule has no matching extra node",
-        ));
-    }
-    if request.settings.engine != rosetun_config::EngineKind::SingBox
-        && rules
-            .enabled()
-            .any(|rule| matches!(rule.matcher, RuleMatcher::List { .. }))
-    {
-        return Err(HelperError::new(
-            ErrorCode::UnsupportedRules,
-            "engine does not support list rules",
-        ));
-    }
-    let expected: std::collections::HashSet<_> = rules
-        .enabled()
-        .filter_map(|rule| match &rule.matcher {
-            RuleMatcher::List { list, category } => Some(list_tag(list, category.as_deref())),
-            _ => None,
-        })
-        .collect();
-    let mut tags = std::collections::HashSet::new();
-    for reference in &request.lists {
-        if !valid_tag(&reference.tag) || !valid_hash(&reference.sha256) {
-            return Err(HelperError::new(
-                ErrorCode::InvalidState,
-                "invalid list reference",
-            ));
-        }
-        if !expected.contains(&reference.tag) || !tags.insert(&reference.tag) {
-            return Err(HelperError::new(
-                ErrorCode::InvalidState,
-                "unexpected or duplicate list reference",
-            ));
-        }
-    }
-    if tags.len() != expected.len() {
-        return Err(HelperError::new(
-            ErrorCode::ListMissing,
-            "a list rule does not have exactly one matching reference",
-        ));
-    }
-    Ok(())
-}
-
 /// Runs `supervise` every tick and reports a resume when the wall clock jumps.
 pub fn spawn_supervisor(helper: Arc<Helper>) -> std::io::Result<()> {
     thread::Builder::new()
@@ -1789,163 +1577,6 @@ pub fn spawn_list_reaper(helper: Arc<Helper>) -> std::io::Result<()> {
 fn slept(previous: SystemTime, now: SystemTime) -> bool {
     now.duration_since(previous)
         .is_ok_and(|gap| gap > SLEEP_GAP)
-}
-
-/// Polls the engine and publishes traffic into the status.
-struct TrafficMonitor {
-    stop: Arc<AtomicBool>,
-    thread: Option<JoinHandle<()>>,
-    status: Arc<Mutex<Status>>,
-    connections: Arc<Mutex<ConnectionBook>>,
-}
-
-impl TrafficMonitor {
-    /// Also collects the session's connections while someone reads them.
-    fn start(
-        mut probe: Box<dyn TrafficProbe>,
-        status: Arc<Mutex<Status>>,
-        connections: Arc<Mutex<ConnectionBook>>,
-        translation: Translation,
-    ) -> std::io::Result<Self> {
-        let stop = Arc::new(AtomicBool::new(false));
-        let worker_stop = Arc::clone(&stop);
-        let worker_status = Arc::clone(&status);
-        let worker_connections = Arc::clone(&connections);
-        let thread = thread::Builder::new()
-            .name("engine-traffic".to_owned())
-            .spawn(move || {
-                let mut previous: Option<(TrafficTotals, Instant)> = None;
-                let mut failed = false;
-                let mut polled = Instant::now();
-                loop {
-                    let watched = loop {
-                        if worker_stop.load(Ordering::Acquire) {
-                            return;
-                        }
-                        let now = Instant::now();
-                        let watched = worker_connections
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner)
-                            .watched(now);
-                        if now.saturating_duration_since(polled) >= poll_interval(watched) {
-                            break watched;
-                        }
-                        thread::sleep(MONITOR_TICK);
-                    };
-                    polled = Instant::now();
-
-                    match probe.sample(watched) {
-                        Ok(sample) => {
-                            let totals = sample.totals;
-                            let mut book = worker_connections
-                                .lock()
-                                .unwrap_or_else(std::sync::PoisonError::into_inner);
-                            match sample.connections {
-                                Some(list) if book.watched(Instant::now()) => book.record(
-                                    translation.translate(list),
-                                    connections::now_unix_ms(),
-                                ),
-                                _ if !book.is_empty() => book.forget(),
-                                _ => {}
-                            }
-                            drop(book);
-                            if failed {
-                                tracing::info!("engine traffic polling recovered");
-                                failed = false;
-                            }
-                            let current = (totals, Instant::now());
-                            let mut status = worker_status
-                                .lock()
-                                .unwrap_or_else(std::sync::PoisonError::into_inner);
-                            match previous {
-                                Some(start)
-                                    if current.1.saturating_duration_since(start.1)
-                                        < RATE_WINDOW => {}
-                                _ => {
-                                    (status.traffic.up_bps, status.traffic.down_bps) = previous
-                                        .map(|previous| rates(previous, current))
-                                        .unwrap_or_default();
-                                    previous = Some(current);
-                                }
-                            }
-                            status.traffic.up_total = totals.up;
-                            status.traffic.down_total = totals.down;
-                        }
-                        Err(error) => {
-                            if !failed {
-                                tracing::warn!(%error, "engine traffic polling failed");
-                                failed = true;
-                            }
-                            let mut status = worker_status
-                                .lock()
-                                .unwrap_or_else(std::sync::PoisonError::into_inner);
-                            status.traffic.up_bps = 0;
-                            status.traffic.down_bps = 0;
-                        }
-                    }
-                }
-            })?;
-        Ok(Self {
-            stop,
-            thread: Some(thread),
-            status,
-            connections,
-        })
-    }
-
-    /// Stops the thread, waits for it and clears the published traffic.
-    fn stop(mut self) {
-        self.stop.store(true, Ordering::Release);
-        if let Some(thread) = self.thread.take()
-            && thread.join().is_err()
-        {
-            tracing::warn!("engine traffic monitor thread panicked");
-        }
-        self.status
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .traffic = Traffic::default();
-        self.connections
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clear();
-    }
-}
-
-impl Drop for TrafficMonitor {
-    fn drop(&mut self) {
-        // A forgotten stop must not leave the worker polling the engine forever.
-        self.stop.store(true, Ordering::Release);
-    }
-}
-
-fn poll_interval(watched: bool) -> Duration {
-    if watched {
-        WATCHED_POLL_INTERVAL
-    } else {
-        TRAFFIC_POLL_INTERVAL
-    }
-}
-
-/// Bytes per second between two samples. A smaller total means the engine
-/// restarted, which reads as zero rather than a huge number.
-fn rates(previous: (TrafficTotals, Instant), current: (TrafficTotals, Instant)) -> (u64, u64) {
-    let elapsed = current
-        .1
-        .checked_duration_since(previous.1)
-        .unwrap_or_default()
-        .as_nanos();
-    if elapsed == 0 {
-        return (0, 0);
-    }
-    let rate = |before: u64, after: u64| {
-        let bytes = u128::from(after.saturating_sub(before));
-        u64::try_from(bytes * 1_000_000_000 / elapsed).unwrap_or(u64::MAX)
-    };
-    (
-        rate(previous.0.up, current.0.up),
-        rate(previous.0.down, current.0.down),
-    )
 }
 
 impl Session {
@@ -2478,465 +2109,10 @@ impl Session {
     }
 }
 
-#[cfg(test)]
-fn wait_for_previous_adapter(
-    alias: &str,
-    timeout: Duration,
-    interval: Duration,
-    lookup: impl FnMut(&str) -> std::io::Result<bool>,
-) -> Result<(), HelperError> {
-    wait_for_previous_adapter_cancellable(alias, timeout, interval, lookup, &AtomicBool::new(false))
-}
-
-/// Writes what is visible about a tunnel that Windows still holds, without
-/// changing anything. The node's address and the user's addresses are not
-/// part of it; the tunnel's own address is.
-fn failure_kind(error: &HelperError) -> Option<rosetun_config::FailureKind> {
-    use rosetun_config::FailureKind;
-    match error.code {
-        ErrorCode::EngineNotReady => Some(FailureKind::EngineNotReady),
-        ErrorCode::XrayStartFailed => Some(FailureKind::XrayStartFailed),
-        ErrorCode::XrayStopped => Some(FailureKind::XrayStopped),
-        ErrorCode::NoNetwork => Some(FailureKind::NoNetwork),
-        ErrorCode::ServerUnreachable => Some(FailureKind::ServerUnreachable),
-        ErrorCode::ServerRejected => Some(FailureKind::ServerRejected),
-        ErrorCode::ServerClosed => Some(FailureKind::ServerClosed),
-        ErrorCode::DnsTimeout => Some(FailureKind::DnsTimeout),
-        ErrorCode::ServerNameUnresolved => Some(FailureKind::ServerNameUnresolved),
-        ErrorCode::LocalProxyPortBusy => error
-            .local_proxy_port()
-            .map(|port| FailureKind::LocalProxyPortBusy { port }),
-        _ => None,
-    }
-}
-
-fn check_cancelled(cancelled: &AtomicBool) -> Result<(), HelperError> {
-    if cancelled.load(Ordering::Acquire) {
-        Err(HelperError::new(
-            ErrorCode::Cancelled,
-            "connection cancelled",
-        ))
-    } else {
-        Ok(())
-    }
-}
-
-fn sleep_cancellable(duration: Duration, cancelled: &AtomicBool) -> Result<(), HelperError> {
-    let deadline = Instant::now() + duration;
-    loop {
-        check_cancelled(cancelled)?;
-        let left = deadline.saturating_duration_since(Instant::now());
-        if left.is_zero() {
-            return Ok(());
-        }
-        thread::sleep(left.min(TUNNEL_READY_POLL_INTERVAL));
-    }
-}
-
-fn wait_for_previous_adapter_cancellable(
-    alias: &str,
-    timeout: Duration,
-    interval: Duration,
-    mut lookup: impl FnMut(&str) -> std::io::Result<bool>,
-    cancelled: &AtomicBool,
-) -> Result<(), HelperError> {
-    let started = Instant::now();
-    let mut waiting = false;
-    loop {
-        check_cancelled(cancelled)?;
-        match lookup(alias) {
-            Ok(false) => {
-                if waiting {
-                    tracing::info!(
-                        elapsed_ms = started.elapsed().as_millis(),
-                        "previous tunnel adapter removed"
-                    );
-                }
-                return Ok(());
-            }
-            Err(error) => {
-                if waiting {
-                    tracing::info!(
-                        elapsed_ms = started.elapsed().as_millis(),
-                        "previous tunnel adapter wait finished"
-                    );
-                }
-                tracing::warn!(%error, "could not look up previous tunnel adapter; continuing startup");
-                return Ok(());
-            }
-            Ok(true) => {}
-        }
-        if !waiting {
-            tracing::info!("waiting for Windows to remove the previous tunnel adapter");
-            waiting = true;
-        }
-        let elapsed = started.elapsed();
-        if elapsed >= timeout {
-            tracing::info!(
-                elapsed_ms = elapsed.as_millis(),
-                "previous tunnel adapter wait finished"
-            );
-            tracing::warn!(
-                elapsed_ms = elapsed.as_millis(),
-                "previous tunnel adapter removal timed out"
-            );
-            return Ok(());
-        }
-        thread::sleep(interval.min(timeout.saturating_sub(elapsed)));
-    }
-}
-
-fn startup_timeout(hints: rosetun_engine::StartupHints, cold_start: bool) -> Duration {
-    // Windows can stall in post-start after creating the TUN without emitting
-    // the open-interface warning. Only observed progress gets that extra time.
-    if hints.slow_tunnel_creation || cold_start || (cfg!(windows) && hints.tunnel_created) {
-        SLOW_START_READY_TIMEOUT
-    } else {
-        TUNNEL_READY_TIMEOUT
-    }
-}
-
-fn wait_for_engine_ready(process: &mut dyn EngineProcess) -> Result<(), HelperError> {
-    wait_for_engine_ready_from(process, Instant::now(), false, &AtomicBool::new(false))
-}
-
-fn wait_for_engine_ready_from(
-    process: &mut dyn EngineProcess,
-    spawned_at: Instant,
-    cold_start: bool,
-    cancelled: &AtomicBool,
-) -> Result<(), HelperError> {
-    let mut progress_grace_logged = false;
-    loop {
-        check_cancelled(cancelled)?;
-        let running = process
-            .is_running()
-            .map_err(|error| HelperError::new(ErrorCode::EngineFailed, error.to_string()))?;
-        if !running {
-            return Err(HelperError::new(
-                ErrorCode::EngineFailed,
-                "engine exited before startup readiness",
-            ));
-        }
-        let ready = process
-            .is_ready()
-            .map_err(|error| HelperError::new(ErrorCode::EngineFailed, error.to_string()))?;
-        if ready {
-            let running = process
-                .is_running()
-                .map_err(|error| HelperError::new(ErrorCode::EngineFailed, error.to_string()))?;
-            if !running {
-                return Err(HelperError::new(
-                    ErrorCode::EngineFailed,
-                    "engine exited during startup readiness",
-                ));
-            }
-            return Ok(());
-        }
-        let hints = process.startup_hints();
-        let timeout = startup_timeout(hints, cold_start);
-        if !progress_grace_logged
-            && !cold_start
-            && hints.tunnel_created
-            && spawned_at.elapsed() >= TUNNEL_READY_TIMEOUT
-            && timeout > TUNNEL_READY_TIMEOUT
-        {
-            progress_grace_logged = true;
-            tracing::warn!(
-                elapsed_ms = spawned_at.elapsed().as_millis(),
-                timeout_seconds = timeout.as_secs(),
-                "TUN created; still waiting for final engine readiness"
-            );
-        }
-        if Instant::now() >= spawned_at + timeout {
-            tracing::warn!(
-                elapsed_ms = spawned_at.elapsed().as_millis(),
-                timeout_seconds = timeout.as_secs(),
-                cold_start,
-                tunnel_created = hints.tunnel_created,
-                slow_tunnel_creation = hints.slow_tunnel_creation,
-                adapter_still_removing = hints.adapter_still_removing,
-                "engine startup readiness timed out"
-            );
-            return Err(HelperError::new(
-                ErrorCode::EngineNotReady,
-                format!(
-                    "engine startup readiness was not confirmed within {} seconds",
-                    timeout.as_secs()
-                ),
-            ));
-        }
-        thread::sleep(TUNNEL_READY_POLL_INTERVAL);
-    }
-}
-
 impl Drop for Session {
     fn drop(&mut self) {
         self.teardown();
     }
-}
-
-fn normalize_server(server: &str) -> String {
-    server.trim_end_matches('.').to_ascii_lowercase()
-}
-
-pub(super) fn protected_endpoints(
-    node: &Node,
-    cached: Option<&SuccessfulEndpoint>,
-) -> Result<ResolvedNodeEndpoints, HelperError> {
-    let err = || {
-        HelperError::new(
-            ErrorCode::RoutingFailed,
-            "cannot resolve a new server name while protection is active; use an IP address or the last connected server",
-        )
-    };
-    let rosetun_config::Outbound::XrayBalancer(balancer) = &node.outbound else {
-        if let Ok(address) = node.server.parse::<IpAddr>() {
-            return Ok(ResolvedNodeEndpoints::single(&node.server, address));
-        }
-        let address = cached
-            .and_then(|endpoint| endpoint.lookup(&node.server))
-            .ok_or_else(err)?;
-        return Ok(ResolvedNodeEndpoints::single(&node.server, address));
-    };
-    let mut members = HashMap::new();
-    let mut primary = None;
-    for member in &balancer.members {
-        let key = normalize_server(&member.server);
-        if let Some(&existing) = members.get(&key) {
-            primary.get_or_insert(existing);
-            continue;
-        }
-        let ip = member
-            .server
-            .parse::<IpAddr>()
-            .ok()
-            .or_else(|| cached.and_then(|endpoint| endpoint.lookup(&member.server)));
-        if let Some(ip) = ip {
-            members.insert(key, ip);
-            primary.get_or_insert(ip);
-        }
-    }
-    primary
-        .map(|primary| ResolvedNodeEndpoints::from_members(primary, members))
-        .ok_or_else(err)
-}
-
-#[cfg(test)]
-fn protected_endpoint(
-    node: &Node,
-    cached: Option<&SuccessfulEndpoint>,
-) -> Result<IpAddr, HelperError> {
-    protected_endpoints(node, cached).map(|resolved| resolved.primary)
-}
-
-/// Who looks a server name up.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum NameLookup {
-    System,
-    /// The service's own queries to the network's DNS servers. Under Lockdown
-    /// without a tunnel the system resolver cannot get out: on Windows its
-    /// queries leave from Dnscache, which Lockdown must never permit, since
-    /// every program's lookups go through it.
-    Direct,
-    /// The engine's own DNS on loopback, in the proxy mode: there is no tunnel
-    /// to carry the system resolver's queries, and with a kill switch they
-    /// could not leave at all.
-    Engine(SocketAddr),
-}
-
-impl NameLookup {
-    /// Direct only while Lockdown is on and no tunnel carries the system
-    /// resolver's queries; through the tunnel they do not leak.
-    fn new(lockdown: bool, tunnel_up: bool) -> Self {
-        if lockdown && !tunnel_up {
-            Self::Direct
-        } else {
-            Self::System
-        }
-    }
-}
-
-/// Matches the server check's wait for the system resolver.
-const DIRECT_RESOLVE_TIMEOUT: Duration = Duration::from_secs(10);
-
-/// A server name that was not looked up.
-#[derive(Debug)]
-struct Unresolved {
-    error: HelperError,
-    /// The network is not up yet, so a later try may succeed.
-    offline: bool,
-}
-
-fn resolve_quiet(server: &str, port: u16, lookup: NameLookup) -> Result<Vec<IpAddr>, HelperError> {
-    lookup_name(server, port, lookup).map_err(|failure| failure.error)
-}
-
-fn lookup_name(server: &str, port: u16, lookup: NameLookup) -> Result<Vec<IpAddr>, Unresolved> {
-    // The status carries this message to the GUI and to reports; the
-    // server's name stays in the log line of `Session::resolve_server`.
-    let failed = |error: &dyn std::fmt::Display, offline| Unresolved {
-        error: HelperError::new(
-            ErrorCode::ServerNameUnresolved,
-            format!("failed to resolve the VPN server name: {error}"),
-        ),
-        offline,
-    };
-    let addresses = match lookup {
-        NameLookup::System => (server, port)
-            .to_socket_addrs()
-            .map_err(|error| failed(&error, false))?
-            .map(|address| address.ip())
-            .collect::<Vec<_>>(),
-        NameLookup::Direct => {
-            rosetun_dns::resolve(server, DIRECT_RESOLVE_TIMEOUT).map_err(|error| {
-                let offline = matches!(
-                    error,
-                    rosetun_dns::ResolveError::NoServers | rosetun_dns::ResolveError::Unreachable
-                );
-                failed(&error, offline)
-            })?
-        }
-        NameLookup::Engine(address) => dns::resolve_name(address, server, DIRECT_RESOLVE_TIMEOUT)
-            .into_iter()
-            .map(IpAddr::V4)
-            .collect(),
-    };
-
-    if addresses.is_empty() {
-        return Err(Unresolved {
-            error: HelperError::new(
-                ErrorCode::ServerNameUnresolved,
-                "the VPN server name resolved to no addresses",
-            ),
-            offline: false,
-        });
-    }
-
-    Ok(addresses)
-}
-
-/// Asks the network's DNS servers directly: no server, or sockets that fail
-/// before any reply, mean the network is not up yet.
-#[cfg(not(test))]
-fn network_down(server: &str) -> bool {
-    rosetun_dns::wire::labels(server).is_some()
-        && matches!(
-            rosetun_dns::resolve(server, NETWORK_PROBE_TIMEOUT),
-            Err(rosetun_dns::ResolveError::NoServers | rosetun_dns::ResolveError::Unreachable)
-        )
-}
-
-fn select_endpoint(addresses: &[IpAddr]) -> Result<IpAddr, HelperError> {
-    addresses
-        .iter()
-        .copied()
-        .find(IpAddr::is_ipv4)
-        .or_else(|| addresses.first().copied())
-        .ok_or_else(|| {
-            HelperError::new(
-                ErrorCode::RoutingFailed,
-                "VPN endpoint resolved to no addresses",
-            )
-        })
-}
-
-fn preserve_stream_host(original_server: &str, stream: &mut rosetun_config::StreamSettings) {
-    use rosetun_config::{TlsMode, Transport};
-
-    if original_server.parse::<IpAddr>().is_err() {
-        match &mut stream.tls {
-            TlsMode::Tls(params) => {
-                params.sni.get_or_insert_with(|| original_server.to_owned());
-            }
-            TlsMode::Reality(params) => {
-                params.sni.get_or_insert_with(|| original_server.to_owned());
-            }
-            TlsMode::Plain => {}
-        }
-
-        match &mut stream.transport {
-            Transport::Ws { host, .. }
-            | Transport::HttpUpgrade { host, .. }
-            | Transport::Xhttp { host, .. } => {
-                host.get_or_insert_with(|| original_server.to_owned());
-            }
-            Transport::Tcp | Transport::Grpc { .. } => {}
-        }
-    }
-}
-
-fn node_with_endpoint(node: &Node, endpoint: IpAddr) -> Node {
-    let mut prepared = node.clone();
-    preserve_stream_host(&node.server, &mut prepared.stream);
-    prepared.server = endpoint.to_string();
-    prepared
-}
-
-pub(super) fn node_with_endpoints(node: &Node, endpoints: &ResolvedNodeEndpoints) -> Node {
-    let mut prepared = node.clone();
-    let rosetun_config::Outbound::XrayBalancer(balancer) = &mut prepared.outbound else {
-        preserve_stream_host(&node.server, &mut prepared.stream);
-        prepared.server = endpoints.primary.to_string();
-        return prepared;
-    };
-
-    let mut kept = Vec::with_capacity(balancer.members.len());
-    for mut member in std::mem::take(&mut balancer.members) {
-        if let Some(ip) = endpoints.ip_for(&member.server) {
-            preserve_stream_host(&member.server, &mut member.stream);
-            member.server = ip.to_string();
-            kept.push(member);
-        }
-    }
-    if kept.is_empty() {
-        // Unreachable when `endpoints` came from resolving `node`, but never emit
-        // an empty balancer.
-        prepared.server = endpoints.primary.to_string();
-        return prepared;
-    }
-
-    prepared.server = kept[0].server.clone();
-    prepared.port = kept[0].port;
-    balancer.members = kept;
-
-    if let Some(fallback) = balancer.fallback_tag.as_deref()
-        && !balancer.members.iter().any(|m| m.tag == fallback)
-    {
-        balancer.fallback_tag = None;
-    }
-
-    balancer.selector.retain(|prefix| {
-        balancer
-            .members
-            .iter()
-            .any(|m| m.tag.starts_with(prefix.as_str()))
-    });
-    if balancer.selector.is_empty() {
-        let first_tag = balancer.members[0].tag.clone();
-        if balancer.fallback_tag.as_deref() == Some(first_tag.as_str()) {
-            balancer.fallback_tag = None;
-        }
-        balancer.selector.push(first_tag);
-    }
-
-    if let Some(observatory) = &mut balancer.observatory {
-        let subject_selector = match observatory {
-            rosetun_config::XrayObservatory::Standard(obs) => &mut obs.subject_selector,
-            rosetun_config::XrayObservatory::Burst(obs) => &mut obs.subject_selector,
-        };
-        subject_selector.retain(|prefix| {
-            balancer
-                .members
-                .iter()
-                .any(|m| m.tag.starts_with(prefix.as_str()))
-        });
-        if subject_selector.is_empty() {
-            *subject_selector = balancer.selector.clone();
-        }
-    }
-
-    prepared
 }
 
 fn now_unix() -> u64 {

@@ -507,7 +507,14 @@ impl Helper {
                     )
                 })?,
             );
-            wait_for_engine_ready(probe.process.as_mut().unwrap().as_mut()).map_err(|_| {
+            wait_for_engine_ready(
+                probe
+                    .process
+                    .as_mut()
+                    .expect("Xray probe process was just spawned")
+                    .as_mut(),
+            )
+            .map_err(|_| {
                 HelperError::new(
                     ErrorCode::XrayStartFailed,
                     "Xray server check did not become ready",
@@ -521,7 +528,14 @@ impl Helper {
                 "failed to start server check engine",
             )
         })?);
-        wait_for_engine_ready(process.process.as_mut().unwrap().as_mut()).map_err(|_| {
+        wait_for_engine_ready(
+            process
+                .process
+                .as_mut()
+                .expect("server check engine was just spawned")
+                .as_mut(),
+        )
+        .map_err(|_| {
             HelperError::new(
                 ErrorCode::EngineFailed,
                 "server check engine did not become ready",

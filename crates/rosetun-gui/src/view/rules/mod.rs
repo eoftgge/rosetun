@@ -49,12 +49,14 @@ struct ToolbarRects {
 mod check;
 mod dialogs;
 pub(crate) mod exchange;
+mod group_dialog;
 mod selection;
 mod sets;
 mod table;
 mod templates;
 
-pub(crate) use dialogs::{delete_dialog, group_editor_dialog, group_selection_dialog, name_dialog};
+pub(crate) use dialogs::{delete_dialog, group_selection_dialog, name_dialog};
+pub(crate) use group_dialog::group_editor_dialog;
 use selection::{clear_selection_on_click_away, selection_shortcuts, selection_slot};
 use sets::set_controls;
 use table::{RowContext, default_rule, rule_row, running_programs, scroll_rules_while_dragging};

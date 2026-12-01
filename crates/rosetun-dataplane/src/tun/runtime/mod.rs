@@ -1,0 +1,583 @@
+#[cfg(target_os = "linux")]
+mod active_tcp;
+mod dns_queue;
+mod policy;
+#[cfg(test)]
+mod tests;
+mod udp;
+
+use std::fmt;
+use std::io::{self, Read, Write};
+use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, SyncSender};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+use rosetun_config::ConnectionNetwork;
+use rosetun_engine::TrafficProbe;
+
+#[cfg(target_os = "linux")]
+use active_tcp::ActiveTcpConnector;
+use dns_queue::DnsQueue;
+pub use policy::{ProcessLookup, TunnelPolicy};
+use udp::{BufferPool, Datagram, UDP_MAPPINGS, UdpPump};
+
+use super::packet::udp_reply_into;
+use super::{
+    DeviceSettings, MixedTcp, Packet, PacketDevice, PacketError, TcpFlow, TcpRedirect, TcpStack,
+    Transport,
+};
+use crate::conntable::ConnectionTable;
+use crate::dns::DnsService;
+use crate::net::{Host, Target};
+use crate::proxy::relay::{relay as native_relay, with_handoff_guard};
+use crate::proxy::server::Clients;
+use crate::sniff::SniffLimits;
+#[cfg(not(windows))]
+use crate::sniff::sniff_stream as native_sniff;
+#[cfg(windows)]
+use crate::sniff::sniff_stream_ready as native_sniff;
+
+const PUMP_INTERVAL: Duration = Duration::from_millis(5);
+const FLOW_TIMEOUT: Duration = Duration::from_secs(5);
+const UDP_QUEUE: usize = 512;
+const WORKER_STACK_BYTES: usize = 256 * 1024;
+const MAX_CLIENTS: usize = 512;
+const DNS_WORKERS: usize = 4;
+const DNS_QUEUE_CAPACITY: usize = 128;
+const PACKET_BUDGET: usize = 64;
+
+struct Pump {
+    device: Arc<dyn PacketDevice>,
+    policy: Arc<TunnelPolicy>,
+    table: ConnectionTable,
+    listeners: Vec<TcpListener>,
+    #[cfg(target_os = "linux")]
+    active_tcp: Option<ActiveTcpConnector>,
+    local_ips: Vec<IpAddr>,
+    tcp: MixedTcp,
+    udp: SyncSender<Datagram>,
+    udp_pool: Arc<BufferPool>,
+    dns: Arc<DnsQueue>,
+    clients: Arc<Clients>,
+    stopped: Arc<AtomicBool>,
+    mtu: usize,
+    counters: PumpCounters,
+}
+
+#[derive(Default)]
+struct PumpCounters {
+    frames: u64,
+    bad_checksum: u64,
+    tcp: u64,
+    written: u64,
+    write_errors: u64,
+    accepted: u64,
+}
+
+impl Drop for Pump {
+    fn drop(&mut self) {
+        let totals = self.table.totals();
+        tracing::debug!(
+            frames = self.counters.frames,
+            bad_checksum = self.counters.bad_checksum,
+            tcp = self.counters.tcp,
+            written = self.counters.written,
+            write_errors = self.counters.write_errors,
+            accepted = self.counters.accepted,
+            relay_up = totals.up,
+            relay_down = totals.down,
+            "native packet pump counters"
+        );
+    }
+}
+
+/// Mixed TCP and UDP packet pump. Its owner retains the adapter, routes and
+/// platform firewall and stops this pump before reverting them.
+pub struct TunnelRuntime {
+    device: Arc<dyn PacketDevice>,
+    table: ConnectionTable,
+    stopped: Arc<AtomicBool>,
+    thread: Option<JoinHandle<io::Result<()>>>,
+    dns_queue: Arc<DnsQueue>,
+    dns_threads: Vec<JoinHandle<()>>,
+    udp_thread: Option<JoinHandle<()>>,
+    clients: Arc<Clients>,
+    redirects: Vec<TcpRedirect>,
+}
+
+impl fmt::Debug for TunnelRuntime {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("TunnelRuntime")
+            .field("running", &self.running())
+            .finish_non_exhaustive()
+    }
+}
+
+impl TunnelRuntime {
+    pub fn start(
+        device: Arc<dyn PacketDevice>,
+        settings: &DeviceSettings,
+        policy: Arc<TunnelPolicy>,
+    ) -> io::Result<Self> {
+        #[cfg(target_os = "linux")]
+        let (listeners, redirects, tcp, active_tcp) = {
+            let tcp = MixedTcp::new_active(
+                [Some(settings.ipv4), settings.ipv6]
+                    .into_iter()
+                    .flatten()
+                    .map(|address| (address.local, address.peer)),
+            )
+            .map_err(io::Error::other)?;
+            (
+                Vec::new(),
+                Vec::new(),
+                tcp,
+                Some(ActiveTcpConnector::new()?),
+            )
+        };
+        #[cfg(not(target_os = "linux"))]
+        let (listeners, redirects, tcp) = {
+            let mut listeners = Vec::new();
+            let mut redirects = Vec::new();
+            for address in [Some(settings.ipv4), settings.ipv6].into_iter().flatten() {
+                let listener = TcpListener::bind(SocketAddr::new(address.local, 0))?;
+                listener.set_nonblocking(true)?;
+                redirects.push(TcpRedirect {
+                    listener: listener.local_addr()?,
+                    peer: address.peer,
+                });
+                listeners.push(listener);
+            }
+            let tcp = MixedTcp::new(redirects.iter().copied()).map_err(io::Error::other)?;
+            (listeners, redirects, tcp)
+        };
+        let mut runtime = Self {
+            device,
+            table: ConnectionTable::new(),
+            stopped: Arc::new(AtomicBool::new(false)),
+            thread: None,
+            dns_queue: Arc::new(DnsQueue::new(DNS_QUEUE_CAPACITY)),
+            dns_threads: Vec::new(),
+            udp_thread: None,
+            clients: Arc::new(Clients::default()),
+            redirects,
+        };
+        let mtu = usize::from(settings.mtu);
+        runtime.start_dns_workers(&policy.dns, mtu)?;
+        let udp_pool = Arc::new(BufferPool::default());
+        let udp = runtime.start_udp_worker(&policy, Arc::clone(&udp_pool), mtu)?;
+        let mut pump = Pump {
+            device: Arc::clone(&runtime.device),
+            policy,
+            table: runtime.table.clone(),
+            listeners,
+            #[cfg(target_os = "linux")]
+            active_tcp,
+            local_ips: [
+                Some(settings.ipv4.local),
+                settings.ipv6.map(|address| address.local),
+            ]
+            .into_iter()
+            .flatten()
+            .collect(),
+            tcp,
+            udp,
+            udp_pool,
+            dns: Arc::clone(&runtime.dns_queue),
+            clients: Arc::clone(&runtime.clients),
+            stopped: Arc::clone(&runtime.stopped),
+            mtu,
+            counters: PumpCounters::default(),
+        };
+        runtime.thread = Some(
+            thread::Builder::new()
+                .name("rosetun-tun".into())
+                .spawn(move || pump.run())?,
+        );
+        Ok(runtime)
+    }
+
+    fn start_udp_worker(
+        &mut self,
+        policy: &Arc<TunnelPolicy>,
+        pool: Arc<BufferPool>,
+        mtu: usize,
+    ) -> io::Result<SyncSender<Datagram>> {
+        let (sender, receiver) = mpsc::sync_channel(UDP_QUEUE);
+        let mut pump = UdpPump::new(
+            Arc::clone(&self.device),
+            Arc::clone(policy),
+            self.table.clone(),
+            UDP_MAPPINGS,
+            pool,
+            Arc::clone(&self.stopped),
+            mtu,
+        )?;
+        self.udp_thread = Some(
+            thread::Builder::new()
+                .name("rosetun-tun-udp".into())
+                .stack_size(WORKER_STACK_BYTES)
+                .spawn(move || pump.run(&receiver))?,
+        );
+        Ok(sender)
+    }
+
+    fn start_dns_workers(&mut self, dns: &Arc<DnsService>, mtu: usize) -> io::Result<()> {
+        for _ in 0..DNS_WORKERS {
+            let queue = Arc::clone(&self.dns_queue);
+            let device = Arc::clone(&self.device);
+            let dns = Arc::clone(dns);
+            let stopped = Arc::clone(&self.stopped);
+            self.dns_threads.push(
+                thread::Builder::new()
+                    .name("rosetun-tun-dns".into())
+                    .stack_size(WORKER_STACK_BYTES)
+                    .spawn(move || {
+                        let mut reply_packet = Vec::with_capacity(mtu);
+                        while let Some(query) = queue.pop(&stopped) {
+                            if let Ok(reply) = dns.exchange(&query.payload) {
+                                let header_overhead =
+                                    if query.flow.source.is_ipv4() { 28 } else { 48 };
+                                let max_payload = mtu.saturating_sub(header_overhead);
+                                let reply = crate::dns::truncate_udp_reply(
+                                    &query.payload,
+                                    reply,
+                                    max_payload,
+                                );
+                                write_reply_into(
+                                    device.as_ref(),
+                                    query.flow.destination,
+                                    query.flow.source,
+                                    &reply,
+                                    mtu,
+                                    &mut reply_packet,
+                                );
+                            }
+                        }
+                    })?,
+            );
+        }
+        Ok(())
+    }
+
+    pub fn running(&self) -> bool {
+        self.thread
+            .as_ref()
+            .is_some_and(|worker| !worker.is_finished())
+            && self
+                .udp_thread
+                .as_ref()
+                .is_some_and(|worker| !worker.is_finished())
+    }
+
+    pub fn redirects(&self) -> &[TcpRedirect] {
+        &self.redirects
+    }
+
+    pub fn traffic_probe(&self) -> Box<dyn TrafficProbe> {
+        Box::new(self.table.probe())
+    }
+
+    pub fn close_connection(&self, id: &str) -> bool {
+        self.table.close_connection(id)
+    }
+
+    pub fn shutdown(&mut self) -> io::Result<()> {
+        self.stopped.store(true, Ordering::Release);
+        self.dns_queue.shutdown();
+        let interrupted = self.device.interrupt();
+        self.table.shutdown();
+        let result = self.thread.take().map_or(Ok(()), |worker| {
+            worker
+                .join()
+                .unwrap_or_else(|_| Err(io::Error::other("tunnel packet worker panicked")))
+        });
+        if let Some(worker) = self.udp_thread.take() {
+            let _ = worker.join();
+        }
+        self.clients.close_and_wait();
+        for worker in self.dns_threads.drain(..) {
+            let _ = worker.join();
+        }
+        result.and(interrupted)
+    }
+}
+
+impl Drop for TunnelRuntime {
+    fn drop(&mut self) {
+        let _ = self.shutdown();
+    }
+}
+
+impl Pump {
+    fn run(&mut self) -> io::Result<()> {
+        let mut frame = vec![0; self.mtu + 1];
+        let (closed_tx, closed_rx) = mpsc::channel();
+        while !self.stopped.load(Ordering::Acquire) {
+            let now = Instant::now();
+            for peer in closed_rx.try_iter() {
+                self.tcp.close(peer, now);
+            }
+            self.accept(&closed_tx, now);
+            for index in 0..PACKET_BUDGET {
+                let wait = if index == 0 {
+                    PUMP_INTERVAL
+                } else {
+                    Duration::ZERO
+                };
+                match self.device.receive(&mut frame, wait) {
+                    Ok(size) => {
+                        self.counters.frames += 1;
+                        if size <= self.mtu
+                            && let Some(contents) = frame.get_mut(..size)
+                        {
+                            self.dispatch(contents, now);
+                        }
+                    }
+                    Err(error)
+                        if matches!(
+                            error.kind(),
+                            io::ErrorKind::WouldBlock
+                                | io::ErrorKind::TimedOut
+                                | io::ErrorKind::Interrupted
+                        ) =>
+                    {
+                        break;
+                    }
+                    Err(error) => return Err(error),
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn accept(&mut self, closed: &mpsc::Sender<SocketAddr>, now: Instant) {
+        #[cfg(target_os = "linux")]
+        if let Some(active) = self.active_tcp.as_mut() {
+            let mut ready = Vec::new();
+            let mut failed = Vec::new();
+            active.drain_ready(now, &mut ready, &mut failed);
+            for peer in failed {
+                self.tcp.close(peer, now);
+            }
+            for (stream, peer) in ready {
+                self.spawn_tcp_worker(stream, peer, closed, now);
+            }
+        }
+        let mut accepted = Vec::new();
+        for listener in &self.listeners {
+            for _ in 0..PACKET_BUDGET {
+                let Ok(pair) = listener.accept() else {
+                    break;
+                };
+                accepted.push(pair);
+            }
+        }
+        for (stream, peer) in accepted {
+            self.spawn_tcp_worker(stream, peer, closed, now);
+        }
+    }
+
+    fn spawn_tcp_worker(
+        &mut self,
+        stream: TcpStream,
+        peer: SocketAddr,
+        closed: &mpsc::Sender<SocketAddr>,
+        now: Instant,
+    ) {
+        let Some(flow) = self.tcp.accept(peer) else {
+            return;
+        };
+        self.counters.accepted += 1;
+        let Some(client) = self.clients.track(&stream, MAX_CLIENTS) else {
+            self.tcp.close(peer, now);
+            return;
+        };
+        let policy = Arc::clone(&self.policy);
+        let table = self.table.clone();
+        let stopped = Arc::clone(&self.stopped);
+        let closed = closed.clone();
+        if thread::Builder::new()
+            .name("rosetun-tun-tcp".into())
+            .stack_size(WORKER_STACK_BYTES)
+            .spawn(move || {
+                struct PeerCloseGuard {
+                    _client: crate::proxy::server::Client,
+                    closed: mpsc::Sender<SocketAddr>,
+                    peer: SocketAddr,
+                }
+                impl Drop for PeerCloseGuard {
+                    fn drop(&mut self) {
+                        let _ = self.closed.send(self.peer);
+                    }
+                }
+                let guard = PeerCloseGuard {
+                    _client: client,
+                    closed,
+                    peer,
+                };
+                with_handoff_guard(guard, || {
+                    if let Err(error) = tunnel_tcp(stream, flow, &policy, &table, &stopped) {
+                        tracing::debug!(kind = ?error.kind(), "native TCP worker ended with an error");
+                    }
+                });
+            })
+            .is_err()
+        {
+            self.tcp.close(peer, now);
+        }
+    }
+
+    fn dispatch(&mut self, frame: &mut [u8], now: Instant) {
+        let parsed = match Packet::parse(frame) {
+            Ok(packet) => packet,
+            Err(PacketError::Checksum) => {
+                self.counters.bad_checksum += 1;
+                return;
+            }
+            Err(_) => return,
+        };
+        if parsed.transport() == Transport::Tcp {
+            self.counters.tcp += 1;
+            let offset = parsed.header_offset();
+            let length = parsed.len();
+            let flow = TcpFlow {
+                source: parsed.source(),
+                destination: parsed.destination(),
+            };
+            let starts_connection = parsed.tcp_starts_connection();
+            let is_rst = parsed.tcp_is_rst();
+            #[cfg(target_os = "linux")]
+            let redirected = if let Some(active) = self.active_tcp.as_mut() {
+                self.tcp.redirect_in_place_with(
+                    &mut frame[..length],
+                    offset,
+                    flow,
+                    starts_connection,
+                    is_rst,
+                    now,
+                    |local_ip, peer| active.connect(local_ip, peer, now),
+                )
+            } else {
+                self.tcp.redirect_in_place(
+                    &mut frame[..length],
+                    offset,
+                    flow,
+                    starts_connection,
+                    is_rst,
+                    now,
+                )
+            };
+            #[cfg(not(target_os = "linux"))]
+            let redirected = self.tcp.redirect_in_place(
+                &mut frame[..length],
+                offset,
+                flow,
+                starts_connection,
+                is_rst,
+                now,
+            );
+            if let Ok(true) = redirected {
+                if self.device.send(&frame[..length]).is_ok() {
+                    self.counters.written += 1;
+                } else {
+                    self.counters.write_errors += 1;
+                }
+            }
+            return;
+        }
+        if !self.local_ips.contains(&parsed.source().ip()) {
+            return;
+        }
+        let Some(payload) = parsed.udp_payload() else {
+            return;
+        };
+        let flow = TcpFlow {
+            source: parsed.source(),
+            destination: parsed.destination(),
+        };
+        if flow.destination.port() == 53 {
+            let _ = self.dns.try_push(Datagram {
+                flow,
+                payload: payload.to_vec(),
+            });
+            return;
+        }
+        // Opening a SOCKS association, looking up processes, and resolving
+        // rule addresses can block. The device reader only queues a datagram.
+        let buffered = self.udp_pool.take(payload);
+        if let Err(mpsc::TrySendError::Full(dropped) | mpsc::TrySendError::Disconnected(dropped)) =
+            self.udp.try_send(Datagram {
+                flow,
+                payload: buffered,
+            })
+        {
+            self.udp_pool.put(dropped.payload);
+        }
+    }
+}
+
+fn tunnel_tcp(
+    mut stream: TcpStream,
+    flow: TcpFlow,
+    policy: &TunnelPolicy,
+    table: &ConnectionTable,
+    stopped: &AtomicBool,
+) -> io::Result<()> {
+    stream.set_nonblocking(false)?;
+    stream.set_nodelay(true).ok();
+    stream.set_read_timeout(Some(FLOW_TIMEOUT))?;
+    stream.set_write_timeout(Some(FLOW_TIMEOUT))?;
+    if flow.destination.port() == 53 {
+        return tcp_dns(&mut stream, policy.dns.as_ref(), stopped);
+    }
+    let sniffed = native_sniff(&mut stream, &SniffLimits::default())?;
+    let domain = sniffed.sniffed.and_then(|sniffed| sniffed.domain);
+    let Some(selected) = policy.select(&flow, ConnectionNetwork::Tcp, domain) else {
+        return Ok(());
+    };
+    let Ok(registration) = table.register(selected.meta) else {
+        return Ok(());
+    };
+    registration.attach(&stream);
+    let upstream = selected
+        .dialer
+        .connect(&target(flow.destination), FLOW_TIMEOUT)?;
+    native_relay(stream, upstream, registration, sniffed.buffered);
+    Ok(())
+}
+
+fn tcp_dns(client: &mut TcpStream, dns: &DnsService, stopped: &AtomicBool) -> io::Result<()> {
+    while !stopped.load(Ordering::Acquire) {
+        let mut size = [0; 2];
+        client.read_exact(&mut size)?;
+        let mut request = vec![0; usize::from(u16::from_be_bytes(size))];
+        client.read_exact(&mut request)?;
+        let reply = dns.exchange(&request).map_err(io::Error::other)?;
+        let length = u16::try_from(reply.len()).map_err(io::Error::other)?;
+        client.write_all(&length.to_be_bytes())?;
+        client.write_all(&reply)?;
+    }
+    Ok(())
+}
+
+fn target(address: SocketAddr) -> Target {
+    Target {
+        host: Host::Ip(address.ip()),
+        port: address.port(),
+    }
+}
+
+fn write_reply_into(
+    device: &dyn PacketDevice,
+    source: SocketAddr,
+    destination: SocketAddr,
+    payload: &[u8],
+    mtu: usize,
+    out: &mut Vec<u8>,
+) -> bool {
+    udp_reply_into(source, destination, payload, mtu, out).is_ok() && device.send(out).is_ok()
+}

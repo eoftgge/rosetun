@@ -1,0 +1,345 @@
+use super::*;
+
+pub(super) fn destination_picker(
+    ui: &mut egui::Ui,
+    dialog: &mut AddRuleDialog,
+    config: &AppConfig,
+) {
+    let enabled = !dialog.busy && ui.is_enabled();
+    let (label, country) = match &dialog.target {
+        RuleDestination::NewExit(NewExit::Node { name, .. }) => {
+            let (country, name) = display::leading_flag(name);
+            (tr!("target-exit", name = display::safe_text(name)), country)
+        }
+        target => {
+            let country = match target {
+                RuleDestination::Exit(id) => config
+                    .exits
+                    .iter()
+                    .find(|exit| &exit.id == id)
+                    .and_then(|exit| destinations::exit_display_country(config, exit)),
+                RuleDestination::NewExit(NewExit::Country { code, .. }) => {
+                    Some(code.as_str().to_owned())
+                }
+                _ => None,
+            };
+            (destination_label(target, &config.exits), country)
+        }
+    };
+    let color = if enabled {
+        destination_color(&dialog.target)
+    } else {
+        theme::disabled()
+    };
+    // Whole points, so the list that opens as wide as the field has whole-point items.
+    let (rect, response) = ui.allocate_exact_size(
+        egui::vec2(ui.available_width().floor(), widgets::field_height(ui)),
+        if enabled {
+            egui::Sense::click()
+        } else {
+            egui::Sense::hover()
+        },
+    );
+    let spoken = widgets::spoken_with_country(&label, country.as_deref());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, enabled, &spoken));
+    let open = egui::Popup::is_id_open(ui.ctx(), destination_popup_id());
+    if ui.is_rect_visible(rect) {
+        let painter = ui.painter();
+        painter.rect(
+            rect,
+            theme::RADIUS,
+            theme::palette().input,
+            Stroke::new(
+                theme::stroke::HAIRLINE,
+                if open {
+                    theme::palette().accent_base
+                } else if response.hovered() && enabled {
+                    theme::palette().border_strong
+                } else {
+                    theme::palette().border
+                },
+            ),
+            egui::StrokeKind::Inside,
+        );
+        let left = if let Some(code) = country.as_deref() {
+            let size = egui::Vec2::from(theme::country_badge::ROW_SIZE);
+            let badge = egui::Rect::from_min_size(
+                egui::pos2(
+                    rect.left() + theme::space::M,
+                    rect.center().y - size.y / 2.0,
+                ),
+                size,
+            );
+            widgets::country_badge(ui, badge, code, config.interface.show_country_flags, false);
+            badge.right() + theme::space::S
+        } else {
+            painter.circle_filled(egui::pos2(rect.left() + 14.0, rect.center().y), 3.5, color);
+            rect.left() + 26.0
+        };
+        let galley = egui::WidgetText::from(RichText::new(&label).color(color)).into_galley(
+            ui,
+            Some(egui::TextWrapMode::Truncate),
+            (rect.right() - left - theme::space::XL - theme::space::M).max(0.0),
+            egui::TextStyle::Body,
+        );
+        painter.galley(
+            egui::pos2(left, rect.center().y - galley.size().y / 2.0),
+            galley,
+            color,
+        );
+        icons::paint(
+            painter,
+            egui::pos2(rect.right() - 16.0, rect.center().y),
+            Icon::Chevron { open: 1.0 },
+            if enabled {
+                theme::palette().text_dim
+            } else {
+                theme::disabled()
+            },
+        );
+    }
+    let response = match &dialog.target {
+        RuleDestination::NewExit(NewExit::Country { name, .. } | NewExit::Node { name, .. }) => {
+            response.on_hover_text(tr!("where-new-exit", name = display::safe_text(name)))
+        }
+        _ => response,
+    };
+    if !enabled {
+        return;
+    }
+    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    let screen = ui.ctx().content_rect();
+    let room = (screen.bottom() - rect.bottom()).max(rect.top() - screen.top());
+    let mut chosen = None;
+    widgets::menu_popup(&response)
+        .id(destination_popup_id())
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .width(rect.width())
+        .show(|ui| {
+            ui.set_min_width(rect.width());
+            egui::ScrollArea::vertical()
+                .max_height((room - DESTINATION_POPUP_MARGIN).max(MIN_DESTINATION_POPUP))
+                .show(ui, |ui| {
+                    // As in `list_picker`: `menu_item` takes the width the ui already spans.
+                    ui.set_min_width(ui.available_width());
+                    chosen = destination_menu(ui, dialog, config);
+                });
+        });
+    if let Some(destination) = chosen {
+        dialog.target = destination;
+        dialog.error = None;
+    }
+}
+
+pub(crate) fn destination_popup_id() -> egui::Id {
+    egui::Id::unique("rule_destination")
+}
+
+fn destination_item(
+    ui: &mut egui::Ui,
+    label: &str,
+    color: Color32,
+    enabled: bool,
+    selected: bool,
+    hint: Option<&str>,
+    country: Option<(&str, bool)>,
+) -> bool {
+    // `menu_item` takes the width its ui already spans, and a scope starts empty.
+    let width = ui.min_rect().width().max(ui.available_width());
+    let item = ui
+        .scope(|ui| {
+            ui.set_min_width(width);
+            ui.spacing_mut().button_padding.x = 26.0;
+            ui.visuals_mut().override_text_color = Some(color);
+            widgets::menu_item_with_country(
+                ui,
+                widgets::MenuItem {
+                    label,
+                    enabled,
+                    selected,
+                    danger: false,
+                    note: None,
+                },
+                country,
+            )
+        })
+        .inner;
+    if country.is_none() && ui.is_rect_visible(item.rect) {
+        ui.painter().circle_filled(
+            egui::pos2(item.rect.left() + 14.0, item.rect.center().y),
+            3.5,
+            if enabled { color } else { theme::disabled() },
+        );
+    }
+    let item = match hint {
+        Some(hint) => item.on_hover_text(hint),
+        None => item,
+    };
+    if item.clicked() {
+        ui.close();
+        return true;
+    }
+    false
+}
+
+fn destination_section(ui: &mut egui::Ui, title: String) {
+    ui.add_space(theme::space::XS);
+    ui.separator();
+    ui.label(
+        RichText::new(title)
+            .small()
+            .color(theme::palette().text_dim),
+    );
+}
+
+pub(super) fn destination_note(ui: &mut egui::Ui, note: String) {
+    ui.add(
+        egui::Label::new(
+            RichText::new(note)
+                .small()
+                .color(theme::palette().text_muted),
+        )
+        .wrap(),
+    );
+}
+
+fn exits_full_note(ui: &mut egui::Ui) {
+    destination_note(
+        ui,
+        tr!(
+            "where-exits-full",
+            count = rosetun_ipc::MAX_EXTRA_NODES.to_string()
+        ),
+    );
+}
+
+fn destination_menu(
+    ui: &mut egui::Ui,
+    dialog: &mut AddRuleDialog,
+    config: &AppConfig,
+) -> Option<RuleDestination> {
+    let mut chosen = None;
+    let flags = config.interface.show_country_flags;
+    for target in [RuleTarget::Proxy, RuleTarget::Direct, RuleTarget::Block] {
+        let destination = RuleDestination::from(target);
+        let selected = dialog.target == destination;
+        let hint = (target == RuleTarget::Proxy).then(|| tr!("where-proxy-hint"));
+        if destination_item(
+            ui,
+            &target_label(target),
+            target_color(target),
+            true,
+            selected,
+            hint.as_deref(),
+            None,
+        ) {
+            chosen = Some(destination);
+        }
+    }
+    if !config.exits.is_empty() {
+        destination_section(ui, tr!("where-section-exits"));
+        for exit in &config.exits {
+            let name = display::safe_text(&exit.name);
+            let country = destinations::exit_display_country(config, exit);
+            let destination = RuleDestination::Exit(exit.id.clone());
+            let selected = dialog.target == destination;
+            if destination_item(
+                ui,
+                &name,
+                theme::exit(),
+                true,
+                selected,
+                None,
+                country.as_deref().map(|code| (code, flags)),
+            ) {
+                chosen = Some(destination);
+            }
+        }
+    }
+    let full = destinations::exits_full(config);
+    let countries = destinations::new_countries(config);
+    let has_country_exit = config
+        .exits
+        .iter()
+        .any(|exit| matches!(exit.target, ExitTarget::Country(_)));
+    if !countries.is_empty() || has_country_exit {
+        destination_section(ui, tr!("where-section-country"));
+        if full {
+            exits_full_note(ui);
+        }
+        if countries.is_empty() {
+            destination_note(ui, tr!("where-country-none"));
+        }
+        for code in countries {
+            let name = i18n::country_name(&code);
+            let selected = matches!(
+                &dialog.target,
+                RuleDestination::NewExit(NewExit::Country { code: picked, .. }) if picked == &code
+            );
+            if destination_item(
+                ui,
+                &name,
+                theme::exit(),
+                !full,
+                selected,
+                None,
+                Some((code.as_str(), flags)),
+            ) {
+                chosen = Some(RuleDestination::NewExit(NewExit::Country { code, name }));
+            }
+        }
+    }
+    if config
+        .subscriptions
+        .iter()
+        .any(|subscription| !subscription.nodes.is_empty())
+    {
+        destination_section(ui, tr!("where-section-node"));
+        if full {
+            exits_full_note(ui);
+        }
+        let width = ui.available_width();
+        ui.add_enabled_ui(!full, |ui| {
+            widgets::search_field(
+                ui,
+                &mut dialog.node_search,
+                &tr!("where-node-search"),
+                width,
+            )
+        });
+        let nodes = destinations::matching_nodes(config, &dialog.node_search);
+        if nodes.is_empty() {
+            destination_note(ui, tr!("where-node-none"));
+        }
+        for node in nodes {
+            let selected = match (&dialog.target, node.exit) {
+                (RuleDestination::Exit(picked), Some(exit)) => picked == exit,
+                (RuleDestination::NewExit(NewExit::Node { selection, .. }), _) => {
+                    selection == &node.selection
+                }
+                _ => false,
+            };
+            let enabled = !full || node.exit.is_some();
+            let (country, name) = display::leading_flag(node.name);
+            let label = display::safe_text(name);
+            if destination_item(
+                ui,
+                &label,
+                theme::exit(),
+                enabled,
+                selected,
+                None,
+                country.as_deref().map(|code| (code, flags)),
+            ) {
+                chosen = Some(match node.exit {
+                    Some(exit) => RuleDestination::Exit(exit.clone()),
+                    None => RuleDestination::NewExit(NewExit::Node {
+                        selection: node.selection,
+                        name: node.name.to_owned(),
+                    }),
+                });
+            }
+        }
+    }
+    chosen
+}
