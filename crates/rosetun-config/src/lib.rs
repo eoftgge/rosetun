@@ -119,6 +119,7 @@ impl LanguageSetting {
 pub enum AccentPreset {
     #[default]
     Rose,
+    RoseGarden,
     RosePine,
     RosePineDawn,
     CatppuccinMocha,
@@ -131,8 +132,9 @@ pub enum AccentPreset {
 
 impl AccentPreset {
     /// In the order the settings show them.
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::Rose,
+        Self::RoseGarden,
         Self::RosePine,
         Self::RosePineDawn,
         Self::CatppuccinMocha,
@@ -633,6 +635,7 @@ fn migrate_14_to_15(config: &mut Map<String, Value>) {
 
     let migrated = match accent_mut.as_str().unwrap_or_default() {
         "rose" => "rose",
+        "rose_garden" => "rose_garden",
         "graphite" | "rose_pine" => "rose_pine",
         "lilac" | "catppuccin_mocha" => "catppuccin_mocha",
         "teal" | "tokyo_night" => "tokyo_night",

@@ -1106,6 +1106,7 @@ language-english = English
 language-russian = Russian
 accent-title = Color themes
 accent-rose = Rose
+accent-rose-garden = Rose Garden
 accent-rose-pine = Rose Pine
 accent-rose-pine-dawn = Rose Pine Dawn
 accent-catppuccin-mocha = Catppuccin Mocha

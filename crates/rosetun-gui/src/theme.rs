@@ -130,6 +130,27 @@ impl Palette {
         accent_pale: rgb(0xF4B6C1),
     };
 
+    /// Rose Garden — deep evergreen forest surfaces paired with signature crimson-rose accents.
+    pub(crate) const ROSE_GARDEN: Self = Self {
+        light: false,
+        bg: rgb(0x0E1612),
+        panel: rgb(0x121B16),
+        card: rgb(0x16211B),
+        modal: rgb(0x19251F),
+        input: rgb(0x202F27),
+        border: rgb(0x24362C),
+        border_strong: rgb(0x354F41),
+        text: rgb(0xEAF2EC),
+        text_muted: rgb(0xB3C5B9),
+        text_dim: rgb(0x88A092),
+        on_accent: rgb(0xF7EEF0),
+        accent_dark: rgb(0x882034),
+        accent_base: rgb(0xBE344C),
+        accent_bright: rgb(0xD6455E),
+        accent_light: rgb(0xF28497),
+        accent_pale: rgb(0xF6BCC6),
+    };
+
     /// Rosé Pine (Main) — deep indigo-plum surfaces with Love / Rose accents.
     pub(crate) const ROSE_PINE: Self = Self {
         light: false,
@@ -359,8 +380,9 @@ impl Palette {
 }
 
 /// In the order of `AccentPreset::ALL`.
-static PALETTES: [Palette; 9] = [
+static PALETTES: [Palette; 10] = [
     Palette::ROSE,
+    Palette::ROSE_GARDEN,
     Palette::ROSE_PINE,
     Palette::ROSE_PINE_DAWN,
     Palette::CATPPUCCIN_MOCHA,
@@ -395,14 +417,15 @@ pub(crate) fn palette_of(accent: AccentPreset) -> &'static Palette {
 fn palette_index(accent: AccentPreset) -> u8 {
     match accent {
         AccentPreset::Rose => 0,
-        AccentPreset::RosePine => 1,
-        AccentPreset::RosePineDawn => 2,
-        AccentPreset::CatppuccinMocha => 3,
-        AccentPreset::TokyoNight => 4,
-        AccentPreset::Kanagawa => 5,
-        AccentPreset::Everforest => 6,
-        AccentPreset::PureBlack => 7,
-        AccentPreset::OneLight => 8,
+        AccentPreset::RoseGarden => 1,
+        AccentPreset::RosePine => 2,
+        AccentPreset::RosePineDawn => 3,
+        AccentPreset::CatppuccinMocha => 4,
+        AccentPreset::TokyoNight => 5,
+        AccentPreset::Kanagawa => 6,
+        AccentPreset::Everforest => 7,
+        AccentPreset::PureBlack => 8,
+        AccentPreset::OneLight => 9,
     }
 }
 
@@ -770,6 +793,7 @@ mod tests {
             assert_eq!(usize::from(palette_index(accent)), index);
             assert!(std::ptr::eq(palette_of(accent), &PALETTES[index]));
         }
+        assert_eq!(palette_of(AccentPreset::RoseGarden), &Palette::ROSE_GARDEN);
         assert_eq!(palette_of(AccentPreset::Everforest), &Palette::EVERFOREST);
         assert_eq!(palette_of(AccentPreset::PureBlack), &Palette::PURE_BLACK);
         assert_eq!(palette_of(AccentPreset::RosePine), &Palette::ROSE_PINE);

@@ -282,6 +282,7 @@ fn migration_from_fourteen_remaps_accents_to_format_fifteen() {
 
     for (preset, key) in [
         (AccentPreset::Rose, "rose"),
+        (AccentPreset::RoseGarden, "rose_garden"),
         (AccentPreset::RosePine, "rose_pine"),
         (AccentPreset::CatppuccinMocha, "catppuccin_mocha"),
         (AccentPreset::TokyoNight, "tokyo_night"),
@@ -843,6 +844,7 @@ fn a_format_seven_interface_without_recent_servers_has_none() {
 fn every_accent_keeps_its_stored_name() {
     for (accent, name) in [
         (AccentPreset::Rose, "rose"),
+        (AccentPreset::RoseGarden, "rose_garden"),
         (AccentPreset::RosePine, "rose_pine"),
         (AccentPreset::CatppuccinMocha, "catppuccin_mocha"),
         (AccentPreset::TokyoNight, "tokyo_night"),

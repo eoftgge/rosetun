@@ -230,6 +230,7 @@ fn language_label(setting: LanguageSetting) -> String {
 fn accent_label(accent: AccentPreset) -> String {
     match accent {
         AccentPreset::Rose => tr!("accent-rose"),
+        AccentPreset::RoseGarden => tr!("accent-rose-garden"),
         AccentPreset::RosePine => tr!("accent-rose-pine"),
         AccentPreset::RosePineDawn => tr!("accent-rose-pine-dawn"),
         AccentPreset::CatppuccinMocha => tr!("accent-catppuccin-mocha"),
