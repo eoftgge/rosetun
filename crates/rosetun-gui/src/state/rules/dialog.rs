@@ -611,13 +611,15 @@ impl State {
         self.rules.next_process_request += 1;
         dialog.load_request = Some(self.rules.next_process_request);
         dialog.processes_error = None;
-        Some(Job::LoadProcesses(self.rules.next_process_request))
+        Some(Job::Rules(crate::state::RulesJob::LoadProcesses(
+            self.rules.next_process_request,
+        )))
     }
 
     pub(super) fn reduce_rule_dialog(&mut self, event: WorkerEvent) {
         let now = self.frame_time();
         match event {
-            WorkerEvent::Processes { request, result } => {
+            WorkerEvent::Rules(crate::worker::RulesEvent::Processes { request, result }) => {
                 let message = result
                     .as_ref()
                     .err()
@@ -639,7 +641,7 @@ impl State {
                 }
             }
             #[cfg(windows)]
-            WorkerEvent::BrowsedExecutable(path) => {
+            WorkerEvent::Rules(crate::worker::RulesEvent::BrowsedExecutable(path)) => {
                 if let Some(dialog) = &mut self.rules.screen.add {
                     if !dialog.browsing {
                         return;
@@ -658,7 +660,7 @@ impl State {
 
     pub(super) fn act_rule_dialog(&mut self, action: Action) -> Option<Job> {
         match action {
-            Action::OpenAddRule => {
+            Action::Rules(crate::state::RulesAction::OpenAddRule) => {
                 if self.can_edit_rules()
                     && self.rules.screen.add.is_none()
                     && let Some(set) = self.selected_rules()
@@ -667,8 +669,9 @@ impl State {
                     return self.load_processes();
                 }
             }
-            Action::OpenAddRuleFor(matcher) => {
-                let leave = self.act_rules(Action::OpenActiveRules);
+            Action::Rules(crate::state::RulesAction::OpenAddRuleFor(matcher)) => {
+                let leave =
+                    self.act_rules(Action::Rules(crate::state::RulesAction::OpenActiveRules));
                 if self.can_edit_rules()
                     && self.rules.screen.add.is_none()
                     && let Some(set) = self.selected_rules()
@@ -679,7 +682,7 @@ impl State {
                 }
                 return leave;
             }
-            Action::OpenEditRule(id) => {
+            Action::Rules(crate::state::RulesAction::OpenEditRule(id)) => {
                 if self.can_edit_rules()
                     && self.rules.screen.add.is_none()
                     && self.rules.screen.group_editor.is_none()
@@ -702,7 +705,7 @@ impl State {
                     }
                 }
             }
-            Action::CancelAddRule => {
+            Action::Rules(crate::state::RulesAction::CancelAddRule) => {
                 if self
                     .rules
                     .screen
@@ -713,7 +716,7 @@ impl State {
                     self.rules.screen.add = None;
                 }
             }
-            Action::SelectRuleInput(kind) => {
+            Action::Rules(crate::state::RulesAction::SelectRuleInput(kind)) => {
                 let now = self.frame_time();
                 if let Some(dialog) = &mut self.rules.screen.add
                     && !dialog.busy
@@ -731,7 +734,7 @@ impl State {
                     }
                 }
             }
-            Action::CorrectRuleIps => {
+            Action::Rules(crate::state::RulesAction::CorrectRuleIps) => {
                 if let Some(dialog) = &mut self.rules.screen.add
                     && dialog.kind == RuleInputKind::Address
                     && !dialog.busy
@@ -739,19 +742,21 @@ impl State {
                     dialog.correct_ip_host_bits();
                 }
             }
-            Action::RefreshProcesses => return self.load_processes(),
+            Action::Rules(crate::state::RulesAction::RefreshProcesses) => {
+                return self.load_processes();
+            }
             #[cfg(windows)]
-            Action::BrowseExecutable => {
+            Action::Rules(crate::state::RulesAction::BrowseExecutable) => {
                 if let Some(dialog) = &mut self.rules.screen.add
                     && dialog.kind == RuleInputKind::Process
                     && !dialog.busy
                     && !dialog.browsing
                 {
                     dialog.browsing = true;
-                    return Some(Job::BrowseExecutable);
+                    return Some(Job::Rules(crate::state::RulesJob::BrowseExecutable));
                 }
             }
-            Action::SubmitAddRule => {
+            Action::Rules(crate::state::RulesAction::SubmitAddRule) => {
                 if let Some(dialog) = &mut self.rules.screen.add
                     && dialog.kind == RuleInputKind::Address
                     && !dialog.busy
@@ -816,7 +821,7 @@ impl State {
                         }
                         if dialog.temporary_only && dialog.editing.is_none() {
                             if let RuleDestination::NewExit(exit) = &dialog.target {
-                                let job = Job::CreateExit(exit.clone());
+                                let job = Job::Exits(crate::state::ExitsJob::Create(exit.clone()));
                                 if let Some(dialog) = &mut self.rules.screen.add {
                                     dialog.busy = true;
                                     dialog.error = None;
@@ -824,7 +829,9 @@ impl State {
                                 return self.start_rule_edit(job);
                             }
                             let target = dialog.target.clone();
-                            return self.act(Action::AddTemporary(matchers, target));
+                            return self.act(Action::Session(
+                                crate::state::SessionAction::AddTemporary(matchers, target),
+                            ));
                         }
                         let job = if let Some(id) = &dialog.editing {
                             let current = self
@@ -837,20 +844,24 @@ impl State {
                                 self.rules.screen.add = None;
                                 return None;
                             }
-                            Job::UpdateRule(
+                            Job::Rules(crate::state::RulesJob::UpdateRule(
                                 dialog.set.clone(),
                                 id.clone(),
                                 matcher,
                                 dialog.target.clone(),
-                            )
+                            ))
                         } else if dialog.kind != RuleInputKind::Process || matchers.len() > 1 {
-                            Job::AddRules(dialog.set.clone(), matchers, dialog.target.clone())
+                            Job::Rules(crate::state::RulesJob::AddRules(
+                                dialog.set.clone(),
+                                matchers,
+                                dialog.target.clone(),
+                            ))
                         } else {
-                            Job::AddRule(
+                            Job::Rules(crate::state::RulesJob::AddRule(
                                 dialog.set.clone(),
                                 matchers.pop().unwrap(),
                                 dialog.target.clone(),
-                            )
+                            ))
                         };
                         if let Some(dialog) = &mut self.rules.screen.add {
                             dialog.busy = true;

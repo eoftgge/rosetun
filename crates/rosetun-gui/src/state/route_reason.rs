@@ -81,10 +81,10 @@ impl State {
         cache.keys = keys;
         cache.next_request += 1;
         cache.read = ListsRead::Reading(cache.next_request);
-        Some(Job::SessionLists {
+        Some(Job::Traffic(crate::state::TrafficJob::SessionLists {
             request: cache.next_request,
             session: Box::new(request.clone()),
-        })
+        }))
     }
 
     pub(super) fn reduce_session_lists(

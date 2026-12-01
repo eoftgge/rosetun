@@ -32,13 +32,21 @@ fn connected(rules: Vec<Rule>, temporary: Vec<Rule>) -> State {
     state.config.settings.private_networks = true;
     let mut request = ConnectRequest::from_config(&state.config).unwrap();
     request.temporary_rules = temporary;
-    state.reduce(WorkerEvent::Connect(Ok(request)));
-    state.reduce(WorkerEvent::Status(Status {
-        state: ConnectionState::Connected,
-        node: Some(NodeId::new("node")),
-        ..Status::default()
-    }));
-    assert!(state.act(Action::OpenTraffic).is_none());
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::Connect(Ok(request)),
+    ));
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::Status(Status {
+            state: ConnectionState::Connected,
+            node: Some(NodeId::new("node")),
+            ..Status::default()
+        }),
+    ));
+    assert!(
+        state
+            .act(Action::Traffic(TrafficAction::OpenTraffic))
+            .is_none()
+    );
     state
 }
 
@@ -74,13 +82,17 @@ fn known(text: String, edit: Option<&str>) -> RouteReason {
 fn open(state: &mut State, connection: &LiveConnection) -> Option<Job> {
     assert!(matches!(
         state.take_connections(now_unix()),
-        Some(Job::Connections)
+        Some(Job::Traffic(TrafficJob::Connections))
     ));
-    state.reduce(WorkerEvent::Connections {
-        result: Ok((vec![connection.clone()], Vec::new())),
-        received_ms: 0,
-    });
-    state.act(Action::SelectConnection(Some(connection.id.clone())));
+    state.reduce(WorkerEvent::Traffic(
+        crate::worker::TrafficEvent::Connections {
+            result: Ok((vec![connection.clone()], Vec::new())),
+            received_ms: 0,
+        },
+    ));
+    state.act(Action::Traffic(TrafficAction::SelectConnection(Some(
+        connection.id.clone(),
+    ))));
     state.take_session_lists()
 }
 
@@ -238,7 +250,9 @@ fn lists_are_read_once_for_the_session_and_forgotten_on_disconnect() {
     let listed = connection("www.list.example.com", None, ConnectionRoute::Direct);
     let other = connection("nothing.invalid", None, ConnectionRoute::Proxy);
 
-    let Some(Job::SessionLists { request, session }) = open(&mut state, &listed) else {
+    let Some(Job::Traffic(TrafficJob::SessionLists { request, session })) =
+        open(&mut state, &listed)
+    else {
         panic!("the lists are read");
     };
     assert_eq!(session.rule_set.rules.len(), 2);
@@ -265,10 +279,12 @@ fn lists_are_read_once_for_the_session_and_forgotten_on_disconnect() {
             bytes: b"SRS".to_vec(),
         }),
     );
-    state.reduce(WorkerEvent::SessionLists {
-        request,
-        result: Ok(lists),
-    });
+    state.reduce(WorkerEvent::Traffic(
+        crate::worker::TrafficEvent::SessionLists {
+            request,
+            result: Ok(lists),
+        },
+    ));
     assert!(state.take_session_lists().is_none(), "kept for the session");
 
     assert_eq!(
@@ -290,10 +306,12 @@ fn lists_are_read_once_for_the_session_and_forgotten_on_disconnect() {
         }
     );
 
-    state.reduce(WorkerEvent::Status(Status {
-        state: ConnectionState::Disconnected,
-        ..Status::default()
-    }));
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::Status(Status {
+            state: ConnectionState::Disconnected,
+            ..Status::default()
+        }),
+    ));
     assert_eq!(
         state.route_reason(&listed),
         RouteReason {

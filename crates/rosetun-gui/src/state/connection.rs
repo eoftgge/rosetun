@@ -275,7 +275,9 @@ impl State {
         self.lockdown_lan_pending = false;
         self.lockdown_lan_sync = true;
         self.operations.lockdown = true;
-        Some(Job::SetLockdown(true))
+        Some(Job::Connection(crate::state::ConnectionJob::SetLockdown(
+            true,
+        )))
     }
 
     pub(super) fn queue_lockdown_lan(&mut self) {
@@ -335,7 +337,9 @@ impl State {
             self.cancelled_connect = false;
             self.deferred_connect = None;
             self.operation_error = None;
-            return Some(Job::Connect(self.request_inputs()));
+            return Some(Job::Connection(crate::state::ConnectionJob::Connect(
+                self.request_inputs(),
+            )));
         }
         #[cfg(any(windows, target_os = "linux", test))]
         if self.after_upgrade && !self.status.state.is_transitional() {
@@ -351,7 +355,9 @@ impl State {
         }
         self.connect_after_choice = false;
         match self.primary_action() {
-            PrimaryAction::Connect | PrimaryAction::Retry => self.act(Action::Primary),
+            PrimaryAction::Connect | PrimaryAction::Retry => {
+                self.act(Action::Connection(crate::state::ConnectionAction::Primary))
+            }
             _ => None,
         }
     }
@@ -386,10 +392,10 @@ impl State {
         self.exit_generation += 1;
         self.exit = ExitLookup::Pending(route);
         self.exit_revealed = false;
-        Some(Job::LookupExit {
+        Some(Job::Connection(crate::state::ConnectionJob::LookupExit {
             generation: self.exit_generation,
             route,
-        })
+        }))
     }
 
     fn reset_failure_interference(&mut self) {
@@ -409,10 +415,12 @@ impl State {
         }
         self.failure_interference_checked = true;
         self.failure_interference_request = self.failure_interference_request.wrapping_add(1);
-        Some(Job::CheckFailureInterference {
-            request: self.failure_interference_request,
-            own_alias: self.config.settings.tun.name.clone(),
-        })
+        Some(Job::Connection(
+            crate::state::ConnectionJob::CheckFailureInterference {
+                request: self.failure_interference_request,
+                own_alias: self.config.settings.tun.name.clone(),
+            },
+        ))
     }
 
     /// The exits of the running session with their last delay, in request order.
@@ -487,7 +495,9 @@ impl State {
     fn start_tunnel_delay(&mut self) -> Job {
         self.tunnel_delay = TunnelDelay::Measuring;
         self.tunnel_delay_mode = self.config.interface.delay_mode;
-        Job::TunnelDelay(self.tunnel_delay_mode)
+        Job::Connection(crate::state::ConnectionJob::TunnelDelay(
+            self.tunnel_delay_mode,
+        ))
     }
 
     /// A number measured one way is never shown under the other way's name:
@@ -509,10 +519,10 @@ impl State {
 
     pub(super) fn reduce_connection(&mut self, event: WorkerEvent) {
         match event {
-            WorkerEvent::HelperAvailable {
+            WorkerEvent::Connection(crate::worker::ConnectionEvent::HelperAvailable {
                 version,
                 protection,
-            } => {
+            }) => {
                 #[cfg(any(target_os = "linux", test))]
                 {
                     self.helper_answered = true;
@@ -527,7 +537,7 @@ impl State {
                 self.delay_last_auto = None;
                 self.refresh_cached_request();
             }
-            WorkerEvent::HelperUnavailable(error) => {
+            WorkerEvent::Connection(crate::worker::ConnectionEvent::HelperUnavailable(error)) => {
                 #[cfg(any(target_os = "linux", test))]
                 if matches!(
                     &error,
@@ -560,9 +570,16 @@ impl State {
                 self.deferred_connect = None;
             }
             #[cfg(test)]
-            WorkerEvent::Status(status) => self.reduce_status_event(status, None),
-            WorkerEvent::StatusAt(status, at_ms) => self.reduce_status_event(status, Some(at_ms)),
-            WorkerEvent::FailureInterference { request, hints } => {
+            WorkerEvent::Connection(crate::worker::ConnectionEvent::Status(status)) => {
+                self.reduce_status_event(status, None);
+            }
+            WorkerEvent::Connection(crate::worker::ConnectionEvent::StatusAt(status, at_ms)) => {
+                self.reduce_status_event(status, Some(at_ms));
+            }
+            WorkerEvent::Connection(crate::worker::ConnectionEvent::FailureInterference {
+                request,
+                hints,
+            }) => {
                 if self.failure_interference_checked
                     && request == self.failure_interference_request
                     && self.helper_available
@@ -571,11 +588,11 @@ impl State {
                     self.failure_interference = Some(hints);
                 }
             }
-            WorkerEvent::Exit {
+            WorkerEvent::Connection(crate::worker::ConnectionEvent::Exit {
                 generation,
                 route,
                 result,
-            } => {
+            }) => {
                 if generation != self.exit_generation
                     || !matches!(&self.exit, ExitLookup::Pending(pending) if *pending == route)
                 {
@@ -587,12 +604,12 @@ impl State {
                 };
                 self.exit_revealed = false;
             }
-            WorkerEvent::ConnectSnapshot(snapshot) => {
+            WorkerEvent::Connection(crate::worker::ConnectionEvent::ConnectSnapshot(snapshot)) => {
                 if self.connect_in_flight {
                     self.session.connect_snapshot = Some(snapshot);
                 }
             }
-            WorkerEvent::Connect(result) => {
+            WorkerEvent::Connection(crate::worker::ConnectionEvent::Connect(result)) => {
                 self.connect_in_flight = false;
                 #[cfg(any(windows, target_os = "linux", test))]
                 if std::mem::take(&mut self.after_upgrade_connect)
@@ -633,7 +650,7 @@ impl State {
                     Err(error) => self.helper_result(Err(error)),
                 }
             }
-            WorkerEvent::Disconnect(result) => {
+            WorkerEvent::Connection(crate::worker::ConnectionEvent::Disconnect(result)) => {
                 let cancelling = std::mem::take(&mut self.cancel_in_flight);
                 self.operations.helper = cancelling && self.connect_in_flight;
                 if result.is_ok() {
@@ -663,7 +680,7 @@ impl State {
                 }
                 self.helper_result(result);
             }
-            WorkerEvent::SelectNode(result) => {
+            WorkerEvent::Connection(crate::worker::ConnectionEvent::SelectNode(result)) => {
                 self.operations.selection = false;
                 self.connect_after_choice &= result.is_ok();
                 self.session.set_apply_after_choice(
@@ -677,7 +694,7 @@ impl State {
                     .err()
                     .map(|error| self.text(&errors::select_node(crate::i18n::language(), &error)));
             }
-            WorkerEvent::SelectRuleSet(result) => {
+            WorkerEvent::Connection(crate::worker::ConnectionEvent::SelectRuleSet(result)) => {
                 self.operations.rules = false;
                 self.session.set_apply_after_choice(
                     result.is_ok()
@@ -690,13 +707,16 @@ impl State {
                     self.text(&errors::select_rule_set(crate::i18n::language(), &error))
                 });
             }
-            WorkerEvent::SetKillSwitch(result) => {
+            WorkerEvent::Connection(crate::worker::ConnectionEvent::SetKillSwitch(result)) => {
                 self.operations.kill_switch = false;
                 self.operation_error = result
                     .err()
                     .map(|error| self.text(&errors::store(crate::i18n::language(), &error)));
             }
-            WorkerEvent::SetLockdown { enabled, result } => {
+            WorkerEvent::Connection(crate::worker::ConnectionEvent::SetLockdown {
+                enabled,
+                result,
+            }) => {
                 self.operations.lockdown = false;
                 let lan_sync = std::mem::take(&mut self.lockdown_lan_sync);
                 match result {
@@ -714,7 +734,7 @@ impl State {
                 }
             }
             #[cfg(any(windows, target_os = "linux", test))]
-            WorkerEvent::Reconnect(result) => {
+            WorkerEvent::Connection(crate::worker::ConnectionEvent::Reconnect(result)) => {
                 self.operations.helper = self.cancel_in_flight;
                 match result {
                     Ok(()) => self.operation_error = None,
@@ -722,9 +742,14 @@ impl State {
                     Err(error) => self.helper_result(Err(error)),
                 }
             }
-            WorkerEvent::SystemProxy { wish, outcome } => self.reduce_system_proxy(wish, outcome),
-            WorkerEvent::LanAddress(address) => self.reduce_lan_address(address),
-            WorkerEvent::OpenNetwork(result) => {
+            WorkerEvent::Connection(crate::worker::ConnectionEvent::SystemProxy {
+                wish,
+                outcome,
+            }) => self.reduce_system_proxy(wish, outcome),
+            WorkerEvent::Connection(crate::worker::ConnectionEvent::LanAddress(address)) => {
+                self.reduce_lan_address(address);
+            }
+            WorkerEvent::Connection(crate::worker::ConnectionEvent::OpenNetwork(result)) => {
                 self.operations.helper = false;
                 match result {
                     Ok(()) => {
@@ -734,14 +759,14 @@ impl State {
                     Err(error) => self.helper_result(Err(error)),
                 }
             }
-            WorkerEvent::JoinServiceGroup(result) => {
+            WorkerEvent::Connection(crate::worker::ConnectionEvent::JoinServiceGroup(result)) => {
                 self.service_group = match result {
                     ServiceGroupResult::Joined => ServiceGroup::Joined,
                     ServiceGroupResult::Declined => ServiceGroup::Offered,
                     ServiceGroupResult::Failed => ServiceGroup::Failed,
                 };
             }
-            WorkerEvent::TunnelDelay(mode, result) => {
+            WorkerEvent::Connection(crate::worker::ConnectionEvent::TunnelDelay(mode, result)) => {
                 // An answer to a question the user has since changed.
                 if mode != self.tunnel_delay_mode
                     || !self.status_received
@@ -816,16 +841,23 @@ impl State {
 
     pub(super) fn act_connection(&mut self, action: Action) -> Option<Job> {
         match action {
-            Action::ShowConnection => return self.show_screen(Screen::Connection),
-            Action::Primary => {
+            Action::Connection(crate::state::ConnectionAction::ShowConnection) => {
+                return self.show_screen(Screen::Connection);
+            }
+            Action::Connection(crate::state::ConnectionAction::Primary) => {
                 let job = match self.primary_action() {
                     PrimaryAction::Connect | PrimaryAction::Retry | PrimaryAction::Reconnect => {
-                        Job::Connect(self.request_inputs())
+                        Job::Connection(crate::state::ConnectionJob::Connect(self.request_inputs()))
                     }
-                    PrimaryAction::Disconnect => Job::Disconnect,
+                    PrimaryAction::Disconnect => {
+                        Job::Connection(crate::state::ConnectionJob::Disconnect)
+                    }
                     PrimaryAction::Disabled => return None,
                 };
-                self.connect_in_flight = matches!(job, Job::Connect(_));
+                self.connect_in_flight = matches!(
+                    job,
+                    Job::Connection(crate::state::ConnectionJob::Connect(_))
+                );
                 if self.connect_in_flight {
                     self.reset_failure_interference();
                     self.reset_system_failure();
@@ -836,14 +868,14 @@ impl State {
                 self.operation_error = None;
                 return Some(job);
             }
-            Action::OpenNetwork => {
+            Action::Connection(crate::state::ConnectionAction::OpenNetwork) => {
                 if self.can_open_network() {
                     self.operations.helper = true;
                     self.operation_error = None;
-                    return Some(Job::OpenNetwork);
+                    return Some(Job::Connection(crate::state::ConnectionJob::OpenNetwork));
                 }
             }
-            Action::JoinServiceGroup => {
+            Action::Connection(crate::state::ConnectionAction::JoinServiceGroup) => {
                 if self.service_socket_denied()
                     && matches!(
                         self.service_group,
@@ -851,10 +883,12 @@ impl State {
                     )
                 {
                     self.service_group = ServiceGroup::Joining;
-                    return Some(Job::JoinServiceGroup);
+                    return Some(Job::Connection(
+                        crate::state::ConnectionJob::JoinServiceGroup,
+                    ));
                 }
             }
-            Action::CancelConnection => {
+            Action::Connection(crate::state::ConnectionAction::CancelConnection) => {
                 if self.helper_available
                     && self.status.state.is_transitional()
                     && !self.cancel_in_flight
@@ -863,10 +897,10 @@ impl State {
                     self.cancelled_connect = true;
                     self.operations.helper = true;
                     self.operation_error = None;
-                    return Some(Job::Disconnect);
+                    return Some(Job::Connection(crate::state::ConnectionJob::Disconnect));
                 }
             }
-            Action::RequestProtectionOff => {
+            Action::Connection(crate::state::ConnectionAction::RequestProtectionOff) => {
                 if self.helper_available
                     && !self.operations.helper
                     && matches!(self.status.state, ConnectionState::FailedProtected { .. })
@@ -874,12 +908,12 @@ impl State {
                     self.protection_confirmation = true;
                 }
             }
-            Action::KeepBlocked => {
+            Action::Connection(crate::state::ConnectionAction::KeepBlocked) => {
                 if !self.operations.helper {
                     self.protection_confirmation = false;
                 }
             }
-            Action::ConfirmProtectionOff => {
+            Action::Connection(crate::state::ConnectionAction::ConfirmProtectionOff) => {
                 if self.protection_confirmation
                     && self.helper_available
                     && !self.operations.helper
@@ -887,47 +921,55 @@ impl State {
                 {
                     self.operations.helper = true;
                     self.operation_error = None;
-                    return Some(Job::Disconnect);
+                    return Some(Job::Connection(crate::state::ConnectionJob::Disconnect));
                 }
             }
-            Action::SelectNode(subscription, node) => {
+            Action::Connection(crate::state::ConnectionAction::SelectNode(subscription, node)) => {
                 if self.config_ready && !self.operations.selection && !self.operations.helper {
                     self.operations.selection = true;
                     self.operation_error = None;
-                    return Some(Job::SelectNode(subscription, node));
+                    return Some(Job::Connection(crate::state::ConnectionJob::SelectNode(
+                        subscription,
+                        node,
+                    )));
                 }
             }
             #[cfg(any(windows, target_os = "linux", test))]
-            Action::Reconnect => {
+            Action::Connection(crate::state::ConnectionAction::Reconnect) => {
                 if self.can_reconnect() {
                     self.operations.helper = true;
                     self.operation_error = None;
-                    return Some(Job::Reconnect);
+                    return Some(Job::Connection(crate::state::ConnectionJob::Reconnect));
                 }
             }
             #[cfg(any(windows, target_os = "linux", test))]
-            Action::SelectNodeFromTray(subscription, node) => {
+            Action::Connection(crate::state::ConnectionAction::SelectNodeFromTray(
+                subscription,
+                node,
+            )) => {
                 let disconnected = matches!(
                     self.visible_status().map(|status| &status.state),
                     Some(ConnectionState::Disconnected | ConnectionState::Failed { .. })
                 );
-                let job = self.act_connection(Action::SelectNode(subscription, node));
+                let job = self.act_connection(Action::Connection(
+                    crate::state::ConnectionAction::SelectNode(subscription, node),
+                ));
                 if job.is_some() {
                     self.connect_after_choice = disconnected;
                 }
                 return job;
             }
-            Action::ToggleExitReveal => {
+            Action::Connection(crate::state::ConnectionAction::ToggleExitReveal) => {
                 if matches!(self.exit, ExitLookup::Known { .. }) {
                     self.exit_revealed = !self.exit_revealed;
                 }
             }
-            Action::ToggleFailureDetails => {
+            Action::Connection(crate::state::ConnectionAction::ToggleFailureDetails) => {
                 if self.failure_details().is_some() {
                     self.failure_details_open = !self.failure_details_open;
                 }
             }
-            Action::MeasureDelay => {
+            Action::Connection(crate::state::ConnectionAction::MeasureDelay) => {
                 if self.status_received
                     && matches!(
                         self.visible_status().map(|status| &status.state),
@@ -938,7 +980,7 @@ impl State {
                     return Some(self.start_tunnel_delay());
                 }
             }
-            Action::SelectRuleSet(id) => {
+            Action::Connection(crate::state::ConnectionAction::SelectRuleSet(id)) => {
                 if self.config_ready
                     && !self.operations.rules
                     && !self.operations.rules_edit
@@ -946,10 +988,12 @@ impl State {
                 {
                     self.operations.rules = true;
                     self.operation_error = None;
-                    return Some(Job::SelectRuleSet(id));
+                    return Some(Job::Connection(crate::state::ConnectionJob::SelectRuleSet(
+                        id,
+                    )));
                 }
             }
-            Action::SetKillSwitch(enabled) => {
+            Action::Connection(crate::state::ConnectionAction::SetKillSwitch(enabled)) => {
                 if self.config_ready
                     && !self.kill_switch_unavailable()
                     && !self.operations.kill_switch
@@ -966,10 +1010,12 @@ impl State {
                     }
                     self.operations.kill_switch = true;
                     self.operation_error = None;
-                    return Some(Job::SetKillSwitch(enabled));
+                    return Some(Job::Connection(crate::state::ConnectionJob::SetKillSwitch(
+                        enabled,
+                    )));
                 }
             }
-            Action::ConfirmProxyKillSwitch => {
+            Action::Connection(crate::state::ConnectionAction::ConfirmProxyKillSwitch) => {
                 self.proxy_kill_switch_confirmation = false;
                 if self.config_ready
                     && !self.kill_switch_unavailable()
@@ -979,29 +1025,35 @@ impl State {
                 {
                     self.operations.kill_switch = true;
                     self.operation_error = None;
-                    return Some(Job::SetKillSwitch(true));
+                    return Some(Job::Connection(crate::state::ConnectionJob::SetKillSwitch(
+                        true,
+                    )));
                 }
             }
-            Action::CancelProxyKillSwitch => self.proxy_kill_switch_confirmation = false,
-            Action::RequestLockdown(enabled) => {
+            Action::Connection(crate::state::ConnectionAction::CancelProxyKillSwitch) => {
+                self.proxy_kill_switch_confirmation = false;
+            }
+            Action::Connection(crate::state::ConnectionAction::RequestLockdown(enabled)) => {
                 if self.can_change_lockdown() && enabled != self.lockdown_active() {
                     self.operation_error = None;
                     self.lockdown_confirmation = Some(enabled);
                 }
             }
-            Action::CancelLockdown => {
+            Action::Connection(crate::state::ConnectionAction::CancelLockdown) => {
                 if !self.operations.lockdown {
                     self.lockdown_confirmation = None;
                 }
             }
-            Action::ConfirmLockdown => {
+            Action::Connection(crate::state::ConnectionAction::ConfirmLockdown) => {
                 if let Some(enabled) = self.lockdown_confirmation
                     && self.can_change_lockdown()
                 {
                     self.operations.lockdown = true;
                     self.lockdown_lan_sync = false;
                     self.operation_error = None;
-                    return Some(Job::SetLockdown(enabled));
+                    return Some(Job::Connection(crate::state::ConnectionJob::SetLockdown(
+                        enabled,
+                    )));
                 }
             }
             _ => unreachable!("only connection actions are dispatched here"),

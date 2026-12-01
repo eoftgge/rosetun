@@ -381,9 +381,12 @@ pub(super) fn drag_target(
 
 pub(super) fn drop_action(rules: Vec<RuleId>, full_slot: usize, target: usize) -> Action {
     if rules.len() == 1 {
-        Action::DropRule(rules[0].clone(), full_slot)
+        Action::Rules(crate::state::RulesAction::DropRule(
+            rules[0].clone(),
+            full_slot,
+        ))
     } else {
-        Action::DropRules(rules, target)
+        Action::Rules(crate::state::RulesAction::DropRules(rules, target))
     }
 }
 
@@ -564,7 +567,9 @@ pub(super) fn rule_row(
                         )
                         .on_hover_text(tr!("group-expand-hint"));
                         if btn.clicked() {
-                            actions.push(Action::ToggleGroupExpanded(rule.id.clone()));
+                            actions.push(Action::Rules(
+                                crate::state::RulesAction::ToggleGroupExpanded(rule.id.clone()),
+                            ));
                         }
                     });
                     ui.add_space(EXPAND_GAP);
@@ -578,7 +583,10 @@ pub(super) fn rule_row(
                         &rows.target_choices,
                         !temporary && state.can_edit_rules(),
                     ) {
-                        actions.push(Action::SetRuleTarget(rule.id.clone(), target));
+                        actions.push(Action::Rules(crate::state::RulesAction::SetRuleTarget(
+                            rule.id.clone(),
+                            target,
+                        )));
                     }
                 });
                 ui.add_space(TARGET_GAP);
@@ -587,7 +595,10 @@ pub(super) fn rule_row(
                     if widgets::toggle(ui, &mut enabled, !temporary && state.can_edit_rules())
                         .changed()
                     {
-                        actions.push(Action::SetRuleEnabled(rule.id.clone(), enabled));
+                        actions.push(Action::Rules(crate::state::RulesAction::SetRuleEnabled(
+                            rule.id.clone(),
+                            enabled,
+                        )));
                     }
                 });
                 ui.add_space(MENU_GAP);
@@ -687,20 +698,22 @@ pub(super) fn rule_row(
     );
     if !temporary {
         if is_group && click.double_clicked() {
-            actions.push(Action::ToggleGroupExpanded(rule.id.clone()));
+            actions.push(Action::Rules(
+                crate::state::RulesAction::ToggleGroupExpanded(rule.id.clone()),
+            ));
         } else if click.clicked() {
             let modifiers = ui.input(|input| input.modifiers);
-            actions.push(Action::SelectRule {
+            actions.push(Action::Rules(crate::state::RulesAction::SelectRule {
                 rule: rule.id.clone(),
                 additive: modifiers.command,
                 range: modifiers.shift,
-            });
+            }));
         } else if click.secondary_clicked() && !selected {
-            actions.push(Action::SelectRule {
+            actions.push(Action::Rules(crate::state::RulesAction::SelectRule {
                 rule: rule.id.clone(),
                 additive: false,
                 range: false,
-            });
+            }));
         }
     }
     if can_open_menu {
@@ -816,7 +829,7 @@ fn rule_row_menu(
         )
         .clicked()
         {
-            actions.push(Action::OpenGroupSelection);
+            actions.push(Action::Rules(crate::state::RulesAction::OpenGroupSelection));
             ui.close();
         }
         if has_target_groups {
@@ -829,8 +842,14 @@ fn rule_row_menu(
             );
         }
         for (label, action) in [
-            (tr!("move-selected-to-top"), Action::MoveSelectedRulesToTop),
-            (tr!("move-to-end"), Action::MoveSelectedRulesToEnd),
+            (
+                tr!("move-selected-to-top"),
+                Action::Rules(crate::state::RulesAction::MoveSelectedRulesToTop),
+            ),
+            (
+                tr!("move-to-end"),
+                Action::Rules(crate::state::RulesAction::MoveSelectedRulesToEnd),
+            ),
         ] {
             let item = widgets::menu_item(
                 ui,
@@ -864,7 +883,9 @@ fn rule_row_menu(
         )
         .clicked()
         {
-            actions.push(Action::DeleteSelectedRules);
+            actions.push(Action::Rules(
+                crate::state::RulesAction::DeleteSelectedRules,
+            ));
             ui.close();
         }
     } else {
@@ -881,7 +902,9 @@ fn rule_row_menu(
             )
             .clicked()
             {
-                actions.push(Action::KeepTemporary(rule.id.clone()));
+                actions.push(Action::Session(crate::state::SessionAction::KeepTemporary(
+                    rule.id.clone(),
+                )));
                 ui.close();
             }
         } else {
@@ -898,7 +921,9 @@ fn rule_row_menu(
                 )
                 .clicked()
             {
-                actions.push(Action::OpenEditRule(rule.id.clone()));
+                actions.push(Action::Rules(crate::state::RulesAction::OpenEditRule(
+                    rule.id.clone(),
+                )));
                 ui.close();
             }
             if has_target_groups {
@@ -923,7 +948,9 @@ fn rule_row_menu(
                 )
                 .clicked()
             {
-                actions.push(Action::UngroupRule(rule.id.clone()));
+                actions.push(Action::Rules(crate::state::RulesAction::UngroupRule(
+                    rule.id.clone(),
+                )));
                 ui.close();
             }
             if widgets::menu_item(
@@ -938,7 +965,9 @@ fn rule_row_menu(
             )
             .clicked()
             {
-                actions.push(Action::MoveRuleToTop(rule.id.clone()));
+                actions.push(Action::Rules(crate::state::RulesAction::MoveRuleToTop(
+                    rule.id.clone(),
+                )));
                 ui.close();
             }
         }
@@ -955,9 +984,11 @@ fn rule_row_menu(
         .clicked()
         {
             actions.push(if temporary {
-                Action::RemoveTemporary(rule.id.clone())
+                Action::Session(crate::state::SessionAction::RemoveTemporary(
+                    rule.id.clone(),
+                ))
             } else {
-                Action::DeleteRule(rule.id.clone())
+                Action::Rules(crate::state::RulesAction::DeleteRule(rule.id.clone()))
             });
             ui.close();
         }
@@ -995,10 +1026,10 @@ fn add_to_group_submenu(
                 )
                 .clicked()
                 {
-                    actions.push(Action::AddRulesToGroup(
+                    actions.push(Action::Rules(crate::state::RulesAction::AddRulesToGroup(
                         source_ids.to_vec(),
                         (*group_id).clone(),
-                    ));
+                    )));
                     picked = true;
                 }
             }
@@ -1088,8 +1119,12 @@ fn group_drawer(
                                         .on_hover_text(hint.clone())
                                         .on_disabled_hover_text(hint);
                                 if btn.clicked() {
-                                    actions
-                                        .push(Action::RemoveGroupItem(rule.id.clone(), item_idx));
+                                    actions.push(Action::Rules(
+                                        crate::state::RulesAction::RemoveGroupItem(
+                                            rule.id.clone(),
+                                            item_idx,
+                                        ),
+                                    ));
                                 }
                             }
                         },
@@ -1101,10 +1136,14 @@ fn group_drawer(
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = theme::space::L;
                     if widgets::link(ui, &tr!("edit"), state.can_edit_rules()).clicked() {
-                        actions.push(Action::OpenEditRule(rule.id.clone()));
+                        actions.push(Action::Rules(crate::state::RulesAction::OpenEditRule(
+                            rule.id.clone(),
+                        )));
                     }
                     if widgets::link(ui, &tr!("group-ungroup"), state.can_edit_rules()).clicked() {
-                        actions.push(Action::UngroupRule(rule.id.clone()));
+                        actions.push(Action::Rules(crate::state::RulesAction::UngroupRule(
+                            rule.id.clone(),
+                        )));
                     }
                 });
             }
@@ -1328,7 +1367,9 @@ pub(super) fn default_rule(
                         .as_ref()
                         .and_then(RuleDestination::settled)
                         {
-                            actions.push(Action::SetDefaultTarget(target));
+                            actions.push(Action::Rules(
+                                crate::state::RulesAction::SetDefaultTarget(target),
+                            ));
                         }
                     });
                     ui.add_space(TARGET_GAP);

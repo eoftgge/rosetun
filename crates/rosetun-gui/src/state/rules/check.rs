@@ -151,10 +151,10 @@ impl State {
         cache.next_request += 1;
         cache.read = ListsRead::Reading(cache.next_request);
         cache.read_for = Some(key);
-        Some(Job::CheckLists {
+        Some(Job::Traffic(crate::state::TrafficJob::CheckLists {
             request: cache.next_request,
             session: Box::new(request),
-        })
+        }))
     }
 
     pub(in crate::state) fn reduce_check_lists(

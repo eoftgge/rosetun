@@ -76,14 +76,18 @@ mod lockdown_switch_tests {
     fn state(lockdown: bool) -> State {
         let mut state = State::default();
         state.config_ready = true;
-        state.reduce(WorkerEvent::HelperAvailable {
-            version: "0.9.0".into(),
-            protection: crate::worker::FULL_PROTECTION,
-        });
-        state.reduce(WorkerEvent::Status(rosetun_config::Status {
-            lockdown,
-            ..rosetun_config::Status::default()
-        }));
+        state.reduce(WorkerEvent::Connection(
+            crate::worker::ConnectionEvent::HelperAvailable {
+                version: "0.9.0".into(),
+                protection: crate::worker::FULL_PROTECTION,
+            },
+        ));
+        state.reduce(WorkerEvent::Connection(
+            crate::worker::ConnectionEvent::Status(rosetun_config::Status {
+                lockdown,
+                ..rosetun_config::Status::default()
+            }),
+        ));
         state
     }
 
@@ -218,14 +222,18 @@ mod lockdown_switch_tests {
             assert!(
                 matches!(
                     click_row(&state, &tr!("kill-switch")).as_slice(),
-                    [Action::SetKillSwitch(false)]
+                    [Action::Connection(
+                        crate::state::ConnectionAction::SetKillSwitch(false)
+                    )]
                 ),
                 "{protection:?}"
             );
             assert!(
                 matches!(
                     click_lockdown(&state).as_slice(),
-                    [Action::RequestLockdown(true)]
+                    [Action::Connection(
+                        crate::state::ConnectionAction::RequestLockdown(true)
+                    )]
                 ),
                 "{protection:?}"
             );
@@ -237,7 +245,7 @@ mod lockdown_switch_tests {
         for (lockdown, expected) in [(false, true), (true, false)] {
             let actions = click_lockdown(&state(lockdown));
             assert!(
-                matches!(actions.as_slice(), [Action::RequestLockdown(asked)] if *asked == expected),
+                matches!(actions.as_slice(), [Action::Connection(crate::state::ConnectionAction::RequestLockdown(asked))] if *asked == expected),
                 "lockdown {lockdown}: {} actions",
                 actions.len()
             );
@@ -267,9 +275,12 @@ mod drop_down_tests {
             screen.click_text(&tr!("language-system"), &mut show);
             screen.click_text(Language::Russian.info().native_name, &mut show);
             assert!(
-                actions
-                    .iter()
-                    .any(|action| matches!(action, Action::SetLanguage(LanguageSetting::Russian))),
+                actions.iter().any(|action| matches!(
+                    action,
+                    Action::Settings(crate::state::SettingsAction::SetLanguage(
+                        LanguageSetting::Russian
+                    ))
+                )),
                 "{}",
                 actions.len()
             );
@@ -289,11 +300,12 @@ mod drop_down_tests {
             };
             screen.click_text(&tr!("quit-action-ask"), &mut show);
             screen.click_text(&tr!("quit-action-keep"), &mut show);
-            assert!(
-                actions
-                    .iter()
-                    .any(|action| matches!(action, Action::SetOnQuit(QuitAction::KeepConnected)))
-            );
+            assert!(actions.iter().any(|action| matches!(
+                action,
+                Action::Settings(crate::state::SettingsAction::SetOnQuit(
+                    QuitAction::KeepConnected
+                ))
+            )));
         });
     }
 }
@@ -340,11 +352,10 @@ mod fragment_tests {
                         .show(ui, |ui| advanced(ui, &mut state, &mut actions));
                 };
                 screen.click_text(&tr!("fragment-title"), &mut show);
-                assert!(
-                    !actions
-                        .iter()
-                        .any(|action| matches!(action, Action::SetTlsFragment(_)))
-                );
+                assert!(!actions.iter().any(|action| matches!(
+                    action,
+                    Action::Settings(crate::state::SettingsAction::SetTlsFragment(_))
+                )));
             });
         }
     }
@@ -366,11 +377,10 @@ mod fragment_tests {
                         .iter()
                         .any(|(text, _)| *text == tr!("fragment-detail"))
                 );
-                assert!(
-                    actions
-                        .iter()
-                        .any(|action| matches!(action, Action::SetTlsFragment(true)))
-                );
+                assert!(actions.iter().any(|action| matches!(
+                    action,
+                    Action::Settings(crate::state::SettingsAction::SetTlsFragment(true))
+                )));
             });
         }
     }
@@ -397,11 +407,10 @@ mod fragment_tests {
                         .show(ui, |ui| advanced(ui, &mut state, &mut actions));
                 };
                 screen.click_text(&tr!("save"), &mut show);
-                assert!(
-                    !actions
-                        .iter()
-                        .any(|action| matches!(action, Action::SaveTlsFragment))
-                );
+                assert!(!actions.iter().any(|action| matches!(
+                    action,
+                    Action::Settings(crate::state::SettingsAction::SaveTlsFragment)
+                )));
             });
         }
     }
@@ -417,11 +426,10 @@ mod fragment_tests {
                 egui::CentralPanel::default().show(ui, |ui| advanced(ui, &mut state, &mut actions));
             };
             screen.click_text(&tr!("save"), &mut show);
-            assert!(
-                actions
-                    .iter()
-                    .any(|action| matches!(action, Action::SaveTlsFragment))
-            );
+            assert!(actions.iter().any(|action| matches!(
+                action,
+                Action::Settings(crate::state::SettingsAction::SaveTlsFragment)
+            )));
         });
     }
 }
@@ -483,15 +491,21 @@ mod pending_notice_tests {
         let mut state = State::default();
         state.config = config;
         state.config_ready = true;
-        state.reduce(WorkerEvent::HelperAvailable {
-            version: "0.9.0".into(),
-            protection: crate::worker::FULL_PROTECTION,
-        });
-        state.reduce(WorkerEvent::Connect(Ok(request)));
-        state.reduce(WorkerEvent::Status(Status {
-            state: status,
-            ..Status::default()
-        }));
+        state.reduce(WorkerEvent::Connection(
+            crate::worker::ConnectionEvent::HelperAvailable {
+                version: "0.9.0".into(),
+                protection: crate::worker::FULL_PROTECTION,
+            },
+        ));
+        state.reduce(WorkerEvent::Connection(
+            crate::worker::ConnectionEvent::Connect(Ok(request)),
+        ));
+        state.reduce(WorkerEvent::Connection(
+            crate::worker::ConnectionEvent::Status(Status {
+                state: status,
+                ..Status::default()
+            }),
+        ));
         state
     }
 
@@ -552,7 +566,7 @@ mod pending_notice_tests {
                 screen.click_text(&delay_mode_label(other), &mut show);
                 assert!(
                     actions.iter().any(
-                        |action| matches!(action, Action::SetDelayMode(mode) if *mode == other)
+                        |action| matches!(action, Action::Settings(crate::state::SettingsAction::SetDelayMode(mode)) if *mode == other)
                     )
                 );
             });
@@ -816,9 +830,12 @@ mod pending_notice_tests {
             screen.run(vec![button(false)], |ui| {
                 connection_mode(ui, &mut state, &mut actions);
             });
-            actions
-                .iter()
-                .any(|action| matches!(action, Action::SetShareOnLan(_)))
+            actions.iter().any(|action| {
+                matches!(
+                    action,
+                    Action::Settings(crate::state::SettingsAction::SetShareOnLan(_))
+                )
+            })
         };
         assert!(clicked(ConnectionMode::SystemProxy), "the click lands");
         assert!(!clicked(ConnectionMode::Tun));
@@ -960,7 +977,9 @@ mod pending_notice_tests {
                 let mut state = connected(ConnectionState::Disconnected);
                 assert!(matches!(
                     click_private_networks(&state).as_slice(),
-                    [Action::SetPrivateNetworks(true)]
+                    [Action::Settings(
+                        crate::state::SettingsAction::SetPrivateNetworks(true)
+                    )]
                 ));
 
                 state.config.settings.allow_lan = false;

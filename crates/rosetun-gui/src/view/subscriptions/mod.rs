@@ -66,10 +66,14 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) 
                     },
                 );
             if update_all {
-                actions.push(Action::UpdateAll);
+                actions.push(Action::Subscriptions(
+                    crate::state::SubscriptionsAction::UpdateAll,
+                ));
             }
             if add {
-                actions.push(Action::OpenAdd);
+                actions.push(Action::Subscriptions(
+                    crate::state::SubscriptionsAction::OpenAdd,
+                ));
             }
             ui.add_space(theme::space::S);
             let width = ui.available_width();
@@ -135,7 +139,9 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) 
                             });
                         if state.subscriptions.reveal_card.as_ref() == Some(&subscription.id) {
                             response.response.scroll_to_me(Some(egui::Align::Min));
-                            actions.push(Action::RevealDone);
+                            actions.push(Action::Subscriptions(
+                                crate::state::SubscriptionsAction::RevealDone,
+                            ));
                         }
                         if state.can_reorder_subscriptions()
                             && let Some(dragged_id) =
@@ -159,8 +165,12 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) 
                                 if let Some(payload) =
                                     response.response.dnd_release_payload::<SubscriptionId>()
                                 {
-                                    actions
-                                        .push(Action::DropSubscription((*payload).clone(), slot));
+                                    actions.push(Action::Subscriptions(
+                                        crate::state::SubscriptionsAction::DropSubscription(
+                                            (*payload).clone(),
+                                            slot,
+                                        ),
+                                    ));
                                 }
                             }
                         }
@@ -378,8 +388,12 @@ pub(crate) fn rename_dialog(ctx: &egui::Context, state: &mut State, actions: &mu
         choice = widgets::ModalChoice::Cancel;
     }
     match choice {
-        widgets::ModalChoice::Cancel => actions.push(Action::CancelRename),
-        widgets::ModalChoice::Confirm => actions.push(Action::SubmitRename),
+        widgets::ModalChoice::Cancel => actions.push(Action::Subscriptions(
+            crate::state::SubscriptionsAction::CancelRename,
+        )),
+        widgets::ModalChoice::Confirm => actions.push(Action::Subscriptions(
+            crate::state::SubscriptionsAction::SubmitRename,
+        )),
         widgets::ModalChoice::None => {}
     }
 }
@@ -440,8 +454,12 @@ pub(crate) fn remove_dialog(ctx: &egui::Context, state: &State, actions: &mut Ve
         },
     );
     match choice {
-        widgets::ModalChoice::Cancel => actions.push(Action::CancelRemove),
-        widgets::ModalChoice::Confirm => actions.push(Action::ConfirmRemove),
+        widgets::ModalChoice::Cancel => actions.push(Action::Subscriptions(
+            crate::state::SubscriptionsAction::CancelRemove,
+        )),
+        widgets::ModalChoice::Confirm => actions.push(Action::Subscriptions(
+            crate::state::SubscriptionsAction::ConfirmRemove,
+        )),
         widgets::ModalChoice::None => {}
     }
 }

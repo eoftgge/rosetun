@@ -64,7 +64,9 @@ pub(super) fn connection_mode(ui: &mut egui::Ui, state: &mut State, actions: &mu
                     false,
                     editable,
                 ) {
-                    actions.push(Action::SetConnectionMode(chosen));
+                    actions.push(Action::Settings(
+                        crate::state::SettingsAction::SetConnectionMode(chosen),
+                    ));
                 }
             },
         );
@@ -91,7 +93,9 @@ pub(super) fn connection_mode(ui: &mut egui::Ui, state: &mut State, actions: &mu
                     && let Some(port) = parsed
                 {
                     form.local_proxy_port_dirty = false;
-                    actions.push(Action::SetLocalProxyPort(port));
+                    actions.push(Action::Settings(
+                        crate::state::SettingsAction::SetLocalProxyPort(port),
+                    ));
                 }
             });
             let mut share = saved.share_on_lan;
@@ -105,7 +109,9 @@ pub(super) fn connection_mode(ui: &mut egui::Ui, state: &mut State, actions: &mu
                 )
                 .changed()
             {
-                actions.push(Action::SetShareOnLan(share));
+                actions.push(Action::Settings(
+                    crate::state::SettingsAction::SetShareOnLan(share),
+                ));
             }
             card.reveal(note_id, note_open, |card| {
                 card.body(|ui| {
@@ -147,7 +153,9 @@ pub(super) fn delay_mode(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Act
                     false,
                     state.can_edit_settings(),
                 ) {
-                    actions.push(Action::SetDelayMode(chosen));
+                    actions.push(Action::Settings(
+                        crate::state::SettingsAction::SetDelayMode(chosen),
+                    ));
                 }
             },
         );
@@ -218,7 +226,9 @@ pub(super) fn connection(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Act
             )
             .changed()
         {
-            actions.push(Action::SetConnectOnStart(connect_on_start));
+            actions.push(Action::Settings(
+                crate::state::SettingsAction::SetConnectOnStart(connect_on_start),
+            ));
         }
         let lockdown = state.lockdown_active();
         let kill_switch_unavailable = state.kill_switch_unavailable();
@@ -245,7 +255,9 @@ pub(super) fn connection(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Act
             )
             .changed()
         {
-            actions.push(Action::SetKillSwitch(kill_switch));
+            actions.push(Action::Connection(
+                crate::state::ConnectionAction::SetKillSwitch(kill_switch),
+            ));
         }
         let mut lockdown_on = lockdown;
         if card
@@ -266,7 +278,9 @@ pub(super) fn connection(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Act
             )
             .changed()
         {
-            actions.push(Action::RequestLockdown(lockdown_on));
+            actions.push(Action::Connection(
+                crate::state::ConnectionAction::RequestLockdown(lockdown_on),
+            ));
         }
         let mut allow_lan = state.config.settings.allow_lan;
         if card
@@ -280,7 +294,9 @@ pub(super) fn connection(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Act
             .on_hover_text(tr!("allow-lan-hint"))
             .changed()
         {
-            actions.push(Action::SetAllowLan(allow_lan));
+            actions.push(Action::Settings(crate::state::SettingsAction::SetAllowLan(
+                allow_lan,
+            )));
         }
         let lan_on = state.config.settings.allow_lan;
         let mut private_networks = state.config.settings.private_networks;
@@ -307,7 +323,9 @@ pub(super) fn connection(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Act
             })
             .changed()
         {
-            actions.push(Action::SetPrivateNetworks(private_networks));
+            actions.push(Action::Settings(
+                crate::state::SettingsAction::SetPrivateNetworks(private_networks),
+            ));
         }
         if state.outside_scope && state.lockdown_active() {
             card.body(|ui| {
@@ -338,7 +356,9 @@ pub(super) fn connection(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Act
             )
             .changed()
         {
-            actions.push(Action::SetAutoReconnect(auto_reconnect));
+            actions.push(Action::Settings(
+                crate::state::SettingsAction::SetAutoReconnect(auto_reconnect),
+            ));
         }
         let mut auto_update_subscriptions = state.config.interface.auto_update_subscriptions;
         let mut auto_update_lists = state.config.interface.auto_update_lists;
@@ -353,7 +373,9 @@ pub(super) fn connection(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Act
             )
             .changed()
         {
-            actions.push(Action::SetSubscriptionsViaVpn(subscriptions_via_vpn));
+            actions.push(Action::Settings(
+                crate::state::SettingsAction::SetSubscriptionsViaVpn(subscriptions_via_vpn),
+            ));
         }
         if card
             .toggle(
@@ -365,8 +387,8 @@ pub(super) fn connection(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Act
             )
             .changed()
         {
-            actions.push(Action::SetAutoUpdateSubscriptions(
-                auto_update_subscriptions,
+            actions.push(Action::Settings(
+                crate::state::SettingsAction::SetAutoUpdateSubscriptions(auto_update_subscriptions),
             ));
         }
         if card
@@ -379,7 +401,9 @@ pub(super) fn connection(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Act
             )
             .changed()
         {
-            actions.push(Action::SetAutoUpdateLists(auto_update_lists));
+            actions.push(Action::Settings(
+                crate::state::SettingsAction::SetAutoUpdateLists(auto_update_lists),
+            ));
         }
     });
 }
@@ -426,7 +450,9 @@ pub(super) fn dns(ui: &mut egui::Ui, state: &mut State, actions: &mut Vec<Action
                     )
                     .clicked()
                     {
-                        actions.push(Action::SetDnsPreset(preset));
+                        actions.push(Action::Settings(
+                            crate::state::SettingsAction::SetDnsPreset(preset),
+                        ));
                     }
                 }
                 if dns_choice(
@@ -440,7 +466,9 @@ pub(super) fn dns(ui: &mut egui::Ui, state: &mut State, actions: &mut Vec<Action
                 )
                 .clicked()
                 {
-                    actions.push(Action::SelectCustomDns);
+                    actions.push(Action::Settings(
+                        crate::state::SettingsAction::SelectCustomDns,
+                    ));
                 }
             });
             if custom {
@@ -591,6 +619,6 @@ fn dns_form(ui: &mut egui::Ui, state: &mut State, actions: &mut Vec<Action>) {
     )
     .clicked()
     {
-        actions.push(Action::SaveDns);
+        actions.push(Action::Settings(crate::state::SettingsAction::SaveDns));
     }
 }

@@ -26,7 +26,7 @@ impl WorkerDispatcher {
                     emit(
                         &publisher.tx,
                         &publisher.repaint,
-                        WorkerEvent::ConnectSnapshot(snapshot),
+                        WorkerEvent::Connection(ConnectionEvent::ConnectSnapshot(snapshot)),
                     );
                     Ok(request)
                 }
@@ -35,7 +35,7 @@ impl WorkerDispatcher {
                     Err(error)
                 }
             };
-            publisher.complete(WorkerEvent::Connect(result));
+            publisher.complete(WorkerEvent::Connection(ConnectionEvent::Connect(result)));
         });
     }
 
@@ -57,20 +57,24 @@ impl WorkerDispatcher {
             emit(
                 &publisher.tx,
                 &publisher.repaint,
-                WorkerEvent::Apply(result),
+                WorkerEvent::Session(SessionEvent::Apply(result)),
             );
         });
     }
 
     pub(crate) fn restore_applied(&self, snapshot: AppliedSnapshot) {
         self.spawn_complete("rosetun-restore-applied", move |store| {
-            WorkerEvent::RestoreApplied(restore_rules_and_dns(store, &snapshot))
+            WorkerEvent::Session(SessionEvent::RestoreApplied(restore_rules_and_dns(
+                store, &snapshot,
+            )))
         });
     }
 
     pub(crate) fn restore_edits(&self, snapshot: AppliedSnapshot) {
         self.spawn_complete("rosetun-restore-edits", move |store| {
-            WorkerEvent::RestoreEdits(restore_rules_and_dns(store, &snapshot))
+            WorkerEvent::Session(SessionEvent::RestoreEdits(restore_rules_and_dns(
+                store, &snapshot,
+            )))
         });
     }
 
@@ -82,7 +86,7 @@ impl WorkerDispatcher {
                 emit(
                     &publisher.tx,
                     &publisher.repaint,
-                    WorkerEvent::TemporaryRules { request, result },
+                    WorkerEvent::Session(SessionEvent::TemporaryRules { request, result }),
                 );
             },
         );
@@ -99,7 +103,7 @@ impl WorkerDispatcher {
             emit(
                 &publisher.tx,
                 &publisher.repaint,
-                WorkerEvent::Disconnect(result),
+                WorkerEvent::Connection(ConnectionEvent::Disconnect(result)),
             );
         });
     }
@@ -116,7 +120,7 @@ impl WorkerDispatcher {
             emit(
                 &publisher.tx,
                 &publisher.repaint,
-                WorkerEvent::Reconnect(result),
+                WorkerEvent::Connection(ConnectionEvent::Reconnect(result)),
             );
         });
     }
@@ -127,7 +131,7 @@ impl WorkerDispatcher {
             emit(
                 &publisher.tx,
                 &publisher.repaint,
-                WorkerEvent::JoinServiceGroup(result),
+                WorkerEvent::Connection(ConnectionEvent::JoinServiceGroup(result)),
             );
         });
     }
@@ -142,7 +146,7 @@ impl WorkerDispatcher {
             emit(
                 &publisher.tx,
                 &publisher.repaint,
-                WorkerEvent::OpenNetwork(result),
+                WorkerEvent::Connection(ConnectionEvent::OpenNetwork(result)),
             );
         });
     }
@@ -161,14 +165,16 @@ impl WorkerDispatcher {
             emit(
                 &publisher.tx,
                 &publisher.repaint,
-                WorkerEvent::FailureInterference { request, hints },
+                WorkerEvent::Connection(ConnectionEvent::FailureInterference { request, hints }),
             );
         });
     }
 
     pub(crate) fn set_kill_switch(&self, enabled: bool) {
         self.spawn_complete("rosetun-set-kill-switch", move |store| {
-            WorkerEvent::SetKillSwitch(set_kill_switch(store, enabled))
+            WorkerEvent::Connection(ConnectionEvent::SetKillSwitch(set_kill_switch(
+                store, enabled,
+            )))
         });
     }
 
@@ -203,7 +209,7 @@ impl WorkerDispatcher {
             emit(
                 &publisher.tx,
                 &publisher.repaint,
-                WorkerEvent::SetLockdown { enabled, result },
+                WorkerEvent::Connection(ConnectionEvent::SetLockdown { enabled, result }),
             );
         });
     }
@@ -212,7 +218,11 @@ impl WorkerDispatcher {
         self.spawn_helper(
             "rosetun-tunnel-delay",
             move |client| client.tunnel_delay(mode),
-            move |publisher, result| publisher.complete(WorkerEvent::TunnelDelay(mode, result)),
+            move |publisher, result| {
+                publisher.complete(WorkerEvent::Connection(ConnectionEvent::TunnelDelay(
+                    mode, result,
+                )));
+            },
         );
     }
 
@@ -248,7 +258,7 @@ impl WorkerDispatcher {
                 emit(
                     &publisher.tx,
                     &publisher.repaint,
-                    WorkerEvent::CloseConnection(result),
+                    WorkerEvent::Traffic(TrafficEvent::CloseConnection(result)),
                 );
             },
         );
@@ -264,11 +274,11 @@ impl WorkerDispatcher {
             emit(
                 &publisher.tx,
                 &publisher.repaint,
-                WorkerEvent::Exit {
+                WorkerEvent::Connection(ConnectionEvent::Exit {
                     generation,
                     route,
                     result,
-                },
+                }),
             );
         });
     }
@@ -415,10 +425,10 @@ fn serve_connections(requests: &std::sync::mpsc::Receiver<()>, publisher: &Confi
                 if !emit(
                     &publisher.tx,
                     &publisher.repaint,
-                    WorkerEvent::Connections {
+                    WorkerEvent::Traffic(TrafficEvent::Connections {
                         result,
                         received_ms,
-                    },
+                    }),
                 ) {
                     return;
                 }

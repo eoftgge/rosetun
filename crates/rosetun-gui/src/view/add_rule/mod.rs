@@ -100,7 +100,9 @@ pub(crate) fn show(
             true,
             !dialog.busy && dialog.editing.is_none(),
         ) {
-            actions.push(Action::SelectRuleInput(kind));
+            actions.push(Action::Rules(crate::state::RulesAction::SelectRuleInput(
+                kind,
+            )));
         }
         ui.add_space(theme::space::S);
         let error = dialog.error.clone();
@@ -149,13 +151,17 @@ pub(crate) fn show(
             .primary_hint(reason.as_deref())
             .busy(dialog.busy);
         match widgets::dialog_footer(ui, footer).choice() {
-            widgets::FooterChoice::Primary => actions.push(Action::SubmitAddRule),
-            widgets::FooterChoice::Cancel => actions.push(Action::CancelAddRule),
+            widgets::FooterChoice::Primary => {
+                actions.push(Action::Rules(crate::state::RulesAction::SubmitAddRule));
+            }
+            widgets::FooterChoice::Cancel => {
+                actions.push(Action::Rules(crate::state::RulesAction::CancelAddRule));
+            }
             widgets::FooterChoice::Other | widgets::FooterChoice::None => {}
         }
     });
     if !dialog.busy && response.should_close() {
-        actions.push(Action::CancelAddRule);
+        actions.push(Action::Rules(crate::state::RulesAction::CancelAddRule));
     }
 }
 

@@ -83,9 +83,15 @@ pub(crate) fn show(ctx: &egui::Context, state: &mut State, actions: &mut Vec<Act
             choice = widgets::FooterChoice::Cancel;
         }
         match choice {
-            widgets::FooterChoice::Primary => actions.push(Action::ConfirmRulesExport(urls)),
-            widgets::FooterChoice::Other => actions.push(Action::ConfirmRulesExport(false)),
-            widgets::FooterChoice::Cancel => actions.push(Action::CancelRulesExchange),
+            widgets::FooterChoice::Primary => actions.push(Action::Rules(
+                crate::state::RulesAction::ConfirmRulesExport(urls),
+            )),
+            widgets::FooterChoice::Other => actions.push(Action::Rules(
+                crate::state::RulesAction::ConfirmRulesExport(false),
+            )),
+            widgets::FooterChoice::Cancel => actions.push(Action::Rules(
+                crate::state::RulesAction::CancelRulesExchange,
+            )),
             widgets::FooterChoice::None => {}
         }
     } else if let Some(import) = &mut state.rules.exchange.import {
@@ -302,9 +308,15 @@ pub(crate) fn show(ctx: &egui::Context, state: &mut State, actions: &mut Vec<Act
             choice = widgets::FooterChoice::Cancel;
         }
         match choice {
-            widgets::FooterChoice::Primary => actions.push(Action::ConfirmRulesImport(false)),
-            widgets::FooterChoice::Other => actions.push(Action::ConfirmRulesImport(true)),
-            widgets::FooterChoice::Cancel => actions.push(Action::CancelRulesExchange),
+            widgets::FooterChoice::Primary => actions.push(Action::Rules(
+                crate::state::RulesAction::ConfirmRulesImport(false),
+            )),
+            widgets::FooterChoice::Other => actions.push(Action::Rules(
+                crate::state::RulesAction::ConfirmRulesImport(true),
+            )),
+            widgets::FooterChoice::Cancel => actions.push(Action::Rules(
+                crate::state::RulesAction::CancelRulesExchange,
+            )),
             widgets::FooterChoice::None => {}
         }
     } else if let Some(error) = &state.rules.exchange.error {
@@ -324,7 +336,9 @@ pub(crate) fn show(ctx: &egui::Context, state: &mut State, actions: &mut Vec<Act
             },
         );
         if choice != widgets::ModalChoice::None {
-            actions.push(Action::CancelRulesExchange);
+            actions.push(Action::Rules(
+                crate::state::RulesAction::CancelRulesExchange,
+            ));
         }
     }
 }
@@ -422,11 +436,17 @@ mod tests {
             exit: None,
         });
         state.config.rule_sets.push(other);
-        state.act(Action::ChooseRuleSet(RuleSetId::new("2")));
-        state.act(Action::OpenRulesExport(false));
+        state.act(Action::Rules(crate::state::RulesAction::ChooseRuleSet(
+            RuleSetId::new("2"),
+        )));
+        state.act(Action::Rules(crate::state::RulesAction::OpenRulesExport(
+            false,
+        )));
         assert_eq!(state.rules.exchange.export.as_ref().unwrap().name, "Other");
-        let Some(crate::state::Job::WriteRules(document, _)) =
-            state.act(Action::ConfirmRulesExport(false))
+        let Some(crate::state::Job::Rules(crate::state::RulesJob::WriteRules(document, _))) = state
+            .act(Action::Rules(
+                crate::state::RulesAction::ConfirmRulesExport(false),
+            ))
         else {
             panic!("export job");
         };
@@ -439,7 +459,9 @@ mod tests {
     fn without_links_exports_to_the_chosen_destination_and_reports_copying() {
         i18n::in_language(Language::English, || {
             let mut state = state();
-            state.act(Action::OpenRulesExport(false));
+            state.act(Action::Rules(crate::state::RulesAction::OpenRulesExport(
+                false,
+            )));
             assert_eq!(
                 state.rules.exchange.export.as_ref().unwrap().file,
                 cfg!(windows)
@@ -461,20 +483,23 @@ mod tests {
             screen.click_text(&tr!("rules-transfer-without"), |ui| {
                 actions.extend(crate::view::show(ui, &mut state));
             });
-            assert!(
-                actions
-                    .iter()
-                    .any(|action| matches!(action, Action::ConfirmRulesExport(false)))
-            );
-            let Some(crate::state::Job::WriteRules(document, file)) =
-                state.act(Action::ConfirmRulesExport(false))
+            assert!(actions.iter().any(|action| matches!(
+                action,
+                Action::Rules(crate::state::RulesAction::ConfirmRulesExport(false))
+            )));
+            let Some(crate::state::Job::Rules(crate::state::RulesJob::WriteRules(document, file))) =
+                state.act(Action::Rules(
+                    crate::state::RulesAction::ConfirmRulesExport(false),
+                ))
             else {
                 panic!("export job");
             };
             assert!(!file);
             assert!(!document.contains("private-token"));
             assert!(!document.contains("lists.example.com"));
-            state.reduce(WorkerEvent::RulesWritten(Ok(RulesExportOutcome::Copied)));
+            state.reduce(WorkerEvent::Rules(crate::worker::RulesEvent::RulesWritten(
+                Ok(RulesExportOutcome::Copied),
+            )));
             let shown = screen.settle(|ui| {
                 crate::view::show(ui, &mut state);
             });
@@ -490,7 +515,9 @@ mod tests {
     fn export_source_hosts_wrap_as_chips_and_keep_the_consent_choices_visible() {
         i18n::in_language(Language::English, || {
             let mut state = state();
-            state.act(Action::OpenRulesExport(false));
+            state.act(Action::Rules(crate::state::RulesAction::OpenRulesExport(
+                false,
+            )));
             let hosts: Vec<_> = (1..=8)
                 .map(|n| format!("list-source-{n}.example.com"))
                 .collect();
@@ -517,7 +544,9 @@ mod tests {
         i18n::in_language(Language::English, || {
             let mut state = state();
             state.config.rule_sets[0].rules.clear();
-            state.act(Action::OpenRulesExport(false));
+            state.act(Action::Rules(crate::state::RulesAction::OpenRulesExport(
+                false,
+            )));
             let mut screen = TestScreen::new(egui::vec2(900.0, 720.0));
             let shown = screen.settle(|ui| {
                 crate::view::show(ui, &mut state);
@@ -596,7 +625,7 @@ mod tests {
     fn import_dialog_offers_a_named_new_set_without_replace() {
         i18n::in_language(Language::English, || {
             let mut state = state();
-            state.reduce(WorkerEvent::RulesRead(Ok(Some(r#"{"format":"rosetun-rules","version":1,"exported_by":"test","system":"windows","rules":[],"lists":[]}"#.into()))));
+            state.reduce(WorkerEvent::Rules(crate::worker::RulesEvent::RulesRead(Ok(Some(r#"{"format":"rosetun-rules","version":1,"exported_by":"test","system":"windows","rules":[],"lists":[]}"#.into())))));
             let mut screen = TestScreen::new(egui::vec2(900.0, 720.0));
             let mut show = |ui: &mut egui::Ui| {
                 show(ui.ctx(), &mut state, &mut Vec::new());
@@ -638,7 +667,7 @@ mod tests {
                 .config
                 .rule_sets
                 .push(RuleSet::new(other.clone(), "Другой", RuleTarget::Direct));
-            state.reduce(WorkerEvent::RulesRead(Ok(Some(r#"{"format":"rosetun-rules","version":1,"exported_by":"test","system":"windows","rules":[],"lists":[]}"#.into()))));
+            state.reduce(WorkerEvent::Rules(crate::worker::RulesEvent::RulesRead(Ok(Some(r#"{"format":"rosetun-rules","version":1,"exported_by":"test","system":"windows","rules":[],"lists":[]}"#.into())))));
             let mut screen = TestScreen::new(egui::vec2(900.0, 720.0));
             let mut show = |ui: &mut egui::Ui| {
                 show(ui.ctx(), &mut state, &mut Vec::new());

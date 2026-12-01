@@ -21,7 +21,9 @@ pub(super) fn fragment(ui: &mut egui::Ui, state: &mut State, actions: &mut Vec<A
             .toggle(tr!("fragment-title"), None, detail, &mut on, editable)
             .changed()
         {
-            actions.push(Action::SetTlsFragment(on));
+            actions.push(Action::Settings(
+                crate::state::SettingsAction::SetTlsFragment(on),
+            ));
         }
         if enabled {
             card.body(|ui| {
@@ -107,7 +109,9 @@ fn fragment_form(ui: &mut egui::Ui, state: &mut State, editable: bool, actions: 
     )
     .clicked()
     {
-        actions.push(Action::SaveTlsFragment);
+        actions.push(Action::Settings(
+            crate::state::SettingsAction::SaveTlsFragment,
+        ));
     }
     ui.add_space(theme::space::S);
 }
@@ -156,7 +160,9 @@ pub(super) fn xray(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) 
                     },
                 );
                 if response.clicked() && selected != setting {
-                    actions.push(Action::SetXray(setting));
+                    actions.push(Action::Settings(crate::state::SettingsAction::SetXray(
+                        setting,
+                    )));
                 }
                 ui.add_space(theme::space::S);
             }
@@ -339,12 +345,14 @@ pub(super) fn service(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action
                 )
                 .clicked()
                 {
-                    actions.push(Action::SaveReport);
+                    actions.push(Action::Settings(crate::state::SettingsAction::SaveReport));
                 }
                 if widgets::outline_button(ui, tr!("open-folder"), state.can_edit_settings())
                     .clicked()
                 {
-                    actions.push(Action::OpenFolder(AboutFolder::Config));
+                    actions.push(Action::Settings(crate::state::SettingsAction::OpenFolder(
+                        AboutFolder::Config,
+                    )));
                 }
             });
             #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
@@ -354,7 +362,9 @@ pub(super) fn service(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action
         if state.settings.screen.report_saved.is_some() {
             card.row(tr!("report-saved"), None, |ui| {
                 if widgets::outline_button(ui, tr!("report-show-in-folder"), true).clicked() {
-                    actions.push(Action::ShowReportFolder);
+                    actions.push(Action::Settings(
+                        crate::state::SettingsAction::ShowReportFolder,
+                    ));
                 }
             });
         }
@@ -381,7 +391,9 @@ pub(super) fn service(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action
             )
             .changed()
         {
-            actions.push(Action::SetVerboseLog(on));
+            actions.push(Action::Settings(
+                crate::state::SettingsAction::SetVerboseLog(on),
+            ));
         }
     });
     ui.add_space(theme::space::L);
@@ -397,7 +409,9 @@ pub(super) fn service(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action
                     allowed,
                 );
                 if response.clicked() {
-                    actions.push(Action::RequestResetSettings);
+                    actions.push(Action::Settings(
+                        crate::state::SettingsAction::RequestResetSettings,
+                    ));
                 }
                 if !allowed {
                     response.on_disabled_hover_text(tr!("reset-disconnect-first"));
@@ -435,8 +449,12 @@ pub(crate) fn reset_dialog(ctx: &egui::Context, state: &State, actions: &mut Vec
         },
     );
     match choice {
-        widgets::ModalChoice::Cancel => actions.push(Action::CancelResetSettings),
-        widgets::ModalChoice::Confirm => actions.push(Action::ConfirmResetSettings),
+        widgets::ModalChoice::Cancel => actions.push(Action::Settings(
+            crate::state::SettingsAction::CancelResetSettings,
+        )),
+        widgets::ModalChoice::Confirm => actions.push(Action::Settings(
+            crate::state::SettingsAction::ConfirmResetSettings,
+        )),
         widgets::ModalChoice::None => {}
     }
 }

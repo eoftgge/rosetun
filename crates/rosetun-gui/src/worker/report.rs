@@ -7,7 +7,7 @@ use rosetun_ipc::HelperClient;
 #[cfg(windows)]
 use rosetun_ipc::{ClientError, ErrorCode};
 
-use super::{CLIENT_NAME, WorkerDispatcher, WorkerEvent, emit};
+use super::{CLIENT_NAME, SettingsEvent, WorkerDispatcher, WorkerEvent, emit};
 use crate::report::ReportSnapshot;
 
 const REPORT_LOG_LIMIT: usize = 1024 * 1024;
@@ -65,7 +65,7 @@ impl WorkerDispatcher {
             emit(
                 &publisher.tx,
                 &publisher.repaint,
-                WorkerEvent::ReportSaved { result, new_checks },
+                WorkerEvent::Settings(SettingsEvent::ReportSaved { result, new_checks }),
             );
         });
     }

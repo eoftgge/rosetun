@@ -8,7 +8,7 @@ fn missing_last_check_starts_immediately_after_config_load_then_waits_a_day() {
     state.config_ready = true;
     assert!(matches!(
         state.take_update_check(1_001),
-        Some(Job::CheckUpdates)
+        Some(Job::Updates(UpdatesJob::Check))
     ));
     assert!(state.take_update_check(1_001).is_none());
     state.finish_update_check(Ok(None), 1_002);
@@ -21,7 +21,7 @@ fn missing_last_check_starts_immediately_after_config_load_then_waits_a_day() {
     );
     assert!(matches!(
         state.take_update_check(1_002 + UPDATE_CHECK_INTERVAL),
-        Some(Job::CheckUpdates)
+        Some(Job::Updates(UpdatesJob::Check))
     ));
 }
 
@@ -37,7 +37,7 @@ fn recent_check_waits_for_the_remaining_hours_and_old_or_future_check_runs_now()
     assert!(state.take_update_check(now + 22 * 60 * 60 - 1).is_none());
     assert!(matches!(
         state.take_update_check(now + 22 * 60 * 60),
-        Some(Job::CheckUpdates)
+        Some(Job::Updates(UpdatesJob::Check))
     ));
 
     let mut old = State {
@@ -47,7 +47,7 @@ fn recent_check_waits_for_the_remaining_hours_and_old_or_future_check_runs_now()
     old.config.interface.last_update_check = Some(now - 30 * 60 * 60);
     assert!(matches!(
         old.take_update_check(now),
-        Some(Job::CheckUpdates)
+        Some(Job::Updates(UpdatesJob::Check))
     ));
 
     let mut future = State {
@@ -57,7 +57,7 @@ fn recent_check_waits_for_the_remaining_hours_and_old_or_future_check_runs_now()
     future.config.interface.last_update_check = Some(now + 60);
     assert!(matches!(
         future.take_update_check(now),
-        Some(Job::CheckUpdates)
+        Some(Job::Updates(UpdatesJob::Check))
     ));
 }
 
@@ -70,7 +70,7 @@ fn failed_release_check_preserves_timestamp_and_retries_in_six_hours() {
     state.config.interface.last_update_check = Some(1_000);
     assert!(matches!(
         state.take_update_check(100_000),
-        Some(Job::CheckUpdates)
+        Some(Job::Updates(UpdatesJob::Check))
     ));
     state.finish_update_check(Err(UpdateCheckError::Parse), 100_005);
     assert_eq!(state.config.interface.last_update_check, Some(1_000));
@@ -82,7 +82,7 @@ fn failed_release_check_preserves_timestamp_and_retries_in_six_hours() {
     );
     assert!(matches!(
         state.take_update_check(100_005 + UPDATE_CHECK_RETRY),
-        Some(Job::CheckUpdates)
+        Some(Job::Updates(UpdatesJob::Check))
     ));
     state.finish_update_check(Ok(None), 100_006 + UPDATE_CHECK_RETRY);
     assert!(!state.updates.update_check_failed);
@@ -115,7 +115,7 @@ fn release_check_waits_for_setting_and_safe_connection_state() {
     assert!(state.take_update_check(1_239).is_none());
     assert!(matches!(
         state.take_update_check(1_240),
-        Some(Job::CheckUpdates)
+        Some(Job::Updates(UpdatesJob::Check))
     ));
 }
 
@@ -170,24 +170,28 @@ fn manual_update_check_works_when_automatic_checks_are_off() {
     state.config.interface.check_updates = false;
     assert!(state.take_update_check(100_000).is_none());
     assert!(matches!(
-        state.act(Action::CheckUpdatesNow),
-        Some(Job::CheckUpdates)
+        state.act(Action::Updates(UpdatesAction::CheckNow)),
+        Some(Job::Updates(UpdatesJob::Check))
     ));
-    assert!(state.act(Action::CheckUpdatesNow).is_none());
-    state.reduce(WorkerEvent::UpdateCheck {
+    assert!(
+        state
+            .act(Action::Updates(UpdatesAction::CheckNow))
+            .is_none()
+    );
+    state.reduce(WorkerEvent::Updates(crate::worker::UpdatesEvent::Check {
         checked_at: 100_001,
         result: Err(UpdateCheckError::Parse),
-    });
+    }));
     assert!(state.updates.update_check_failed);
     assert!(state.config.interface.last_update_check.is_none());
     assert!(matches!(
-        state.act(Action::CheckUpdatesNow),
-        Some(Job::CheckUpdates)
+        state.act(Action::Updates(UpdatesAction::CheckNow)),
+        Some(Job::Updates(UpdatesJob::Check))
     ));
-    state.reduce(WorkerEvent::UpdateCheck {
+    state.reduce(WorkerEvent::Updates(crate::worker::UpdatesEvent::Check {
         checked_at: 100_002,
         result: Ok(None),
-    });
+    }));
     assert!(!state.updates.update_check_failed);
     assert_eq!(state.config.interface.last_update_check, Some(100_002));
 }
@@ -209,7 +213,11 @@ fn manual_update_check_is_blocked_in_transitional_states() {
     ] {
         state.status.state = status;
         assert!(!state.can_check_updates());
-        assert!(state.act(Action::CheckUpdatesNow).is_none());
+        assert!(
+            state
+                .act(Action::Updates(UpdatesAction::CheckNow))
+                .is_none()
+        );
     }
     state.status.state = ConnectionState::Connected;
     assert!(state.can_check_updates());
@@ -267,8 +275,8 @@ fn a_successful_check_without_a_newer_release_clears_the_record() {
     assert!(state.available_update().is_some());
 
     assert!(matches!(
-        state.act(Action::CheckUpdatesNow),
-        Some(Job::CheckUpdates)
+        state.act(Action::Updates(UpdatesAction::CheckNow)),
+        Some(Job::Updates(UpdatesJob::Check))
     ));
     state.finish_update_check(Ok(None), 1_000);
     assert!(state.available_update().is_none());
@@ -292,18 +300,20 @@ fn an_announced_update_is_saved_once() {
         ..State::default()
     };
     assert!(matches!(
-        state.act(Action::AnnounceUpdate("999.0.0".into())),
-        Some(Job::AnnounceUpdate(version)) if version == "999.0.0"
+        state.act(Action::Updates(UpdatesAction::Announce("999.0.0".into()))),
+        Some(Job::Updates(UpdatesJob::Announce(version))) if version == "999.0.0"
     ));
     assert_eq!(
         state.config.interface.announced_update.as_deref(),
         Some("999.0.0")
     );
-    state.reduce(WorkerEvent::AnnounceUpdate);
+    state.reduce(WorkerEvent::Settings(
+        crate::worker::SettingsEvent::AnnounceUpdate,
+    ));
     assert!(state.operations.settings.is_none());
     assert!(
         state
-            .act(Action::AnnounceUpdate("999.0.0".into()))
+            .act(Action::Updates(UpdatesAction::Announce("999.0.0".into())))
             .is_none()
     );
 }
@@ -324,38 +334,46 @@ fn offering(version: &str) -> State {
 }
 
 fn downloaded(state: &mut State, version: &str) {
-    state.reduce(WorkerEvent::UpdateDownloaded {
-        version: version.into(),
-        result: Ok(rosetun_core::DownloadedUpdate::for_tests(
-            version,
-            PathBuf::from("rosetun-setup.exe"),
-        )),
-    });
+    state.reduce(WorkerEvent::Updates(
+        crate::worker::UpdatesEvent::Downloaded {
+            version: version.into(),
+            result: Ok(rosetun_core::DownloadedUpdate::for_tests(
+                version,
+                PathBuf::from("rosetun-setup.exe"),
+            )),
+        },
+    ));
 }
 
 #[test]
 fn only_windows_downloads_the_installer_and_only_once_at_a_time() {
     let mut state = offering("999.0.0");
-    let job = state.act(Action::DownloadUpdate);
+    let job = state.act(Action::Updates(UpdatesAction::Download));
     if !State::can_install_updates() {
         assert!(job.is_none());
         assert_eq!(state.offer_download(), &UpdateDownload::Idle);
         return;
     }
-    let Some(Job::DownloadUpdate {
+    let Some(Job::Updates(UpdatesJob::Download {
         version, via_vpn, ..
-    }) = job
+    })) = job
     else {
         panic!("a download job expected");
     };
     assert_eq!(version, "999.0.0");
     assert_eq!(via_vpn, state.config.interface.subscriptions_via_vpn);
-    assert!(state.act(Action::DownloadUpdate).is_none());
-    state.reduce(WorkerEvent::UpdateProgress {
-        version: "999.0.0".into(),
-        received: 50,
-        total: Some(100),
-    });
+    assert!(
+        state
+            .act(Action::Updates(UpdatesAction::Download))
+            .is_none()
+    );
+    state.reduce(WorkerEvent::Updates(
+        crate::worker::UpdatesEvent::Progress {
+            version: "999.0.0".into(),
+            received: 50,
+            total: Some(100),
+        },
+    ));
     assert_eq!(
         state.offer_download(),
         &UpdateDownload::Downloading {
@@ -374,17 +392,23 @@ fn cancel_stops_the_thread_and_a_cancelled_download_returns_to_the_offer() {
         return;
     }
     let mut state = offering("999.0.0");
-    let Some(Job::DownloadUpdate { cancel, .. }) = state.act(Action::DownloadUpdate) else {
+    let Some(Job::Updates(UpdatesJob::Download { cancel, .. })) =
+        state.act(Action::Updates(UpdatesAction::Download))
+    else {
         panic!("a download job expected");
     };
-    state.act(Action::CancelUpdateDownload);
+    state.act(Action::Updates(UpdatesAction::CancelDownload));
     assert!(cancel.load(std::sync::atomic::Ordering::Relaxed));
-    state.reduce(WorkerEvent::UpdateDownloaded {
-        version: "999.0.0".into(),
-        result: Err(rosetun_core::UpdateDownloadError::Cancelled),
-    });
+    state.reduce(WorkerEvent::Updates(
+        crate::worker::UpdatesEvent::Downloaded {
+            version: "999.0.0".into(),
+            result: Err(rosetun_core::UpdateDownloadError::Cancelled),
+        },
+    ));
     assert_eq!(state.offer_download(), &UpdateDownload::Idle);
-    let Some(Job::DownloadUpdate { cancel, .. }) = state.act(Action::DownloadUpdate) else {
+    let Some(Job::Updates(UpdatesJob::Download { cancel, .. })) =
+        state.act(Action::Updates(UpdatesAction::Download))
+    else {
         panic!("a new download job expected");
     };
     assert!(!cancel.load(std::sync::atomic::Ordering::Relaxed));
@@ -396,19 +420,23 @@ fn a_failed_check_is_shown_and_a_late_result_for_another_version_is_ignored() {
         return;
     }
     let mut state = offering("999.0.0");
-    state.act(Action::DownloadUpdate);
-    state.reduce(WorkerEvent::UpdateDownloaded {
-        version: "998.0.0".into(),
-        result: Err(rosetun_core::UpdateDownloadError::Mismatch),
-    });
+    state.act(Action::Updates(UpdatesAction::Download));
+    state.reduce(WorkerEvent::Updates(
+        crate::worker::UpdatesEvent::Downloaded {
+            version: "998.0.0".into(),
+            result: Err(rosetun_core::UpdateDownloadError::Mismatch),
+        },
+    ));
     assert!(matches!(
         state.offer_download(),
         UpdateDownload::Downloading { .. }
     ));
-    state.reduce(WorkerEvent::UpdateDownloaded {
-        version: "999.0.0".into(),
-        result: Err(rosetun_core::UpdateDownloadError::BadSignature),
-    });
+    state.reduce(WorkerEvent::Updates(
+        crate::worker::UpdatesEvent::Downloaded {
+            version: "999.0.0".into(),
+            result: Err(rosetun_core::UpdateDownloadError::BadSignature),
+        },
+    ));
     assert_eq!(
         state.offer_download(),
         &UpdateDownload::Failed {
@@ -417,8 +445,8 @@ fn a_failed_check_is_shown_and_a_late_result_for_another_version_is_ignored() {
         }
     );
     assert!(matches!(
-        state.act(Action::DownloadUpdate),
-        Some(Job::DownloadUpdate { .. })
+        state.act(Action::Updates(UpdatesAction::Download)),
+        Some(Job::Updates(UpdatesJob::Download { .. }))
     ));
 }
 
@@ -428,7 +456,7 @@ fn a_newer_offer_hides_the_download_of_an_older_one() {
         return;
     }
     let mut state = offering("999.0.0");
-    state.act(Action::DownloadUpdate);
+    state.act(Action::Updates(UpdatesAction::Download));
     downloaded(&mut state, "999.0.0");
     state.updates.newest_release = Some(Release {
         version: "999.1.0".into(),
@@ -436,7 +464,7 @@ fn a_newer_offer_hides_the_download_of_an_older_one() {
         prerelease: false,
     });
     assert_eq!(state.offer_download(), &UpdateDownload::Idle);
-    assert!(state.act(Action::InstallUpdate).is_none());
+    assert!(state.act(Action::Updates(UpdatesAction::Install)).is_none());
 }
 
 #[test]
@@ -445,36 +473,42 @@ fn installing_asks_first_during_a_session_and_a_declined_prompt_keeps_the_file()
         return;
     }
     let mut state = offering("999.0.0");
-    state.act(Action::DownloadUpdate);
+    state.act(Action::Updates(UpdatesAction::Download));
     downloaded(&mut state, "999.0.0");
     state.helper_available = true;
     state.status.state = ConnectionState::Connected;
-    assert!(state.act(Action::InstallUpdate).is_none());
+    assert!(state.act(Action::Updates(UpdatesAction::Install)).is_none());
     assert!(state.updates.confirm_install);
-    assert!(state.act(Action::ConfirmInstallUpdate(false)).is_none());
+    assert!(
+        state
+            .act(Action::Updates(UpdatesAction::ConfirmInstall(false)))
+            .is_none()
+    );
     assert!(!state.updates.confirm_install);
     assert!(matches!(state.offer_download(), UpdateDownload::Ready(_)));
 
-    state.act(Action::InstallUpdate);
+    state.act(Action::Updates(UpdatesAction::Install));
     assert!(matches!(
-        state.act(Action::ConfirmInstallUpdate(true)),
-        Some(Job::InstallUpdate(update)) if update.version == "999.0.0"
+        state.act(Action::Updates(UpdatesAction::ConfirmInstall(true))),
+        Some(Job::Updates(UpdatesJob::Install(update))) if update.version == "999.0.0"
     ));
     assert!(matches!(
         state.offer_download(),
         UpdateDownload::Installing(_)
     ));
-    state.reduce(WorkerEvent::UpdateInstall(Some(UpdateFailure::Declined)));
+    state.reduce(WorkerEvent::Updates(crate::worker::UpdatesEvent::Install(
+        Some(UpdateFailure::Declined),
+    )));
     assert!(matches!(state.offer_download(), UpdateDownload::Ready(_)));
 
     state.status.state = ConnectionState::Disconnected;
     assert!(matches!(
-        state.act(Action::InstallUpdate),
-        Some(Job::InstallUpdate(_))
+        state.act(Action::Updates(UpdatesAction::Install)),
+        Some(Job::Updates(UpdatesJob::Install(_)))
     ));
-    state.reduce(WorkerEvent::UpdateInstall(Some(UpdateFailure::Installer(
-        5,
-    ))));
+    state.reduce(WorkerEvent::Updates(crate::worker::UpdatesEvent::Install(
+        Some(UpdateFailure::Installer(5)),
+    )));
     assert_eq!(
         state.offer_download(),
         &UpdateDownload::Failed {
@@ -483,13 +517,15 @@ fn installing_asks_first_during_a_session_and_a_declined_prompt_keeps_the_file()
         }
     );
 
-    state.act(Action::DownloadUpdate);
+    state.act(Action::Updates(UpdatesAction::Download));
     downloaded(&mut state, "999.0.0");
     assert!(matches!(
-        state.act(Action::InstallUpdate),
-        Some(Job::InstallUpdate(_))
+        state.act(Action::Updates(UpdatesAction::Install)),
+        Some(Job::Updates(UpdatesJob::Install(_)))
     ));
-    state.reduce(WorkerEvent::UpdateInstall(None));
+    state.reduce(WorkerEvent::Updates(crate::worker::UpdatesEvent::Install(
+        None,
+    )));
     assert_eq!(state.offer_download(), &UpdateDownload::Idle);
     assert!(state.take_update_installed());
     assert!(!state.take_update_installed());

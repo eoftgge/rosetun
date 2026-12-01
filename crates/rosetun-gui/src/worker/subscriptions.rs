@@ -3,7 +3,11 @@ use super::*;
 impl WorkerDispatcher {
     pub(crate) fn save_proxy(&self, id: Option<SubscriptionId>, node: Node) {
         self.spawn_complete("rosetun-save-proxy", move |store| {
-            WorkerEvent::Add(rosetun_core::save_proxy(store, id.as_ref(), node))
+            WorkerEvent::Subscriptions(SubscriptionsEvent::Add(rosetun_core::save_proxy(
+                store,
+                id.as_ref(),
+                node,
+            )))
         });
     }
 
@@ -18,7 +22,7 @@ impl WorkerDispatcher {
             if let Err(error) = &result {
                 log_subscription_error("import", error);
             }
-            WorkerEvent::Add(result)
+            WorkerEvent::Subscriptions(SubscriptionsEvent::Add(result))
         });
     }
 
@@ -33,11 +37,15 @@ impl WorkerDispatcher {
             };
             let picked = match crate::file_dialog::pick_file(&title, Some(filter)) {
                 Ok(Some(path)) => path,
-                Ok(None) => return WorkerEvent::ConfigFilePicked(Ok(None)),
+                Ok(None) => {
+                    return WorkerEvent::Subscriptions(SubscriptionsEvent::ConfigFilePicked(Ok(
+                        None,
+                    )));
+                }
                 Err(_) => {
-                    return WorkerEvent::ConfigFilePicked(Err(
+                    return WorkerEvent::Subscriptions(SubscriptionsEvent::ConfigFilePicked(Err(
                         RulesTransferError::FileDialogUnavailable,
-                    ));
+                    )));
                 }
             };
             let file_name = picked
@@ -51,12 +59,16 @@ impl WorkerDispatcher {
                 .and_then(|_| fs::read_to_string(&picked).ok())
                 .map(|content| Some((file_name, content)))
                 .ok_or(RulesTransferError::Io);
-            WorkerEvent::ConfigFilePicked(result)
+            WorkerEvent::Subscriptions(SubscriptionsEvent::ConfigFilePicked(result))
         });
     }
     pub(crate) fn select_node(&self, subscription: SubscriptionId, node: NodeId) {
         self.spawn_complete("rosetun-select-node", move |store| {
-            WorkerEvent::SelectNode(select_node(store, &subscription, &node))
+            WorkerEvent::Connection(ConnectionEvent::SelectNode(select_node(
+                store,
+                &subscription,
+                &node,
+            )))
         });
     }
 
@@ -68,7 +80,7 @@ impl WorkerDispatcher {
             if let Err(error) = &result {
                 log_subscription_error("add", error);
             }
-            WorkerEvent::Add(result)
+            WorkerEvent::Subscriptions(SubscriptionsEvent::Add(result))
         });
     }
 
@@ -78,7 +90,7 @@ impl WorkerDispatcher {
             if let Err(error) = &result {
                 log_subscription_error("update", error);
             }
-            WorkerEvent::Update { id, result }
+            WorkerEvent::Subscriptions(SubscriptionsEvent::Update { id, result })
         });
     }
 
@@ -88,11 +100,11 @@ impl WorkerDispatcher {
             if let Err(error) = &result {
                 log_list_error("update", error);
             }
-            WorkerEvent::UpdateList {
+            WorkerEvent::Lists(ListsEvent::UpdateList {
                 id,
                 result,
                 manual: false,
-            }
+            })
         });
     }
 
@@ -111,11 +123,11 @@ impl WorkerDispatcher {
                     emit(
                         &publisher.tx,
                         &publisher.repaint,
-                        WorkerEvent::Ping {
+                        WorkerEvent::Subscriptions(SubscriptionsEvent::Ping {
                             subscription: id.clone(),
                             node: node.id.clone(),
                             result: Ping::Unsupported,
-                        },
+                        }),
                     );
                 }
                 let targets: Vec<_> = tcp_nodes
@@ -127,16 +139,20 @@ impl WorkerDispatcher {
                         emit(
                             &publisher.tx,
                             &publisher.repaint,
-                            WorkerEvent::Ping {
+                            WorkerEvent::Subscriptions(SubscriptionsEvent::Ping {
                                 subscription: id.clone(),
                                 node: tcp_nodes[index].id.clone(),
                                 result,
-                            },
+                            }),
                         );
                     });
                 }
             }
-            emit(&publisher.tx, &publisher.repaint, WorkerEvent::PingDone(id));
+            emit(
+                &publisher.tx,
+                &publisher.repaint,
+                WorkerEvent::Subscriptions(SubscriptionsEvent::PingDone(id)),
+            );
         });
     }
 
@@ -164,10 +180,10 @@ impl WorkerDispatcher {
                     }
                     with_helper(|client| client.probe_nodes(request))
                 });
-            WorkerEvent::FullCheck {
+            WorkerEvent::Subscriptions(SubscriptionsEvent::FullCheck {
                 subscription: id,
                 result,
-            }
+            })
         });
     }
 
@@ -197,10 +213,10 @@ impl WorkerDispatcher {
                 Err(error) => log_list_error("update all", error),
             }
 
-            WorkerEvent::UpdateAll {
+            WorkerEvent::Subscriptions(SubscriptionsEvent::UpdateAll {
                 subscriptions: result,
                 lists: list_result,
-            }
+            })
         });
     }
 
@@ -210,7 +226,7 @@ impl WorkerDispatcher {
             if let Err(error) = &result {
                 log_subscription_error("remove", error);
             }
-            WorkerEvent::Remove { id, result }
+            WorkerEvent::Subscriptions(SubscriptionsEvent::Remove { id, result })
         });
     }
 
@@ -225,7 +241,7 @@ impl WorkerDispatcher {
             if let Err(error) = &result {
                 log_subscription_error("rename", error);
             }
-            WorkerEvent::RenameSubscription(result)
+            WorkerEvent::Subscriptions(SubscriptionsEvent::RenameSubscription(result))
         });
     }
 
@@ -235,7 +251,7 @@ impl WorkerDispatcher {
             if let Err(error) = &result {
                 log_subscription_error("move", error);
             }
-            WorkerEvent::MoveSubscription(result)
+            WorkerEvent::Subscriptions(SubscriptionsEvent::MoveSubscription(result))
         });
     }
 }

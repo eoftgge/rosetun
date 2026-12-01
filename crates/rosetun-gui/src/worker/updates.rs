@@ -29,7 +29,7 @@ impl WorkerDispatcher {
             emit(
                 &publisher.tx,
                 &publisher.repaint,
-                WorkerEvent::UpdateCheck { checked_at, result },
+                WorkerEvent::Updates(UpdatesEvent::Check { checked_at, result }),
             );
         });
     }
@@ -49,11 +49,11 @@ impl WorkerDispatcher {
                                 emit(
                                     &publisher.tx,
                                     &publisher.repaint,
-                                    WorkerEvent::UpdateProgress {
+                                    WorkerEvent::Updates(UpdatesEvent::Progress {
                                         version: version.clone(),
                                         received,
                                         total,
-                                    },
+                                    }),
                                 );
                             }
                         },
@@ -68,7 +68,7 @@ impl WorkerDispatcher {
             emit(
                 &publisher.tx,
                 &publisher.repaint,
-                WorkerEvent::UpdateDownloaded { version, result },
+                WorkerEvent::Updates(UpdatesEvent::Downloaded { version, result }),
             );
         });
     }
@@ -85,7 +85,7 @@ impl WorkerDispatcher {
             emit(
                 &publisher.tx,
                 &publisher.repaint,
-                WorkerEvent::UpdateInstall(failure),
+                WorkerEvent::Updates(UpdatesEvent::Install(failure)),
             );
         });
     }

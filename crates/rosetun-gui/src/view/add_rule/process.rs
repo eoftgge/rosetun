@@ -160,7 +160,7 @@ fn process_list(ui: &mut egui::Ui, dialog: &mut AddRuleDialog, actions: &mut Vec
                 ui.horizontal_wrapped(|ui| {
                     ui.label(RichText::new(error).small().color(theme::error()));
                     if widgets::link(ui, &tr!("retry"), !dialog.busy).clicked() {
-                        actions.push(Action::RefreshProcesses);
+                        actions.push(Action::Rules(crate::state::RulesAction::RefreshProcesses));
                     }
                 });
             }
@@ -262,7 +262,7 @@ fn process_list(ui: &mut egui::Ui, dialog: &mut AddRuleDialog, actions: &mut Vec
     }
     #[cfg(windows)]
     if browse {
-        actions.push(Action::BrowseExecutable);
+        actions.push(Action::Rules(crate::state::RulesAction::BrowseExecutable));
     }
 }
 

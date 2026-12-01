@@ -4,11 +4,13 @@ use super::*;
 fn settings_section_survives_navigation_between_tabs() {
     let mut state = State::default();
     assert_eq!(state.settings.screen.section, SettingsSection::General);
-    state.act(Action::OpenSettings);
-    state.act(Action::OpenSettingsSection(SettingsSection::Service));
+    state.act(Action::Settings(SettingsAction::OpenSettings));
+    state.act(Action::Settings(SettingsAction::OpenSettingsSection(
+        SettingsSection::Service,
+    )));
     assert_eq!(state.settings.screen.section, SettingsSection::Service);
-    state.act(Action::ShowConnection);
-    state.act(Action::OpenSettings);
+    state.act(Action::Connection(ConnectionAction::ShowConnection));
+    state.act(Action::Settings(SettingsAction::OpenSettings));
     assert_eq!(state.screen, Screen::Settings);
     assert_eq!(state.settings.screen.section, SettingsSection::Service);
 }
@@ -25,7 +27,7 @@ fn settings_dns_form_initializes_on_open_and_follows_clean_config() {
         config: config.clone(),
     });
     assert!(state.settings.screen.server.is_empty());
-    state.act(Action::OpenSettings);
+    state.act(Action::Settings(SettingsAction::OpenSettings));
     assert_eq!(state.screen, Screen::Settings);
     assert_eq!(state.settings.screen.server, "1.1.1.1");
     assert_eq!(state.settings.screen.server_name, "cloudflare-dns.com");
@@ -54,16 +56,22 @@ fn saved_google_and_presets_select_the_correct_card_and_job() {
         generation: 1,
         config,
     });
-    state.act(Action::OpenSettings);
+    state.act(Action::Settings(SettingsAction::OpenSettings));
     assert!(!state.settings.screen.custom_dns);
     assert_eq!(
         DnsPreset::matching(&state.config.settings.dns),
         Some(DnsPreset::Google)
     );
-    assert!(state.act(Action::SetDnsPreset(DnsPreset::Google)).is_none());
+    assert!(
+        state
+            .act(Action::Settings(SettingsAction::SetDnsPreset(
+                DnsPreset::Google
+            )))
+            .is_none()
+    );
     assert!(matches!(
-        state.act(Action::SetDnsPreset(DnsPreset::Quad9)),
-        Some(Job::SetDns(dns)) if dns == DnsPreset::Quad9.settings()
+        state.act(Action::Settings(SettingsAction::SetDnsPreset(DnsPreset::Quad9))),
+        Some(Job::Settings(SettingsJob::SetDns(dns))) if dns == DnsPreset::Quad9.settings()
     ));
     assert!(!state.settings.screen.custom_dns);
 }
@@ -74,13 +82,15 @@ fn selecting_saved_preset_leaves_no_job_and_failed_preset_restores_saved_dns() {
         config_ready: true,
         ..State::default()
     };
-    state.act(Action::OpenSettings);
-    state.act(Action::SelectCustomDns);
+    state.act(Action::Settings(SettingsAction::OpenSettings));
+    state.act(Action::Settings(SettingsAction::SelectCustomDns));
     state.settings.screen.server = "9.9.9.9".into();
     state.settings.screen.dirty = true;
     assert!(
         state
-            .act(Action::SetDnsPreset(DnsPreset::Cloudflare))
+            .act(Action::Settings(SettingsAction::SetDnsPreset(
+                DnsPreset::Cloudflare
+            )))
             .is_none()
     );
     assert!(!state.settings.screen.custom_dns);
@@ -88,11 +98,13 @@ fn selecting_saved_preset_leaves_no_job_and_failed_preset_restores_saved_dns() {
     assert_eq!(state.settings.screen.server, "1.1.1.1");
 
     assert!(matches!(
-        state.act(Action::SetDnsPreset(DnsPreset::Quad9)),
-        Some(Job::SetDns(_))
+        state.act(Action::Settings(SettingsAction::SetDnsPreset(
+            DnsPreset::Quad9
+        ))),
+        Some(Job::Settings(SettingsJob::SetDns(_)))
     ));
-    state.reduce(WorkerEvent::SetDns(Err(
-        rosetun_core::SettingsError::Store(StoreError::NoConfigDir),
+    state.reduce(WorkerEvent::Settings(crate::worker::SettingsEvent::SetDns(
+        Err(rosetun_core::SettingsError::Store(StoreError::NoConfigDir)),
     )));
     assert_eq!(state.settings.screen.server, "1.1.1.1");
     assert!(!state.settings.screen.custom_dns);
@@ -107,33 +119,35 @@ fn settings_reset_requires_disconnection_and_resynchronizes_dns() {
     };
     state.config.settings.dns =
         rosetun_core::parse_dns_input("1.0.0.1", "cloudflare-dns.com", "", "").unwrap();
-    state.act(Action::OpenSettings);
+    state.act(Action::Settings(SettingsAction::OpenSettings));
     assert!(state.settings.screen.custom_dns);
     state.settings.screen.server = "8.8.8.8".into();
     state.settings.screen.dirty = true;
     state.status.state = ConnectionState::Connected;
     assert!(!state.can_reset_settings());
-    state.act(Action::RequestResetSettings);
+    state.act(Action::Settings(SettingsAction::RequestResetSettings));
     assert!(!state.settings.screen.reset_open);
 
     state.status.state = ConnectionState::Disconnected;
     state.operations.kill_switch = true;
     assert!(!state.can_reset_settings());
     state.operations.kill_switch = false;
-    state.act(Action::RequestResetSettings);
+    state.act(Action::Settings(SettingsAction::RequestResetSettings));
     assert!(state.settings.screen.reset_open);
     assert!(matches!(
-        state.act(Action::ConfirmResetSettings),
-        Some(Job::ResetSettings)
+        state.act(Action::Settings(SettingsAction::ConfirmResetSettings)),
+        Some(Job::Settings(SettingsJob::ResetSettings))
     ));
-    state.act(Action::CancelResetSettings);
+    state.act(Action::Settings(SettingsAction::CancelResetSettings));
     assert!(state.settings.screen.reset_open);
     state.reduce(WorkerEvent::Config {
         generation: 1,
         config: AppConfig::default(),
     });
     assert!(state.settings.screen.dirty);
-    state.reduce(WorkerEvent::ResetSettings(Ok(())));
+    state.reduce(WorkerEvent::Settings(
+        crate::worker::SettingsEvent::ResetSettings(Ok(())),
+    ));
     assert!(!state.settings.screen.reset_open);
     assert!(state.operations.settings.is_none());
     assert!(!state.settings.screen.dirty);
@@ -147,15 +161,17 @@ fn settings_reset_failure_closes_confirmation_and_reports_error() {
         config_ready: true,
         ..State::default()
     };
-    state.act(Action::RequestResetSettings);
+    state.act(Action::Settings(SettingsAction::RequestResetSettings));
     assert!(state.settings.screen.reset_open);
     assert!(matches!(
-        state.act(Action::ConfirmResetSettings),
-        Some(Job::ResetSettings)
+        state.act(Action::Settings(SettingsAction::ConfirmResetSettings)),
+        Some(Job::Settings(SettingsJob::ResetSettings))
     ));
-    state.reduce(WorkerEvent::ResetSettings(Err(
-        rosetun_core::SettingsError::Store(StoreError::NoConfigDir),
-    )));
+    state.reduce(WorkerEvent::Settings(
+        crate::worker::SettingsEvent::ResetSettings(Err(rosetun_core::SettingsError::Store(
+            StoreError::NoConfigDir,
+        ))),
+    ));
     assert!(!state.settings.screen.reset_open);
     assert!(state.operations.settings.is_none());
     assert_eq!(
@@ -167,13 +183,13 @@ fn settings_reset_failure_closes_confirmation_and_reports_error() {
 #[test]
 fn settings_dns_form_preserves_unsaved_input_across_config_reloads() {
     let mut state = State::default();
-    state.act(Action::OpenSettings);
+    state.act(Action::Settings(SettingsAction::OpenSettings));
     state.reduce(WorkerEvent::Config {
         generation: 1,
         config: AppConfig::default(),
     });
     assert_eq!(state.settings.screen.server, "1.1.1.1");
-    state.act(Action::SelectCustomDns);
+    state.act(Action::Settings(SettingsAction::SelectCustomDns));
     assert!(state.settings.screen.custom_dns);
     state.settings.screen.server = "8.8.8.8".into();
     state.settings.screen.server_name = "dns.google".into();
@@ -189,12 +205,20 @@ fn settings_dns_form_preserves_unsaved_input_across_config_reloads() {
     assert_eq!(state.settings.screen.server_name, "dns.google");
     assert!(state.settings.screen.dirty);
 
-    let Some(Job::SetDns(dns)) = state.act(Action::SaveDns) else {
+    let Some(Job::Settings(SettingsJob::SetDns(dns))) =
+        state.act(Action::Settings(SettingsAction::SaveDns))
+    else {
         panic!("expected DNS save");
     };
     assert_eq!(dns.server_name, "dns.google");
     assert!(state.operations.settings.is_some());
-    assert!(state.act(Action::SetDnsPreset(DnsPreset::Quad9)).is_none());
+    assert!(
+        state
+            .act(Action::Settings(SettingsAction::SetDnsPreset(
+                DnsPreset::Quad9
+            )))
+            .is_none()
+    );
     assert_eq!(state.settings.screen.server, "8.8.8.8");
     let mut config = state.config.clone();
     config.settings.dns = dns;
@@ -203,11 +227,17 @@ fn settings_dns_form_preserves_unsaved_input_across_config_reloads() {
         config,
     });
     assert!(state.settings.screen.dirty);
-    state.reduce(WorkerEvent::SetDns(Ok(())));
+    state.reduce(WorkerEvent::Settings(crate::worker::SettingsEvent::SetDns(
+        Ok(()),
+    )));
     assert!(state.operations.settings.is_none());
     assert!(!state.settings.screen.dirty);
     assert_eq!(state.settings.screen.server, "8.8.8.8");
-    assert!(state.act(Action::SaveDns).is_none());
+    assert!(
+        state
+            .act(Action::Settings(SettingsAction::SaveDns))
+            .is_none()
+    );
     assert!(state.settings.screen.custom_dns);
 }
 
@@ -218,10 +248,14 @@ fn expired_verbose_log_can_be_turned_on_again() {
         ..State::default()
     };
     state.config.settings.verbose_log_until = Some(now_unix().saturating_sub(1));
-    assert!(state.act(Action::SetVerboseLog(false)).is_none());
+    assert!(
+        state
+            .act(Action::Settings(SettingsAction::SetVerboseLog(false)))
+            .is_none()
+    );
     assert!(matches!(
-        state.act(Action::SetVerboseLog(true)),
-        Some(Job::SetVerboseLog(true))
+        state.act(Action::Settings(SettingsAction::SetVerboseLog(true))),
+        Some(Job::Settings(SettingsJob::SetVerboseLog(true)))
     ));
 }
 
@@ -231,17 +265,31 @@ fn settings_operations_clear_busy_and_report_errors() {
         config_ready: true,
         ..State::default()
     };
-    assert!(state.act(Action::SetInterfaceScale(95)).is_none());
-    assert!(state.act(Action::SetInterfaceScale(100)).is_none());
+    assert!(
+        state
+            .act(Action::Settings(SettingsAction::SetInterfaceScale(95)))
+            .is_none()
+    );
+    assert!(
+        state
+            .act(Action::Settings(SettingsAction::SetInterfaceScale(100)))
+            .is_none()
+    );
     assert!(matches!(
-        state.act(Action::SetInterfaceScale(125)),
-        Some(Job::SetInterfaceScale(125))
+        state.act(Action::Settings(SettingsAction::SetInterfaceScale(125))),
+        Some(Job::Settings(SettingsJob::SetInterfaceScale(125)))
     ));
     assert!(state.operations.settings.is_some());
-    assert!(state.act(Action::SetVerboseLog(true)).is_none());
-    state.reduce(WorkerEvent::SetInterfaceScale(Err(
-        rosetun_core::SettingsError::UnsupportedScale,
-    )));
+    assert!(
+        state
+            .act(Action::Settings(SettingsAction::SetVerboseLog(true)))
+            .is_none()
+    );
+    state.reduce(WorkerEvent::Settings(
+        crate::worker::SettingsEvent::SetInterfaceScale(Err(
+            rosetun_core::SettingsError::UnsupportedScale,
+        )),
+    ));
     assert!(state.operations.settings.is_none());
     assert_eq!(
         state.operation_error.as_deref(),
@@ -249,28 +297,37 @@ fn settings_operations_clear_busy_and_report_errors() {
     );
 
     assert!(matches!(
-        state.act(Action::SetVerboseLog(true)),
-        Some(Job::SetVerboseLog(true))
+        state.act(Action::Settings(SettingsAction::SetVerboseLog(true))),
+        Some(Job::Settings(SettingsJob::SetVerboseLog(true)))
     ));
-    state.reduce(WorkerEvent::SetVerboseLog(Err(
-        rosetun_core::SettingsError::Store(StoreError::NoConfigDir),
-    )));
+    state.reduce(WorkerEvent::Settings(
+        crate::worker::SettingsEvent::SetVerboseLog(Err(rosetun_core::SettingsError::Store(
+            StoreError::NoConfigDir,
+        ))),
+    ));
     assert!(state.operations.settings.is_none());
     assert_eq!(
         state.operation_error.as_deref(),
         Some("could not determine the configuration directory")
     );
 
-    state.act(Action::OpenSettings);
-    state.act(Action::SelectCustomDns);
+    state.act(Action::Settings(SettingsAction::OpenSettings));
+    state.act(Action::Settings(SettingsAction::SelectCustomDns));
     assert!(!state.settings.screen.dirty);
     state.settings.screen.server = "bad".into();
-    assert!(state.act(Action::SaveDns).is_none());
+    assert!(
+        state
+            .act(Action::Settings(SettingsAction::SaveDns))
+            .is_none()
+    );
     state.settings.screen.server = "8.8.8.8".into();
     state.settings.screen.dirty = true;
-    assert!(matches!(state.act(Action::SaveDns), Some(Job::SetDns(_))));
-    state.reduce(WorkerEvent::SetDns(Err(
-        rosetun_core::SettingsError::Store(StoreError::NoConfigDir),
+    assert!(matches!(
+        state.act(Action::Settings(SettingsAction::SaveDns)),
+        Some(Job::Settings(SettingsJob::SetDns(_)))
+    ));
+    state.reduce(WorkerEvent::Settings(crate::worker::SettingsEvent::SetDns(
+        Err(rosetun_core::SettingsError::Store(StoreError::NoConfigDir)),
     )));
     assert!(state.operations.settings.is_none());
     assert!(state.settings.screen.dirty);
@@ -286,26 +343,38 @@ fn changing_language_uses_a_settings_job_and_completion_clears_busy() {
     let mut state = State::default();
     assert!(
         state
-            .act(Action::SetLanguage(LanguageSetting::Russian))
+            .act(Action::Settings(SettingsAction::SetLanguage(
+                LanguageSetting::Russian
+            )))
             .is_none()
     );
     state.config_ready = true;
     assert!(
         state
-            .act(Action::SetLanguage(LanguageSetting::System))
+            .act(Action::Settings(SettingsAction::SetLanguage(
+                LanguageSetting::System
+            )))
             .is_none()
     );
     assert!(matches!(
-        state.act(Action::SetLanguage(LanguageSetting::Russian)),
-        Some(Job::SetLanguage(LanguageSetting::Russian))
+        state.act(Action::Settings(SettingsAction::SetLanguage(
+            LanguageSetting::Russian
+        ))),
+        Some(Job::Settings(SettingsJob::SetLanguage(
+            LanguageSetting::Russian
+        )))
     ));
     assert!(state.operations.settings.is_some());
     assert!(
         state
-            .act(Action::SetLanguage(LanguageSetting::English))
+            .act(Action::Settings(SettingsAction::SetLanguage(
+                LanguageSetting::English
+            )))
             .is_none()
     );
-    state.reduce(WorkerEvent::SetLanguage(Ok(())));
+    state.reduce(WorkerEvent::Settings(
+        crate::worker::SettingsEvent::SetLanguage(Ok(())),
+    ));
     assert!(state.operations.settings.is_none());
     let mut config = state.config.clone();
     config.interface.language = LanguageSetting::Russian;
@@ -315,7 +384,9 @@ fn changing_language_uses_a_settings_job_and_completion_clears_busy() {
     });
     assert!(
         state
-            .act(Action::SetLanguage(LanguageSetting::Russian))
+            .act(Action::Settings(SettingsAction::SetLanguage(
+                LanguageSetting::Russian
+            )))
             .is_none()
     );
 }
@@ -329,25 +400,41 @@ fn choosing_an_accent_saves_it_and_switches_the_palette_it_selects() {
 
     assert!(
         state
-            .act(Action::SetAccent(AccentPreset::TokyoNight))
+            .act(Action::Settings(SettingsAction::SetAccent(
+                AccentPreset::TokyoNight
+            )))
             .is_none()
     );
 
     state.config_ready = true;
     assert_eq!(state.config.interface.accent, AccentPreset::Rose);
-    assert!(state.act(Action::SetAccent(AccentPreset::Rose)).is_none());
+    assert!(
+        state
+            .act(Action::Settings(SettingsAction::SetAccent(
+                AccentPreset::Rose
+            )))
+            .is_none()
+    );
     assert!(matches!(
-        state.act(Action::SetAccent(AccentPreset::TokyoNight)),
-        Some(Job::SetAccent(AccentPreset::TokyoNight))
+        state.act(Action::Settings(SettingsAction::SetAccent(
+            AccentPreset::TokyoNight
+        ))),
+        Some(Job::Settings(SettingsJob::SetAccent(
+            AccentPreset::TokyoNight
+        )))
     ));
     assert!(state.operations.settings.is_some());
     assert!(
         state
-            .act(Action::SetAccent(AccentPreset::Kanagawa))
+            .act(Action::Settings(SettingsAction::SetAccent(
+                AccentPreset::Kanagawa
+            )))
             .is_none()
     );
 
-    state.reduce(WorkerEvent::SetAccent(Ok(())));
+    state.reduce(WorkerEvent::Settings(
+        crate::worker::SettingsEvent::SetAccent(Ok(())),
+    ));
     assert!(state.operations.settings.is_none());
 
     let mut config = state.config.clone();
@@ -364,7 +451,9 @@ fn choosing_an_accent_saves_it_and_switches_the_palette_it_selects() {
     );
     assert!(
         state
-            .act(Action::SetAccent(AccentPreset::TokyoNight))
+            .act(Action::Settings(SettingsAction::SetAccent(
+                AccentPreset::TokyoNight
+            )))
             .is_none()
     );
 }
@@ -372,18 +461,31 @@ fn choosing_an_accent_saves_it_and_switches_the_palette_it_selects() {
 #[test]
 fn reduce_motion_setting_uses_a_settings_job_and_saved_value() {
     let mut state = State::default();
-    assert!(state.act(Action::SetReduceMotion(true)).is_none());
+    assert!(
+        state
+            .act(Action::Settings(SettingsAction::SetReduceMotion(true)))
+            .is_none()
+    );
     state.config_ready = true;
-    assert!(state.act(Action::SetReduceMotion(false)).is_none());
+    assert!(
+        state
+            .act(Action::Settings(SettingsAction::SetReduceMotion(false)))
+            .is_none()
+    );
     assert!(matches!(
-        state.act(Action::SetReduceMotion(true)),
-        Some(Job::Setting(SettingChange::ReduceMotion(true)))
+        state.act(Action::Settings(SettingsAction::SetReduceMotion(true))),
+        Some(Job::Settings(SettingsJob::Setting(
+            SettingChange::ReduceMotion(true)
+        )))
     ));
     assert!(state.operations.settings.is_some());
-    assert!(state.act(Action::SetReduceMotion(true)).is_none());
-    state.reduce(WorkerEvent::Setting(
-        SettingChange::ReduceMotion(true),
-        Ok(()),
+    assert!(
+        state
+            .act(Action::Settings(SettingsAction::SetReduceMotion(true)))
+            .is_none()
+    );
+    state.reduce(WorkerEvent::Settings(
+        crate::worker::SettingsEvent::Setting(SettingChange::ReduceMotion(true), Ok(())),
     ));
     assert!(state.operations.settings.is_none());
     let mut config = state.config.clone();
@@ -392,22 +494,35 @@ fn reduce_motion_setting_uses_a_settings_job_and_saved_value() {
         generation: 1,
         config,
     });
-    assert!(state.act(Action::SetReduceMotion(true)).is_none());
+    assert!(
+        state
+            .act(Action::Settings(SettingsAction::SetReduceMotion(true)))
+            .is_none()
+    );
 }
 
 #[test]
 fn country_flag_setting_saves_the_choice_through_the_settings_job() {
     let mut state = State::default();
-    assert!(state.act(Action::SetShowCountryFlags(false)).is_none());
+    assert!(
+        state
+            .act(Action::Settings(SettingsAction::SetShowCountryFlags(false)))
+            .is_none()
+    );
     state.config_ready = true;
-    assert!(state.act(Action::SetShowCountryFlags(true)).is_none());
+    assert!(
+        state
+            .act(Action::Settings(SettingsAction::SetShowCountryFlags(true)))
+            .is_none()
+    );
     assert!(matches!(
-        state.act(Action::SetShowCountryFlags(false)),
-        Some(Job::Setting(SettingChange::ShowCountryFlags(false)))
+        state.act(Action::Settings(SettingsAction::SetShowCountryFlags(false))),
+        Some(Job::Settings(SettingsJob::Setting(
+            SettingChange::ShowCountryFlags(false)
+        )))
     ));
-    state.reduce(WorkerEvent::Setting(
-        SettingChange::ShowCountryFlags(false),
-        Ok(()),
+    state.reduce(WorkerEvent::Settings(
+        crate::worker::SettingsEvent::Setting(SettingChange::ShowCountryFlags(false), Ok(())),
     ));
     let mut config = state.config.clone();
     config.interface.show_country_flags = false;
@@ -415,7 +530,11 @@ fn country_flag_setting_saves_the_choice_through_the_settings_job() {
         generation: 1,
         config,
     });
-    assert!(state.act(Action::SetShowCountryFlags(false)).is_none());
+    assert!(
+        state
+            .act(Action::Settings(SettingsAction::SetShowCountryFlags(false)))
+            .is_none()
+    );
 }
 
 #[test]
@@ -424,24 +543,41 @@ fn connection_settings_jobs_respect_busy_state_and_saved_values() {
         config_ready: true,
         ..State::default()
     };
-    assert!(state.act(Action::SetConnectOnStart(false)).is_none());
-    assert!(state.act(Action::SetAutoReconnect(true)).is_none());
+    assert!(
+        state
+            .act(Action::Settings(SettingsAction::SetConnectOnStart(false)))
+            .is_none()
+    );
+    assert!(
+        state
+            .act(Action::Settings(SettingsAction::SetAutoReconnect(true)))
+            .is_none()
+    );
     assert!(matches!(
-        state.act(Action::SetConnectOnStart(true)),
-        Some(Job::Setting(SettingChange::ConnectOnStart(true)))
+        state.act(Action::Settings(SettingsAction::SetConnectOnStart(true))),
+        Some(Job::Settings(SettingsJob::Setting(
+            SettingChange::ConnectOnStart(true)
+        )))
     ));
-    assert!(state.act(Action::SetAutoReconnect(false)).is_none());
-    state.reduce(WorkerEvent::Setting(
-        SettingChange::ConnectOnStart(true),
-        Ok(()),
+    assert!(
+        state
+            .act(Action::Settings(SettingsAction::SetAutoReconnect(false)))
+            .is_none()
+    );
+    state.reduce(WorkerEvent::Settings(
+        crate::worker::SettingsEvent::Setting(SettingChange::ConnectOnStart(true), Ok(())),
     ));
     assert!(matches!(
-        state.act(Action::SetAutoReconnect(false)),
-        Some(Job::Setting(SettingChange::AutoReconnect(false)))
+        state.act(Action::Settings(SettingsAction::SetAutoReconnect(false))),
+        Some(Job::Settings(SettingsJob::Setting(
+            SettingChange::AutoReconnect(false)
+        )))
     ));
-    state.reduce(WorkerEvent::Setting(
-        SettingChange::AutoReconnect(false),
-        Err(rosetun_core::SettingsError::Store(StoreError::NoConfigDir)),
+    state.reduce(WorkerEvent::Settings(
+        crate::worker::SettingsEvent::Setting(
+            SettingChange::AutoReconnect(false),
+            Err(rosetun_core::SettingsError::Store(StoreError::NoConfigDir)),
+        ),
     ));
     assert!(state.operations.settings.is_none());
     assert!(state.operation_error.is_some());
@@ -452,8 +588,16 @@ fn connection_settings_jobs_respect_busy_state_and_saved_values() {
         generation: 1,
         config,
     });
-    assert!(state.act(Action::SetConnectOnStart(true)).is_none());
-    assert!(state.act(Action::SetAutoReconnect(false)).is_none());
+    assert!(
+        state
+            .act(Action::Settings(SettingsAction::SetConnectOnStart(true)))
+            .is_none()
+    );
+    assert!(
+        state
+            .act(Action::Settings(SettingsAction::SetAutoReconnect(false)))
+            .is_none()
+    );
 }
 
 #[test]
@@ -461,11 +605,19 @@ fn local_network_setting_applies_on_the_next_connection() {
     let mut state = state_for_auto_connect();
     assert!(!state.config.settings.allow_lan);
     assert!(matches!(
-        state.act(Action::SetAllowLan(true)),
-        Some(Job::Setting(SettingChange::AllowLan(true)))
+        state.act(Action::Settings(SettingsAction::SetAllowLan(true))),
+        Some(Job::Settings(SettingsJob::Setting(
+            SettingChange::AllowLan(true)
+        )))
     ));
-    assert!(state.act(Action::SetAllowLan(true)).is_none());
-    state.reduce(WorkerEvent::Setting(SettingChange::AllowLan(true), Ok(())));
+    assert!(
+        state
+            .act(Action::Settings(SettingsAction::SetAllowLan(true)))
+            .is_none()
+    );
+    state.reduce(WorkerEvent::Settings(
+        crate::worker::SettingsEvent::Setting(SettingChange::AllowLan(true), Ok(())),
+    ));
     state.config.settings.allow_lan = true;
     assert!(
         ConnectRequest::from_config(&state.config)
@@ -473,24 +625,37 @@ fn local_network_setting_applies_on_the_next_connection() {
             .settings
             .allow_lan
     );
-    assert!(state.act(Action::SetAllowLan(true)).is_none());
+    assert!(
+        state
+            .act(Action::Settings(SettingsAction::SetAllowLan(true)))
+            .is_none()
+    );
 }
 
 #[test]
 fn private_networks_change_only_with_the_local_network_on() {
     let mut state = state_for_auto_connect();
-    assert!(state.act(Action::SetPrivateNetworks(true)).is_none());
+    assert!(
+        state
+            .act(Action::Settings(SettingsAction::SetPrivateNetworks(true)))
+            .is_none()
+    );
     state.config.settings.allow_lan = true;
     assert!(matches!(
-        state.act(Action::SetPrivateNetworks(true)),
-        Some(Job::Setting(SettingChange::PrivateNetworks(true)))
+        state.act(Action::Settings(SettingsAction::SetPrivateNetworks(true))),
+        Some(Job::Settings(SettingsJob::Setting(
+            SettingChange::PrivateNetworks(true)
+        )))
     ));
-    state.reduce(WorkerEvent::Setting(
-        SettingChange::PrivateNetworks(true),
-        Ok(()),
+    state.reduce(WorkerEvent::Settings(
+        crate::worker::SettingsEvent::Setting(SettingChange::PrivateNetworks(true), Ok(())),
     ));
     state.config.settings.private_networks = true;
-    assert!(state.act(Action::SetPrivateNetworks(true)).is_none());
+    assert!(
+        state
+            .act(Action::Settings(SettingsAction::SetPrivateNetworks(true)))
+            .is_none()
+    );
 }
 
 #[test]
@@ -602,26 +767,38 @@ fn auto_update_setting_uses_settings_job_and_respects_busy_state() {
     };
     assert!(
         state
-            .act(Action::SetAutoUpdateSubscriptions(true))
+            .act(Action::Settings(
+                SettingsAction::SetAutoUpdateSubscriptions(true)
+            ))
             .is_none()
     );
     assert!(matches!(
-        state.act(Action::SetAutoUpdateSubscriptions(false)),
-        Some(Job::Setting(SettingChange::AutoUpdateSubscriptions(false)))
+        state.act(Action::Settings(
+            SettingsAction::SetAutoUpdateSubscriptions(false)
+        )),
+        Some(Job::Settings(SettingsJob::Setting(
+            SettingChange::AutoUpdateSubscriptions(false)
+        )))
     ));
     assert!(
         state
-            .act(Action::SetAutoUpdateSubscriptions(false))
+            .act(Action::Settings(
+                SettingsAction::SetAutoUpdateSubscriptions(false)
+            ))
             .is_none()
     );
-    state.reduce(WorkerEvent::Setting(
-        SettingChange::AutoUpdateSubscriptions(false),
-        Ok(()),
+    state.reduce(WorkerEvent::Settings(
+        crate::worker::SettingsEvent::Setting(
+            SettingChange::AutoUpdateSubscriptions(false),
+            Ok(()),
+        ),
     ));
     state.config.interface.auto_update_subscriptions = false;
     assert!(
         state
-            .act(Action::SetAutoUpdateSubscriptions(false))
+            .act(Action::Settings(
+                SettingsAction::SetAutoUpdateSubscriptions(false)
+            ))
             .is_none()
     );
 }
@@ -641,14 +818,22 @@ fn release_settings_use_jobs_and_respect_busy_state() {
         ..State::default()
     };
     assert!(matches!(
-        state.act(Action::SkipVersion),
-        Some(Job::SkipVersion(version)) if version == "999.0.0"
+        state.act(Action::Updates(UpdatesAction::SkipVersion)),
+        Some(Job::Updates(UpdatesJob::SkipVersion(version))) if version == "999.0.0"
     ));
-    assert!(state.act(Action::SetCheckUpdates(false)).is_none());
-    state.reduce(WorkerEvent::SkipVersion(Ok(())));
+    assert!(
+        state
+            .act(Action::Settings(SettingsAction::SetCheckUpdates(false)))
+            .is_none()
+    );
+    state.reduce(WorkerEvent::Settings(
+        crate::worker::SettingsEvent::SkipVersion(Ok(())),
+    ));
     assert!(matches!(
-        state.act(Action::SetCheckUpdates(false)),
-        Some(Job::Setting(SettingChange::CheckUpdates(false)))
+        state.act(Action::Settings(SettingsAction::SetCheckUpdates(false))),
+        Some(Job::Settings(SettingsJob::Setting(
+            SettingChange::CheckUpdates(false)
+        )))
     ));
 }
 
@@ -657,25 +842,31 @@ fn release_settings_use_jobs_and_respect_busy_state() {
 fn opening_settings_refreshes_autostart_every_time() {
     let mut state = State::default();
     assert!(matches!(
-        state.act(Action::OpenSettings),
-        Some(Job::LoadAutostart)
+        state.act(Action::Settings(SettingsAction::OpenSettings)),
+        Some(Job::Settings(SettingsJob::LoadAutostart))
     ));
     assert_eq!(state.settings.screen.autostart, None);
-    state.reduce(WorkerEvent::AutostartLoaded(Ok(true)));
+    state.reduce(WorkerEvent::Settings(
+        crate::worker::SettingsEvent::AutostartLoaded(Ok(true)),
+    ));
     assert_eq!(state.settings.screen.autostart, Some(true));
 
-    state.act(Action::ShowConnection);
+    state.act(Action::Connection(ConnectionAction::ShowConnection));
     assert!(matches!(
-        state.act(Action::OpenSettings),
-        Some(Job::LoadAutostart)
+        state.act(Action::Settings(SettingsAction::OpenSettings)),
+        Some(Job::Settings(SettingsJob::LoadAutostart))
     ));
     assert_eq!(state.settings.screen.autostart, None);
-    state.reduce(WorkerEvent::AutostartLoaded(Ok(false)));
+    state.reduce(WorkerEvent::Settings(
+        crate::worker::SettingsEvent::AutostartLoaded(Ok(false)),
+    ));
     assert_eq!(state.settings.screen.autostart, Some(false));
-    state.reduce(WorkerEvent::AutostartLoaded(Err(std::io::Error::new(
-        std::io::ErrorKind::PermissionDenied,
-        "registry read denied",
-    ))));
+    state.reduce(WorkerEvent::Settings(
+        crate::worker::SettingsEvent::AutostartLoaded(Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "registry read denied",
+        ))),
+    ));
     assert_eq!(state.settings.screen.autostart, None);
     assert_eq!(
         state.operation_error.as_deref(),
@@ -690,29 +881,57 @@ fn windows_settings_jobs_respect_busy_state_and_saved_values() {
         config_ready: true,
         ..State::default()
     };
-    assert!(state.act(Action::SetAutostart(true)).is_none());
-    state.reduce(WorkerEvent::AutostartLoaded(Ok(false)));
-    assert!(state.act(Action::SetAutostart(false)).is_none());
-    assert!(state.act(Action::SetCloseToTray(true)).is_none());
+    assert!(
+        state
+            .act(Action::Settings(SettingsAction::SetAutostart(true)))
+            .is_none()
+    );
+    state.reduce(WorkerEvent::Settings(
+        crate::worker::SettingsEvent::AutostartLoaded(Ok(false)),
+    ));
+    assert!(
+        state
+            .act(Action::Settings(SettingsAction::SetAutostart(false)))
+            .is_none()
+    );
+    assert!(
+        state
+            .act(Action::Settings(SettingsAction::SetCloseToTray(true)))
+            .is_none()
+    );
     assert!(matches!(
-        state.act(Action::SetAutostart(true)),
-        Some(Job::SetAutostart(true))
+        state.act(Action::Settings(SettingsAction::SetAutostart(true))),
+        Some(Job::Settings(SettingsJob::SetAutostart(true)))
     ));
     assert!(state.operations.settings.is_some());
-    assert!(state.act(Action::SetCloseToTray(false)).is_none());
-    state.reduce(WorkerEvent::SetAutostart(Ok(true)));
+    assert!(
+        state
+            .act(Action::Settings(SettingsAction::SetCloseToTray(false)))
+            .is_none()
+    );
+    state.reduce(WorkerEvent::Settings(
+        crate::worker::SettingsEvent::SetAutostart(Ok(true)),
+    ));
     assert!(state.operations.settings.is_none());
     assert_eq!(state.settings.screen.autostart, Some(true));
 
     assert!(matches!(
         state.take_queued_setting(),
-        Some(Job::Setting(SettingChange::CloseToTray(false)))
+        Some(Job::Settings(SettingsJob::Setting(
+            SettingChange::CloseToTray(false)
+        )))
     ));
     assert!(state.operations.settings.is_some());
-    assert!(state.act(Action::SetAutostart(false)).is_none());
-    state.reduce(WorkerEvent::Setting(
-        SettingChange::CloseToTray(false),
-        Err(rosetun_core::SettingsError::Store(StoreError::NoConfigDir)),
+    assert!(
+        state
+            .act(Action::Settings(SettingsAction::SetAutostart(false)))
+            .is_none()
+    );
+    state.reduce(WorkerEvent::Settings(
+        crate::worker::SettingsEvent::Setting(
+            SettingChange::CloseToTray(false),
+            Err(rosetun_core::SettingsError::Store(StoreError::NoConfigDir)),
+        ),
     ));
     assert!(state.operations.settings.is_none());
     assert_eq!(
@@ -721,17 +940,21 @@ fn windows_settings_jobs_respect_busy_state_and_saved_values() {
     );
     assert!(matches!(
         state.take_queued_setting(),
-        Some(Job::SetAutostart(false))
+        Some(Job::Settings(SettingsJob::SetAutostart(false)))
     ));
-    state.reduce(WorkerEvent::SetAutostart(Ok(false)));
+    state.reduce(WorkerEvent::Settings(
+        crate::worker::SettingsEvent::SetAutostart(Ok(false)),
+    ));
     assert!(state.take_queued_setting().is_none());
     assert_eq!(
         state.operation_error.as_deref(),
         Some("could not determine the configuration directory")
     );
     assert!(matches!(
-        state.act(Action::SetCloseToTray(false)),
-        Some(Job::Setting(SettingChange::CloseToTray(false)))
+        state.act(Action::Settings(SettingsAction::SetCloseToTray(false))),
+        Some(Job::Settings(SettingsJob::Setting(
+            SettingChange::CloseToTray(false)
+        )))
     ));
     let mut config = AppConfig::default();
     config.interface.close_to_tray = false;
@@ -739,13 +962,16 @@ fn windows_settings_jobs_respect_busy_state_and_saved_values() {
         generation: 1,
         config,
     });
-    state.reduce(WorkerEvent::Setting(
-        SettingChange::CloseToTray(false),
-        Ok(()),
+    state.reduce(WorkerEvent::Settings(
+        crate::worker::SettingsEvent::Setting(SettingChange::CloseToTray(false), Ok(())),
     ));
     assert!(state.operations.settings.is_none());
     assert!(state.operation_error.is_none());
-    assert!(state.act(Action::SetCloseToTray(false)).is_none());
+    assert!(
+        state
+            .act(Action::Settings(SettingsAction::SetCloseToTray(false)))
+            .is_none()
+    );
 }
 
 #[cfg(any(windows, target_os = "linux"))]
@@ -755,22 +981,30 @@ fn failed_autostart_write_clears_busy_and_loaded_state() {
         config_ready: true,
         ..State::default()
     };
-    state.reduce(WorkerEvent::AutostartLoaded(Ok(false)));
-    assert!(matches!(
-        state.act(Action::SetAutostart(true)),
-        Some(Job::SetAutostart(true))
+    state.reduce(WorkerEvent::Settings(
+        crate::worker::SettingsEvent::AutostartLoaded(Ok(false)),
     ));
-    state.reduce(WorkerEvent::SetAutostart(Err(std::io::Error::new(
-        std::io::ErrorKind::PermissionDenied,
-        "registry write denied",
-    ))));
+    assert!(matches!(
+        state.act(Action::Settings(SettingsAction::SetAutostart(true))),
+        Some(Job::Settings(SettingsJob::SetAutostart(true)))
+    ));
+    state.reduce(WorkerEvent::Settings(
+        crate::worker::SettingsEvent::SetAutostart(Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "registry write denied",
+        ))),
+    ));
     assert!(state.operations.settings.is_none());
     assert_eq!(state.settings.screen.autostart, None);
     assert_eq!(
         state.operation_error.as_deref(),
         Some("could not change autostart: registry write denied")
     );
-    assert!(state.act(Action::SetAutostart(true)).is_none());
+    assert!(
+        state
+            .act(Action::Settings(SettingsAction::SetAutostart(true)))
+            .is_none()
+    );
 }
 
 #[cfg(windows)]
@@ -781,28 +1015,36 @@ fn report_flow_handles_cancel_and_saved_folder_without_a_helper() {
         ..State::default()
     };
     assert!(matches!(
-        state.act(Action::SaveReport),
-        Some(Job::SaveReport { snapshot, .. }) if snapshot.helper_version.is_none()
+        state.act(Action::Settings(SettingsAction::SaveReport)),
+        Some(Job::Settings(SettingsJob::SaveReport { snapshot, .. })) if snapshot.helper_version.is_none()
     ));
-    assert!(state.act(Action::SaveReport).is_none());
-    state.reduce(WorkerEvent::ReportSaved {
-        result: Ok(None),
-        new_checks: None,
-    });
+    assert!(
+        state
+            .act(Action::Settings(SettingsAction::SaveReport))
+            .is_none()
+    );
+    state.reduce(WorkerEvent::Settings(
+        crate::worker::SettingsEvent::ReportSaved {
+            result: Ok(None),
+            new_checks: None,
+        },
+    ));
     assert!(!state.settings.screen.report_running);
     assert!(state.settings.screen.report_saved.is_none());
 
     assert!(matches!(
-        state.act(Action::SaveReport),
-        Some(Job::SaveReport { .. })
+        state.act(Action::Settings(SettingsAction::SaveReport)),
+        Some(Job::Settings(SettingsJob::SaveReport { .. }))
     ));
-    state.reduce(WorkerEvent::ReportSaved {
-        result: Ok(Some(PathBuf::from("C:\\Users\\ExampleUser\\report.txt"))),
-        new_checks: None,
-    });
+    state.reduce(WorkerEvent::Settings(
+        crate::worker::SettingsEvent::ReportSaved {
+            result: Ok(Some(PathBuf::from("C:\\Users\\ExampleUser\\report.txt"))),
+            new_checks: None,
+        },
+    ));
     assert!(matches!(
-        state.act(Action::ShowReportFolder),
-        Some(Job::OpenFolder(path)) if path.as_path() == std::path::Path::new("C:\\Users\\ExampleUser")
+        state.act(Action::Settings(SettingsAction::ShowReportFolder)),
+        Some(Job::Settings(SettingsJob::OpenFolder(path))) if path.as_path() == std::path::Path::new("C:\\Users\\ExampleUser")
     ));
 }
 
@@ -816,18 +1058,22 @@ fn folder_launch_uses_the_worker_and_reports_failures() {
     state.settings.screen.config_folder = Some(PathBuf::from("C:\\Users\\Test\\Rosetun"));
     assert!(
         state
-            .act(Action::OpenFolder(AboutFolder::Licenses))
+            .act(Action::Settings(SettingsAction::OpenFolder(
+                AboutFolder::Licenses
+            )))
             .is_none()
     );
     assert!(matches!(
-        state.act(Action::OpenFolder(AboutFolder::Config)),
-        Some(Job::OpenFolder(path)) if path.as_path() == std::path::Path::new("C:\\Users\\Test\\Rosetun")
+        state.act(Action::Settings(SettingsAction::OpenFolder(AboutFolder::Config))),
+        Some(Job::Settings(SettingsJob::OpenFolder(path))) if path.as_path() == std::path::Path::new("C:\\Users\\Test\\Rosetun")
     ));
     assert!(state.operations.settings.is_some());
-    state.reduce(WorkerEvent::OpenFolder(Err(std::io::Error::new(
-        std::io::ErrorKind::NotFound,
-        "explorer unavailable",
-    ))));
+    state.reduce(WorkerEvent::Settings(
+        crate::worker::SettingsEvent::OpenFolder(Err(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "explorer unavailable",
+        ))),
+    ));
     assert!(state.operations.settings.is_none());
     assert_eq!(
         state.operation_error.as_deref(),
@@ -837,8 +1083,8 @@ fn folder_launch_uses_the_worker_and_reports_failures() {
     let licenses = PathBuf::from("C:\\Program Files\\Rosetun\\licenses");
     state.settings.screen.licenses_folder = Some(licenses.clone());
     assert!(matches!(
-        state.act(Action::OpenFolder(AboutFolder::Licenses)),
-        Some(Job::OpenFolder(path)) if path == licenses
+        state.act(Action::Settings(SettingsAction::OpenFolder(AboutFolder::Licenses))),
+        Some(Job::Settings(SettingsJob::OpenFolder(path))) if path == licenses
     ));
 }
 
@@ -888,8 +1134,10 @@ fn reality_rejection_button_persists_auto_before_connect() {
         failure_kind: Some(FailureKind::ServerRejected),
     };
     assert!(matches!(
-        state.act(Action::EnableXrayAutoAndConnect),
-        Some(Job::Setting(SettingChange::Xray(XrayUse::Auto)))
+        state.act(Action::Settings(SettingsAction::EnableXrayAutoAndConnect)),
+        Some(Job::Settings(SettingsJob::Setting(SettingChange::Xray(
+            XrayUse::Auto
+        ))))
     ));
     assert!(state.take_xray_connect().is_none());
     let mut saved = state.config.clone();
@@ -898,11 +1146,13 @@ fn reality_rejection_button_persists_auto_before_connect() {
         generation: 1,
         config: saved,
     });
-    state.reduce(WorkerEvent::Setting(
-        SettingChange::Xray(XrayUse::Auto),
-        Ok(()),
+    state.reduce(WorkerEvent::Settings(
+        crate::worker::SettingsEvent::Setting(SettingChange::Xray(XrayUse::Auto), Ok(())),
     ));
-    assert!(matches!(state.take_xray_connect(), Some(Job::Connect(_))));
+    assert!(matches!(
+        state.take_xray_connect(),
+        Some(Job::Connection(ConnectionJob::Connect(_)))
+    ));
     assert!(state.take_xray_connect().is_none());
 }
 
@@ -923,11 +1173,17 @@ fn xhttp_without_xray_blocks_connect_and_offers_xray_first() {
     state.status.state = ConnectionState::Disconnected;
     assert!(state.xhttp_without_xray());
     assert_eq!(state.primary_action(), PrimaryAction::Disabled);
-    assert!(state.act(Action::Primary).is_none());
+    assert!(
+        state
+            .act(Action::Connection(ConnectionAction::Primary))
+            .is_none()
+    );
 
     assert!(matches!(
-        state.act(Action::EnableXrayAutoAndConnect),
-        Some(Job::Setting(SettingChange::Xray(XrayUse::Auto)))
+        state.act(Action::Settings(SettingsAction::EnableXrayAutoAndConnect)),
+        Some(Job::Settings(SettingsJob::Setting(SettingChange::Xray(
+            XrayUse::Auto
+        ))))
     ));
     let mut saved = state.config.clone();
     saved.settings.xray = XrayUse::Auto;
@@ -935,11 +1191,13 @@ fn xhttp_without_xray_blocks_connect_and_offers_xray_first() {
         generation: 1,
         config: saved,
     });
-    state.reduce(WorkerEvent::Setting(
-        SettingChange::Xray(XrayUse::Auto),
-        Ok(()),
+    state.reduce(WorkerEvent::Settings(
+        crate::worker::SettingsEvent::Setting(SettingChange::Xray(XrayUse::Auto), Ok(())),
     ));
-    assert!(matches!(state.take_xray_connect(), Some(Job::Connect(_))));
+    assert!(matches!(
+        state.take_xray_connect(),
+        Some(Job::Connection(ConnectionJob::Connect(_)))
+    ));
 }
 
 fn state_with_unreadable_config() -> State {
@@ -962,16 +1220,26 @@ fn unreadable_settings_still_open_their_folder_and_collect_a_report() {
     assert!(!state.can_reset_settings());
 
     assert!(matches!(
-        state.act(Action::OpenFolder(AboutFolder::Config)),
-        Some(Job::OpenFolder(path)) if path.as_path() == std::path::Path::new(r"C:\Users\Test\Rosetun")
+        state.act(Action::Settings(SettingsAction::OpenFolder(AboutFolder::Config))),
+        Some(Job::Settings(SettingsJob::OpenFolder(path))) if path.as_path() == std::path::Path::new(r"C:\Users\Test\Rosetun")
     ));
-    state.reduce(WorkerEvent::OpenFolder(Ok(())));
+    state.reduce(WorkerEvent::Settings(
+        crate::worker::SettingsEvent::OpenFolder(Ok(())),
+    ));
     assert!(matches!(
-        state.act(Action::SaveReport),
-        Some(Job::SaveReport { .. })
+        state.act(Action::Settings(SettingsAction::SaveReport)),
+        Some(Job::Settings(SettingsJob::SaveReport { .. }))
     ));
-    assert!(state.act(Action::RequestResetSettings).is_none());
-    assert!(state.act(Action::ConfirmResetSettings).is_none());
+    assert!(
+        state
+            .act(Action::Settings(SettingsAction::RequestResetSettings))
+            .is_none()
+    );
+    assert!(
+        state
+            .act(Action::Settings(SettingsAction::ConfirmResetSettings))
+            .is_none()
+    );
 }
 
 #[test]
@@ -1027,8 +1295,10 @@ fn a_short_save_leaves_the_settings_looking_available() {
     };
     state.set_frame_time(10_000);
     assert!(matches!(
-        state.act(Action::SetReduceMotion(true)),
-        Some(Job::Setting(SettingChange::ReduceMotion(true)))
+        state.act(Action::Settings(SettingsAction::SetReduceMotion(true))),
+        Some(Job::Settings(SettingsJob::Setting(
+            SettingChange::ReduceMotion(true)
+        )))
     ));
     assert!(!state.settings_busy_shown(10_000));
     assert!(!state.settings_busy_shown(10_399));
@@ -1045,9 +1315,8 @@ fn a_short_save_leaves_the_settings_looking_available() {
     assert!(!state.can_open_folders());
     assert_eq!(state.settings_busy_wake(), None);
 
-    state.reduce(WorkerEvent::Setting(
-        SettingChange::ReduceMotion(true),
-        Ok(()),
+    state.reduce(WorkerEvent::Settings(
+        crate::worker::SettingsEvent::Setting(SettingChange::ReduceMotion(true), Ok(())),
     ));
     assert!(state.can_edit_settings());
     assert_eq!(state.settings_busy_wake(), None);
@@ -1062,12 +1331,18 @@ fn a_change_during_a_save_is_queued_and_sent_after_it() {
         ..State::default()
     };
     assert!(matches!(
-        state.act(Action::SetAccent(AccentPreset::TokyoNight)),
-        Some(Job::SetAccent(AccentPreset::TokyoNight))
+        state.act(Action::Settings(SettingsAction::SetAccent(
+            AccentPreset::TokyoNight
+        ))),
+        Some(Job::Settings(SettingsJob::SetAccent(
+            AccentPreset::TokyoNight
+        )))
     ));
     assert!(
         state
-            .act(Action::SetLanguage(LanguageSetting::Russian))
+            .act(Action::Settings(SettingsAction::SetLanguage(
+                LanguageSetting::Russian
+            )))
             .is_none()
     );
     assert!(state.take_queued_setting().is_none());
@@ -1078,10 +1353,14 @@ fn a_change_during_a_save_is_queued_and_sent_after_it() {
         generation: 1,
         config,
     });
-    state.reduce(WorkerEvent::SetAccent(Ok(())));
+    state.reduce(WorkerEvent::Settings(
+        crate::worker::SettingsEvent::SetAccent(Ok(())),
+    ));
     assert!(matches!(
         state.take_queued_setting(),
-        Some(Job::SetLanguage(LanguageSetting::Russian))
+        Some(Job::Settings(SettingsJob::SetLanguage(
+            LanguageSetting::Russian
+        )))
     ));
     assert!(state.operations.settings.is_some());
     assert!(state.take_queued_setting().is_none());
@@ -1096,15 +1375,27 @@ fn repeated_clicks_on_one_setting_save_only_the_last() {
         ..State::default()
     };
     assert!(matches!(
-        state.act(Action::SetAccent(AccentPreset::TokyoNight)),
-        Some(Job::SetAccent(AccentPreset::TokyoNight))
+        state.act(Action::Settings(SettingsAction::SetAccent(
+            AccentPreset::TokyoNight
+        ))),
+        Some(Job::Settings(SettingsJob::SetAccent(
+            AccentPreset::TokyoNight
+        )))
     ));
     assert!(
         state
-            .act(Action::SetAccent(AccentPreset::Everforest))
+            .act(Action::Settings(SettingsAction::SetAccent(
+                AccentPreset::Everforest
+            )))
             .is_none()
     );
-    assert!(state.act(Action::SetAccent(AccentPreset::Rose)).is_none());
+    assert!(
+        state
+            .act(Action::Settings(SettingsAction::SetAccent(
+                AccentPreset::Rose
+            )))
+            .is_none()
+    );
 
     let mut config = state.config.clone();
     config.interface.accent = AccentPreset::TokyoNight;
@@ -1112,10 +1403,12 @@ fn repeated_clicks_on_one_setting_save_only_the_last() {
         generation: 1,
         config,
     });
-    state.reduce(WorkerEvent::SetAccent(Ok(())));
+    state.reduce(WorkerEvent::Settings(
+        crate::worker::SettingsEvent::SetAccent(Ok(())),
+    ));
     assert!(matches!(
         state.take_queued_setting(),
-        Some(Job::SetAccent(AccentPreset::Rose))
+        Some(Job::Settings(SettingsJob::SetAccent(AccentPreset::Rose)))
     ));
     let mut config = state.config.clone();
     config.interface.accent = AccentPreset::Rose;
@@ -1123,7 +1416,9 @@ fn repeated_clicks_on_one_setting_save_only_the_last() {
         generation: 2,
         config,
     });
-    state.reduce(WorkerEvent::SetAccent(Ok(())));
+    state.reduce(WorkerEvent::Settings(
+        crate::worker::SettingsEvent::SetAccent(Ok(())),
+    ));
     assert!(state.take_queued_setting().is_none());
 }
 
@@ -1136,30 +1431,40 @@ fn different_settings_queued_during_a_save_go_out_in_order() {
         ..State::default()
     };
     assert!(matches!(
-        state.act(Action::SetReduceMotion(true)),
-        Some(Job::Setting(SettingChange::ReduceMotion(true)))
+        state.act(Action::Settings(SettingsAction::SetReduceMotion(true))),
+        Some(Job::Settings(SettingsJob::Setting(
+            SettingChange::ReduceMotion(true)
+        )))
     ));
-    assert!(state.act(Action::SetCheckUpdates(false)).is_none());
     assert!(
         state
-            .act(Action::SetAccent(AccentPreset::Everforest))
+            .act(Action::Settings(SettingsAction::SetCheckUpdates(false)))
             .is_none()
     );
-    state.reduce(WorkerEvent::Setting(
-        SettingChange::ReduceMotion(true),
-        Ok(()),
+    assert!(
+        state
+            .act(Action::Settings(SettingsAction::SetAccent(
+                AccentPreset::Everforest
+            )))
+            .is_none()
+    );
+    state.reduce(WorkerEvent::Settings(
+        crate::worker::SettingsEvent::Setting(SettingChange::ReduceMotion(true), Ok(())),
     ));
     assert!(matches!(
         state.take_queued_setting(),
-        Some(Job::Setting(SettingChange::CheckUpdates(false)))
+        Some(Job::Settings(SettingsJob::Setting(
+            SettingChange::CheckUpdates(false)
+        )))
     ));
-    state.reduce(WorkerEvent::Setting(
-        SettingChange::CheckUpdates(false),
-        Ok(()),
+    state.reduce(WorkerEvent::Settings(
+        crate::worker::SettingsEvent::Setting(SettingChange::CheckUpdates(false), Ok(())),
     ));
     assert!(matches!(
         state.take_queued_setting(),
-        Some(Job::SetAccent(AccentPreset::Everforest))
+        Some(Job::Settings(SettingsJob::SetAccent(
+            AccentPreset::Everforest
+        )))
     ));
 }
 
@@ -1172,33 +1477,45 @@ fn a_failed_save_keeps_its_error_and_the_queue_behind_it() {
         ..State::default()
     };
     assert!(matches!(
-        state.act(Action::SetReduceMotion(true)),
-        Some(Job::Setting(SettingChange::ReduceMotion(true)))
+        state.act(Action::Settings(SettingsAction::SetReduceMotion(true))),
+        Some(Job::Settings(SettingsJob::Setting(
+            SettingChange::ReduceMotion(true)
+        )))
     ));
     assert!(
         state
-            .act(Action::SetAccent(AccentPreset::Everforest))
+            .act(Action::Settings(SettingsAction::SetAccent(
+                AccentPreset::Everforest
+            )))
             .is_none()
     );
-    state.reduce(WorkerEvent::Setting(
-        SettingChange::ReduceMotion(true),
-        Err(rosetun_core::SettingsError::Store(StoreError::NoConfigDir)),
+    state.reduce(WorkerEvent::Settings(
+        crate::worker::SettingsEvent::Setting(
+            SettingChange::ReduceMotion(true),
+            Err(rosetun_core::SettingsError::Store(StoreError::NoConfigDir)),
+        ),
     ));
     let error = Some("could not determine the configuration directory");
     assert_eq!(state.operation_error.as_deref(), error);
 
     assert!(matches!(
         state.take_queued_setting(),
-        Some(Job::SetAccent(AccentPreset::Everforest))
+        Some(Job::Settings(SettingsJob::SetAccent(
+            AccentPreset::Everforest
+        )))
     ));
     assert_eq!(state.operation_error.as_deref(), error);
-    state.reduce(WorkerEvent::SetAccent(Ok(())));
+    state.reduce(WorkerEvent::Settings(
+        crate::worker::SettingsEvent::SetAccent(Ok(())),
+    ));
     assert_eq!(state.operation_error.as_deref(), error);
     assert!(state.take_queued_setting().is_none());
 
     assert!(matches!(
-        state.act(Action::SetReduceMotion(true)),
-        Some(Job::Setting(SettingChange::ReduceMotion(true)))
+        state.act(Action::Settings(SettingsAction::SetReduceMotion(true))),
+        Some(Job::Settings(SettingsJob::Setting(
+            SettingChange::ReduceMotion(true)
+        )))
     ));
     assert!(state.operation_error.is_none());
 }
@@ -1211,7 +1528,7 @@ fn state_with_fragment_screen(xray: XrayUse) -> State {
         generation: 1,
         config,
     });
-    state.act(Action::OpenSettings);
+    state.act(Action::Settings(SettingsAction::OpenSettings));
     state
 }
 
@@ -1229,7 +1546,7 @@ fn the_fragment_form_starts_from_the_saved_values() {
         generation: 1,
         config,
     });
-    state.act(Action::OpenSettings);
+    state.act(Action::Settings(SettingsAction::OpenSettings));
     let screen = &state.settings.screen;
     assert_eq!(screen.fragment_packets, "1-3");
     assert_eq!(screen.fragment_length, "100-200");
@@ -1239,13 +1556,21 @@ fn the_fragment_form_starts_from_the_saved_values() {
 #[test]
 fn fragmentation_cannot_be_turned_on_while_xray_is_off() {
     let mut state = state_with_fragment_screen(XrayUse::Off);
-    assert!(state.act(Action::SetTlsFragment(true)).is_none());
-    assert!(state.act(Action::SaveTlsFragment).is_none());
+    assert!(
+        state
+            .act(Action::Settings(SettingsAction::SetTlsFragment(true)))
+            .is_none()
+    );
+    assert!(
+        state
+            .act(Action::Settings(SettingsAction::SaveTlsFragment))
+            .is_none()
+    );
     assert!(state.operations.settings.is_none());
 
     let mut state = state_with_fragment_screen(XrayUse::Auto);
-    let Some(Job::Setting(SettingChange::TlsFragment(fragment))) =
-        state.act(Action::SetTlsFragment(true))
+    let Some(Job::Settings(SettingsJob::Setting(SettingChange::TlsFragment(fragment)))) =
+        state.act(Action::Settings(SettingsAction::SetTlsFragment(true)))
     else {
         panic!("expected a fragmentation job");
     };
@@ -1282,7 +1607,9 @@ fn a_wrong_fragment_value_blocks_saving_and_a_right_one_saves_with_the_switch_as
             "{field} {value:?}"
         );
         assert!(
-            state.act(Action::SaveTlsFragment).is_none(),
+            state
+                .act(Action::Settings(SettingsAction::SaveTlsFragment))
+                .is_none(),
             "{field} {value:?}"
         );
     }
@@ -1291,10 +1618,14 @@ fn a_wrong_fragment_value_blocks_saving_and_a_right_one_saves_with_the_switch_as
         .settings
         .screen
         .sync_fragment(&state.config.settings.tls_fragment);
-    assert!(state.act(Action::SaveTlsFragment).is_none());
+    assert!(
+        state
+            .act(Action::Settings(SettingsAction::SaveTlsFragment))
+            .is_none()
+    );
     state.settings.screen.fragment_length = "100-200".into();
-    let Some(Job::Setting(SettingChange::TlsFragment(fragment))) =
-        state.act(Action::SaveTlsFragment)
+    let Some(Job::Settings(SettingsJob::Setting(SettingChange::TlsFragment(fragment)))) =
+        state.act(Action::Settings(SettingsAction::SaveTlsFragment))
     else {
         panic!("expected a fragmentation job");
     };
@@ -1316,12 +1647,14 @@ fn unsaved_fragment_input_survives_a_config_reload_until_it_is_saved() {
     assert_eq!(state.settings.screen.fragment_length, "100-200");
 
     state.config.settings.tls_fragment.enabled = true;
-    let Some(Job::Setting(change @ SettingChange::TlsFragment(_))) =
-        state.act(Action::SaveTlsFragment)
+    let Some(Job::Settings(SettingsJob::Setting(change @ SettingChange::TlsFragment(_)))) =
+        state.act(Action::Settings(SettingsAction::SaveTlsFragment))
     else {
         panic!("expected a fragmentation job");
     };
-    state.reduce(WorkerEvent::Setting(change, Ok(())));
+    state.reduce(WorkerEvent::Settings(
+        crate::worker::SettingsEvent::Setting(change, Ok(())),
+    ));
     assert!(!state.settings.screen.fragment_dirty);
 }
 
@@ -1335,17 +1668,25 @@ fn proxy_config(state: &mut State, generation: u64) {
 fn turning_the_kill_switch_on_in_the_proxy_mode_asks_first() {
     let mut state = connected_state_for_apply();
     proxy_config(&mut state, 100);
-    assert!(state.act(Action::SetKillSwitch(true)).is_none());
+    assert!(
+        state
+            .act(Action::Connection(ConnectionAction::SetKillSwitch(true)))
+            .is_none()
+    );
     assert!(state.proxy_kill_switch_confirmation);
     assert!(!state.operations.kill_switch);
 
-    assert!(state.act(Action::CancelProxyKillSwitch).is_none());
+    assert!(
+        state
+            .act(Action::Connection(ConnectionAction::CancelProxyKillSwitch))
+            .is_none()
+    );
     assert!(!state.proxy_kill_switch_confirmation);
 
-    state.act(Action::SetKillSwitch(true));
+    state.act(Action::Connection(ConnectionAction::SetKillSwitch(true)));
     assert!(matches!(
-        state.act(Action::ConfirmProxyKillSwitch),
-        Some(Job::SetKillSwitch(true))
+        state.act(Action::Connection(ConnectionAction::ConfirmProxyKillSwitch)),
+        Some(Job::Connection(ConnectionJob::SetKillSwitch(true)))
     ));
     assert!(!state.proxy_kill_switch_confirmation);
 }
@@ -1354,16 +1695,16 @@ fn turning_the_kill_switch_on_in_the_proxy_mode_asks_first() {
 fn the_kill_switch_of_the_tunnel_mode_and_turning_it_off_ask_nothing() {
     let mut state = connected_state_for_apply();
     assert!(matches!(
-        state.act(Action::SetKillSwitch(true)),
-        Some(Job::SetKillSwitch(true))
+        state.act(Action::Connection(ConnectionAction::SetKillSwitch(true))),
+        Some(Job::Connection(ConnectionJob::SetKillSwitch(true)))
     ));
     assert!(!state.proxy_kill_switch_confirmation);
 
     let mut state = connected_state_for_apply();
     proxy_config(&mut state, 100);
     assert!(matches!(
-        state.act(Action::SetKillSwitch(false)),
-        Some(Job::SetKillSwitch(false))
+        state.act(Action::Connection(ConnectionAction::SetKillSwitch(false))),
+        Some(Job::Connection(ConnectionJob::SetKillSwitch(false)))
     ));
 }
 
@@ -1371,10 +1712,14 @@ fn the_kill_switch_of_the_tunnel_mode_and_turning_it_off_ask_nothing() {
 fn a_change_of_mode_waits_until_an_explicit_protected_apply() {
     let mut state = connected_state_for_apply();
     assert!(state.take_local_proxy_apply().is_none());
-    let job = state.act(Action::SetConnectionMode(ConnectionMode::SystemProxy));
+    let job = state.act(Action::Settings(SettingsAction::SetConnectionMode(
+        ConnectionMode::SystemProxy,
+    )));
     assert!(matches!(
         job,
-        Some(Job::Setting(SettingChange::ConnectionMode(_)))
+        Some(Job::Settings(SettingsJob::Setting(
+            SettingChange::ConnectionMode(_)
+        )))
     ));
     // Still saving: the new mode is not in the config yet.
     assert!(state.take_local_proxy_apply().is_none());
@@ -1388,14 +1733,18 @@ fn a_change_of_mode_waits_until_an_explicit_protected_apply() {
         state.apply_request().unwrap().settings.connection_mode,
         ConnectionMode::Tun
     );
-    let Some(Job::Apply(request)) = state.act(Action::ApplyConnectionMode) else {
+    let Some(Job::Session(SessionJob::Apply(request))) =
+        state.act(Action::Session(SessionAction::ApplyConnectionMode))
+    else {
         panic!("explicit reconnect uses the protected apply path");
     };
     assert_eq!(
         request.settings.connection_mode,
         ConnectionMode::SystemProxy
     );
-    state.reduce(WorkerEvent::Apply(Ok(*request)));
+    state.reduce(WorkerEvent::Session(crate::worker::SessionEvent::Apply(
+        Ok(*request),
+    )));
     assert!(!state.connection_mode_next_connect());
     assert!(state.take_local_proxy_apply().is_none(), "only once");
 }
@@ -1429,16 +1778,20 @@ fn system_proxy_mode_is_blocked_while_program_rules_are_enabled() {
     assert!(state.system_proxy_blocked_by_rules());
     assert!(
         state
-            .act(Action::SetConnectionMode(ConnectionMode::SystemProxy))
+            .act(Action::Settings(SettingsAction::SetConnectionMode(
+                ConnectionMode::SystemProxy
+            )))
             .is_none()
     );
 
     // Switching back to TUN remains allowed even if already in proxy mode.
     state.config.settings.connection_mode = ConnectionMode::SystemProxy;
     assert!(matches!(
-        state.act(Action::SetConnectionMode(ConnectionMode::Tun)),
-        Some(Job::Setting(SettingChange::ConnectionMode(
+        state.act(Action::Settings(SettingsAction::SetConnectionMode(
             ConnectionMode::Tun
+        ))),
+        Some(Job::Settings(SettingsJob::Setting(
+            SettingChange::ConnectionMode(ConnectionMode::Tun)
         )))
     ));
 }
@@ -1471,17 +1824,27 @@ fn changing_mode_waits_until_temporary_rules_are_loaded() {
     let mut state = connected_state_for_apply();
     proxy_config(&mut state, 100);
     state.session.temporary_rules_loaded = false;
-    assert!(state.act(Action::ApplyConnectionMode).is_none());
+    assert!(
+        state
+            .act(Action::Session(SessionAction::ApplyConnectionMode))
+            .is_none()
+    );
     assert!(!state.operations.helper);
 }
 
 #[test]
 fn a_port_below_the_allowed_range_is_not_saved() {
     let mut state = connected_state_for_apply();
-    assert!(state.act(Action::SetLocalProxyPort(80)).is_none());
+    assert!(
+        state
+            .act(Action::Settings(SettingsAction::SetLocalProxyPort(80)))
+            .is_none()
+    );
     assert!(matches!(
-        state.act(Action::SetLocalProxyPort(20808)),
-        Some(Job::Setting(SettingChange::LocalProxyPort(20808)))
+        state.act(Action::Settings(SettingsAction::SetLocalProxyPort(20808))),
+        Some(Job::Settings(SettingsJob::Setting(
+            SettingChange::LocalProxyPort(20808)
+        )))
     ));
 }
 
@@ -1517,10 +1880,12 @@ fn the_address_for_other_devices_is_read_only_while_it_shows() {
     state.config.settings.local_proxy.share_on_lan = true;
     assert!(matches!(
         state.take_lan_address(),
-        Some(Job::ReadLanAddress)
+        Some(Job::Connection(ConnectionJob::ReadLanAddress))
     ));
     assert!(state.take_lan_address().is_none(), "one read at a time");
-    state.reduce(WorkerEvent::LanAddress(Some("192.0.2.5".parse().unwrap())));
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::LanAddress(Some("192.0.2.5".parse().unwrap())),
+    ));
     assert_eq!(
         state.system_proxy.lan_address,
         Some("192.0.2.5".parse().unwrap())
@@ -1530,7 +1895,9 @@ fn the_address_for_other_devices_is_read_only_while_it_shows() {
 #[test]
 fn a_settings_caption_opens_the_screen_and_the_requested_section() {
     let mut state = State::default();
-    state.act(Action::OpenSettingsSection(SettingsSection::Connection));
+    state.act(Action::Settings(SettingsAction::OpenSettingsSection(
+        SettingsSection::Connection,
+    )));
     assert_eq!(state.screen, Screen::Settings);
     assert_eq!(state.settings.screen.section, SettingsSection::Connection);
 }

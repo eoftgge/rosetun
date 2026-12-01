@@ -139,13 +139,17 @@ fn connected_state_for_apply() -> State {
     state.config.rule_sets.push(rule_set("1"));
     state.config.active_rule_set = Some(RuleSetId::new("1"));
     let request = ConnectRequest::from_config(&state.config).unwrap();
-    state.reduce(WorkerEvent::Connect(Ok(request)));
-    state.reduce(WorkerEvent::Status(Status {
-        state: ConnectionState::Connected,
-        node: Some(NodeId::new("node")),
-        since_unix: Some(now_unix().saturating_sub(30)),
-        ..Status::default()
-    }));
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::Connect(Ok(request)),
+    ));
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::Status(Status {
+            state: ConnectionState::Connected,
+            node: Some(NodeId::new("node")),
+            since_unix: Some(now_unix().saturating_sub(30)),
+            ..Status::default()
+        }),
+    ));
     state
 }
 
@@ -172,7 +176,7 @@ fn temporary_dialog(state: &mut State, domain: &str) {
 }
 
 fn complete_applied_restore(state: &mut State) -> AppliedSnapshot {
-    let Some(Job::RestoreApplied(snapshot)) = state.take_restore() else {
+    let Some(Job::Session(SessionJob::RestoreApplied(snapshot))) = state.take_restore() else {
         panic!("failed apply must restore the running configuration");
     };
     let failed = AppliedSnapshot::from_config(&state.config);
@@ -193,7 +197,9 @@ fn complete_applied_restore(state: &mut State) -> AppliedSnapshot {
         generation: state.config_generation + 1,
         config: restored,
     });
-    state.reduce(WorkerEvent::RestoreApplied(Ok(failed.clone())));
+    state.reduce(WorkerEvent::Session(
+        crate::worker::SessionEvent::RestoreApplied(Ok(failed.clone())),
+    ));
     failed
 }
 

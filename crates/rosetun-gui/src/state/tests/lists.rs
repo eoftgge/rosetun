@@ -28,9 +28,11 @@ fn geosite_state() -> State {
     added.format = ListFormat::GeoSite;
     added.categories = ["alpha", "beta", "google"].map(str::to_owned).to_vec();
     state.config.lists.push(added);
-    state.act(Action::OpenRules);
-    state.act(Action::OpenAddRule);
-    state.act(Action::SelectRuleInput(RuleInputKind::List));
+    state.act(Action::Rules(RulesAction::OpenRules));
+    state.act(Action::Rules(RulesAction::OpenAddRule));
+    state.act(Action::Rules(RulesAction::SelectRuleInput(
+        RuleInputKind::List,
+    )));
     state
         .rules
         .screen
@@ -50,7 +52,8 @@ fn selected_list_categories_submit_one_ordered_batch() {
     }
     dialog.toggle_category("beta");
     assert_eq!(dialog.selected_categories, ["google", "alpha", "beta"]);
-    let Some(Job::AddRules(_, matchers, RuleDestination::Proxy)) = state.act(Action::SubmitAddRule)
+    let Some(Job::Rules(RulesJob::AddRules(_, matchers, RuleDestination::Proxy))) =
+        state.act(Action::Rules(RulesAction::SubmitAddRule))
     else {
         panic!("list categories must produce one batch job");
     };
@@ -70,14 +73,18 @@ fn attribute_category_from_search_submits_and_invalid_batch_stays_open() {
     dialog.category_filter = "google@cn".into();
     dialog.toggle_category("google@cn");
     assert!(
-        matches!(state.act(Action::SubmitAddRule), Some(Job::AddRules(_, rules, _))
+        matches!(state.act(Action::Rules(RulesAction::SubmitAddRule)), Some(Job::Rules(RulesJob::AddRules(_, rules, _)))
         if matches!(&rules[0], RuleMatcher::List { category: Some(category), .. } if category == "google@cn"))
     );
 
     let mut state = geosite_state();
     state.rules.screen.add.as_mut().unwrap().selected_categories =
         vec!["google".into(), "missing".into()];
-    assert!(state.act(Action::SubmitAddRule).is_none());
+    assert!(
+        state
+            .act(Action::Rules(RulesAction::SubmitAddRule))
+            .is_none()
+    );
     let dialog = state.rules.screen.add.as_ref().unwrap();
     assert!(dialog.error.is_some());
     assert!(!dialog.busy);
@@ -115,7 +122,11 @@ fn list_batch_limit_includes_existing_rules_in_the_selected_set() {
     assert!(!dialog.exceeds_list_limit(existing, true));
     dialog.toggle_category("beta");
     assert!(dialog.exceeds_list_limit(existing, true));
-    assert!(state.act(Action::SubmitAddRule).is_none());
+    assert!(
+        state
+            .act(Action::Rules(RulesAction::SubmitAddRule))
+            .is_none()
+    );
     assert!(!state.rules.screen.add.as_ref().unwrap().busy);
     state
         .rules
@@ -125,15 +136,15 @@ fn list_batch_limit_includes_existing_rules_in_the_selected_set() {
         .unwrap()
         .toggle_category("beta");
     assert!(matches!(
-        state.act(Action::SubmitAddRule),
-        Some(Job::AddRules(_, _, _))
+        state.act(Action::Rules(RulesAction::SubmitAddRule)),
+        Some(Job::Rules(RulesJob::AddRules(_, _, _)))
     ));
 }
 
 #[test]
 fn editing_list_rule_keeps_one_category() {
     let mut state = geosite_state();
-    state.act(Action::CancelAddRule);
+    state.act(Action::Rules(RulesAction::CancelAddRule));
     let id = RuleId::new("list-edit");
     state.config.rule_sets[1].rules.push(Rule {
         id: id.clone(),
@@ -145,13 +156,13 @@ fn editing_list_rule_keeps_one_category() {
         target: RuleTarget::Proxy,
         exit: None,
     });
-    state.act(Action::OpenEditRule(id));
+    state.act(Action::Rules(RulesAction::OpenEditRule(id)));
     let dialog = state.rules.screen.add.as_mut().unwrap();
     assert_eq!(dialog.selected_categories, ["alpha"]);
     dialog.toggle_category("beta");
     assert_eq!(dialog.selected_categories, ["beta"]);
     assert!(
-        matches!(state.act(Action::SubmitAddRule), Some(Job::UpdateRule(_, _, RuleMatcher::List { category: Some(category), .. }, _)) if category == "beta")
+        matches!(state.act(Action::Rules(RulesAction::SubmitAddRule)), Some(Job::Rules(RulesJob::UpdateRule(_, _, RuleMatcher::List { category: Some(category), .. }, _))) if category == "beta")
     );
 }
 
@@ -172,7 +183,9 @@ fn temporary_list_batch_applies_three_rules_together() {
     dialog.temporary_only = true;
     state.rules.screen.selected_set = Some(RuleSetId::new("1"));
     state.rules.screen.add = Some(dialog);
-    let Some(Job::Apply(request)) = state.act(Action::SubmitAddRule) else {
+    let Some(Job::Session(SessionJob::Apply(request))) =
+        state.act(Action::Rules(RulesAction::SubmitAddRule))
+    else {
         panic!("a temporary list batch must produce one apply job");
     };
     let categories: Vec<_> = request
@@ -196,16 +209,18 @@ fn adding_url_list_keeps_detection_result_in_dialog() {
         config_ready: true,
         ..State::default()
     };
-    state.act(Action::OpenAddList);
+    state.act(Action::Lists(ListsAction::OpenAddList));
     let dialog = state.lists.add.as_mut().unwrap();
     dialog.update_url("https://example.com/lists/sites.txt?token=private".into());
     assert_eq!(dialog.name, "sites");
     assert!(matches!(
-        state.act(Action::SubmitAddList),
-        Some(Job::AddListUrl(url, name)) if url.ends_with("token=private") && name == "sites"
+        state.act(Action::Lists(ListsAction::SubmitAddList)),
+        Some(Job::Lists(ListsJob::AddListUrl(url, name))) if url.ends_with("token=private") && name == "sites"
     ));
     let added = list("1", ListSource::Url("https://example.com/sites.txt".into()));
-    state.reduce(WorkerEvent::AddList(Ok((added.clone(), Some(56)))));
+    state.reduce(WorkerEvent::Lists(crate::worker::ListsEvent::AddList(Ok(
+        (added.clone(), Some(56)),
+    ))));
     assert_eq!(
         state.lists.add.as_ref().unwrap().result,
         Some((ListFormat::Text, 0, Some(56)))
@@ -238,20 +253,20 @@ fn adding_file_list_uses_only_a_transient_path() {
         config_ready: true,
         ..State::default()
     };
-    state.act(Action::OpenAddList);
+    state.act(Action::Lists(ListsAction::OpenAddList));
     assert!(matches!(
-        state.act(Action::BrowseListFile),
-        Some(Job::BrowseListFile)
+        state.act(Action::Lists(ListsAction::BrowseListFile)),
+        Some(Job::Lists(ListsJob::BrowseListFile))
     ));
-    state.reduce(WorkerEvent::BrowsedListFile(Some(PathBuf::from(
-        "C:/lists/example.srs",
-    ))));
+    state.reduce(WorkerEvent::Lists(
+        crate::worker::ListsEvent::BrowsedListFile(Some(PathBuf::from("C:/lists/example.srs"))),
+    ));
     let dialog = state.lists.add.as_ref().unwrap();
     assert_eq!(dialog.name, "example");
     assert_eq!(dialog.url, "");
     assert!(matches!(
-        state.act(Action::SubmitAddList),
-        Some(Job::AddListFile(path, name)) if path == std::path::Path::new("C:/lists/example.srs") && name == "example"
+        state.act(Action::Lists(ListsAction::SubmitAddList)),
+        Some(Job::Lists(ListsJob::AddListFile(path, name))) if path == std::path::Path::new("C:/lists/example.srs") && name == "example"
     ));
     let added = list(
         "1",
@@ -259,7 +274,9 @@ fn adding_file_list_uses_only_a_transient_path() {
             original_name: "example.srs".into(),
         },
     );
-    state.reduce(WorkerEvent::AddList(Ok((added.clone(), None))));
+    state.reduce(WorkerEvent::Lists(crate::worker::ListsEvent::AddList(Ok(
+        (added.clone(), None),
+    ))));
     let mut config = state.config.clone();
     config.lists.push(added);
     state.reduce(WorkerEvent::Config {
@@ -281,20 +298,20 @@ fn used_list_cannot_be_removed_and_switching_tabs_preserves_rule_selection() {
         list: list.id.clone(),
         category: None,
     };
-    state.act(Action::OpenRules);
+    state.act(Action::Rules(RulesAction::OpenRules));
     let selected = state.rules.screen.selected_set.clone();
-    state.act(Action::SelectRule {
+    state.act(Action::Rules(RulesAction::SelectRule {
         rule: state.config.rule_sets[1].rules[0].id.clone(),
         additive: false,
         range: false,
-    });
+    }));
     let rule_selection = state.rules.screen.selected_rules.clone();
-    state.act(Action::ShowLists);
+    state.act(Action::Lists(ListsAction::ShowLists));
     assert_eq!(state.lists.tab, RulesTab::Lists);
-    state.act(Action::ShowRuleSets);
+    state.act(Action::Lists(ListsAction::ShowRuleSets));
     assert_eq!(state.rules.screen.selected_set, selected);
     assert_eq!(state.rules.screen.selected_rules, rule_selection);
-    state.act(Action::OpenRemoveList(list.id));
+    state.act(Action::Lists(ListsAction::OpenRemoveList(list.id)));
     assert!(state.lists.remove.is_none());
 }
 
@@ -305,27 +322,31 @@ fn stale_category_inspection_is_ignored_and_retried_for_new_config() {
         generation: 1,
         config: AppConfig::default(),
     });
-    let Some(Job::InspectListCategories { revision, .. }) = state.take_list_inspection() else {
+    let Some(Job::Lists(ListsJob::InspectListCategories { revision, .. })) =
+        state.take_list_inspection()
+    else {
         panic!("config must schedule inspection");
     };
     state.reduce(WorkerEvent::Config {
         generation: 2,
         config: AppConfig::default(),
     });
-    state.reduce(WorkerEvent::ListAvailability {
-        revision,
-        result: Ok(vec![rosetun_core::MissingListCategory {
-            set: None,
-            rule: RuleId::new("old"),
-            list: ListId::new("1"),
-            category: "old".into(),
-            last_good: false,
-        }]),
-    });
+    state.reduce(WorkerEvent::Lists(
+        crate::worker::ListsEvent::ListAvailability {
+            revision,
+            result: Ok(vec![rosetun_core::MissingListCategory {
+                set: None,
+                rule: RuleId::new("old"),
+                list: ListId::new("1"),
+                category: "old".into(),
+                last_good: false,
+            }]),
+        },
+    ));
     assert!(state.lists.missing.is_empty());
     assert!(matches!(
         state.take_list_inspection(),
-        Some(Job::InspectListCategories { revision: next, .. }) if next != revision
+        Some(Job::Lists(ListsJob::InspectListCategories { revision: next, .. })) if next != revision
     ));
 }
 
@@ -339,12 +360,18 @@ fn list_rule_requires_a_dat_category_and_submits_a_valid_matcher() {
     added.format = ListFormat::GeoSite;
     added.categories = vec!["example".into()];
     state.config.lists.push(added);
-    state.act(Action::OpenRules);
-    state.act(Action::OpenAddRule);
-    state.act(Action::SelectRuleInput(RuleInputKind::List));
+    state.act(Action::Rules(RulesAction::OpenRules));
+    state.act(Action::Rules(RulesAction::OpenAddRule));
+    state.act(Action::Rules(RulesAction::SelectRuleInput(
+        RuleInputKind::List,
+    )));
     let dialog = state.rules.screen.add.as_mut().unwrap();
     dialog.list = Some(ListId::new("1"));
-    assert!(state.act(Action::SubmitAddRule).is_none());
+    assert!(
+        state
+            .act(Action::Rules(RulesAction::SubmitAddRule))
+            .is_none()
+    );
     assert!(state.rules.screen.add.as_ref().unwrap().error.is_none());
     state
         .rules
@@ -354,8 +381,8 @@ fn list_rule_requires_a_dat_category_and_submits_a_valid_matcher() {
         .unwrap()
         .selected_categories
         .push("example@cn".into());
-    let Some(Job::AddRules(set, mut matchers, RuleDestination::Proxy)) =
-        state.act(Action::SubmitAddRule)
+    let Some(Job::Rules(RulesJob::AddRules(set, mut matchers, RuleDestination::Proxy))) =
+        state.act(Action::Rules(RulesAction::SubmitAddRule))
     else {
         panic!("a valid category must produce a list rule job");
     };
@@ -409,7 +436,9 @@ fn missing_categories_expose_fallback_and_disabled_states_then_clear() {
         generation: 1,
         config: state.config.clone(),
     });
-    let Some(Job::InspectListCategories { revision, .. }) = state.take_list_inspection() else {
+    let Some(Job::Lists(ListsJob::InspectListCategories { revision, .. })) =
+        state.take_list_inspection()
+    else {
         panic!("config must schedule inspection");
     };
     let item = rosetun_core::MissingListCategory {
@@ -419,10 +448,12 @@ fn missing_categories_expose_fallback_and_disabled_states_then_clear() {
         category: "example@cn".into(),
         last_good: true,
     };
-    state.reduce(WorkerEvent::ListAvailability {
-        revision,
-        result: Ok(vec![item.clone()]),
-    });
+    state.reduce(WorkerEvent::Lists(
+        crate::worker::ListsEvent::ListAvailability {
+            revision,
+            result: Ok(vec![item.clone()]),
+        },
+    ));
     assert_eq!(state.active_missing_categories(), 1);
     assert!(
         state
@@ -481,41 +512,49 @@ fn connected_state_with_list_rule() -> (State, ListId) {
     state.config.rule_sets.push(set);
     state.config.active_rule_set = Some(RuleSetId::new("1"));
     let request = ConnectRequest::from_config(&state.config).unwrap();
-    state.reduce(WorkerEvent::Connect(Ok(request)));
-    state.reduce(WorkerEvent::Status(Status {
-        state: ConnectionState::Connected,
-        node: Some(NodeId::new("node")),
-        ..Status::default()
-    }));
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::Connect(Ok(request)),
+    ));
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::Status(Status {
+            state: ConnectionState::Connected,
+            node: Some(NodeId::new("node")),
+            ..Status::default()
+        }),
+    ));
     (state, id)
 }
 
 fn background_update_list(state: &mut State, list: List) {
-    state.reduce(WorkerEvent::UpdateAll {
-        subscriptions: Ok(Vec::new()),
-        lists: Ok(vec![(list.id.clone(), Ok(list))]),
-    });
+    state.reduce(WorkerEvent::Subscriptions(
+        crate::worker::SubscriptionsEvent::UpdateAll {
+            subscriptions: Ok(Vec::new()),
+            lists: Ok(vec![(list.id.clone(), Ok(list))]),
+        },
+    ));
 }
 
 #[test]
 fn manual_update_of_active_list_applies_on_leave_and_clears_after_apply() {
     let (mut state, id) = connected_state_with_list_rule();
-    state.reduce(WorkerEvent::UpdateList {
+    state.reduce(WorkerEvent::Lists(crate::worker::ListsEvent::UpdateList {
         id: id.clone(),
         result: Ok(state.config.lists[0].clone()),
         manual: true,
-    });
+    }));
     assert!(matches!(
         state.lists.outcomes.get(&id),
         Some(ListOutcome::Updated {
             applies_later: false
         })
     ));
-    let Some(Job::Apply(request)) = state.apply_on_leave() else {
+    let Some(Job::Session(SessionJob::Apply(request))) = state.apply_on_leave() else {
         panic!("manual update of the active list must apply");
     };
     assert!(state.session.lists_changed_since_apply);
-    state.reduce(WorkerEvent::Apply(Ok(*request)));
+    state.reduce(WorkerEvent::Session(crate::worker::SessionEvent::Apply(
+        Ok(*request),
+    )));
     assert!(!state.session.lists_changed_since_apply);
     assert!(!state.has_pending_apply());
     assert!(state.apply_on_leave().is_none());
@@ -524,11 +563,11 @@ fn manual_update_of_active_list_applies_on_leave_and_clears_after_apply() {
 #[test]
 fn background_update_of_active_list_does_not_apply_on_leave() {
     let (mut state, id) = connected_state_with_list_rule();
-    state.reduce(WorkerEvent::UpdateList {
+    state.reduce(WorkerEvent::Lists(crate::worker::ListsEvent::UpdateList {
         id,
         result: Ok(state.config.lists[0].clone()),
         manual: false,
-    });
+    }));
     assert!(!state.session.lists_changed_since_apply);
     assert!(state.apply_on_leave().is_none());
 }
@@ -549,7 +588,9 @@ fn background_update_of_used_list_is_marked_until_connect() {
     assert!(state.apply_on_leave().is_none());
 
     let request = state.session.session_request.as_ref().unwrap().clone();
-    state.reduce(WorkerEvent::Connect(Ok(request)));
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::Connect(Ok(request)),
+    ));
     assert!(!state.lists.outcomes.contains_key(&id));
 }
 
@@ -559,10 +600,12 @@ fn background_update_marker_clears_after_apply() {
     let list = state.config.lists[0].clone();
     background_update_list(&mut state, list);
     state.config.rule_sets[0].rules[0].target = RuleTarget::Direct;
-    let Some(Job::Apply(request)) = state.apply_on_leave() else {
+    let Some(Job::Session(SessionJob::Apply(request))) = state.apply_on_leave() else {
         panic!("rule edit must apply");
     };
-    state.reduce(WorkerEvent::Apply(Ok(*request)));
+    state.reduce(WorkerEvent::Session(crate::worker::SessionEvent::Apply(
+        Ok(*request),
+    )));
     assert!(!state.lists.outcomes.contains_key(&id));
 }
 
@@ -582,10 +625,12 @@ fn background_update_of_unused_or_disconnected_list_is_not_marked() {
         })
     ));
 
-    state.reduce(WorkerEvent::Status(Status {
-        state: ConnectionState::Disconnected,
-        ..Status::default()
-    }));
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::Status(Status {
+            state: ConnectionState::Disconnected,
+            ..Status::default()
+        }),
+    ));
     let used = state.config.lists[0].clone();
     background_update_list(&mut state, used);
     assert!(matches!(
@@ -639,11 +684,11 @@ fn manual_update_of_unused_list_does_not_apply_on_leave() {
         ListSource::Url("https://example.com/unused.txt".into()),
     );
     state.config.lists.push(unused.clone());
-    state.reduce(WorkerEvent::UpdateList {
+    state.reduce(WorkerEvent::Lists(crate::worker::ListsEvent::UpdateList {
         id: unused.id.clone(),
         result: Ok(unused),
         manual: true,
-    });
+    }));
     assert!(!state.session.lists_changed_since_apply);
     assert!(state.apply_on_leave().is_none());
 }
@@ -666,12 +711,15 @@ fn manual_update_of_temporary_list_applies_on_leave() {
         target: RuleTarget::Block,
         exit: None,
     });
-    state.reduce(WorkerEvent::UpdateList {
+    state.reduce(WorkerEvent::Lists(crate::worker::ListsEvent::UpdateList {
         id: temporary.id.clone(),
         result: Ok(temporary),
         manual: true,
-    });
-    assert!(matches!(state.apply_on_leave(), Some(Job::Apply(_))));
+    }));
+    assert!(matches!(
+        state.apply_on_leave(),
+        Some(Job::Session(SessionJob::Apply(_)))
+    ));
 }
 
 #[test]
@@ -690,20 +738,22 @@ fn list_update_failures_stay_local_and_unrelated_success_does_not_clear_them() {
     let mut state = State::default();
     let id = ListId::new("1");
     state.operations.updating_lists.insert(id.clone());
-    state.reduce(WorkerEvent::UpdateList {
+    state.reduce(WorkerEvent::Lists(crate::worker::ListsEvent::UpdateList {
         id: id.clone(),
         result: Err(ListError::Integrity),
         manual: false,
-    });
+    }));
     assert!(matches!(
         state.lists.outcomes.get(&id),
         Some(ListOutcome::Failed(_))
     ));
     assert!(state.operation_error.is_none());
-    state.reduce(WorkerEvent::UpdateAll {
-        subscriptions: Ok(Vec::new()),
-        lists: Ok(Vec::new()),
-    });
+    state.reduce(WorkerEvent::Subscriptions(
+        crate::worker::SubscriptionsEvent::UpdateAll {
+            subscriptions: Ok(Vec::new()),
+            lists: Ok(Vec::new()),
+        },
+    ));
     assert!(matches!(
         state.lists.outcomes.get(&id),
         Some(ListOutcome::Failed(_))
@@ -719,29 +769,45 @@ fn base_list_preset_requires_confirmation_and_list_settings_updates_auto_update(
     let preset = &rosetun_core::LIST_PRESETS[0];
 
     // Requesting a base list opens confirmation without starting download yet.
-    assert!(state.act(Action::RequestListPreset(preset.id)).is_none());
+    assert!(
+        state
+            .act(Action::Lists(ListsAction::RequestListPreset(preset.id)))
+            .is_none()
+    );
     assert_eq!(state.lists.confirm_preset, Some(preset.id));
 
     // Confirming starts the download.
-    let job = state.act(Action::ConfirmListPreset);
+    let job = state.act(Action::Lists(ListsAction::ConfirmListPreset));
     assert!(matches!(
         job,
-        Some(Job::AddListUrl(ref url, ref name)) if url == preset.url && name == preset.name
+        Some(Job::Lists(ListsJob::AddListUrl(ref url, ref name))) if url == preset.url && name == preset.name
     ));
     assert!(state.lists.confirm_preset.is_none());
     assert_eq!(state.lists.adding_preset, Some(preset.id));
-    assert!(state.act(Action::RequestListPreset(preset.id)).is_none());
+    assert!(
+        state
+            .act(Action::Lists(ListsAction::RequestListPreset(preset.id)))
+            .is_none()
+    );
 
     let added = list("geo", ListSource::Url(preset.url.to_owned()));
     state.config.lists.push(added.clone());
-    state.reduce(WorkerEvent::AddList(Ok((added, None))));
+    state.reduce(WorkerEvent::Lists(crate::worker::ListsEvent::AddList(Ok(
+        (added, None),
+    ))));
     assert!(state.lists.adding_preset.is_none());
-    assert!(state.act(Action::RequestListPreset(preset.id)).is_none());
+    assert!(
+        state
+            .act(Action::Lists(ListsAction::RequestListPreset(preset.id)))
+            .is_none()
+    );
 
     // List settings dialog combines renaming and per-list auto-update.
     assert!(
         state
-            .act(Action::OpenRenameList(ListId::new("geo")))
+            .act(Action::Lists(ListsAction::OpenRenameList(ListId::new(
+                "geo"
+            ))))
             .is_none()
     );
     let dialog = state.lists.rename.as_mut().expect("settings dialog open");
@@ -749,8 +815,8 @@ fn base_list_preset_requires_confirmation_and_list_settings_updates_auto_update(
     assert!(dialog.auto_update);
     dialog.auto_update = false;
     assert!(matches!(
-        state.act(Action::SubmitRenameList),
-        Some(Job::RenameList(id, name, false)) if id == ListId::new("geo") && name == "Example"
+        state.act(Action::Lists(ListsAction::SubmitRenameList)),
+        Some(Job::Lists(ListsJob::RenameList(id, name, false))) if id == ListId::new("geo") && name == "Example"
     ));
 }
 
@@ -763,16 +829,18 @@ fn subscription_happ_routing_offers_import_without_overwriting_rules() {
     .expect("valid happ routing");
     let mut update = report();
     update.routing = Some(Box::new(routing));
-    state.reduce(WorkerEvent::Add(Ok((subscription("sub1"), update))));
+    state.reduce(WorkerEvent::Subscriptions(
+        crate::worker::SubscriptionsEvent::Add(Ok((subscription("sub1"), update))),
+    ));
 
     assert!(state.lists.pending_happ_routing.is_some());
-    let job = state.act(Action::ImportHappRouting);
+    let job = state.act(Action::Lists(ListsAction::ImportHappRouting));
     assert!(matches!(
         job,
-        Some(Job::ImportHappRouting {
+        Some(Job::Lists(ListsJob::ImportHappRouting {
             activate: false,
             ..
-        })
+        }))
     ));
     assert!(state.lists.importing_happ_routing);
 }

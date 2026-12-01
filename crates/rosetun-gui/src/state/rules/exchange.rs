@@ -68,13 +68,17 @@ fn exchange_error(error: rules_exchange::ExchangeError) -> String {
 impl State {
     pub(crate) fn act_rules_exchange(&mut self, action: Action) -> Option<Job> {
         match action {
-            Action::CancelRulesExchange if !self.rules.exchange.busy => {
+            Action::Rules(crate::state::RulesAction::CancelRulesExchange)
+                if !self.rules.exchange.busy =>
+            {
                 self.rules.exchange.export = None;
                 self.rules.exchange.import = None;
                 self.rules.exchange.error = None;
                 self.rules.exchange.notice = None;
             }
-            Action::OpenRulesExport(selected) if self.can_edit_rules() => {
+            Action::Rules(crate::state::RulesAction::OpenRulesExport(selected))
+                if self.can_edit_rules() =>
+            {
                 self.rules.exchange.notice = None;
                 let set = self.selected_rules()?;
                 let selected = selected.then(|| self.selected_rule_ids());
@@ -115,7 +119,9 @@ impl State {
                 });
                 self.rules.exchange.error = None;
             }
-            Action::ConfirmRulesExport(urls) if !self.rules.exchange.busy => {
+            Action::Rules(crate::state::RulesAction::ConfirmRulesExport(urls))
+                if !self.rules.exchange.busy =>
+            {
                 let pending = self.rules.exchange.export.take()?;
                 let set = pending
                     .config
@@ -131,18 +137,23 @@ impl State {
                 ) {
                     Ok(text) => {
                         self.rules.exchange.busy = true;
-                        return Some(Job::WriteRules(text, pending.file));
+                        return Some(Job::Rules(crate::state::RulesJob::WriteRules(
+                            text,
+                            pending.file,
+                        )));
                     }
                     Err(error) => self.rules.exchange.error = Some(exchange_error(error)),
                 }
             }
-            Action::ReadRulesImport(file) if self.can_edit_rules() && !self.rules.exchange.busy => {
+            Action::Rules(crate::state::RulesAction::ReadRulesImport(file))
+                if self.can_edit_rules() && !self.rules.exchange.busy =>
+            {
                 self.rules.exchange.error = None;
                 self.rules.exchange.notice = None;
                 self.rules.exchange.busy = true;
-                return Some(Job::ReadRules(file));
+                return Some(Job::Rules(crate::state::RulesJob::ReadRules(file)));
             }
-            Action::ConfirmRulesImport(replace)
+            Action::Rules(crate::state::RulesAction::ConfirmRulesImport(replace))
                 if self.can_edit_rules() && !self.rules.exchange.busy =>
             {
                 let pending = self.rules.exchange.import.as_mut()?;
@@ -165,12 +176,12 @@ impl State {
                 }
                 self.rules.exchange.imported_set = Some(pending.set.clone());
                 self.rules.exchange.busy = true;
-                return self.start_rule_edit(Job::ImportRules(
+                return self.start_rule_edit(Job::Rules(crate::state::RulesJob::ImportRules(
                     pending.set,
                     preview,
                     replace,
                     pending.default_target,
-                ));
+                )));
             }
             _ => {}
         }

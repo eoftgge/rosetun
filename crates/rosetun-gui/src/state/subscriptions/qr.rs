@@ -49,7 +49,7 @@ impl State {
     pub(in crate::state) fn act_qr(&mut self, action: Action) -> Option<Job> {
         let dialog = self.subscriptions.add.as_mut()?;
         match action {
-            Action::ReadQr(source) => {
+            Action::Subscriptions(crate::state::SubscriptionsAction::ReadQr(source)) => {
                 if dialog.busy || dialog.qr.busy() {
                     return None;
                 }
@@ -62,15 +62,20 @@ impl State {
                 } else {
                     QrStage::Reading
                 };
-                return Some(Job::ReadQr { request, source });
+                return Some(Job::Subscriptions(crate::state::SubscriptionsJob::ReadQr {
+                    request,
+                    source,
+                }));
             }
-            Action::CancelQr => {
+            Action::Subscriptions(crate::state::SubscriptionsAction::CancelQr) => {
                 if matches!(dialog.qr.stage, QrStage::ScreenClip(_)) {
                     dialog.qr.stage = QrStage::Idle;
                     self.subscriptions.qr_request += 1;
                 }
             }
-            Action::ChooseQrLink(index) if index < dialog.qr.choices.len() => {
+            Action::Subscriptions(crate::state::SubscriptionsAction::ChooseQrLink(index))
+                if index < dialog.qr.choices.len() =>
+            {
                 let link = dialog.qr.choices.swap_remove(index);
                 dialog.qr.choices.clear();
                 put_link(dialog, link);
@@ -86,7 +91,10 @@ impl State {
             return;
         };
         match event {
-            WorkerEvent::Qr { request, result } if request == current && dialog.qr.busy() => {
+            WorkerEvent::Subscriptions(crate::worker::SubscriptionsEvent::Qr {
+                request,
+                result,
+            }) if request == current && dialog.qr.busy() => {
                 dialog.qr.stage = QrStage::Idle;
                 match result {
                     None => {}
@@ -95,7 +103,10 @@ impl State {
                     Some(Err(error)) => dialog.qr.error = Some(error),
                 }
             }
-            WorkerEvent::QrScreenClip { request, sequence } if request == current => {
+            WorkerEvent::Subscriptions(crate::worker::SubscriptionsEvent::QrScreenClip {
+                request,
+                sequence,
+            }) if request == current => {
                 if let QrStage::ScreenClip(clip) = &mut dialog.qr.stage {
                     clip.sequence = Some(sequence);
                     clip.polling = false;
@@ -141,7 +152,9 @@ impl State {
         }
         clip.polling = true;
         clip.last_poll = Some(now);
-        Some(Job::PollScreenClip { request, sequence })
+        Some(Job::Subscriptions(
+            crate::state::SubscriptionsJob::PollScreenClip { request, sequence },
+        ))
     }
 }
 

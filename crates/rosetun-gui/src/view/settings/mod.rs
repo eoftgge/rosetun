@@ -79,7 +79,7 @@ fn settings_pending_notice(ctx: &egui::Context, state: &State, actions: &mut Vec
             },
         ) == Some(widgets::PendingNoticeClick::Apply)
         {
-            actions.push(Action::Apply);
+            actions.push(Action::Session(crate::state::SessionAction::Apply));
         }
         return;
     }
@@ -121,7 +121,9 @@ fn general(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) {
                 false,
                 state.can_edit_settings(),
             ) {
-                actions.push(Action::SetInterfaceScale(percent));
+                actions.push(Action::Settings(
+                    crate::state::SettingsAction::SetInterfaceScale(percent),
+                ));
             }
         });
         card.row(tr!("language-title"), None, |ui| {
@@ -144,7 +146,9 @@ fn general(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) {
                 );
             });
             if selected != saved && state.can_edit_settings() {
-                actions.push(Action::SetLanguage(selected));
+                actions.push(Action::Settings(crate::state::SettingsAction::SetLanguage(
+                    selected,
+                )));
             }
         });
         card.row(tr!("accent-title"), None, |ui| {
@@ -168,7 +172,9 @@ fn general(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) {
                     &options,
                     state.can_edit_settings(),
                 ) {
-                    actions.push(Action::SetAccent(accent));
+                    actions.push(Action::Settings(crate::state::SettingsAction::SetAccent(
+                        accent,
+                    )));
                 }
                 // Rose and Graphite rose share the accent; the name tells them apart.
                 ui.label(
@@ -186,7 +192,9 @@ fn general(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) {
                 false,
                 state.can_edit_settings(),
             ) {
-                actions.push(Action::SetShowCountryFlags(show));
+                actions.push(Action::Settings(
+                    crate::state::SettingsAction::SetShowCountryFlags(show),
+                ));
             }
         });
         let mut reduce_motion = state.config.interface.reduce_motion;
@@ -200,7 +208,9 @@ fn general(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) {
             )
             .changed()
         {
-            actions.push(Action::SetReduceMotion(reduce_motion));
+            actions.push(Action::Settings(
+                crate::state::SettingsAction::SetReduceMotion(reduce_motion),
+            ));
         }
     });
     #[cfg(any(windows, target_os = "linux"))]
@@ -259,7 +269,9 @@ fn desktop(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) {
             )
             .changed()
         {
-            actions.push(Action::SetAutostart(autostart));
+            actions.push(Action::Settings(
+                crate::state::SettingsAction::SetAutostart(autostart),
+            ));
         }
         let mut close_to_tray = state.config.interface.close_to_tray;
         if card
@@ -272,7 +284,9 @@ fn desktop(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) {
             )
             .changed()
         {
-            actions.push(Action::SetCloseToTray(close_to_tray));
+            actions.push(Action::Settings(
+                crate::state::SettingsAction::SetCloseToTray(close_to_tray),
+            ));
         }
         card.row(tr!("quit-action"), None, |ui| {
             let saved = state.config.interface.quit_action;
@@ -295,7 +309,9 @@ fn desktop(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) {
                 );
             });
             if selected != saved && editable {
-                actions.push(Action::SetOnQuit(selected));
+                actions.push(Action::Settings(crate::state::SettingsAction::SetOnQuit(
+                    selected,
+                )));
             }
         });
         let mut notifications = state.config.interface.notifications;
@@ -309,7 +325,9 @@ fn desktop(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) {
             )
             .changed()
         {
-            actions.push(Action::SetNotifications(notifications));
+            actions.push(Action::Settings(
+                crate::state::SettingsAction::SetNotifications(notifications),
+            ));
         }
     });
 }

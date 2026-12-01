@@ -81,7 +81,11 @@ pub(super) fn subscription_card(
                             constants::EXPAND
                         });
                     if chevron.clicked() {
-                        actions.push(Action::ToggleExpanded(subscription.id.clone()));
+                        actions.push(Action::Subscriptions(
+                            crate::state::SubscriptionsAction::ToggleExpanded(
+                                subscription.id.clone(),
+                            ),
+                        ));
                     }
                     let name_width =
                         (ui.available_width() - 2.0 * 28.0 - 2.0 * ui.spacing().item_spacing.x)
@@ -109,7 +113,11 @@ pub(super) fn subscription_card(
                                 .on_hover_text(name)
                                 .clicked()
                             {
-                                actions.push(Action::ToggleExpanded(subscription.id.clone()));
+                                actions.push(Action::Subscriptions(
+                                    crate::state::SubscriptionsAction::ToggleExpanded(
+                                        subscription.id.clone(),
+                                    ),
+                                ));
                             }
                         },
                     );
@@ -137,7 +145,9 @@ pub(super) fn subscription_card(
                         )
                         .on_hover_text(format!("{}\n{updated}", tr!("update")));
                         if refresh.clicked() {
-                            actions.push(Action::Update(subscription.id.clone()));
+                            actions.push(Action::Subscriptions(
+                                crate::state::SubscriptionsAction::Update(subscription.id.clone()),
+                            ));
                         }
                     }
                     let menu = icons::icon_button_sized(ui, Icon::More, true, 28.0)
@@ -172,7 +182,11 @@ pub(super) fn subscription_card(
                         )
                         .clicked()
                         {
-                            actions.push(Action::RequestRename(subscription.id.clone()));
+                            actions.push(Action::Subscriptions(
+                                crate::state::SubscriptionsAction::RequestRename(
+                                    subscription.id.clone(),
+                                ),
+                            ));
                             ui.close();
                         }
                         if widgets::menu_item(
@@ -188,7 +202,11 @@ pub(super) fn subscription_card(
                         )
                         .clicked()
                         {
-                            actions.push(Action::RequestRemove(subscription.id.clone()));
+                            actions.push(Action::Subscriptions(
+                                crate::state::SubscriptionsAction::RequestRemove(
+                                    subscription.id.clone(),
+                                ),
+                            ));
                             ui.close();
                         }
                     });
@@ -249,7 +267,9 @@ pub(super) fn subscription_card(
                         &state.text(&errors::update_subscription(i18n::language(), error)),
                     )
                 {
-                    actions.push(Action::DismissOutcome(subscription.id.clone()));
+                    actions.push(Action::Subscriptions(
+                        crate::state::SubscriptionsAction::DismissOutcome(subscription.id.clone()),
+                    ));
                 }
                 if state.dns_hint_for_update(&subscription.id) {
                     crate::view::settings::dns_hint(ui, actions);
@@ -791,7 +811,7 @@ mod tests {
         assert!(
             actions
                 .iter()
-                .any(|action| matches!(action, Action::Update(id) if *id == subscription.id))
+                .any(|action| matches!(action, Action::Subscriptions(crate::state::SubscriptionsAction::Update(id)) if *id == subscription.id))
         );
         assert!(egui::DragAndDrop::payload::<SubscriptionId>(&ctx).is_none());
     }

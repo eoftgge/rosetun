@@ -3,31 +3,42 @@ use super::*;
 impl WorkerDispatcher {
     pub(crate) fn select_rule_set(&self, id: Option<RuleSetId>) {
         self.spawn_complete("rosetun-select-rule-set", move |store| {
-            WorkerEvent::SelectRuleSet(select_rule_set(store, id.as_ref()))
+            WorkerEvent::Connection(ConnectionEvent::SelectRuleSet(select_rule_set(
+                store,
+                id.as_ref(),
+            )))
         });
     }
 
     pub(crate) fn create_rule_set(&self, name: String) {
         self.spawn_complete("rosetun-create-rule-set", move |store| {
-            WorkerEvent::CreateRuleSet(create_rule_set(store, &name, RuleTarget::Proxy))
+            WorkerEvent::Rules(RulesEvent::CreateRuleSet(create_rule_set(
+                store,
+                &name,
+                RuleTarget::Proxy,
+            )))
         });
     }
 
     pub(crate) fn rename_rule_set(&self, id: RuleSetId, name: String) {
         self.spawn_complete("rosetun-rename-rule-set", move |store| {
-            WorkerEvent::RenameRuleSet(rename_rule_set(store, &id, &name))
+            WorkerEvent::Rules(RulesEvent::RenameRuleSet(rename_rule_set(
+                store, &id, &name,
+            )))
         });
     }
 
     pub(crate) fn delete_rule_set(&self, id: RuleSetId) {
         self.spawn_complete("rosetun-delete-rule-set", move |store| {
-            WorkerEvent::DeleteRuleSet(delete_rule_set(store, &id))
+            WorkerEvent::Rules(RulesEvent::DeleteRuleSet(delete_rule_set(store, &id)))
         });
     }
 
     pub(crate) fn set_default_target(&self, id: RuleSetId, target: RuleTarget) {
         self.spawn_complete("rosetun-set-default-target", move |store| {
-            WorkerEvent::SetDefaultTarget(set_default_target(store, &id, target))
+            WorkerEvent::Rules(RulesEvent::SetDefaultTarget(set_default_target(
+                store, &id, target,
+            )))
         });
     }
 
@@ -43,10 +54,10 @@ impl WorkerDispatcher {
             emit(
                 &publisher.tx,
                 &publisher.repaint,
-                WorkerEvent::Processes {
+                WorkerEvent::Rules(RulesEvent::Processes {
                     request,
                     result: result.map(crate::rules::group_processes),
-                },
+                }),
             );
         });
     }
@@ -61,14 +72,14 @@ impl WorkerDispatcher {
             emit(
                 &publisher.tx,
                 &publisher.repaint,
-                WorkerEvent::BrowsedExecutable(path),
+                WorkerEvent::Rules(RulesEvent::BrowsedExecutable(path)),
             );
         });
     }
 
     pub(crate) fn add_rule(&self, set: RuleSetId, matcher: RuleMatcher, target: RuleDestination) {
         self.spawn_complete("rosetun-add-rule", move |store| {
-            WorkerEvent::AddRule(add_rule(store, &set, matcher, &target))
+            WorkerEvent::Rules(RulesEvent::AddRule(add_rule(store, &set, matcher, &target)))
         });
     }
 
@@ -79,7 +90,9 @@ impl WorkerDispatcher {
         target: RuleDestination,
     ) {
         self.spawn_complete("rosetun-add-rules", move |store| {
-            WorkerEvent::AddRules(add_rules(store, &set, matchers, &target))
+            WorkerEvent::Rules(RulesEvent::AddRules(add_rules(
+                store, &set, matchers, &target,
+            )))
         });
     }
 
@@ -91,19 +104,23 @@ impl WorkerDispatcher {
         target: RuleDestination,
     ) {
         self.spawn_complete("rosetun-update-rule", move |store| {
-            WorkerEvent::UpdateRule(update_rule(store, &set, &rule, matcher, &target))
+            WorkerEvent::Rules(RulesEvent::UpdateRule(update_rule(
+                store, &set, &rule, matcher, &target,
+            )))
         });
     }
 
     pub(crate) fn set_rule_target(&self, set: RuleSetId, rule: RuleId, target: RuleDestination) {
         self.spawn_complete("rosetun-set-rule-target", move |store| {
-            WorkerEvent::SetRuleTarget(set_rule_target(store, &set, &rule, &target))
+            WorkerEvent::Rules(RulesEvent::SetRuleTarget(set_rule_target(
+                store, &set, &rule, &target,
+            )))
         });
     }
 
     pub(crate) fn create_exit(&self, exit: NewExit) {
         self.spawn_complete("rosetun-create-exit", move |store| {
-            WorkerEvent::CreateExit(create_exit(store, &exit))
+            WorkerEvent::Rules(RulesEvent::CreateExit(create_exit(store, &exit)))
         });
     }
 
@@ -115,50 +132,62 @@ impl WorkerDispatcher {
         via: Option<ExitId>,
     ) {
         self.spawn_complete("rosetun-save-exit", move |store| {
-            WorkerEvent::SaveExit(save_exit(store, id.as_ref(), &name, target, via))
+            WorkerEvent::Exits(ExitsEvent::Save(save_exit(
+                store,
+                id.as_ref(),
+                &name,
+                target,
+                via,
+            )))
         });
     }
 
     pub(crate) fn rename_exit(&self, id: ExitId, name: String) {
         self.spawn_complete("rosetun-rename-exit", move |store| {
-            WorkerEvent::RenameExit(rename_exit(store, &id, &name))
+            WorkerEvent::Exits(ExitsEvent::Rename(rename_exit(store, &id, &name)))
         });
     }
 
     pub(crate) fn delete_exit(&self, id: ExitId) {
         self.spawn_complete("rosetun-delete-exit", move |store| {
             let result = delete_exit(store, &id);
-            WorkerEvent::DeleteExit { id, result }
+            WorkerEvent::Exits(ExitsEvent::Delete { id, result })
         });
     }
 
     pub(crate) fn set_rule_enabled(&self, set: RuleSetId, rule: RuleId, enabled: bool) {
         self.spawn_complete("rosetun-set-rule-enabled", move |store| {
-            WorkerEvent::SetRuleEnabled(set_rule_enabled(store, &set, &rule, enabled))
+            WorkerEvent::Rules(RulesEvent::SetRuleEnabled(set_rule_enabled(
+                store, &set, &rule, enabled,
+            )))
         });
     }
 
     pub(crate) fn move_rule(&self, set: RuleSetId, rule: RuleId, to_index: usize) {
         self.spawn_complete("rosetun-move-rule", move |store| {
-            WorkerEvent::MoveRule(move_rule(store, &set, &rule, to_index))
+            WorkerEvent::Rules(RulesEvent::MoveRule(move_rule(
+                store, &set, &rule, to_index,
+            )))
         });
     }
 
     pub(crate) fn move_rules(&self, set: RuleSetId, rules: Vec<RuleId>, to_index: usize) {
         self.spawn_complete("rosetun-move-rules", move |store| {
-            WorkerEvent::MoveRules(move_rules(store, &set, &rules, to_index))
+            WorkerEvent::Rules(RulesEvent::MoveRules(move_rules(
+                store, &set, &rules, to_index,
+            )))
         });
     }
 
     pub(crate) fn remove_rule(&self, set: RuleSetId, rule: RuleId) {
         self.spawn_complete("rosetun-remove-rule", move |store| {
-            WorkerEvent::RemoveRule(remove_rule(store, &set, &rule))
+            WorkerEvent::Rules(RulesEvent::RemoveRule(remove_rule(store, &set, &rule)))
         });
     }
 
     pub(crate) fn remove_rules(&self, set: RuleSetId, rules: Vec<RuleId>) {
         self.spawn_complete("rosetun-remove-rules", move |store| {
-            WorkerEvent::RemoveRules(remove_rules(store, &set, &rules))
+            WorkerEvent::Rules(RulesEvent::RemoveRules(remove_rules(store, &set, &rules)))
         });
     }
 
@@ -170,7 +199,9 @@ impl WorkerDispatcher {
         target: RuleDestination,
     ) {
         self.spawn_complete("rosetun-group-rules", move |store| {
-            WorkerEvent::GroupRules(group_rules(store, &set, &rules, &name, &target))
+            WorkerEvent::Rules(RulesEvent::GroupRules(group_rules(
+                store, &set, &rules, &name, &target,
+            )))
         });
     }
 
@@ -181,25 +212,34 @@ impl WorkerDispatcher {
         target_group: RuleId,
     ) {
         self.spawn_complete("rosetun-add-rules-to-group", move |store| {
-            WorkerEvent::AddRulesToGroup(add_rules_to_group(store, &set, &rules, &target_group))
+            WorkerEvent::Rules(RulesEvent::AddRulesToGroup(add_rules_to_group(
+                store,
+                &set,
+                &rules,
+                &target_group,
+            )))
         });
     }
 
     pub(crate) fn ungroup_rule(&self, set: RuleSetId, rule: RuleId) {
         self.spawn_complete("rosetun-ungroup-rule", move |store| {
-            WorkerEvent::UngroupRule(ungroup_rule(store, &set, &rule))
+            WorkerEvent::Rules(RulesEvent::UngroupRule(ungroup_rule(store, &set, &rule)))
         });
     }
 
     pub(crate) fn remove_group_item(&self, set: RuleSetId, rule: RuleId, index: usize) {
         self.spawn_complete("rosetun-remove-group-item", move |store| {
-            WorkerEvent::RemoveGroupItem(remove_group_item(store, &set, &rule, index))
+            WorkerEvent::Rules(RulesEvent::RemoveGroupItem(remove_group_item(
+                store, &set, &rule, index,
+            )))
         });
     }
 
     pub(crate) fn restore_rule_sets(&self, snapshot: RuleSetsSnapshot) {
         self.spawn_complete("rosetun-restore-rule-sets", move |store| {
-            WorkerEvent::RestoreRuleSets(restore_rule_sets(store, &snapshot))
+            WorkerEvent::Rules(RulesEvent::RestoreRuleSets(restore_rule_sets(
+                store, &snapshot,
+            )))
         });
     }
 }
@@ -213,12 +253,8 @@ impl WorkerDispatcher {
         default_target: bool,
     ) {
         self.spawn_complete("rosetun-import-rules", move |store| {
-            WorkerEvent::ImportRules(rosetun_core::rules_exchange::apply(
-                store,
-                &set,
-                &preview,
-                replace,
-                default_target,
+            WorkerEvent::Rules(RulesEvent::ImportRules(
+                rosetun_core::rules_exchange::apply(store, &set, &preview, replace, default_target),
             ))
         });
     }
@@ -229,7 +265,7 @@ impl WorkerDispatcher {
             emit(
                 &publisher.tx,
                 &publisher.repaint,
-                WorkerEvent::RulesWritten(result),
+                WorkerEvent::Rules(RulesEvent::RulesWritten(result)),
             );
         });
     }
@@ -239,7 +275,7 @@ impl WorkerDispatcher {
             emit(
                 &publisher.tx,
                 &publisher.repaint,
-                WorkerEvent::RulesRead(result),
+                WorkerEvent::Rules(RulesEvent::RulesRead(result)),
             );
         });
     }

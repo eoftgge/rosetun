@@ -238,9 +238,9 @@ pub(super) fn list_input(
     if lists.is_empty() {
         ui.add(egui::Label::new(tr!("rule-list-empty")).wrap());
         if widgets::outline_button(ui, tr!("add-list"), !dialog.busy).clicked() {
-            actions.push(Action::CancelAddRule);
-            actions.push(Action::ShowLists);
-            actions.push(Action::OpenAddList);
+            actions.push(Action::Rules(crate::state::RulesAction::CancelAddRule));
+            actions.push(Action::Lists(crate::state::ListsAction::ShowLists));
+            actions.push(Action::Lists(crate::state::ListsAction::OpenAddList));
         }
         return false;
     }

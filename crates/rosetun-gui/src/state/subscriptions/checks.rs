@@ -99,20 +99,24 @@ impl State {
         self.operations.pinging.insert(id.clone());
         self.refresh_cached_request();
         Some(match (full, node) {
-            (false, None) => Job::Ping(id),
-            (false, Some(node)) => Job::PingNode(id, node),
-            (true, None) => Job::FullCheck(id),
-            (true, Some(node)) => Job::FullCheckNode(id, node),
+            (false, None) => Job::Subscriptions(crate::state::SubscriptionsJob::Ping(id)),
+            (false, Some(node)) => {
+                Job::Subscriptions(crate::state::SubscriptionsJob::PingNode(id, node))
+            }
+            (true, None) => Job::Subscriptions(crate::state::SubscriptionsJob::FullCheck(id)),
+            (true, Some(node)) => {
+                Job::Subscriptions(crate::state::SubscriptionsJob::FullCheckNode(id, node))
+            }
         })
     }
 
     pub(super) fn reduce_subscription_check(&mut self, event: WorkerEvent) {
         match event {
-            WorkerEvent::Ping {
+            WorkerEvent::Subscriptions(crate::worker::SubscriptionsEvent::Ping {
                 subscription,
                 node,
                 result,
-            } => {
+            }) => {
                 if self.operations.pinging.contains(&subscription)
                     && self.can_ping()
                     && self
@@ -131,7 +135,9 @@ impl State {
                         .insert((subscription, node), result);
                 }
             }
-            WorkerEvent::PingDone(subscription) => {
+            WorkerEvent::Subscriptions(crate::worker::SubscriptionsEvent::PingDone(
+                subscription,
+            )) => {
                 self.operations.pinging.remove(&subscription);
                 let finished = self.can_ping();
                 self.subscriptions.pings.retain(|(id, _), result| {
@@ -142,10 +148,10 @@ impl State {
                     finished
                 });
             }
-            WorkerEvent::FullCheck {
+            WorkerEvent::Subscriptions(crate::worker::SubscriptionsEvent::FullCheck {
                 subscription,
                 result,
-            } => {
+            }) => {
                 if !self.operations.pinging.remove(&subscription) {
                     return;
                 }

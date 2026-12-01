@@ -92,9 +92,9 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &mut State, actions: &mut Vec<Actio
                 true,
             ) {
                 selected_tab = Some(match tab {
-                    RulesTab::Rules => Action::ShowRuleSets,
-                    RulesTab::Lists => Action::ShowLists,
-                    RulesTab::Exits => Action::ShowExits,
+                    RulesTab::Rules => Action::Lists(crate::state::ListsAction::ShowRuleSets),
+                    RulesTab::Lists => Action::Lists(crate::state::ListsAction::ShowLists),
+                    RulesTab::Exits => Action::Exits(crate::state::ExitsAction::ShowExits),
                 });
             }
         },
@@ -135,7 +135,9 @@ fn rules_bottom_notice(ctx: &egui::Context, state: &State, actions: &mut Vec<Act
         )
         .is_some()
         {
-            actions.push(Action::CancelRulesExchange);
+            actions.push(Action::Rules(
+                crate::state::RulesAction::CancelRulesExchange,
+            ));
         }
         return;
     }
@@ -183,8 +185,12 @@ fn undo_notice(ctx: &egui::Context, state: &State, actions: &mut Vec<Action>) ->
             secondary,
         },
     ) {
-        Some(widgets::PendingNoticeClick::Apply) => actions.push(Action::Apply),
-        Some(widgets::PendingNoticeClick::Secondary) => actions.push(Action::UndoRules),
+        Some(widgets::PendingNoticeClick::Apply) => {
+            actions.push(Action::Session(crate::state::SessionAction::Apply));
+        }
+        Some(widgets::PendingNoticeClick::Secondary) => {
+            actions.push(Action::Rules(crate::state::RulesAction::UndoRules));
+        }
         None => {}
     }
     true
@@ -249,8 +255,12 @@ fn show_apply_notice(
             secondary,
         },
     ) {
-        Some(widgets::PendingNoticeClick::Apply) => actions.push(Action::Apply),
-        Some(widgets::PendingNoticeClick::Secondary) => actions.push(Action::RevertRules),
+        Some(widgets::PendingNoticeClick::Apply) => {
+            actions.push(Action::Session(crate::state::SessionAction::Apply));
+        }
+        Some(widgets::PendingNoticeClick::Secondary) => {
+            actions.push(Action::Rules(crate::state::RulesAction::RevertRules));
+        }
         None => {}
     }
 }
@@ -292,10 +302,12 @@ fn happ_routing_notice(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Actio
                             tr!("happ-routing-import")
                         };
                         if widgets::button_fill(ui, import_label, !importing).clicked() {
-                            actions.push(Action::ImportHappRouting);
+                            actions
+                                .push(Action::Lists(crate::state::ListsAction::ImportHappRouting));
                         }
                         if widgets::outline_button(ui, tr!("hide-details"), !importing).clicked() {
-                            actions.push(Action::DismissHappRouting);
+                            actions
+                                .push(Action::Lists(crate::state::ListsAction::DismissHappRouting));
                         }
                     });
                 },
@@ -327,7 +339,7 @@ fn tab_body(ui: &mut egui::Ui, state: &mut State, actions: &mut Vec<Action>) {
         ui.colored_label(theme::palette().text_muted, tr!("no-rule-sets"));
         ui.add_space(theme::space::M);
         if widgets::button_fill(ui, tr!("create-rule-set"), state.can_edit_rules()).clicked() {
-            actions.push(Action::OpenCreateSet);
+            actions.push(Action::Rules(crate::state::RulesAction::OpenCreateSet));
         }
         return;
     }
@@ -358,7 +370,7 @@ fn tab_body(ui: &mut egui::Ui, state: &mut State, actions: &mut Vec<Action>) {
         actions,
     );
     if state.rules.screen.filter.search != search_before {
-        actions.push(Action::ClearRuleSelection);
+        actions.push(Action::Rules(crate::state::RulesAction::ClearRuleSelection));
     }
     let check_line = state.rule_check();
     let mut selection_regions = Vec::new();
@@ -595,7 +607,9 @@ fn filter_controls(
                 if let Some(kind) =
                     widgets::segmented(ui, "rule_type_filter", filter.kind, &options, false, true)
                 {
-                    actions.push(Action::SetRuleTypeFilter(kind));
+                    actions.push(Action::Rules(crate::state::RulesAction::SetRuleTypeFilter(
+                        kind,
+                    )));
                 }
             })
             .response
@@ -633,10 +647,12 @@ fn filter_controls(
         });
     }
     if open_templates {
-        actions.push(Action::OpenTemplatesCatalog);
+        actions.push(Action::Rules(
+            crate::state::RulesAction::OpenTemplatesCatalog,
+        ));
     }
     if add_rule {
-        actions.push(Action::OpenAddRule);
+        actions.push(Action::Rules(crate::state::RulesAction::OpenAddRule));
     }
     rects
 }
@@ -714,8 +730,8 @@ fn target_filter(
     };
     if selected_exit != filter.exit || selected != filter.target {
         actions.push(match selected_exit {
-            Some(exit) => Action::SetRuleExitFilter(exit),
-            None => Action::SetRuleTargetFilter(selected),
+            Some(exit) => Action::Rules(crate::state::RulesAction::SetRuleExitFilter(exit)),
+            None => Action::Rules(crate::state::RulesAction::SetRuleTargetFilter(selected)),
         });
     }
     response

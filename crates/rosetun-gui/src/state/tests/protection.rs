@@ -9,20 +9,26 @@ fn answered(protection: Option<ProtectionCapabilities>) -> State {
     let mut state = state_for_auto_connect();
     state.config.settings.kill_switch = true;
     if let Some(protection) = protection {
-        state.reduce(WorkerEvent::HelperAvailable {
-            version: "test".into(),
-            protection,
-        });
+        state.reduce(WorkerEvent::Connection(
+            crate::worker::ConnectionEvent::HelperAvailable {
+                version: "test".into(),
+                protection,
+            },
+        ));
     } else {
         state.helper_available = true;
     }
-    state.reduce(WorkerEvent::Status(Status::default()));
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::Status(Status::default()),
+    ));
     state
 }
 
 /// The request the worker sends for a connect from this state.
 fn connect_request(state: &mut State) -> ConnectRequest {
-    let Some(Job::Connect(inputs)) = state.act(Action::Primary) else {
+    let Some(Job::Connection(ConnectionJob::Connect(inputs))) =
+        state.act(Action::Connection(ConnectionAction::Primary))
+    else {
         panic!("expected a connect job");
     };
     inputs.limit(ConnectRequest::from_config_with_exits(&state.config, inputs.context()).unwrap())
@@ -35,7 +41,11 @@ fn nothing_is_called_unavailable_before_the_helper_answers() {
     assert!(!state.kill_switch_unavailable());
     assert!(!state.lockdown_unavailable());
     assert!(state.can_change_lockdown());
-    assert!(state.act(Action::RequestLockdown(true)).is_none());
+    assert!(
+        state
+            .act(Action::Connection(ConnectionAction::RequestLockdown(true)))
+            .is_none()
+    );
     assert_eq!(state.lockdown_confirmation, Some(true));
     assert!(connect_request(&mut state).settings.kill_switch);
 }
@@ -47,11 +57,15 @@ fn a_helper_with_the_full_protection_changes_nothing() {
     assert!(!state.kill_switch_unavailable());
     assert!(!state.lockdown_unavailable());
     assert!(state.can_change_lockdown());
-    assert!(state.act(Action::RequestLockdown(true)).is_none());
+    assert!(
+        state
+            .act(Action::Connection(ConnectionAction::RequestLockdown(true)))
+            .is_none()
+    );
     assert_eq!(state.lockdown_confirmation, Some(true));
     assert!(matches!(
-        state.act(Action::SetKillSwitch(false)),
-        Some(Job::SetKillSwitch(false))
+        state.act(Action::Connection(ConnectionAction::SetKillSwitch(false))),
+        Some(Job::Connection(ConnectionJob::SetKillSwitch(false)))
     ));
     state.operations.kill_switch = false;
     assert!(connect_request(&mut state).settings.kill_switch);
@@ -64,11 +78,23 @@ fn without_protection_both_switches_are_unavailable_and_do_nothing() {
     assert!(state.lockdown_unavailable());
     assert!(!state.can_change_lockdown());
 
-    assert!(state.act(Action::RequestLockdown(true)).is_none());
+    assert!(
+        state
+            .act(Action::Connection(ConnectionAction::RequestLockdown(true)))
+            .is_none()
+    );
     assert_eq!(state.lockdown_confirmation, None);
-    assert!(state.act(Action::ConfirmLockdown).is_none());
+    assert!(
+        state
+            .act(Action::Connection(ConnectionAction::ConfirmLockdown))
+            .is_none()
+    );
     assert!(!state.operations.lockdown);
-    assert!(state.act(Action::SetKillSwitch(false)).is_none());
+    assert!(
+        state
+            .act(Action::Connection(ConnectionAction::SetKillSwitch(false)))
+            .is_none()
+    );
     assert!(!state.operations.kill_switch);
 }
 
@@ -90,7 +116,11 @@ fn a_lockdown_only_gap_still_connects_with_the_kill_switch() {
     }));
     assert!(!state.kill_switch_unavailable());
     assert!(state.lockdown_unavailable());
-    assert!(state.act(Action::RequestLockdown(true)).is_none());
+    assert!(
+        state
+            .act(Action::Connection(ConnectionAction::RequestLockdown(true)))
+            .is_none()
+    );
     assert_eq!(state.lockdown_confirmation, None);
     assert!(connect_request(&mut state).settings.kill_switch);
 }
@@ -99,13 +129,17 @@ fn a_lockdown_only_gap_still_connects_with_the_kill_switch() {
 fn a_session_without_a_kill_switch_does_not_ask_to_reconnect_for_one() {
     let mut state = answered(Some(NONE));
     let request = connect_request(&mut state);
-    state.reduce(WorkerEvent::Connect(Ok(request)));
-    state.reduce(WorkerEvent::Status(Status {
-        state: ConnectionState::Connected,
-        node: Some(NodeId::new("node")),
-        since_unix: Some(now_unix().saturating_sub(30)),
-        ..Status::default()
-    }));
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::Connect(Ok(request)),
+    ));
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::Status(Status {
+            state: ConnectionState::Connected,
+            node: Some(NodeId::new("node")),
+            since_unix: Some(now_unix().saturating_sub(30)),
+            ..Status::default()
+        }),
+    ));
     assert!(!state.running_session_protected());
     assert!(!state.pending_reconnect(SessionPart::Protection));
     state.refresh_cached_request();
@@ -120,10 +154,12 @@ fn the_helper_answering_later_rebuilds_the_cached_request() {
     state.cache_config_request();
     let builds = state.session.request_builds;
 
-    state.reduce(WorkerEvent::HelperAvailable {
-        version: "test".into(),
-        protection: NONE,
-    });
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::HelperAvailable {
+            version: "test".into(),
+            protection: NONE,
+        },
+    ));
 
     assert!(state.session.request_builds > builds);
 }
@@ -132,7 +168,9 @@ fn the_helper_answering_later_rebuilds_the_cached_request() {
 fn what_the_helper_can_give_is_kept_when_the_connection_is_lost() {
     let mut state = answered(Some(NONE));
 
-    state.reduce(WorkerEvent::HelperUnavailable(ClientError::Closed));
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::HelperUnavailable(ClientError::Closed),
+    ));
 
     assert!(!state.helper_available);
     assert_eq!(state.protection, Some(NONE));
@@ -173,11 +211,13 @@ fn connected_with(protection: rosetun_config::ProtectionState) -> State {
         kill_switch: true,
         lockdown: true,
     }));
-    state.reduce(WorkerEvent::Status(Status {
-        state: ConnectionState::Connected,
-        protection,
-        ..Status::default()
-    }));
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::Status(Status {
+            state: ConnectionState::Connected,
+            protection,
+            ..Status::default()
+        }),
+    ));
     state
 }
 
@@ -218,11 +258,13 @@ fn the_warning_shows_only_while_requested_protection_is_missing() {
 #[test]
 fn the_warning_does_not_outlive_the_session() {
     let mut state = connected_with(dns_lock_missing());
-    state.reduce(WorkerEvent::Status(Status {
-        state: ConnectionState::Disconnected,
-        protection: dns_lock_missing(),
-        ..Status::default()
-    }));
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::Status(Status {
+            state: ConnectionState::Disconnected,
+            protection: dns_lock_missing(),
+            ..Status::default()
+        }),
+    ));
     assert_eq!(state.missing_protection(), None);
 }
 

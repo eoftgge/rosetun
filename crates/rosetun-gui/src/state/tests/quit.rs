@@ -104,9 +104,13 @@ fn an_unavailable_service_is_not_asked_about() {
 fn cancel_closes_the_question_without_quitting() {
     let mut state = state_in(ConnectionState::Connected);
     state.open_quit_dialog();
-    assert!(state.act(Action::SetRememberQuit(true)).is_none());
+    assert!(
+        state
+            .act(Action::Quit(QuitUiAction::SetRemember(true)))
+            .is_none()
+    );
 
-    assert!(state.act(Action::CancelQuit).is_none());
+    assert!(state.act(Action::Quit(QuitUiAction::Cancel)).is_none());
     assert!(!state.quit.asking);
     assert!(!state.quit.remember);
     assert_eq!(state.take_quit(), None);
@@ -117,7 +121,11 @@ fn an_answer_without_remembering_saves_nothing() {
     let mut state = state_in(ConnectionState::Connected);
     state.open_quit_dialog();
 
-    assert!(state.act(Action::Quit { disconnect: false }).is_none());
+    assert!(
+        state
+            .act(Action::Quit(QuitUiAction::Confirm { disconnect: false }))
+            .is_none()
+    );
     assert!(!state.quit.asking);
     assert_eq!(state.take_quit(), Some(false));
     assert_eq!(state.take_quit(), None);
@@ -131,11 +139,11 @@ fn a_remembered_answer_is_saved_as_the_quit_action() {
     ] {
         let mut state = state_in(ConnectionState::Connected);
         state.open_quit_dialog();
-        state.act(Action::SetRememberQuit(true));
+        state.act(Action::Quit(QuitUiAction::SetRemember(true)));
 
         assert!(matches!(
-            state.act(Action::Quit { disconnect }),
-            Some(Job::Setting(SettingChange::QuitAction(action))) if action == saved
+            state.act(Action::Quit(QuitUiAction::Confirm { disconnect })),
+            Some(Job::Settings(SettingsJob::Setting(SettingChange::QuitAction(action)))) if action == saved
         ));
         assert_eq!(state.take_quit(), Some(disconnect));
         assert!(!state.quit_settled(false), "the save is waited for");
@@ -147,20 +155,23 @@ fn a_remembered_answer_waits_behind_a_running_save() {
     let mut state = state_in(ConnectionState::Connected);
     state.operations.settings = Some(0);
     state.open_quit_dialog();
-    state.act(Action::SetRememberQuit(true));
+    state.act(Action::Quit(QuitUiAction::SetRemember(true)));
 
-    assert!(state.act(Action::Quit { disconnect: true }).is_none());
+    assert!(
+        state
+            .act(Action::Quit(QuitUiAction::Confirm { disconnect: true }))
+            .is_none()
+    );
     assert_eq!(state.take_quit(), Some(true));
     assert!(state.saves_settings());
 
-    state.reduce(WorkerEvent::Setting(
-        SettingChange::CheckUpdates(false),
-        Ok(()),
+    state.reduce(WorkerEvent::Settings(
+        crate::worker::SettingsEvent::Setting(SettingChange::CheckUpdates(false), Ok(())),
     ));
     assert!(matches!(
         state.take_queued_setting(),
-        Some(Job::Setting(SettingChange::QuitAction(
-            QuitAction::Disconnect
+        Some(Job::Settings(SettingsJob::Setting(
+            SettingChange::QuitAction(QuitAction::Disconnect)
         )))
     ));
 }
@@ -169,7 +180,11 @@ fn a_remembered_answer_waits_behind_a_running_save() {
 fn an_answer_after_the_question_closed_is_ignored() {
     let mut state = state_in(ConnectionState::Connected);
 
-    assert!(state.act(Action::Quit { disconnect: true }).is_none());
+    assert!(
+        state
+            .act(Action::Quit(QuitUiAction::Confirm { disconnect: true }))
+            .is_none()
+    );
     assert_eq!(state.take_quit(), None);
 }
 
@@ -177,11 +192,17 @@ fn an_answer_after_the_question_closed_is_ignored() {
 fn the_quit_setting_saves_only_a_change() {
     let mut state = state_in(ConnectionState::Disconnected);
 
-    assert!(state.act(Action::SetOnQuit(QuitAction::Ask)).is_none());
+    assert!(
+        state
+            .act(Action::Settings(SettingsAction::SetOnQuit(QuitAction::Ask)))
+            .is_none()
+    );
     assert!(matches!(
-        state.act(Action::SetOnQuit(QuitAction::KeepConnected)),
-        Some(Job::Setting(SettingChange::QuitAction(
+        state.act(Action::Settings(SettingsAction::SetOnQuit(
             QuitAction::KeepConnected
+        ))),
+        Some(Job::Settings(SettingsJob::Setting(
+            SettingChange::QuitAction(QuitAction::KeepConnected)
         )))
     ));
 }
@@ -191,7 +212,10 @@ fn quitting_disconnects_like_the_disconnect_button() {
     for connection in [ConnectionState::Connected, failed_protected()] {
         let mut state = state_in(connection);
 
-        assert!(matches!(state.quit_disconnect(), Some(Job::Disconnect)));
+        assert!(matches!(
+            state.quit_disconnect(),
+            Some(Job::Connection(ConnectionJob::Disconnect))
+        ));
         assert!(state.operations.helper);
     }
 }
@@ -201,7 +225,10 @@ fn quitting_during_a_connect_cancels_it() {
     for connection in [ConnectionState::Connecting, ConnectionState::Reconnecting] {
         let mut state = state_in(connection);
 
-        assert!(matches!(state.quit_disconnect(), Some(Job::Disconnect)));
+        assert!(matches!(
+            state.quit_disconnect(),
+            Some(Job::Connection(ConnectionJob::Disconnect))
+        ));
         assert!(state.cancel_in_flight);
     }
 }
@@ -223,7 +250,9 @@ fn nothing_is_disconnected_without_a_tunnel_or_service() {
 fn a_disconnecting_quit_waits_for_the_tunnel_to_go() {
     let mut state = state_in(ConnectionState::Connected);
     state.quit_disconnect();
-    state.reduce(WorkerEvent::Disconnect(Ok(())));
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::Disconnect(Ok(())),
+    ));
 
     assert!(state.quit_settled(false));
     assert!(

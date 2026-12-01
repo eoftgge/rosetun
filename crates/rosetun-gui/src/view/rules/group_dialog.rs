@@ -755,8 +755,12 @@ pub(crate) fn group_editor_dialog(
         choice = widgets::ModalChoice::Cancel;
     }
     match choice {
-        widgets::ModalChoice::Cancel => actions.push(Action::CancelGroupEditor),
-        widgets::ModalChoice::Confirm => actions.push(Action::SubmitGroupEditor),
+        widgets::ModalChoice::Cancel => {
+            actions.push(Action::Rules(crate::state::RulesAction::CancelGroupEditor));
+        }
+        widgets::ModalChoice::Confirm => {
+            actions.push(Action::Rules(crate::state::RulesAction::SubmitGroupEditor));
+        }
         widgets::ModalChoice::None => {}
     }
 }

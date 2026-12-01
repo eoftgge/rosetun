@@ -135,10 +135,13 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &mut State) -> Vec<Action> {
                             Some((&tr!("restore-my-edits"), state.can_restore_edits())),
                         );
                         if dismissed {
-                            actions.push(Action::DismissApplyFailure);
+                            actions.push(Action::Session(
+                                crate::state::SessionAction::DismissApplyFailure,
+                            ));
                         }
                         if restore {
-                            actions.push(Action::RestoreMyEdits);
+                            actions
+                                .push(Action::Session(crate::state::SessionAction::RestoreMyEdits));
                         }
                     }
                     widgets::appear(ui, screen_shown, |ui| match state.screen {
@@ -249,8 +252,10 @@ fn config_unreadable_banner(ui: &mut egui::Ui, state: &State, actions: &mut Vec<
             .map(|(label, enabled)| (label.as_ref(), *enabled))
             .collect::<Vec<_>>();
         match widgets::error_with_actions(ui, &state.text(&message), &buttons) {
-            Some(0) => actions.push(Action::OpenFolder(crate::state::AboutFolder::Config)),
-            Some(_) => actions.push(Action::SaveReport),
+            Some(0) => actions.push(Action::Settings(crate::state::SettingsAction::OpenFolder(
+                crate::state::AboutFolder::Config,
+            ))),
+            Some(_) => actions.push(Action::Settings(crate::state::SettingsAction::SaveReport)),
             None => {}
         }
     }
@@ -259,7 +264,9 @@ fn config_unreadable_banner(ui: &mut egui::Ui, state: &State, actions: &mut Vec<
         let label = tr!("open-settings-folder");
         let buttons = [(label.as_str(), state.can_open_folders())];
         if widgets::error_with_actions(ui, &state.text(&message), &buttons) == Some(0) {
-            actions.push(Action::OpenFolder(crate::state::AboutFolder::Config));
+            actions.push(Action::Settings(crate::state::SettingsAction::OpenFolder(
+                crate::state::AboutFolder::Config,
+            )));
         }
     }
     #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
@@ -290,7 +297,9 @@ fn settings_nav(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) {
             section == SettingsSection::Service && service_warning(state),
             section == SettingsSection::About && state.available_update().is_some(),
         ) {
-            actions.push(Action::OpenSettingsSection(section));
+            actions.push(Action::Settings(
+                crate::state::SettingsAction::OpenSettingsSection(section),
+            ));
         }
     }
     let size = ui.available_size();
@@ -393,12 +402,16 @@ mod settings_nav_tests {
     fn service_warning_waits_for_a_failed_response() {
         let mut state = State::default();
         assert!(!service_warning(&state));
-        state.reduce(WorkerEvent::HelperUnavailable(ClientError::Closed));
+        state.reduce(WorkerEvent::Connection(
+            crate::worker::ConnectionEvent::HelperUnavailable(ClientError::Closed),
+        ));
         assert!(service_warning(&state));
-        state.reduce(WorkerEvent::HelperAvailable {
-            version: "0.9.0".into(),
-            protection: crate::worker::FULL_PROTECTION,
-        });
+        state.reduce(WorkerEvent::Connection(
+            crate::worker::ConnectionEvent::HelperAvailable {
+                version: "0.9.0".into(),
+                protection: crate::worker::FULL_PROTECTION,
+            },
+        ));
         assert!(!service_warning(&state));
     }
 }

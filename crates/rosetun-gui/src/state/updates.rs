@@ -136,11 +136,11 @@ impl State {
 
     pub(super) fn reduce_update_download(&mut self, event: WorkerEvent) {
         match event {
-            WorkerEvent::UpdateProgress {
+            WorkerEvent::Updates(crate::worker::UpdatesEvent::Progress {
                 version,
                 received,
                 total,
-            } => {
+            }) => {
                 if let UpdateDownload::Downloading {
                     version: current,
                     received: shown,
@@ -152,7 +152,7 @@ impl State {
                     *size = total;
                 }
             }
-            WorkerEvent::UpdateDownloaded { version, result } => {
+            WorkerEvent::Updates(crate::worker::UpdatesEvent::Downloaded { version, result }) => {
                 if !matches!(&self.updates.download, UpdateDownload::Downloading { version: current, .. } if *current == version)
                 {
                     return;
@@ -166,7 +166,7 @@ impl State {
                     },
                 };
             }
-            WorkerEvent::UpdateInstall(failure) => {
+            WorkerEvent::Updates(crate::worker::UpdatesEvent::Install(failure)) => {
                 let UpdateDownload::Installing(update) = &self.updates.download else {
                     return;
                 };
@@ -196,7 +196,7 @@ impl State {
         };
         let update = update.clone();
         self.updates.download = UpdateDownload::Installing(update.clone());
-        Some(Job::InstallUpdate(update))
+        Some(Job::Updates(crate::state::UpdatesJob::Install(update)))
     }
 
     pub(crate) fn available_update(&self) -> Option<&Release> {
@@ -239,7 +239,7 @@ impl State {
             return None;
         }
         self.updates.update_check_pending = true;
-        Some(Job::CheckUpdates)
+        Some(Job::Updates(crate::state::UpdatesJob::Check))
     }
 
     pub(super) fn finish_update_check(
@@ -282,13 +282,13 @@ impl State {
     pub(super) fn act_updates(&mut self, action: Action) -> Option<Job> {
         let action = self.defer_setting(action)?;
         match action {
-            Action::CheckUpdatesNow => {
+            Action::Updates(crate::state::UpdatesAction::CheckNow) => {
                 if self.can_check_updates() {
                     self.updates.update_check_pending = true;
-                    return Some(Job::CheckUpdates);
+                    return Some(Job::Updates(crate::state::UpdatesJob::Check));
                 }
             }
-            Action::DownloadUpdate => {
+            Action::Updates(crate::state::UpdatesAction::Download) => {
                 let busy = matches!(
                     self.offer_download(),
                     UpdateDownload::Downloading { .. } | UpdateDownload::Installing(_)
@@ -305,19 +305,19 @@ impl State {
                         received: 0,
                         total: None,
                     };
-                    return Some(Job::DownloadUpdate {
+                    return Some(Job::Updates(crate::state::UpdatesJob::Download {
                         version,
                         via_vpn: self.config.interface.subscriptions_via_vpn,
                         cancel: Arc::clone(&self.updates.cancel),
-                    });
+                    }));
                 }
             }
-            Action::CancelUpdateDownload => {
+            Action::Updates(crate::state::UpdatesAction::CancelDownload) => {
                 if matches!(self.updates.download, UpdateDownload::Downloading { .. }) {
                     self.updates.cancel.store(true, Ordering::Relaxed);
                 }
             }
-            Action::InstallUpdate => {
+            Action::Updates(crate::state::UpdatesAction::Install) => {
                 if matches!(self.offer_download(), UpdateDownload::Ready(_)) {
                     if self.session_up() {
                         self.updates.confirm_install = true;
@@ -326,7 +326,7 @@ impl State {
                     }
                 }
             }
-            Action::ConfirmInstallUpdate(confirmed) => {
+            Action::Updates(crate::state::UpdatesAction::ConfirmInstall(confirmed)) => {
                 if !self.updates.confirm_install {
                     return None;
                 }
@@ -335,20 +335,23 @@ impl State {
                     return self.start_install();
                 }
             }
-            Action::SkipVersion => {
+            Action::Updates(crate::state::UpdatesAction::SkipVersion) => {
                 if self.can_edit_settings()
                     && let Some(release) = self.available_update()
                 {
-                    return self.start_settings(Job::SkipVersion(release.version.clone()));
+                    return self.start_settings(Job::Updates(
+                        crate::state::UpdatesJob::SkipVersion(release.version.clone()),
+                    ));
                 }
             }
             #[cfg(any(windows, target_os = "linux", test))]
-            Action::AnnounceUpdate(version) => {
+            Action::Updates(crate::state::UpdatesAction::Announce(version)) => {
                 if self.config_ready
                     && self.config.interface.announced_update.as_deref() != Some(version.as_str())
                 {
                     self.config.interface.announced_update = Some(version.clone());
-                    return self.start_settings(Job::AnnounceUpdate(version));
+                    return self
+                        .start_settings(Job::Updates(crate::state::UpdatesJob::Announce(version)));
                 }
             }
             _ => unreachable!("only update actions are dispatched here"),

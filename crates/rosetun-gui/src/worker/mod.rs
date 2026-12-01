@@ -7,36 +7,30 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use rosetun_config::{
-    AccentPreset, AppConfig, DelayMode, DnsSettings, Exit, ExitId, ExitTarget, LanguageSetting,
-    List, ListId, LiveConnection, Node, NodeId, ProtectionCapabilities, Rule, RuleId, RuleMatcher,
-    RuleSet, RuleSetId, RuleTarget, Status, Subscription, SubscriptionId,
+    AccentPreset, DelayMode, DnsSettings, ExitId, ExitTarget, LanguageSetting, List, ListId, Node,
+    NodeId, Rule, RuleId, RuleMatcher, RuleSetId, RuleTarget, Status, Subscription, SubscriptionId,
 };
+#[cfg(test)]
+use rosetun_config::{ProtectionCapabilities, RuleSet};
 use rosetun_core::{
-    AddFromUrlError, AddOptions, AddedRules, AppliedSnapshot, ExitError, ExitInfo, ExitInfoError,
-    HappImportError, HappImportReport, HappRouting, ListError, ListOperation, ListPreparationError,
-    ListUpdateResult, MissingListCategory, MoveSubscriptionError, NewExit, PING_PARALLEL,
-    PING_TIMEOUT, Ping, Release, RemoveSubscriptionError, RenameSubscriptionError,
-    RestoredRuleSets, RuleDestination, RuleSetError, RuleSetsSnapshot, SelectNodeError,
-    SelectRuleSetError, SettingChange, SettingsError, Store, StoreError, SubscriptionUpdateResult,
-    Timeouts, UpdateCheckError, UpdateReport, UpdateSubscriptionError, add_prepared_subscription,
-    add_rule, add_rules, add_rules_to_group, create_exit, create_rule_set, delete_exit,
-    delete_rule_set, group_rules, import_happ_routing, move_rule, move_rules, move_subscription,
-    ping_all, prepare_subscription, reconcile_lists, remove_group_item, remove_rule, remove_rules,
-    remove_subscription, rename_exit, rename_rule_set, reset_settings, restore_rule_sets,
-    restore_rules_and_dns, save_exit, select_node, select_rule_set, set_accent, set_default_target,
-    set_dns, set_interface_scale, set_kill_switch, set_language, set_rule_enabled, set_rule_target,
+    AddOptions, AppliedSnapshot, HappRouting, ListError, ListOperation, ListPreparationError,
+    NewExit, PING_PARALLEL, PING_TIMEOUT, Ping, RuleDestination, RuleSetsSnapshot, SettingChange,
+    Store, StoreError, Timeouts, add_prepared_subscription, add_rule, add_rules,
+    add_rules_to_group, create_exit, create_rule_set, delete_exit, delete_rule_set, group_rules,
+    import_happ_routing, move_rule, move_rules, move_subscription, ping_all, prepare_subscription,
+    reconcile_lists, remove_group_item, remove_rule, remove_rules, remove_subscription,
+    rename_exit, rename_rule_set, reset_settings, restore_rule_sets, restore_rules_and_dns,
+    save_exit, select_node, select_rule_set, set_accent, set_default_target, set_dns,
+    set_interface_scale, set_kill_switch, set_language, set_rule_enabled, set_rule_target,
     set_verbose_log, ungroup_rule, update_all, update_all_lists, update_list, update_list_settings,
     update_rule, update_subscription, update_subscription_settings,
 };
 use rosetun_ipc::{
     ClientError, ConnectRequest, ConnectRequestError, HelperClient, MAX_PROBE_NODES, ProbeRequest,
-    ProbeResult, TunnelDelays,
 };
-use rosetun_processes::{ProcessListError, RunningProcess, running_processes};
+use rosetun_processes::{RunningProcess, running_processes};
 
-use crate::qr::QrError;
 use crate::repaint::Repaint;
-use crate::rules::ProcessGroup;
 use crate::state::{ExitRoute, RequestInputs};
 
 const CLIENT_NAME: &str = concat!("rosetun-gui/", env!("CARGO_PKG_VERSION"));
@@ -118,203 +112,6 @@ pub(crate) enum RulesTransferError {
     Io,
 }
 
-pub(crate) enum WorkerEvent {
-    /// The system refused a thread, so the task's own result will never come.
-    TaskNotStarted,
-    ConfigFilePicked(Result<Option<(String, String)>, RulesTransferError>),
-    Config {
-        generation: u64,
-        config: AppConfig,
-    },
-    ConfigError(ConfigWorkerError),
-    SystemChecks {
-        request: u64,
-        results: Vec<rosetun_core::CheckResult>,
-    },
-    #[cfg(any(windows, target_os = "linux"))]
-    ReportSaved {
-        result: std::io::Result<Option<PathBuf>>,
-        new_checks: Option<Vec<rosetun_core::CheckResult>>,
-    },
-    HelperAvailable {
-        version: String,
-        protection: ProtectionCapabilities,
-    },
-    HelperUnavailable(ClientError),
-    #[cfg(test)]
-    Status(Status),
-    StatusAt(Status, u64),
-    FailureInterference {
-        request: u64,
-        hints: FailureInterference,
-    },
-    Exit {
-        generation: u64,
-        route: ExitRoute,
-        result: Result<ExitInfo, ExitInfoError>,
-    },
-    ConnectSnapshot(AppliedSnapshot),
-    Connect(Result<ConnectRequest, HelperCommandError>),
-    Apply(Result<ConnectRequest, HelperCommandError>),
-    RestoreApplied(Result<AppliedSnapshot, RuleSetError>),
-    RestoreEdits(Result<AppliedSnapshot, RuleSetError>),
-    TemporaryRules {
-        request: u64,
-        result: Result<Vec<Rule>, HelperCommandError>,
-    },
-    Disconnect(Result<(), HelperCommandError>),
-    #[cfg(any(windows, target_os = "linux", test))]
-    Reconnect(Result<(), HelperCommandError>),
-    OpenNetwork(Result<(), HelperCommandError>),
-    SystemProxy {
-        wish: SystemProxyWish,
-        outcome: SystemProxyOutcome,
-    },
-    LanAddress(Option<std::net::IpAddr>),
-    JoinServiceGroup(ServiceGroupResult),
-    SetInterfaceScale(Result<(), SettingsError>),
-    SetLanguage(Result<(), SettingsError>),
-    SetAccent(Result<(), SettingsError>),
-    Setting(SettingChange, Result<(), SettingsError>),
-    #[cfg(any(windows, target_os = "linux"))]
-    AutostartLoaded(std::io::Result<bool>),
-    #[cfg(any(windows, target_os = "linux"))]
-    SetAutostart(std::io::Result<bool>),
-    SkipVersion(Result<(), SettingsError>),
-    #[cfg(any(windows, target_os = "linux", test))]
-    AnnounceUpdate,
-    UpdateCheck {
-        checked_at: u64,
-        result: Result<Option<Release>, UpdateCheckError>,
-    },
-    UpdateProgress {
-        version: String,
-        received: u64,
-        total: Option<u64>,
-    },
-    UpdateDownloaded {
-        version: String,
-        result: Result<rosetun_core::DownloadedUpdate, rosetun_core::UpdateDownloadError>,
-    },
-    /// Setup answered: `None` when it installed without closing this window.
-    UpdateInstall(Option<crate::state::UpdateFailure>),
-    SetDns(Result<(), SettingsError>),
-    ResetSettings(Result<(), SettingsError>),
-    SetVerboseLog(Result<(), SettingsError>),
-    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-    OpenFolder(Result<(), std::io::Error>),
-    SelectNode(Result<String, SelectNodeError>),
-    SelectRuleSet(Result<(), SelectRuleSetError>),
-    CreateRuleSet(Result<RuleSet, RuleSetError>),
-    RenameRuleSet(Result<(), RuleSetError>),
-    DeleteRuleSet(Result<(), RuleSetError>),
-    SetDefaultTarget(Result<(), RuleSetError>),
-    Processes {
-        request: u64,
-        result: Result<Vec<ProcessGroup>, ProcessListError>,
-    },
-    #[cfg(windows)]
-    BrowsedExecutable(Option<PathBuf>),
-    RulesRead(Result<Option<String>, RulesTransferError>),
-    RulesWritten(Result<RulesExportOutcome, RulesTransferError>),
-    ImportRules(Result<(), RuleSetError>),
-    AddRule(Result<Rule, RuleSetError>),
-    AddRules(Result<AddedRules, RuleSetError>),
-    UpdateRule(Result<(), RuleSetError>),
-    SetRuleTarget(Result<(), RuleSetError>),
-    CreateExit(Result<Exit, ExitError>),
-    SaveExit(Result<(), ExitError>),
-    RenameExit(Result<(), ExitError>),
-    DeleteExit {
-        id: ExitId,
-        result: Result<usize, ExitError>,
-    },
-    SetRuleEnabled(Result<(), RuleSetError>),
-    MoveRule(Result<(), RuleSetError>),
-    MoveRules(Result<(), RuleSetError>),
-    RemoveRule(Result<(), RuleSetError>),
-    RemoveRules(Result<(), RuleSetError>),
-    GroupRules(Result<Rule, RuleSetError>),
-    AddRulesToGroup(Result<Rule, RuleSetError>),
-    UngroupRule(Result<Vec<Rule>, RuleSetError>),
-    RemoveGroupItem(Result<(), RuleSetError>),
-    RestoreRuleSets(Result<RestoredRuleSets, RuleSetError>),
-    SetKillSwitch(Result<(), StoreError>),
-    SetLockdown {
-        enabled: bool,
-        result: Result<LockdownChange, HelperCommandError>,
-    },
-    Add(Result<(Subscription, UpdateReport), AddFromUrlError>),
-    /// `None` when the file dialog was closed without a choice.
-    Qr {
-        request: u64,
-        result: Option<Result<Vec<String>, QrError>>,
-    },
-    /// The screen clip has not reached the clipboard yet; `sequence` is the number to wait past.
-    QrScreenClip {
-        request: u64,
-        sequence: u32,
-    },
-    BrowsedListFile(Option<PathBuf>),
-    /// The system has no file dialog (Linux without a portal).
-    FileDialogUnavailable,
-    AddList(Result<(List, Option<usize>), ListError>),
-    ListAvailability {
-        revision: u64,
-        result: Result<Vec<MissingListCategory>, ListError>,
-    },
-    RenameList(Result<List, ListError>),
-    RemoveList(Result<(), ListError>),
-    ImportHappRouting(Result<HappImportReport, HappImportError>),
-    FileListUpdateCancelled(ListId),
-    Update {
-        id: SubscriptionId,
-        result: Result<(Subscription, UpdateReport), UpdateSubscriptionError>,
-    },
-    UpdateList {
-        id: ListId,
-        result: Result<List, ListError>,
-        manual: bool,
-    },
-    Ping {
-        subscription: SubscriptionId,
-        node: NodeId,
-        result: Ping,
-    },
-    PingDone(SubscriptionId),
-    FullCheck {
-        subscription: SubscriptionId,
-        result: Result<Vec<ProbeResult>, HelperCommandError>,
-    },
-    TunnelDelay(DelayMode, Result<TunnelDelays, HelperCommandError>),
-    Connections {
-        result: Result<(Vec<LiveConnection>, Vec<LiveConnection>), HelperCommandError>,
-        /// When the answer arrived, by `display::monotonic_ms`.
-        received_ms: u64,
-    },
-    /// Program path and its name.
-    ProgramNames(Vec<(String, String)>),
-    SessionLists {
-        request: u64,
-        result: Result<rosetun_core::SessionLists, StoreError>,
-    },
-    CheckLists {
-        request: u64,
-        result: Result<rosetun_core::SessionLists, StoreError>,
-    },
-    CloseConnection(Result<(), HelperCommandError>),
-    UpdateAll {
-        subscriptions: Result<Vec<SubscriptionUpdateResult>, StoreError>,
-        lists: Result<Vec<ListUpdateResult>, StoreError>,
-    },
-    Remove {
-        id: SubscriptionId,
-        result: Result<(), RemoveSubscriptionError>,
-    },
-    RenameSubscription(Result<(), RenameSubscriptionError>),
-    MoveSubscription(Result<(), MoveSubscriptionError>),
-}
-
 #[derive(Clone)]
 pub(crate) struct WorkerDispatcher {
     publisher: ConfigPublisher,
@@ -334,6 +131,7 @@ struct ConfigPublisher {
     generation: Arc<Mutex<u64>>,
 }
 
+mod events;
 mod helper;
 mod lists;
 mod programs;
@@ -346,6 +144,11 @@ mod subscriptions;
 mod system_checks;
 mod system_proxy;
 mod updates;
+
+pub(crate) use events::{
+    ConnectionEvent, ExitsEvent, ListsEvent, RulesEvent, SessionEvent, SettingsEvent,
+    SubscriptionsEvent, TrafficEvent, UpdatesEvent, WorkerEvent,
+};
 
 use system_proxy::DesktopProxyKeeper;
 pub(crate) use system_proxy::{SystemProxyOutcome, SystemProxyWish};
@@ -497,10 +300,10 @@ pub(crate) fn start(store: Store, tx: Sender<WorkerEvent>, repaint: Repaint) -> 
                         if !emit(
                             &tx,
                             &repaint,
-                            WorkerEvent::HelperAvailable {
+                            WorkerEvent::Connection(ConnectionEvent::HelperAvailable {
                                 version: client.helper_version().to_owned(),
                                 protection: client.protection(),
-                            },
+                            }),
                         ) {
                             return;
                         }
@@ -514,10 +317,10 @@ pub(crate) fn start(store: Store, tx: Sender<WorkerEvent>, repaint: Repaint) -> 
                                         || status_changed(last_status.as_ref(), &status);
                                     quiet = if wake { 0 } else { quiet + 1 };
                                     last_status = Some(status.clone());
-                                    let event = WorkerEvent::StatusAt(
+                                    let event = WorkerEvent::Connection(ConnectionEvent::StatusAt(
                                         status,
                                         crate::display::monotonic_ms(),
-                                    );
+                                    ));
                                     let sent = if wake {
                                         emit(&tx, &repaint, event)
                                     } else {
@@ -530,7 +333,13 @@ pub(crate) fn start(store: Store, tx: Sender<WorkerEvent>, repaint: Repaint) -> 
                                 Err(error) => {
                                     rosetun_core::follow_service_status(None);
                                     log_helper_availability(&mut available, false);
-                                    if !emit(&tx, &repaint, WorkerEvent::HelperUnavailable(error)) {
+                                    if !emit(
+                                        &tx,
+                                        &repaint,
+                                        WorkerEvent::Connection(
+                                            ConnectionEvent::HelperUnavailable(error),
+                                        ),
+                                    ) {
                                         return;
                                     }
                                     break;
@@ -542,7 +351,11 @@ pub(crate) fn start(store: Store, tx: Sender<WorkerEvent>, repaint: Repaint) -> 
                     Err(error) => {
                         rosetun_core::follow_service_status(None);
                         log_helper_availability(&mut available, false);
-                        if !emit(&tx, &repaint, WorkerEvent::HelperUnavailable(error)) {
+                        if !emit(
+                            &tx,
+                            &repaint,
+                            WorkerEvent::Connection(ConnectionEvent::HelperUnavailable(error)),
+                        ) {
                             return;
                         }
                     }

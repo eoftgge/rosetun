@@ -174,25 +174,25 @@ fn show_with_rects(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) 
             TabIcon::Connection,
             tr!("connection"),
             Screen::Connection,
-            Action::ShowConnection,
+            Action::Connection(crate::state::ConnectionAction::ShowConnection),
         ),
         (
             TabIcon::Traffic,
             tr!("traffic"),
             Screen::Traffic,
-            Action::OpenTraffic,
+            Action::Traffic(crate::state::TrafficAction::OpenTraffic),
         ),
         (
             TabIcon::Rules,
             tr!("rules"),
             Screen::Rules,
-            Action::OpenRules,
+            Action::Rules(crate::state::RulesAction::OpenRules),
         ),
         (
             TabIcon::Settings,
             tr!("settings"),
             Screen::Settings,
-            Action::OpenSettings,
+            Action::Settings(crate::state::SettingsAction::OpenSettings),
         ),
     ];
     let (name, tagline) = brand_galleys(ui);
@@ -279,7 +279,9 @@ fn show_with_rects(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) 
                     let minimize = window_button(ui, WindowButton::Minimize, reduce_motion);
                     if minimize.clicked() {
                         #[cfg(windows)]
-                        actions.push(Action::WindowMinimized);
+                        actions.push(Action::Session(
+                            crate::state::SessionAction::WindowMinimized,
+                        ));
                         ui.ctx().send_viewport_cmd(ViewportCommand::Minimized(true));
                     }
                     controls_rect = Some(Rect::from_min_max(minimize.rect.min, close.rect.max));
@@ -295,7 +297,9 @@ fn show_with_rects(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) 
                     response.on_hover_text(tr!("helper-unavailable-detail"))
                 };
                 if response.clicked() {
-                    actions.push(Action::ShowConnection);
+                    actions.push(Action::Connection(
+                        crate::state::ConnectionAction::ShowConnection,
+                    ));
                 }
             });
             selected_rect

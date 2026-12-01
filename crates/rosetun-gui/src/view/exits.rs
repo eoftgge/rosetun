@@ -79,7 +79,7 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) 
                         count = rosetun_ipc::MAX_EXTRA_NODES.to_string()
                     ));
                 } else if button.clicked() {
-                    actions.push(Action::OpenNewExit);
+                    actions.push(Action::Exits(crate::state::ExitsAction::OpenNewExit));
                 }
             }
         },
@@ -100,7 +100,7 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) 
                 ui.add(egui::Label::new(tr!("exits-empty")).wrap());
                 ui.add_space(theme::space::M);
                 if widgets::button_fill(ui, tr!("new-exit-button"), can_add).clicked() {
-                    actions.push(Action::OpenNewExit);
+                    actions.push(Action::Exits(crate::state::ExitsAction::OpenNewExit));
                 }
                 ui.add_space(theme::space::L);
             });
@@ -207,7 +207,9 @@ fn exit_row(
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         exit_menu(ui, exit, can_edit, actions);
                         if widgets::outline_button_compact(ui, &tr!("edit"), can_edit).clicked() {
-                            actions.push(Action::OpenEditExit(exit.id.clone()));
+                            actions.push(Action::Exits(crate::state::ExitsAction::OpenEditExit(
+                                exit.id.clone(),
+                            )));
                         }
                         if rules == 0 {
                             ui.label(
@@ -221,7 +223,9 @@ fn exit_row(
                                 .on_hover_text(tr!("exit-rules-hint"))
                                 .clicked()
                             {
-                                actions.push(Action::ShowExitRules(exit.id.clone()));
+                                actions.push(Action::Exits(
+                                    crate::state::ExitsAction::ShowExitRules(exit.id.clone()),
+                                ));
                             }
                         }
                     });
@@ -240,12 +244,14 @@ fn exit_menu(ui: &mut egui::Ui, exit: &Exit, can_edit: bool, actions: &mut Vec<A
             (
                 tr!("rename"),
                 false,
-                Action::OpenRenameExit(exit.id.clone()),
+                Action::Exits(crate::state::ExitsAction::OpenRenameExit(exit.id.clone())),
             ),
             (
                 tr!("delete"),
                 true,
-                Action::RequestDeleteExit(exit.id.clone()),
+                Action::Exits(crate::state::ExitsAction::RequestDeleteExit(
+                    exit.id.clone(),
+                )),
             ),
         ] {
             if widgets::menu_item(
@@ -611,13 +617,17 @@ pub(crate) fn exit_dialog(ctx: &egui::Context, state: &mut State, actions: &mut 
                 .primary_enabled(dialog.can_save(full))
                 .busy(busy);
             match widgets::dialog_footer(ui, footer).choice() {
-                widgets::FooterChoice::Primary => actions.push(Action::SubmitExitDialog),
-                widgets::FooterChoice::Cancel => actions.push(Action::CancelExitDialog),
+                widgets::FooterChoice::Primary => {
+                    actions.push(Action::Exits(crate::state::ExitsAction::SubmitExitDialog));
+                }
+                widgets::FooterChoice::Cancel => {
+                    actions.push(Action::Exits(crate::state::ExitsAction::CancelExitDialog));
+                }
                 widgets::FooterChoice::Other | widgets::FooterChoice::None => {}
             }
         });
     if !busy && response.should_close() {
-        actions.push(Action::CancelExitDialog);
+        actions.push(Action::Exits(crate::state::ExitsAction::CancelExitDialog));
     }
 }
 
@@ -640,8 +650,12 @@ pub(crate) fn rename_dialog(ctx: &egui::Context, state: &mut State, actions: &mu
         },
     );
     match choice {
-        widgets::ModalChoice::Cancel => actions.push(Action::CancelRenameExit),
-        widgets::ModalChoice::Confirm => actions.push(Action::SubmitRenameExit),
+        widgets::ModalChoice::Cancel => {
+            actions.push(Action::Exits(crate::state::ExitsAction::CancelRenameExit));
+        }
+        widgets::ModalChoice::Confirm => {
+            actions.push(Action::Exits(crate::state::ExitsAction::SubmitRenameExit));
+        }
         widgets::ModalChoice::None => {}
     }
 }
@@ -689,8 +703,12 @@ pub(crate) fn delete_dialog(ctx: &egui::Context, state: &State, actions: &mut Ve
         },
     );
     match choice {
-        widgets::ModalChoice::Cancel => actions.push(Action::CancelDeleteExit),
-        widgets::ModalChoice::Confirm => actions.push(Action::ConfirmDeleteExit),
+        widgets::ModalChoice::Cancel => {
+            actions.push(Action::Exits(crate::state::ExitsAction::CancelDeleteExit));
+        }
+        widgets::ModalChoice::Confirm => {
+            actions.push(Action::Exits(crate::state::ExitsAction::ConfirmDeleteExit));
+        }
         widgets::ModalChoice::None => {}
     }
 }
@@ -771,7 +789,7 @@ mod tests {
             let mut state = State::default();
             state.config_ready = true;
             state.config = config(&[("nl", "NL One")], Vec::new());
-            state.act(Action::OpenNewExit);
+            state.act(Action::Exits(crate::state::ExitsAction::OpenNewExit));
             let mut screen = TestScreen::new(egui::vec2(1200.0, 780.0));
             let show = |state: &mut State, ui: &mut egui::Ui| {
                 exit_dialog(ui.ctx(), state, &mut Vec::new());
@@ -811,7 +829,7 @@ mod tests {
                 node.outbound = rosetun_config::Outbound::Socks5(Default::default());
             }
             node.server = address.to_owned();
-            state.act(Action::OpenNewExit);
+            state.act(Action::Exits(crate::state::ExitsAction::OpenNewExit));
             let dialog = state.exits.dialog.as_mut().unwrap();
             dialog.kind = ExitKind::Node;
             dialog.pick_node(&state.config, selection("plain"));
@@ -837,7 +855,7 @@ mod tests {
         use crate::test_ui::TestScreen;
 
         let mut state = state();
-        state.act(Action::OpenNewExit);
+        state.act(Action::Exits(crate::state::ExitsAction::OpenNewExit));
         let dialog = state.exits.dialog.as_mut().unwrap();
         dialog.kind = ExitKind::Node;
         dialog.pick_node(&state.config, selection("plain"));
@@ -858,7 +876,7 @@ mod tests {
             state.config_ready = true;
             state.config = config.clone();
             state.config.interface.show_country_flags = flags;
-            state.act(Action::OpenNewExit);
+            state.act(Action::Exits(crate::state::ExitsAction::OpenNewExit));
             let dialog = state.exits.dialog.as_mut().unwrap();
             let ctx = egui::Context::default();
             theme::apply(&ctx);
@@ -1037,7 +1055,7 @@ mod tests {
             let mut state = State::default();
             state.config_ready = true;
             state.config = base.config.clone();
-            state.act(Action::OpenNewExit);
+            state.act(Action::Exits(crate::state::ExitsAction::OpenNewExit));
             let dialog = state.exits.dialog.as_mut().unwrap();
             dialog.kind = kind;
             dialog.country = Some(country("NL"));
@@ -1071,7 +1089,7 @@ mod tests {
     #[test]
     fn choosing_the_other_kind_fades_its_picker_in() {
         let mut state = state();
-        state.act(Action::OpenNewExit);
+        state.act(Action::Exits(crate::state::ExitsAction::OpenNewExit));
         let ctx = egui::Context::default();
         theme::apply(&ctx);
         // The opacity of the label of the node picker, per frame: the alpha of its colour.

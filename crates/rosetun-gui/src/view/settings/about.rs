@@ -159,7 +159,7 @@ pub(super) fn about(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>)
             let response =
                 widgets::outline_button(ui, tr!("check-updates-now"), state.can_check_updates());
             if response.clicked() {
-                actions.push(Action::CheckUpdatesNow);
+                actions.push(Action::Updates(crate::state::UpdatesAction::CheckNow));
             }
             if state.update_check_blocked_by_connection() {
                 response.on_disabled_hover_text(tr!("check-updates-unavailable"));
@@ -176,7 +176,9 @@ pub(super) fn about(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>)
             )
             .changed()
         {
-            actions.push(Action::SetCheckUpdates(check_updates));
+            actions.push(Action::Settings(
+                crate::state::SettingsAction::SetCheckUpdates(check_updates),
+            ));
         }
     });
     ui.add_space(theme::SECTION_GAP);
@@ -328,7 +330,9 @@ fn about_path(
         |ui| {
             #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
             if widgets::outline_button(ui, tr!("open-folder"), state.can_open_folders()).clicked() {
-                actions.push(Action::OpenFolder(folder));
+                actions.push(Action::Settings(crate::state::SettingsAction::OpenFolder(
+                    folder,
+                )));
             }
             #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
             let _ = (ui, actions, folder);

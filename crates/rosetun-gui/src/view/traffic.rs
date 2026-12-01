@@ -209,7 +209,9 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) 
                                 false,
                                 true,
                             ) {
-                                actions.push(Action::SetTrafficRange(range));
+                                actions.push(Action::Traffic(
+                                    crate::state::TrafficAction::SetTrafficRange(range),
+                                ));
                             }
                         },
                     );

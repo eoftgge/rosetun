@@ -74,7 +74,11 @@ fn protection_card(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>, 
                     );
                     ui.label(RichText::new(tr!("apply-separator")).small().color(dim));
                     if widgets::link(ui, &tr!("settings"), true).clicked() {
-                        actions.push(Action::OpenSettingsSection(SettingsSection::Connection));
+                        actions.push(Action::Settings(
+                            crate::state::SettingsAction::OpenSettingsSection(
+                                SettingsSection::Connection,
+                            ),
+                        ));
                     }
                     if waits {
                         let muted = theme::palette().text_muted;
@@ -92,7 +96,9 @@ fn protection_card(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>, 
         )
         .changed()
         {
-            actions.push(Action::SetKillSwitch(kill_switch));
+            actions.push(Action::Connection(
+                crate::state::ConnectionAction::SetKillSwitch(kill_switch),
+            ));
         }
         row_divider(ui);
         let mut connect_on_start = state.config.interface.connect_on_start;
@@ -106,7 +112,9 @@ fn protection_card(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>, 
         )
         .changed()
         {
-            actions.push(Action::SetConnectOnStart(connect_on_start));
+            actions.push(Action::Settings(
+                crate::state::SettingsAction::SetConnectOnStart(connect_on_start),
+            ));
         }
     });
 }
@@ -146,7 +154,7 @@ fn rules_card(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>, heigh
                     .on_hover_cursor(egui::CursorIcon::PointingHand)
                     .clicked()
                 {
-                    actions.push(Action::OpenActiveRules);
+                    actions.push(Action::Rules(crate::state::RulesAction::OpenActiveRules));
                 }
             },
         );
@@ -211,7 +219,7 @@ fn rules_card(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>, heigh
                     tr!("list-missing-summary", n = missing.to_string()),
                 );
                 if widgets::link(ui, &tr!("rules"), true).clicked() {
-                    actions.push(Action::OpenActiveRules);
+                    actions.push(Action::Rules(crate::state::RulesAction::OpenActiveRules));
                 }
             });
         }
@@ -234,7 +242,7 @@ fn rules_card(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>, heigh
                         .on_hover_text(hint)
                         .clicked()
                     {
-                        actions.push(Action::Apply);
+                        actions.push(Action::Session(crate::state::SessionAction::Apply));
                     }
                 });
             } else {
@@ -417,7 +425,9 @@ fn rule_set_picker(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) 
         .clicked()
         {
             if state.config.active_rule_set.is_some() {
-                actions.push(Action::SelectRuleSet(None));
+                actions.push(Action::Connection(
+                    crate::state::ConnectionAction::SelectRuleSet(None),
+                ));
             }
             ui.close();
         }
@@ -435,7 +445,9 @@ fn rule_set_picker(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) 
             .clicked()
             {
                 if state.config.active_rule_set.as_ref() != Some(&rules.id) {
-                    actions.push(Action::SelectRuleSet(Some(rules.id.clone())));
+                    actions.push(Action::Connection(
+                        crate::state::ConnectionAction::SelectRuleSet(Some(rules.id.clone())),
+                    ));
                 }
                 ui.close();
             }
@@ -746,7 +758,11 @@ mod tests {
                 assert!(
                     matches!(
                         actions.as_slice(),
-                        [Action::OpenSettingsSection(SettingsSection::Connection)]
+                        [Action::Settings(
+                            crate::state::SettingsAction::OpenSettingsSection(
+                                SettingsSection::Connection
+                            )
+                        )]
                     ),
                     "{language:?}: {} actions",
                     actions.len()
@@ -789,7 +805,9 @@ mod tests {
                     assert!(
                         matches!(
                             click(&known, window, &tr!("kill-switch-detail")).as_slice(),
-                            [Action::SetKillSwitch(false)]
+                            [Action::Connection(
+                                crate::state::ConnectionAction::SetKillSwitch(false)
+                            )]
                         ),
                         "{place}"
                     );

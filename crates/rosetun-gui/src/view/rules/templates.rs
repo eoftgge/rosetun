@@ -52,7 +52,9 @@ pub(super) fn starter_section(
         },
         |ui| {
             if widgets::link(ui, &tr!("templates-all-button"), true).clicked() {
-                actions.push(Action::OpenTemplatesCatalog);
+                actions.push(Action::Rules(
+                    crate::state::RulesAction::OpenTemplatesCatalog,
+                ));
             }
         },
     );
@@ -194,7 +196,12 @@ pub(super) fn starter_card(
                                 button
                             };
                             if !added && button.clicked() {
-                                actions.push(Action::AddPresetGroup(template, target.into()));
+                                actions.push(Action::Rules(
+                                    crate::state::RulesAction::AddPresetGroup(
+                                        template,
+                                        target.into(),
+                                    ),
+                                ));
                             }
                         },
                     );
@@ -305,7 +312,7 @@ pub(crate) fn catalog_dialog(ctx: &egui::Context, state: &mut State, actions: &m
                 },
                 |ui| {
                     if widgets::outline_button_compact(ui, &tr!("group-new"), can_edit).clicked() {
-                        actions.push(Action::OpenNewGroup);
+                        actions.push(Action::Rules(crate::state::RulesAction::OpenNewGroup));
                     }
                 },
             );
@@ -426,9 +433,11 @@ pub(crate) fn catalog_dialog(ctx: &egui::Context, state: &mut State, actions: &m
                                             button
                                         };
                                         if !added && button.clicked() {
-                                            actions.push(Action::AddPresetGroup(
-                                                template,
-                                                catalog.target(template),
+                                            actions.push(Action::Rules(
+                                                crate::state::RulesAction::AddPresetGroup(
+                                                    template,
+                                                    catalog.target(template),
+                                                ),
                                             ));
                                         }
                                         if let Some(chosen) = target_button(
@@ -480,6 +489,8 @@ pub(crate) fn catalog_dialog(ctx: &egui::Context, state: &mut State, actions: &m
         });
 
     if close || response.should_close() {
-        actions.push(Action::CloseTemplatesCatalog);
+        actions.push(Action::Rules(
+            crate::state::RulesAction::CloseTemplatesCatalog,
+        ));
     }
 }

@@ -480,7 +480,7 @@ impl State {
         }
         list.pending = true;
         list.last_request = Some(now);
-        Some(Job::Connections)
+        Some(Job::Traffic(crate::state::TrafficJob::Connections))
     }
 
     pub(super) fn reduce_connections(
@@ -525,7 +525,7 @@ impl State {
     /// Paths seen since the last call, each once per session.
     pub(crate) fn take_program_names(&mut self) -> Option<Job> {
         let queued = std::mem::take(&mut self.traffic.connections.programs.queued);
-        (!queued.is_empty()).then_some(Job::ProgramNames(queued))
+        (!queued.is_empty()).then_some(Job::Traffic(crate::state::TrafficJob::ProgramNames(queued)))
     }
 
     pub(super) fn reduce_program_names(&mut self, names: Vec<(String, String)>) {
@@ -587,32 +587,34 @@ impl State {
 
     pub(super) fn act_traffic(&mut self, action: Action) -> Option<Job> {
         match action {
-            Action::OpenTraffic => self.show_screen(Screen::Traffic),
-            Action::SetTrafficRange(range) => {
+            Action::Traffic(crate::state::TrafficAction::OpenTraffic) => {
+                self.show_screen(Screen::Traffic)
+            }
+            Action::Traffic(crate::state::TrafficAction::SetTrafficRange(range)) => {
                 self.traffic.traffic_range = range;
                 None
             }
-            Action::SetConnectionsTab(tab) => {
+            Action::Traffic(crate::state::TrafficAction::SetConnectionsTab(tab)) => {
                 self.traffic.connections.tab = tab;
                 self.traffic.connections.held_order = None;
                 None
             }
-            Action::SetConnectionsFilter(filter) => {
+            Action::Traffic(crate::state::TrafficAction::SetConnectionsFilter(filter)) => {
                 self.traffic.connections.filter = filter;
                 self.traffic.connections.held_order = None;
                 None
             }
-            Action::SetConnectionsView(view) => {
+            Action::Traffic(crate::state::TrafficAction::SetConnectionsView(view)) => {
                 self.traffic.connections.view = view;
                 self.traffic.connections.held_order = None;
                 None
             }
-            Action::SetConnectionsRoute(route) => {
+            Action::Traffic(crate::state::TrafficAction::SetConnectionsRoute(route)) => {
                 self.traffic.connections.route = route;
                 self.traffic.connections.held_order = None;
                 None
             }
-            Action::SelectConnection(id) => {
+            Action::Traffic(crate::state::TrafficAction::SelectConnection(id)) => {
                 let list = &mut self.traffic.connections;
                 list.selected = id.filter(|id| {
                     !id.is_empty()
@@ -624,7 +626,7 @@ impl State {
                 });
                 None
             }
-            Action::CloseConnection(id) => {
+            Action::Traffic(crate::state::TrafficAction::CloseConnection(id)) => {
                 let list = &mut self.traffic.connections;
                 if !self.helper_available
                     || list.closing.is_some()
@@ -634,13 +636,13 @@ impl State {
                     return None;
                 }
                 list.closing = Some(id.clone());
-                Some(Job::CloseConnection(id))
+                Some(Job::Traffic(crate::state::TrafficJob::CloseConnection(id)))
             }
-            Action::HoldConnectionOrder(hold) => {
+            Action::Traffic(crate::state::TrafficAction::HoldConnectionOrder(hold)) => {
                 self.traffic.connections.hold_order(hold);
                 None
             }
-            Action::ToggleProgramGroup(path) => {
+            Action::Traffic(crate::state::TrafficAction::ToggleProgramGroup(path)) => {
                 let expanded = &mut self.traffic.connections.expanded;
                 if !expanded.remove(&path) {
                     expanded.insert(path);

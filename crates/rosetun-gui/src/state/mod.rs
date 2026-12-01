@@ -1,24 +1,29 @@
 use std::collections::BTreeSet;
+#[cfg(test)]
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use rosetun_config::{
-    AccentPreset, AppConfig, ConnectionMode, DelayMode, DnsSettings, ExitId, ExitTarget,
-    LanguageSetting, ListId, ListSource, NodeId, ProtectionCapabilities, RuleId, RuleMatcher,
-    RuleSetId, RuleTarget, RuleTemplate, Status, SubscriptionId, XrayUse,
+    AppConfig, DelayMode, ListId, ListSource, ProtectionCapabilities, Status, SubscriptionId,
 };
-use rosetun_core::{
-    AddOptions, AppliedSnapshot, DnsPreset, NewExit, RuleDestination, RuleSetsSnapshot,
-    SettingChange,
+#[cfg(test)]
+use rosetun_config::{
+    ConnectionMode, DnsSettings, ExitId, ExitTarget, LanguageSetting, RuleId, RuleSetId,
+    RuleTarget, RuleTemplate, XrayUse,
 };
+#[cfg(test)]
+use rosetun_core::{AppliedSnapshot, DnsPreset, NewExit, RuleDestination, SettingChange};
 use rosetun_ipc::{ClientError, ConnectRequest};
 
 use crate::display;
+#[cfg(test)]
 use crate::rules::TypeFilter;
-use crate::worker::{ConfigWorkerError, FailureInterference, SystemProxyWish, WorkerEvent};
+use crate::worker::{ConfigWorkerError, FailureInterference, WorkerEvent};
 
+mod actions;
 mod connection;
 mod exits;
+mod jobs;
 mod lists;
 #[cfg(any(windows, target_os = "linux"))]
 mod quit;
@@ -275,416 +280,16 @@ impl Default for State {
     }
 }
 
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "some actions are kept for upcoming flows")
-)]
-pub(crate) enum Action {
-    ShowConnection,
-    OpenTraffic,
-    SetTrafficRange(TrafficRange),
-    SetConnectionsTab(ConnectionsTab),
-    SetConnectionsFilter(String),
-    SetConnectionsView(ConnectionsView),
-    SetConnectionsRoute(RouteFilter),
-    /// Show or hide a program's connections under it, by path.
-    ToggleProgramGroup(Option<String>),
-    /// Keep the programs where they stand while the user works with the list.
-    HoldConnectionOrder(bool),
-    /// By the engine's connection id; `None` closes the details.
-    SelectConnection(Option<String>),
-    CloseConnection(String),
-    OpenSettings,
-    #[cfg(windows)]
-    WindowMinimized,
-    OpenSettingsSection(SettingsSection),
-    CheckSystem,
-    ShowSystemChecks,
-    OpenLanSettings,
-    SetInterfaceScale(u16),
-    SetLanguage(LanguageSetting),
-    SetAccent(AccentPreset),
-    SetReduceMotion(bool),
-    SetShowCountryFlags(bool),
-    /// How the main screen measures the delay.
-    SetDelayMode(DelayMode),
-    #[cfg(any(windows, target_os = "linux"))]
-    SetAutostart(bool),
-    #[cfg(any(windows, target_os = "linux"))]
-    SetCloseToTray(bool),
-    #[cfg(any(windows, target_os = "linux"))]
-    SetOnQuit(rosetun_config::QuitAction),
-    #[cfg(any(windows, target_os = "linux"))]
-    SetRememberQuit(bool),
-    #[cfg(any(windows, target_os = "linux"))]
-    CancelQuit,
-    /// The quit question's answer; `disconnect` turns the VPN off first.
-    #[cfg(any(windows, target_os = "linux"))]
-    Quit {
-        disconnect: bool,
-    },
-    #[cfg(any(windows, target_os = "linux"))]
-    SetNotifications(bool),
-    SetConnectOnStart(bool),
-    SetAutoReconnect(bool),
-    SetAllowLan(bool),
-    SetConnectionMode(ConnectionMode),
-    ApplyConnectionMode,
-    SetLocalProxyPort(u16),
-    SetShareOnLan(bool),
-    SetPrivateNetworks(bool),
-    SetXray(XrayUse),
-    SetTlsFragment(bool),
-    SaveTlsFragment,
-    EnableXrayAutoAndConnect,
-    SetAutoUpdateSubscriptions(bool),
-    SetAutoUpdateLists(bool),
-    SetSubscriptionsViaVpn(bool),
-    SetCheckUpdates(bool),
-    CheckUpdatesNow,
-    SkipVersion,
-    /// Download and check the installer of the offered version.
-    DownloadUpdate,
-    CancelUpdateDownload,
-    /// Run the checked installer; asks first while a session is up.
-    InstallUpdate,
-    ConfirmInstallUpdate(bool),
-    /// The tray announced this version; saved so it is announced once.
-    #[cfg(any(windows, target_os = "linux", test))]
-    AnnounceUpdate(String),
-    SaveDns,
-    SelectCustomDns,
-    SetDnsPreset(DnsPreset),
-    RequestResetSettings,
-    CancelResetSettings,
-    ConfirmResetSettings,
-    SetVerboseLog(bool),
-    #[cfg(any(windows, target_os = "linux"))]
-    SaveReport,
-    #[cfg(any(windows, target_os = "linux"))]
-    ShowReportFolder,
-    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-    OpenFolder(AboutFolder),
-    OpenRules,
-    OpenActiveRules,
-    ShowLists,
-    ShowRuleSets,
-    OpenAddList,
-    CancelAddList,
-    BrowseListFile,
-    SubmitAddList,
-    UpdateListManual(ListId),
-    UpdateListFile(ListId),
-    RequestListPreset(&'static str),
-    CancelListPreset,
-    ConfirmListPreset,
-    ImportHappRouting,
-    DismissHappRouting,
-    OpenRenameList(ListId),
-    CancelRenameList,
-    SubmitRenameList,
-    OpenRemoveList(ListId),
-    CancelRemoveList,
-    ConfirmRemoveList,
-    DismissListsError,
-    ShowExits,
-    ShowExitRules(ExitId),
-    OpenNewExit,
-    OpenEditExit(ExitId),
-    CancelExitDialog,
-    SubmitExitDialog,
-    OpenRenameExit(ExitId),
-    CancelRenameExit,
-    SubmitRenameExit,
-    RequestDeleteExit(ExitId),
-    CancelDeleteExit,
-    ConfirmDeleteExit,
-    ChooseRuleSet(RuleSetId),
-    SetRuleTypeFilter(TypeFilter),
-    SetRuleTargetFilter(Option<RuleTarget>),
-    SetRuleExitFilter(ExitId),
-    SelectRule {
-        rule: RuleId,
-        additive: bool,
-        range: bool,
-    },
-    SelectVisibleRules,
-    ClearRuleSelection,
-    /// From the answer of "Check an address or program": the table shows the rule.
-    ShowCheckedRule(RuleId),
-    OpenCreateSet,
-    OpenRenameSet,
-    CancelSetName,
-    SubmitSetName,
-    /// Arrow keys: the rule above or below the selected one becomes the selection.
-    StepRuleSelection {
-        down: bool,
-    },
-    RequestDeleteSet,
-    CancelDeleteSet,
-    ConfirmDeleteSet,
-    /// Deleted at once: the notice and Ctrl+Z bring it back.
-    DeleteRule(RuleId),
-    DeleteSelectedRules,
-    UndoRules,
-    RedoRules,
-    /// The active set goes back to the rules the running session uses.
-    RevertRules,
-    SetDefaultTarget(RuleTarget),
-    OpenTemplatesCatalog,
-    CloseTemplatesCatalog,
-    AddPresetGroup(RuleTemplate, RuleDestination),
-    ToggleGroupExpanded(RuleId),
-    OpenGroupSelection,
-    CancelGroupSelection,
-    SubmitGroupSelection,
-    AddRulesToGroup(Vec<RuleId>, RuleId),
-    UngroupRule(RuleId),
-    RemoveGroupItem(RuleId, usize),
-    OpenNewGroup,
-    CancelGroupEditor,
-    SubmitGroupEditor,
-    OpenRulesExport(bool),
-    ConfirmRulesExport(bool),
-    ReadRulesImport(bool),
-    ConfirmRulesImport(bool),
-    CancelRulesExchange,
-    OpenAddRule,
-    /// From the Traffic tab: the add-rule dialog of the active set with this condition.
-    OpenAddRuleFor(RuleMatcher),
-    OpenEditRule(RuleId),
-    CancelAddRule,
-    SelectRuleInput(RuleInputKind),
-    CorrectRuleIps,
-    RefreshProcesses,
-    #[cfg(windows)]
-    BrowseExecutable,
-    SubmitAddRule,
-    AddTemporary(Vec<RuleMatcher>, RuleDestination),
-    RemoveTemporary(RuleId),
-    KeepTemporary(RuleId),
-    SetRuleTarget(RuleId, RuleDestination),
-    SetRuleEnabled(RuleId, bool),
-    DropRule(RuleId, usize),
-    DropRules(Vec<RuleId>, usize),
-    MoveRuleToTop(RuleId),
-    MoveSelectedRulesToTop,
-    MoveSelectedRulesToEnd,
-    Primary,
-    CancelConnection,
-    /// Lifts the hold an upgrade left on the network.
-    OpenNetwork,
-    /// Adds this account to the group that may reach the service.
-    JoinServiceGroup,
-    Apply,
-    RestoreMyEdits,
-    RequestProtectionOff,
-    KeepBlocked,
-    ConfirmProtectionOff,
-    SelectNode(SubscriptionId, NodeId),
-    /// The tray's item: the same session again, without dropping its protection.
-    #[cfg(any(windows, target_os = "linux", test))]
-    Reconnect,
-    /// The tray's server list: as `SelectNode`, and a disconnected tunnel connects.
-    #[cfg(any(windows, target_os = "linux", test))]
-    SelectNodeFromTray(SubscriptionId, NodeId),
-    RevealServer,
-    RevealDone,
-    ToggleExitReveal,
-    ToggleFailureDetails,
-    MeasureDelay,
-    SelectRuleSet(Option<RuleSetId>),
-    SetKillSwitch(bool),
-    ConfirmProxyKillSwitch,
-    CancelProxyKillSwitch,
-    RequestLockdown(bool),
-    CancelLockdown,
-    ConfirmLockdown,
-    ToggleExpanded(SubscriptionId),
-    DropSubscription(SubscriptionId, usize),
-    OpenAdd,
-    #[cfg(any(windows, target_os = "linux", test))]
-    OpenLink(OpenedLink),
-    CancelAdd,
-    SubmitAdd,
-    PickConfigFile,
-    ReadQr(QrSource),
-    CancelQr,
-    ChooseQrLink(usize),
-    Update(SubscriptionId),
-    Ping(SubscriptionId),
-    PingNode(SubscriptionId, NodeId),
-    FullCheck(SubscriptionId),
-    FullCheckNode(SubscriptionId, NodeId),
-    UpdateAll,
-    RequestRemove(SubscriptionId),
-    CancelRemove,
-    ConfirmRemove,
-    RequestRename(SubscriptionId),
-    CancelRename,
-    SubmitRename,
-    DismissOperationError,
-    DismissApplyFailure,
-    DismissConfigError,
-    DismissOutcome(SubscriptionId),
-}
-
-pub(crate) enum Job {
-    SyncSystemProxy(SystemProxyWish),
-    ReadLanAddress,
-    Connect(RequestInputs),
-    CheckSystem {
-        request: u64,
-        own_alias: String,
-        /// A tunnel or its protection carries the traffic: no DNS check.
-        guarded: bool,
-    },
-    CheckFailureInterference {
-        request: u64,
-        own_alias: String,
-    },
-    Apply(Box<ConnectRequest>),
-    RestoreApplied(AppliedSnapshot),
-    RestoreEdits(AppliedSnapshot),
-    LoadTemporaryRules(u64),
-    Disconnect,
-    #[cfg(any(windows, target_os = "linux", test))]
-    Reconnect,
-    OpenNetwork,
-    JoinServiceGroup,
-    SetInterfaceScale(u16),
-    SetLanguage(LanguageSetting),
-    SetAccent(AccentPreset),
-    Setting(SettingChange),
-    #[cfg(any(windows, target_os = "linux"))]
-    LoadAutostart,
-    #[cfg(any(windows, target_os = "linux"))]
-    SetAutostart(bool),
-    SkipVersion(String),
-    #[cfg(any(windows, target_os = "linux", test))]
-    AnnounceUpdate(String),
-    CheckUpdates,
-    DownloadUpdate {
-        version: String,
-        via_vpn: bool,
-        cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    },
-    InstallUpdate(rosetun_core::DownloadedUpdate),
-    SetDns(DnsSettings),
-    ResetSettings,
-    SetVerboseLog(bool),
-    #[cfg(any(windows, target_os = "linux"))]
-    SaveReport {
-        snapshot: Box<crate::report::ReportSnapshot>,
-        own_alias: String,
-    },
-    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-    OpenFolder(PathBuf),
-    SelectNode(SubscriptionId, NodeId),
-    SelectRuleSet(Option<RuleSetId>),
-    CreateRuleSet(String),
-    RenameRuleSet(RuleSetId, String),
-    DeleteRuleSet(RuleSetId),
-    SetDefaultTarget(RuleSetId, RuleTarget),
-    WriteRules(String, bool),
-    ReadRules(bool),
-    ImportRules(
-        RuleSetId,
-        rosetun_config::rules_exchange::Preview,
-        bool,
-        bool,
-    ),
-    LoadProcesses(u64),
-    #[cfg(windows)]
-    BrowseExecutable,
-    AddRule(RuleSetId, RuleMatcher, RuleDestination),
-    AddRules(RuleSetId, Vec<RuleMatcher>, RuleDestination),
-    UpdateRule(RuleSetId, RuleId, RuleMatcher, RuleDestination),
-    SetRuleTarget(RuleSetId, RuleId, RuleDestination),
-    CreateExit(NewExit),
-    SaveExit {
-        id: Option<ExitId>,
-        name: String,
-        target: ExitTarget,
-        via: Option<ExitId>,
-    },
-    RenameExit(ExitId, String),
-    DeleteExit(ExitId),
-    SetRuleEnabled(RuleSetId, RuleId, bool),
-    MoveRule(RuleSetId, RuleId, usize),
-    MoveRules(RuleSetId, Vec<RuleId>, usize),
-    RemoveRule(RuleSetId, RuleId),
-    RemoveRules(RuleSetId, Vec<RuleId>),
-    GroupRules(RuleSetId, Vec<RuleId>, String, RuleDestination),
-    AddRulesToGroup(RuleSetId, Vec<RuleId>, RuleId),
-    UngroupRule(RuleSetId, RuleId),
-    RemoveGroupItem(RuleSetId, RuleId, usize),
-    RestoreRuleSets(RuleSetsSnapshot),
-    SetKillSwitch(bool),
-    SetLockdown(bool),
-    Add {
-        input: String,
-        options: AddOptions,
-    },
-    SaveProxy(Option<SubscriptionId>, Box<rosetun_config::Node>),
-    ImportConfig {
-        body: String,
-        name: Option<String>,
-        default_name: String,
-    },
-    PickConfigFile,
-    ReadQr {
-        request: u64,
-        source: QrSource,
-    },
-    PollScreenClip {
-        request: u64,
-        sequence: u32,
-    },
-    Update(SubscriptionId),
-    UpdateList(ListId),
-    UpdateListManual(ListId),
-    UpdateListFile(ListId),
-    AddListUrl(String, String),
-    AddListFile(PathBuf, String),
-    BrowseListFile,
-    InspectListCategories {
-        revision: u64,
-        temporary: Vec<rosetun_config::Rule>,
-    },
-    RenameList(ListId, String, bool),
-    RemoveList(ListId),
-    ImportHappRouting {
-        routing: Box<rosetun_core::HappRouting>,
-        fallback_name: String,
-        activate: bool,
-    },
-    Ping(SubscriptionId),
-    PingNode(SubscriptionId, NodeId),
-    FullCheck(SubscriptionId),
-    FullCheckNode(SubscriptionId, NodeId),
-    TunnelDelay(DelayMode),
-    Connections,
-    ProgramNames(Vec<String>),
-    SessionLists {
-        request: u64,
-        session: Box<ConnectRequest>,
-    },
-    /// The lists of the rules "Check an address or program" goes through.
-    CheckLists {
-        request: u64,
-        session: Box<ConnectRequest>,
-    },
-    CloseConnection(String),
-    LookupExit {
-        generation: u64,
-        route: ExitRoute,
-    },
-    UpdateAll,
-    Remove(SubscriptionId),
-    RenameSubscription(SubscriptionId, String, Option<String>),
-    MoveSubscription(SubscriptionId, usize),
-}
+#[cfg(any(windows, target_os = "linux"))]
+pub(crate) use actions::QuitUiAction;
+pub(crate) use actions::{
+    Action, ConnectionAction, ExitsAction, ListsAction, RulesAction, SessionAction, SettingsAction,
+    SubscriptionsAction, TrafficAction, UpdatesAction,
+};
+pub(crate) use jobs::{
+    ConnectionJob, ExitsJob, Job, ListsJob, RulesJob, SessionJob, SettingsJob, SubscriptionsJob,
+    TrafficJob, UpdatesJob,
+};
 
 impl State {
     pub(crate) fn text(&self, value: &str) -> String {
@@ -721,9 +326,6 @@ impl State {
     pub(crate) fn reduce(&mut self, event: WorkerEvent) {
         self.finish_rule_step(&event);
         match event {
-            WorkerEvent::RulesRead(result) => self.reduce_rules_read(result),
-            WorkerEvent::RulesWritten(result) => self.reduce_rules_written(result),
-            WorkerEvent::ImportRules(result) => self.finish_import_rules(result),
             WorkerEvent::TaskNotStarted => self.task_not_started(),
             WorkerEvent::Config { generation, config } => {
                 if generation <= self.config_generation {
@@ -757,118 +359,48 @@ impl State {
             WorkerEvent::SystemChecks { request, results } => {
                 self.reduce_system_checks(request, results);
             }
-            #[cfg(test)]
-            event @ WorkerEvent::Status(_) => self.reduce_connection(event),
-            event @ (WorkerEvent::HelperAvailable { .. }
-            | WorkerEvent::HelperUnavailable(_)
-            | WorkerEvent::StatusAt(_, _)
-            | WorkerEvent::FailureInterference { .. }
-            | WorkerEvent::Exit { .. }
-            | WorkerEvent::ConnectSnapshot(_)
-            | WorkerEvent::Connect(_)
-            | WorkerEvent::Disconnect(_)
-            | WorkerEvent::OpenNetwork(_)
-            | WorkerEvent::SystemProxy { .. }
-            | WorkerEvent::LanAddress(_)
-            | WorkerEvent::JoinServiceGroup(_)
-            | WorkerEvent::SelectNode(_)
-            | WorkerEvent::SelectRuleSet(_)
-            | WorkerEvent::SetKillSwitch(_)
-            | WorkerEvent::SetLockdown { .. }
-            | WorkerEvent::TunnelDelay(..)) => self.reduce_connection(event),
-            #[cfg(any(windows, target_os = "linux", test))]
-            event @ WorkerEvent::Reconnect(_) => self.reduce_connection(event),
-            event @ WorkerEvent::TemporaryRules { .. } => self.reduce_session(event),
-            WorkerEvent::Connections {
-                result,
-                received_ms,
-            } => self.reduce_connections(result, received_ms),
-            WorkerEvent::ProgramNames(names) => self.reduce_program_names(names),
-            WorkerEvent::SessionLists { request, result } => {
-                self.reduce_session_lists(request, result);
+            event @ WorkerEvent::Connection(_) => self.reduce_connection(event),
+            event @ WorkerEvent::Session(_) => self.reduce_session(event),
+            WorkerEvent::Traffic(event) => match event {
+                crate::worker::TrafficEvent::Connections {
+                    result,
+                    received_ms,
+                } => self.reduce_connections(result, received_ms),
+                crate::worker::TrafficEvent::ProgramNames(names) => {
+                    self.reduce_program_names(names);
+                }
+                crate::worker::TrafficEvent::SessionLists { request, result } => {
+                    self.reduce_session_lists(request, result);
+                }
+                crate::worker::TrafficEvent::CheckLists { request, result } => {
+                    self.reduce_check_lists(request, result);
+                }
+                crate::worker::TrafficEvent::CloseConnection(result) => {
+                    self.reduce_close_connection(result);
+                }
+            },
+            WorkerEvent::Rules(crate::worker::RulesEvent::RulesRead(result)) => {
+                self.reduce_rules_read(result);
             }
-            WorkerEvent::CheckLists { request, result } => {
-                self.reduce_check_lists(request, result);
+            WorkerEvent::Rules(crate::worker::RulesEvent::RulesWritten(result)) => {
+                self.reduce_rules_written(result);
             }
-            WorkerEvent::CloseConnection(result) => self.reduce_close_connection(result),
-            event @ (WorkerEvent::Apply(_)
-            | WorkerEvent::RestoreApplied(_)
-            | WorkerEvent::RestoreEdits(_)) => self.reduce_session(event),
-            event @ (WorkerEvent::CreateRuleSet(_)
-            | WorkerEvent::RenameRuleSet(_)
-            | WorkerEvent::DeleteRuleSet(_)
-            | WorkerEvent::SetDefaultTarget(_)
-            | WorkerEvent::Processes { .. }
-            | WorkerEvent::AddRule(_)
-            | WorkerEvent::AddRules(_)
-            | WorkerEvent::UpdateRule(_)
-            | WorkerEvent::SetRuleTarget(_)
-            | WorkerEvent::CreateExit(_)
-            | WorkerEvent::SetRuleEnabled(_)
-            | WorkerEvent::MoveRule(_)
-            | WorkerEvent::MoveRules(_)
-            | WorkerEvent::RemoveRule(_)
-            | WorkerEvent::RemoveRules(_)
-            | WorkerEvent::GroupRules(_)
-            | WorkerEvent::AddRulesToGroup(_)
-            | WorkerEvent::UngroupRule(_)
-            | WorkerEvent::RemoveGroupItem(_)
-            | WorkerEvent::RestoreRuleSets(_)) => self.reduce_rules(event),
-            #[cfg(windows)]
-            event @ WorkerEvent::BrowsedExecutable(_) => self.reduce_rules(event),
-            event @ (WorkerEvent::SaveExit(_)
-            | WorkerEvent::RenameExit(_)
-            | WorkerEvent::DeleteExit { .. }) => self.reduce_exits(event),
-            event @ (WorkerEvent::SetInterfaceScale(_)
-            | WorkerEvent::SetLanguage(_)
-            | WorkerEvent::SetAccent(_)
-            | WorkerEvent::Setting(_, _)
-            | WorkerEvent::SkipVersion(_)
-            | WorkerEvent::SetDns(_)
-            | WorkerEvent::ResetSettings(_)
-            | WorkerEvent::SetVerboseLog(_)) => self.reduce_settings(event),
-            #[cfg(any(windows, target_os = "linux", test))]
-            WorkerEvent::AnnounceUpdate => self.reduce_settings(event),
-            #[cfg(any(windows, target_os = "linux"))]
-            event @ (WorkerEvent::AutostartLoaded(_) | WorkerEvent::SetAutostart(_)) => {
-                self.reduce_settings(event);
+            WorkerEvent::Rules(crate::worker::RulesEvent::ImportRules(result)) => {
+                self.finish_import_rules(result);
             }
-            #[cfg(any(windows, target_os = "linux"))]
-            event @ WorkerEvent::ReportSaved { .. } => {
-                self.reduce_settings(event);
-            }
-            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-            event @ WorkerEvent::OpenFolder(_) => {
-                self.reduce_settings(event);
-            }
-            WorkerEvent::UpdateCheck { checked_at, result } => {
+            event @ WorkerEvent::Rules(_) => self.reduce_rules(event),
+            event @ WorkerEvent::Exits(_) => self.reduce_exits(event),
+            event @ WorkerEvent::Settings(_) => self.reduce_settings(event),
+            WorkerEvent::Updates(crate::worker::UpdatesEvent::Check { checked_at, result }) => {
                 self.reduce_updates(result, checked_at);
             }
-            event @ (WorkerEvent::UpdateProgress { .. }
-            | WorkerEvent::UpdateDownloaded { .. }
-            | WorkerEvent::UpdateInstall(_)) => self.reduce_update_download(event),
-            event @ (WorkerEvent::Qr { .. } | WorkerEvent::QrScreenClip { .. }) => {
-                self.reduce_qr(event);
-            }
-            event @ (WorkerEvent::Add(_)
-            | WorkerEvent::ConfigFilePicked(_)
-            | WorkerEvent::Update { .. }
-            | WorkerEvent::Ping { .. }
-            | WorkerEvent::PingDone(_)
-            | WorkerEvent::FullCheck { .. }) => self.reduce_subscriptions(event),
-            event @ (WorkerEvent::UpdateAll { .. }
-            | WorkerEvent::Remove { .. }
-            | WorkerEvent::RenameSubscription(_)
-            | WorkerEvent::MoveSubscription(_)) => self.reduce_subscriptions(event),
-            event @ (WorkerEvent::BrowsedListFile(_)
-            | WorkerEvent::FileDialogUnavailable
-            | WorkerEvent::AddList(_)
-            | WorkerEvent::ListAvailability { .. }
-            | WorkerEvent::UpdateList { .. }
-            | WorkerEvent::FileListUpdateCancelled(_)
-            | WorkerEvent::RenameList(_)
-            | WorkerEvent::RemoveList(_)
-            | WorkerEvent::ImportHappRouting(_)) => self.reduce_lists(event),
+            event @ WorkerEvent::Updates(_) => self.reduce_update_download(event),
+            event @ WorkerEvent::Subscriptions(
+                crate::worker::SubscriptionsEvent::Qr { .. }
+                | crate::worker::SubscriptionsEvent::QrScreenClip { .. },
+            ) => self.reduce_qr(event),
+            event @ WorkerEvent::Subscriptions(_) => self.reduce_subscriptions(event),
+            event @ WorkerEvent::Lists(_) => self.reduce_lists(event),
         }
     }
 
@@ -883,238 +415,45 @@ impl State {
     fn act_area(&mut self, action: Action) -> Option<Job> {
         match action {
             action @ (Action::CheckSystem | Action::ShowSystemChecks) => {
-                return self.act_system_checks(action);
+                self.act_system_checks(action)
             }
-            action @ (Action::ShowConnection
-            | Action::Primary
-            | Action::CancelConnection
-            | Action::OpenNetwork
-            | Action::JoinServiceGroup
-            | Action::RequestProtectionOff
-            | Action::KeepBlocked
-            | Action::ConfirmProtectionOff
-            | Action::SelectNode(_, _)
-            | Action::ToggleExitReveal
-            | Action::ToggleFailureDetails
-            | Action::MeasureDelay
-            | Action::SelectRuleSet(_)
-            | Action::SetKillSwitch(_)
-            | Action::ConfirmProxyKillSwitch
-            | Action::CancelProxyKillSwitch
-            | Action::RequestLockdown(_)
-            | Action::CancelLockdown
-            | Action::ConfirmLockdown) => return self.act_connection(action),
-            #[cfg(any(windows, target_os = "linux", test))]
-            action @ (Action::Reconnect | Action::SelectNodeFromTray(_, _)) => {
-                return self.act_connection(action);
-            }
-            action @ (Action::OpenTraffic
-            | Action::SetTrafficRange(_)
-            | Action::SetConnectionsTab(_)
-            | Action::SetConnectionsFilter(_)
-            | Action::SetConnectionsView(_)
-            | Action::SetConnectionsRoute(_)
-            | Action::ToggleProgramGroup(_)
-            | Action::HoldConnectionOrder(_)
-            | Action::SelectConnection(_)
-            | Action::CloseConnection(_)) => {
-                return self.act_traffic(action);
-            }
-            #[cfg(windows)]
-            action @ Action::WindowMinimized => return self.act_session(action),
+            action @ Action::Connection(_) => self.act_connection(action),
+            action @ Action::Session(_) => self.act_session(action),
+            action @ Action::Traffic(_) => self.act_traffic(action),
             #[cfg(any(windows, target_os = "linux"))]
-            action @ (Action::SetRememberQuit(_) | Action::CancelQuit | Action::Quit { .. }) => {
-                return self.act_quit(action);
+            action @ Action::Quit(_) => self.act_quit(action),
+            action @ Action::Settings(_) => self.act_settings(action),
+            action @ Action::Updates(_) => self.act_updates(action),
+            action @ Action::Lists(_) => self.act_lists(action),
+            action @ Action::Exits(_) => self.act_exits(action),
+            action @ Action::Rules(
+                RulesAction::OpenRulesExport(_)
+                | RulesAction::ConfirmRulesExport(_)
+                | RulesAction::ReadRulesImport(_)
+                | RulesAction::ConfirmRulesImport(_)
+                | RulesAction::CancelRulesExchange,
+            ) => self.act_rules_exchange(action),
+            action @ Action::Rules(
+                RulesAction::UndoRules | RulesAction::RedoRules | RulesAction::RevertRules,
+            ) => self.act_rule_history(action),
+            action @ Action::Rules(_) => self.act_rules(action),
+            action @ Action::Subscriptions(
+                SubscriptionsAction::ReadQr(_)
+                | SubscriptionsAction::CancelQr
+                | SubscriptionsAction::ChooseQrLink(_),
+            ) => self.act_qr(action),
+            action @ Action::Subscriptions(_) => self.act_subscriptions(action),
+            Action::DismissOperationError => {
+                self.operation_error = None;
+                None
             }
-            action @ (Action::OpenSettings
-            | Action::OpenSettingsSection(_)
-            | Action::OpenLanSettings
-            | Action::SetInterfaceScale(_)
-            | Action::SetLanguage(_)
-            | Action::SetAccent(_)
-            | Action::SetReduceMotion(_)
-            | Action::SetShowCountryFlags(_)
-            | Action::SetDelayMode(_)
-            | Action::SetConnectOnStart(_)
-            | Action::SetAutoReconnect(_)
-            | Action::SetAllowLan(_)
-            | Action::SetConnectionMode(_)
-            | Action::SetLocalProxyPort(_)
-            | Action::SetShareOnLan(_)
-            | Action::SetPrivateNetworks(_)
-            | Action::SetXray(_)
-            | Action::SetTlsFragment(_)
-            | Action::SaveTlsFragment
-            | Action::EnableXrayAutoAndConnect
-            | Action::SetSubscriptionsViaVpn(_)
-            | Action::SetAutoUpdateSubscriptions(_)
-            | Action::SetAutoUpdateLists(_)
-            | Action::SetCheckUpdates(_)
-            | Action::SaveDns
-            | Action::SelectCustomDns
-            | Action::SetDnsPreset(_)
-            | Action::RequestResetSettings
-            | Action::CancelResetSettings
-            | Action::ConfirmResetSettings
-            | Action::SetVerboseLog(_)) => return self.act_settings(action),
-            #[cfg(any(windows, target_os = "linux"))]
-            action @ (Action::SetAutostart(_)
-            | Action::SetCloseToTray(_)
-            | Action::SetOnQuit(_)
-            | Action::SetNotifications(_)) => {
-                return self.act_settings(action);
-            }
-            #[cfg(any(windows, target_os = "linux"))]
-            action @ (Action::SaveReport | Action::ShowReportFolder) => {
-                return self.act_settings(action);
-            }
-            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-            action @ Action::OpenFolder(_) => {
-                return self.act_settings(action);
-            }
-            #[cfg(any(windows, target_os = "linux", test))]
-            action @ Action::AnnounceUpdate(_) => return self.act_updates(action),
-            action @ (Action::CheckUpdatesNow
-            | Action::SkipVersion
-            | Action::DownloadUpdate
-            | Action::CancelUpdateDownload
-            | Action::InstallUpdate
-            | Action::ConfirmInstallUpdate(_)) => {
-                return self.act_updates(action);
-            }
-            action @ (Action::ShowLists
-            | Action::ShowRuleSets
-            | Action::OpenAddList
-            | Action::CancelAddList
-            | Action::BrowseListFile
-            | Action::SubmitAddList
-            | Action::UpdateListManual(_)
-            | Action::UpdateListFile(_)
-            | Action::RequestListPreset(_)
-            | Action::CancelListPreset
-            | Action::ConfirmListPreset
-            | Action::ImportHappRouting
-            | Action::DismissHappRouting
-            | Action::OpenRenameList(_)
-            | Action::CancelRenameList
-            | Action::SubmitRenameList
-            | Action::OpenRemoveList(_)
-            | Action::CancelRemoveList
-            | Action::ConfirmRemoveList
-            | Action::DismissListsError) => return self.act_lists(action),
-            action @ (Action::ShowExits
-            | Action::ShowExitRules(_)
-            | Action::OpenNewExit
-            | Action::OpenEditExit(_)
-            | Action::CancelExitDialog
-            | Action::SubmitExitDialog
-            | Action::OpenRenameExit(_)
-            | Action::CancelRenameExit
-            | Action::SubmitRenameExit
-            | Action::RequestDeleteExit(_)
-            | Action::CancelDeleteExit
-            | Action::ConfirmDeleteExit) => return self.act_exits(action),
-            action @ (Action::OpenRulesExport(_)
-            | Action::ConfirmRulesExport(_)
-            | Action::ReadRulesImport(_)
-            | Action::ConfirmRulesImport(_)
-            | Action::CancelRulesExchange) => return self.act_rules_exchange(action),
-            action @ (Action::OpenRules
-            | Action::OpenActiveRules
-            | Action::ChooseRuleSet(_)
-            | Action::SetRuleTypeFilter(_)
-            | Action::SetRuleTargetFilter(_)
-            | Action::SetRuleExitFilter(_)
-            | Action::SelectRule { .. }
-            | Action::SelectVisibleRules
-            | Action::ClearRuleSelection
-            | Action::ShowCheckedRule(_)
-            | Action::StepRuleSelection { .. }
-            | Action::OpenCreateSet
-            | Action::OpenRenameSet
-            | Action::CancelSetName
-            | Action::SubmitSetName
-            | Action::RequestDeleteSet
-            | Action::CancelDeleteSet
-            | Action::ConfirmDeleteSet
-            | Action::DeleteRule(_)
-            | Action::DeleteSelectedRules
-            | Action::SetDefaultTarget(_)
-            | Action::OpenTemplatesCatalog
-            | Action::CloseTemplatesCatalog
-            | Action::AddPresetGroup(_, _)
-            | Action::ToggleGroupExpanded(_)
-            | Action::OpenGroupSelection
-            | Action::CancelGroupSelection
-            | Action::SubmitGroupSelection
-            | Action::AddRulesToGroup(_, _)
-            | Action::UngroupRule(_)
-            | Action::RemoveGroupItem(_, _)
-            | Action::OpenNewGroup
-            | Action::CancelGroupEditor
-            | Action::SubmitGroupEditor
-            | Action::OpenAddRule
-            | Action::OpenAddRuleFor(_)
-            | Action::OpenEditRule(_)
-            | Action::CancelAddRule
-            | Action::SelectRuleInput(_)
-            | Action::CorrectRuleIps
-            | Action::RefreshProcesses
-            | Action::SubmitAddRule) => return self.act_rules(action),
-            #[cfg(windows)]
-            action @ Action::BrowseExecutable => return self.act_rules(action),
-            action @ (Action::AddTemporary(_, _)
-            | Action::RemoveTemporary(_)
-            | Action::KeepTemporary(_)) => return self.act_session(action),
-            action @ (Action::SetRuleTarget(_, _)
-            | Action::SetRuleEnabled(_, _)
-            | Action::DropRule(_, _)
-            | Action::DropRules(_, _)
-            | Action::MoveRuleToTop(_)
-            | Action::MoveSelectedRulesToTop
-            | Action::MoveSelectedRulesToEnd) => return self.act_rules(action),
-            action @ (Action::Apply | Action::ApplyConnectionMode | Action::RestoreMyEdits) => {
-                return self.act_session(action);
-            }
-            action @ (Action::UndoRules | Action::RedoRules | Action::RevertRules) => {
-                return self.act_rule_history(action);
-            }
-            action @ (Action::ReadQr(_) | Action::CancelQr | Action::ChooseQrLink(_)) => {
-                return self.act_qr(action);
-            }
-            #[cfg(any(windows, target_os = "linux", test))]
-            action @ Action::OpenLink(_) => return self.act_subscriptions(action),
-            action @ (Action::RevealServer | Action::RevealDone) => {
-                return self.act_subscriptions(action);
-            }
-            action @ (Action::ToggleExpanded(_)
-            | Action::DropSubscription(_, _)
-            | Action::OpenAdd
-            | Action::CancelAdd
-            | Action::SubmitAdd
-            | Action::PickConfigFile
-            | Action::Update(_)
-            | Action::Ping(_)
-            | Action::PingNode(_, _)
-            | Action::FullCheck(_)
-            | Action::FullCheckNode(_, _)
-            | Action::UpdateAll
-            | Action::RequestRemove(_)
-            | Action::CancelRemove
-            | Action::ConfirmRemove
-            | Action::RequestRename(_)
-            | Action::CancelRename
-            | Action::SubmitRename
-            | Action::DismissOutcome(_)) => return self.act_subscriptions(action),
-            Action::DismissOperationError => self.operation_error = None,
-            Action::DismissApplyFailure => return self.act_session(Action::DismissApplyFailure),
             Action::DismissConfigError => {
                 if !self.config_unreadable() {
                     self.config_error = None;
                 }
+                None
             }
         }
-        None
     }
 }
 

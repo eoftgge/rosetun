@@ -68,7 +68,8 @@ impl State {
                 })
             }
             Action::ShowSystemChecks => {
-                let job = self.act_settings(Action::OpenSettings);
+                let job =
+                    self.act_settings(Action::Settings(crate::state::SettingsAction::OpenSettings));
                 self.settings.screen.section = super::SettingsSection::Service;
                 self.screen = Screen::Settings;
                 job

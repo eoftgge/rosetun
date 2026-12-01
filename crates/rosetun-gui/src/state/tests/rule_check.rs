@@ -21,7 +21,7 @@ fn suffix(domain: &str) -> RuleMatcher {
 fn checking(rules: Vec<Rule>) -> State {
     let mut state = state_with_rules();
     state.config.rule_sets[1].rules = rules;
-    state.act(Action::OpenRules);
+    state.act(Action::Rules(RulesAction::OpenRules));
     state
 }
 
@@ -294,7 +294,9 @@ fn the_check_waits_for_the_set_in_use() {
     state.rules.screen.filter.search = "example.com".into();
     assert!(state.rule_check_available());
 
-    state.act(Action::ChooseRuleSet(RuleSetId::new("1")));
+    state.act(Action::Rules(RulesAction::ChooseRuleSet(RuleSetId::new(
+        "1",
+    ))));
 
     assert!(!state.rule_check_available());
     assert_eq!(
@@ -313,16 +315,19 @@ fn lists_are_read_once_and_again_when_they_change() {
     state.rules.screen.filter.search = "example.com".into();
 
     assert_eq!(state.rule_check().unwrap().text, tr!("rule-check-checking"));
-    let Some(Job::CheckLists { request, .. }) = state.take_check_lists() else {
+    let Some(Job::Traffic(TrafficJob::CheckLists { request, .. })) = state.take_check_lists()
+    else {
         panic!("the list is to be read");
     };
     assert!(state.take_check_lists().is_none());
     let mut lists = rosetun_core::SessionLists::default();
     lists.insert(&ListId::new("videos"), None, Some(&videos_payload()));
-    state.reduce(WorkerEvent::CheckLists {
-        request,
-        result: Ok(lists),
-    });
+    state.reduce(WorkerEvent::Traffic(
+        crate::worker::TrafficEvent::CheckLists {
+            request,
+            result: Ok(lists),
+        },
+    ));
 
     let line = state.rule_check().unwrap();
     assert_eq!(
@@ -338,7 +343,7 @@ fn lists_are_read_once_and_again_when_they_change() {
     state.config.lists[0].sha256 = Some("b".repeat(64));
     assert!(matches!(
         state.take_check_lists(),
-        Some(Job::CheckLists { .. })
+        Some(Job::Traffic(TrafficJob::CheckLists { .. }))
     ));
     assert_eq!(state.rule_check().unwrap().text, tr!("rule-check-checking"));
 }
@@ -347,18 +352,22 @@ fn lists_are_read_once_and_again_when_they_change() {
 fn a_stale_read_does_not_replace_a_newer_one() {
     let mut state = list_state();
     state.rules.screen.filter.search = "example.com".into();
-    let Some(Job::CheckLists { request: old, .. }) = state.take_check_lists() else {
+    let Some(Job::Traffic(TrafficJob::CheckLists { request: old, .. })) = state.take_check_lists()
+    else {
         panic!("the list is to be read");
     };
     state.config.lists[0].sha256 = Some("b".repeat(64));
-    let Some(Job::CheckLists { request: new, .. }) = state.take_check_lists() else {
+    let Some(Job::Traffic(TrafficJob::CheckLists { request: new, .. })) = state.take_check_lists()
+    else {
         panic!("the list is to be read again");
     };
 
-    state.reduce(WorkerEvent::CheckLists {
-        request: old,
-        result: Ok(rosetun_core::SessionLists::default()),
-    });
+    state.reduce(WorkerEvent::Traffic(
+        crate::worker::TrafficEvent::CheckLists {
+            request: old,
+            result: Ok(rosetun_core::SessionLists::default()),
+        },
+    ));
 
     assert_ne!(old, new);
     assert_eq!(state.rule_check().unwrap().text, tr!("rule-check-checking"));
@@ -368,14 +377,17 @@ fn a_stale_read_does_not_replace_a_newer_one() {
 fn a_list_that_cannot_be_read_leaves_the_answer_unknown() {
     let mut state = list_state();
     state.rules.screen.filter.search = "example.com".into();
-    let Some(Job::CheckLists { request, .. }) = state.take_check_lists() else {
+    let Some(Job::Traffic(TrafficJob::CheckLists { request, .. })) = state.take_check_lists()
+    else {
         panic!("the list is to be read");
     };
 
-    state.reduce(WorkerEvent::CheckLists {
-        request,
-        result: Err(StoreError::NoConfigDir),
-    });
+    state.reduce(WorkerEvent::Traffic(
+        crate::worker::TrafficEvent::CheckLists {
+            request,
+            result: Err(StoreError::NoConfigDir),
+        },
+    ));
 
     let line = state.rule_check().unwrap();
     assert_eq!(
@@ -393,7 +405,9 @@ fn showing_a_checked_rule_clears_the_filters_and_selects_it() {
     ]);
     state.rules.screen.filter.search = "org".into();
 
-    state.act(Action::ShowCheckedRule(RuleId::new("second")));
+    state.act(Action::Rules(RulesAction::ShowCheckedRule(RuleId::new(
+        "second",
+    ))));
 
     assert_eq!(state.rules.screen.filter.search, "");
     assert_eq!(
@@ -407,7 +421,9 @@ fn showing_a_checked_rule_clears_the_filters_and_selects_it() {
 fn a_rule_that_is_not_in_the_set_is_not_shown() {
     let mut state = checking(Vec::new());
 
-    state.act(Action::ShowCheckedRule(RuleId::new("gone")));
+    state.act(Action::Rules(RulesAction::ShowCheckedRule(RuleId::new(
+        "gone",
+    ))));
 
     assert!(state.rules.screen.selected_rules.is_empty());
     assert!(!state.rules.screen.reveal_selection);
@@ -424,15 +440,18 @@ fn process_rule_below_a_list_reads_lists_and_resolves_instead_of_unknown() {
     state.rules.screen.filter.search = "cs2.exe".into();
 
     assert_eq!(state.rule_check().unwrap().text, tr!("rule-check-checking"));
-    let Some(Job::CheckLists { request, .. }) = state.take_check_lists() else {
+    let Some(Job::Traffic(TrafficJob::CheckLists { request, .. })) = state.take_check_lists()
+    else {
         panic!("lists above a process rule must be read");
     };
     let mut lists = rosetun_core::SessionLists::default();
     lists.insert(&ListId::new("videos"), None, Some(&videos_payload()));
-    state.reduce(WorkerEvent::CheckLists {
-        request,
-        result: Ok(lists),
-    });
+    state.reduce(WorkerEvent::Traffic(
+        crate::worker::TrafficEvent::CheckLists {
+            request,
+            result: Ok(lists),
+        },
+    ));
 
     let line = state.rule_check().unwrap();
     assert!(line.answer);

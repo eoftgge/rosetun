@@ -24,41 +24,49 @@ fn exit_lookup_waits_for_status_and_runs_once_per_route() {
     let mut state = State::default();
     assert!(state.take_exit_lookup().is_none());
     assert_eq!(state.exit, ExitLookup::None);
-    state.reduce(WorkerEvent::HelperAvailable {
-        version: "test".into(),
-        protection: crate::worker::FULL_PROTECTION,
-    });
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::HelperAvailable {
+            version: "test".into(),
+            protection: crate::worker::FULL_PROTECTION,
+        },
+    ));
     assert!(state.take_exit_lookup().is_none());
 
-    state.reduce(WorkerEvent::Status(Status::default()));
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::Status(Status::default()),
+    ));
     assert!(matches!(
         state.take_exit_lookup(),
-        Some(Job::LookupExit {
+        Some(Job::Connection(ConnectionJob::LookupExit {
             generation: 1,
             route: ExitRoute::Direct
-        })
+        }))
     ));
     assert_eq!(state.exit, ExitLookup::Pending(ExitRoute::Direct));
     assert!(state.take_exit_lookup().is_none());
 
-    state.reduce(WorkerEvent::Status(Status {
-        state: ConnectionState::Connecting,
-        ..Status::default()
-    }));
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::Status(Status {
+            state: ConnectionState::Connecting,
+            ..Status::default()
+        }),
+    ));
     assert!(state.take_exit_lookup().is_none());
     assert_eq!(state.exit, ExitLookup::None);
     assert!(!state.exit_revealed);
 
-    state.reduce(WorkerEvent::Status(Status {
-        state: ConnectionState::Connected,
-        ..Status::default()
-    }));
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::Status(Status {
+            state: ConnectionState::Connected,
+            ..Status::default()
+        }),
+    ));
     assert!(matches!(
         state.take_exit_lookup(),
-        Some(Job::LookupExit {
+        Some(Job::Connection(ConnectionJob::LookupExit {
             generation: 2,
             route: ExitRoute::Tunnel
-        })
+        }))
     ));
     assert_eq!(state.exit, ExitLookup::Pending(ExitRoute::Tunnel));
     assert!(state.take_exit_lookup().is_none());
@@ -70,127 +78,155 @@ fn exit_lookup_waits_for_status_and_runs_once_per_route() {
             reason: "failure".into(),
         },
     ] {
-        state.reduce(WorkerEvent::Status(Status {
-            state: connection,
-            ..Status::default()
-        }));
+        state.reduce(WorkerEvent::Connection(
+            crate::worker::ConnectionEvent::Status(Status {
+                state: connection,
+                ..Status::default()
+            }),
+        ));
         assert!(state.take_exit_lookup().is_none());
         assert_eq!(state.exit, ExitLookup::None);
     }
-    state.reduce(WorkerEvent::Status(Status {
-        state: ConnectionState::Failed {
-            failure_kind: None,
-            reason: "failure".into(),
-        },
-        ..Status::default()
-    }));
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::Status(Status {
+            state: ConnectionState::Failed {
+                failure_kind: None,
+                reason: "failure".into(),
+            },
+            ..Status::default()
+        }),
+    ));
     assert!(matches!(
         state.take_exit_lookup(),
-        Some(Job::LookupExit {
+        Some(Job::Connection(ConnectionJob::LookupExit {
             generation: 3,
             route: ExitRoute::Direct
-        })
+        }))
     ));
 }
 
 #[test]
 fn exit_lookup_uses_direct_route_when_helper_is_unavailable() {
     let mut state = State::default();
-    state.reduce(WorkerEvent::HelperUnavailable(ClientError::Closed));
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::HelperUnavailable(ClientError::Closed),
+    ));
     assert!(matches!(
         state.take_exit_lookup(),
-        Some(Job::LookupExit {
+        Some(Job::Connection(ConnectionJob::LookupExit {
             generation: 1,
             route: ExitRoute::Direct
-        })
+        }))
     ));
     assert!(state.take_exit_lookup().is_none());
 
-    state.reduce(WorkerEvent::HelperAvailable {
-        version: "test".into(),
-        protection: crate::worker::FULL_PROTECTION,
-    });
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::HelperAvailable {
+            version: "test".into(),
+            protection: crate::worker::FULL_PROTECTION,
+        },
+    ));
     assert!(state.take_exit_lookup().is_none());
     assert_eq!(state.exit, ExitLookup::None);
-    state.reduce(WorkerEvent::Status(Status {
-        state: ConnectionState::Connected,
-        ..Status::default()
-    }));
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::Status(Status {
+            state: ConnectionState::Connected,
+            ..Status::default()
+        }),
+    ));
     assert!(matches!(
         state.take_exit_lookup(),
-        Some(Job::LookupExit {
+        Some(Job::Connection(ConnectionJob::LookupExit {
             generation: 2,
             route: ExitRoute::Tunnel
-        })
+        }))
     ));
 }
 
 #[test]
 fn exit_lookup_discards_old_replies_and_hides_new_addresses() {
     let mut state = State::default();
-    state.reduce(WorkerEvent::HelperAvailable {
-        version: "test".into(),
-        protection: crate::worker::FULL_PROTECTION,
-    });
-    state.reduce(WorkerEvent::Status(Status::default()));
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::HelperAvailable {
+            version: "test".into(),
+            protection: crate::worker::FULL_PROTECTION,
+        },
+    ));
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::Status(Status::default()),
+    ));
     assert!(state.take_exit_lookup().is_some());
-    state.reduce(WorkerEvent::Status(Status {
-        state: ConnectionState::Connected,
-        ..Status::default()
-    }));
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::Status(Status {
+            state: ConnectionState::Connected,
+            ..Status::default()
+        }),
+    ));
     assert!(state.take_exit_lookup().is_some());
-    state.reduce(WorkerEvent::Exit {
-        generation: 1,
-        route: ExitRoute::Direct,
-        result: Ok(exit_info("203.0.113.1")),
-    });
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::Exit {
+            generation: 1,
+            route: ExitRoute::Direct,
+            result: Ok(exit_info("203.0.113.1")),
+        },
+    ));
     assert_eq!(state.exit, ExitLookup::Pending(ExitRoute::Tunnel));
 
-    state.reduce(WorkerEvent::Exit {
-        generation: 2,
-        route: ExitRoute::Tunnel,
-        result: Ok(exit_info("203.0.113.2")),
-    });
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::Exit {
+            generation: 2,
+            route: ExitRoute::Tunnel,
+            result: Ok(exit_info("203.0.113.2")),
+        },
+    ));
     assert!(matches!(state.exit, ExitLookup::Known { .. }));
     assert!(!state.exit_revealed);
-    state.act(Action::ToggleExitReveal);
+    state.act(Action::Connection(ConnectionAction::ToggleExitReveal));
     assert!(state.exit_revealed);
-    state.act(Action::ToggleExitReveal);
+    state.act(Action::Connection(ConnectionAction::ToggleExitReveal));
     assert!(!state.exit_revealed);
-    state.act(Action::ToggleExitReveal);
+    state.act(Action::Connection(ConnectionAction::ToggleExitReveal));
 
-    state.reduce(WorkerEvent::Status(Status {
-        state: ConnectionState::Reconnecting,
-        ..Status::default()
-    }));
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::Status(Status {
+            state: ConnectionState::Reconnecting,
+            ..Status::default()
+        }),
+    ));
     assert!(state.take_exit_lookup().is_none());
     assert_eq!(state.exit, ExitLookup::None);
     assert!(!state.exit_revealed);
-    state.reduce(WorkerEvent::Exit {
-        generation: 2,
-        route: ExitRoute::Tunnel,
-        result: Ok(exit_info("203.0.113.2")),
-    });
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::Exit {
+            generation: 2,
+            route: ExitRoute::Tunnel,
+            result: Ok(exit_info("203.0.113.2")),
+        },
+    ));
     assert_eq!(state.exit, ExitLookup::None);
-    state.act(Action::ToggleExitReveal);
+    state.act(Action::Connection(ConnectionAction::ToggleExitReveal));
     assert!(!state.exit_revealed);
 
-    state.reduce(WorkerEvent::Status(Status {
-        state: ConnectionState::Connected,
-        ..Status::default()
-    }));
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::Status(Status {
+            state: ConnectionState::Connected,
+            ..Status::default()
+        }),
+    ));
     assert!(matches!(
         state.take_exit_lookup(),
-        Some(Job::LookupExit {
+        Some(Job::Connection(ConnectionJob::LookupExit {
             generation: 3,
             route: ExitRoute::Tunnel
-        })
+        }))
     ));
-    state.reduce(WorkerEvent::Exit {
-        generation: 3,
-        route: ExitRoute::Tunnel,
-        result: Ok(exit_info("203.0.113.3")),
-    });
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::Exit {
+            generation: 3,
+            route: ExitRoute::Tunnel,
+            result: Ok(exit_info("203.0.113.3")),
+        },
+    ));
     assert!(matches!(
         &state.exit,
         ExitLookup::Known { info, .. } if info.ip == "203.0.113.3".parse::<std::net::IpAddr>().unwrap()
@@ -201,13 +237,17 @@ fn exit_lookup_discards_old_replies_and_hides_new_addresses() {
 #[test]
 fn exit_lookup_failure_does_not_retry_until_route_changes() {
     let mut state = State::default();
-    state.reduce(WorkerEvent::HelperUnavailable(ClientError::Closed));
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::HelperUnavailable(ClientError::Closed),
+    ));
     assert!(state.take_exit_lookup().is_some());
-    state.reduce(WorkerEvent::Exit {
-        generation: 1,
-        route: ExitRoute::Direct,
-        result: Err(rosetun_core::ExitInfoError::Parse),
-    });
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::Exit {
+            generation: 1,
+            route: ExitRoute::Direct,
+            result: Err(rosetun_core::ExitInfoError::Parse),
+        },
+    ));
     assert_eq!(state.exit, ExitLookup::Failed(ExitRoute::Direct));
     assert!(state.take_exit_lookup().is_none());
 }
@@ -215,21 +255,27 @@ fn exit_lookup_failure_does_not_retry_until_route_changes() {
 #[test]
 fn tunnel_delay_starts_after_three_seconds_once_per_session() {
     let mut state = state_for_auto_connect();
-    state.reduce(WorkerEvent::Status(Status {
-        state: ConnectionState::Connected,
-        since_unix: Some(1_000),
-        ..Status::default()
-    }));
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::Status(Status {
+            state: ConnectionState::Connected,
+            since_unix: Some(1_000),
+            ..Status::default()
+        }),
+    ));
     assert!(state.take_tunnel_delay(1_002).is_none());
     assert!(matches!(
         state.take_tunnel_delay(1_003),
-        Some(Job::TunnelDelay(DelayMode::Repeated))
+        Some(Job::Connection(ConnectionJob::TunnelDelay(
+            DelayMode::Repeated
+        )))
     ));
     assert_eq!(state.tunnel_delay, TunnelDelay::Measuring);
     assert!(state.take_tunnel_delay(1_004).is_none());
-    state.reduce(WorkerEvent::TunnelDelay(
-        DelayMode::Repeated,
-        Ok(main_delay(ProbeOutcome::Works { millis: 85 })),
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::TunnelDelay(
+            DelayMode::Repeated,
+            Ok(main_delay(ProbeOutcome::Works { millis: 85 })),
+        ),
     ));
     assert_eq!(
         state.tunnel_delay,
@@ -237,102 +283,148 @@ fn tunnel_delay_starts_after_three_seconds_once_per_session() {
     );
     assert!(state.take_tunnel_delay(1_100).is_none());
 
-    state.reduce(WorkerEvent::Status(Status::default()));
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::Status(Status::default()),
+    ));
     assert_eq!(state.tunnel_delay, TunnelDelay::Idle);
     assert!(state.take_tunnel_delay(1_200).is_none());
-    state.reduce(WorkerEvent::Status(Status {
-        state: ConnectionState::Connected,
-        since_unix: Some(1_200),
-        ..Status::default()
-    }));
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::Status(Status {
+            state: ConnectionState::Connected,
+            since_unix: Some(1_200),
+            ..Status::default()
+        }),
+    ));
     assert!(state.take_tunnel_delay(1_202).is_none());
     assert!(matches!(
         state.take_tunnel_delay(1_203),
-        Some(Job::TunnelDelay(DelayMode::Repeated))
+        Some(Job::Connection(ConnectionJob::TunnelDelay(
+            DelayMode::Repeated
+        )))
     ));
 }
 
 #[test]
 fn tunnel_delay_retries_busy_auto_measurements_after_ten_seconds() {
     let mut state = state_for_auto_connect();
-    state.reduce(WorkerEvent::Status(Status {
-        state: ConnectionState::Connected,
-        since_unix: Some(1_000),
-        ..Status::default()
-    }));
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::Status(Status {
+            state: ConnectionState::Connected,
+            since_unix: Some(1_000),
+            ..Status::default()
+        }),
+    ));
     assert!(matches!(
         state.take_tunnel_delay(1_003),
-        Some(Job::TunnelDelay(DelayMode::Repeated))
+        Some(Job::Connection(ConnectionJob::TunnelDelay(
+            DelayMode::Repeated
+        )))
     ));
-    state.reduce(WorkerEvent::TunnelDelay(
-        DelayMode::Repeated,
-        Err(HelperCommandError::Client(ClientError::Helper(
-            HelperError::new(ErrorCode::Busy, ""),
-        ))),
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::TunnelDelay(
+            DelayMode::Repeated,
+            Err(HelperCommandError::Client(ClientError::Helper(
+                HelperError::new(ErrorCode::Busy, ""),
+            ))),
+        ),
     ));
     assert_eq!(state.tunnel_delay, TunnelDelay::Idle);
     assert!(state.take_tunnel_delay(1_012).is_none());
     assert!(matches!(
         state.take_tunnel_delay(1_013),
-        Some(Job::TunnelDelay(DelayMode::Repeated))
+        Some(Job::Connection(ConnectionJob::TunnelDelay(
+            DelayMode::Repeated
+        )))
     ));
-    state.reduce(WorkerEvent::TunnelDelay(
-        DelayMode::Repeated,
-        Err(HelperCommandError::Client(ClientError::Helper(
-            HelperError::new(ErrorCode::Busy, ""),
-        ))),
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::TunnelDelay(
+            DelayMode::Repeated,
+            Err(HelperCommandError::Client(ClientError::Helper(
+                HelperError::new(ErrorCode::Busy, ""),
+            ))),
+        ),
     ));
     assert!(state.take_tunnel_delay(1_022).is_none());
     assert!(matches!(
         state.take_tunnel_delay(1_023),
-        Some(Job::TunnelDelay(DelayMode::Repeated))
+        Some(Job::Connection(ConnectionJob::TunnelDelay(
+            DelayMode::Repeated
+        )))
     ));
 }
 
 #[test]
 fn tunnel_delay_manual_refresh_and_stale_completion() {
     let mut state = state_for_auto_connect();
-    state.reduce(WorkerEvent::Status(Status {
-        state: ConnectionState::Connected,
-        since_unix: Some(1_000),
-        ..Status::default()
-    }));
-    assert!(matches!(
-        state.act(Action::MeasureDelay),
-        Some(Job::TunnelDelay(DelayMode::Repeated))
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::Status(Status {
+            state: ConnectionState::Connected,
+            since_unix: Some(1_000),
+            ..Status::default()
+        }),
     ));
-    assert!(state.act(Action::MeasureDelay).is_none());
-    state.reduce(WorkerEvent::TunnelDelay(
-        DelayMode::Repeated,
-        Err(HelperCommandError::Client(ClientError::Helper(
-            HelperError::new(ErrorCode::Busy, ""),
-        ))),
+    assert!(matches!(
+        state.act(Action::Connection(ConnectionAction::MeasureDelay)),
+        Some(Job::Connection(ConnectionJob::TunnelDelay(
+            DelayMode::Repeated
+        )))
+    ));
+    assert!(
+        state
+            .act(Action::Connection(ConnectionAction::MeasureDelay))
+            .is_none()
+    );
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::TunnelDelay(
+            DelayMode::Repeated,
+            Err(HelperCommandError::Client(ClientError::Helper(
+                HelperError::new(ErrorCode::Busy, ""),
+            ))),
+        ),
     ));
     assert_eq!(state.tunnel_delay, TunnelDelay::Idle);
     assert!(state.operation_error.is_none());
     assert!(matches!(
         state.take_tunnel_delay(1_003),
-        Some(Job::TunnelDelay(DelayMode::Repeated))
+        Some(Job::Connection(ConnectionJob::TunnelDelay(
+            DelayMode::Repeated
+        )))
     ));
-    assert!(state.act(Action::MeasureDelay).is_none());
-    state.reduce(WorkerEvent::TunnelDelay(
-        DelayMode::Repeated,
-        Err(HelperCommandError::Client(ClientError::Closed)),
+    assert!(
+        state
+            .act(Action::Connection(ConnectionAction::MeasureDelay))
+            .is_none()
+    );
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::TunnelDelay(
+            DelayMode::Repeated,
+            Err(HelperCommandError::Client(ClientError::Closed)),
+        ),
     ));
     assert_eq!(
         state.tunnel_delay,
         TunnelDelay::Done(main_delay(ProbeOutcome::Fails))
     );
     assert!(matches!(
-        state.act(Action::MeasureDelay),
-        Some(Job::TunnelDelay(DelayMode::Repeated))
+        state.act(Action::Connection(ConnectionAction::MeasureDelay)),
+        Some(Job::Connection(ConnectionJob::TunnelDelay(
+            DelayMode::Repeated
+        )))
     ));
-    state.reduce(WorkerEvent::Status(Status::default()));
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::Status(Status::default()),
+    ));
     assert_eq!(state.tunnel_delay, TunnelDelay::Idle);
-    assert!(state.act(Action::MeasureDelay).is_none());
-    state.reduce(WorkerEvent::TunnelDelay(
-        DelayMode::Repeated,
-        Ok(main_delay(ProbeOutcome::Works { millis: 25 })),
+    assert!(
+        state
+            .act(Action::Connection(ConnectionAction::MeasureDelay))
+            .is_none()
+    );
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::TunnelDelay(
+            DelayMode::Repeated,
+            Ok(main_delay(ProbeOutcome::Works { millis: 25 })),
+        ),
     ));
     assert_eq!(state.tunnel_delay, TunnelDelay::Idle);
 }
@@ -340,22 +432,30 @@ fn tunnel_delay_manual_refresh_and_stale_completion() {
 #[test]
 fn helper_recovery_keeps_last_status_hidden_until_available() {
     let mut state = State::default();
-    state.reduce(WorkerEvent::Status(Status {
-        state: ConnectionState::Connected,
-        ..Status::default()
-    }));
-    state.reduce(WorkerEvent::HelperUnavailable(ClientError::Closed));
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::Status(Status {
+            state: ConnectionState::Connected,
+            ..Status::default()
+        }),
+    ));
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::HelperUnavailable(ClientError::Closed),
+    ));
     assert!(!state.helper_available);
     assert!(matches!(state.status.state, ConnectionState::Connected));
     assert!(state.visible_status().is_none());
-    state.reduce(WorkerEvent::HelperAvailable {
-        version: "test".into(),
-        protection: crate::worker::FULL_PROTECTION,
-    });
-    state.reduce(WorkerEvent::Status(Status {
-        state: ConnectionState::Disconnected,
-        ..Status::default()
-    }));
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::HelperAvailable {
+            version: "test".into(),
+            protection: crate::worker::FULL_PROTECTION,
+        },
+    ));
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::Status(Status {
+            state: ConnectionState::Disconnected,
+            ..Status::default()
+        }),
+    ));
     assert!(state.helper_available);
     assert!(state.helper_error.is_none());
     assert!(matches!(
@@ -374,36 +474,47 @@ fn failure_conflicts_are_checked_once_and_stale_results_are_ignored() {
         },
         ..Status::default()
     };
-    state.reduce(WorkerEvent::Status(failure.clone()));
-    let Some(Job::CheckFailureInterference { request, own_alias }) =
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::Status(failure.clone()),
+    ));
+    let Some(Job::Connection(ConnectionJob::CheckFailureInterference { request, own_alias })) =
         state.take_failure_interference()
     else {
         panic!("expected one failure check");
     };
     assert_eq!(own_alias, state.config.settings.tun.name);
     assert!(state.take_failure_interference().is_none());
-    state.reduce(WorkerEvent::FailureInterference {
-        request,
-        hints: FailureInterference {
-            other_vpns: vec!["Example VPN".into()],
-            traffic_tools: vec!["winws.exe".into()],
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::FailureInterference {
+            request,
+            hints: FailureInterference {
+                other_vpns: vec!["Example VPN".into()],
+                traffic_tools: vec!["winws.exe".into()],
+            },
         },
-    });
+    ));
     assert_eq!(
         state.failure_interference.as_ref().unwrap().other_vpns,
         ["Example VPN"]
     );
-    state.reduce(WorkerEvent::Status(failure));
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::Status(failure),
+    ));
     assert!(state.take_failure_interference().is_none());
-    assert!(matches!(state.act(Action::Primary), Some(Job::Connect(_))));
+    assert!(matches!(
+        state.act(Action::Connection(ConnectionAction::Primary)),
+        Some(Job::Connection(ConnectionJob::Connect(_)))
+    ));
     assert!(state.failure_interference.is_none());
-    state.reduce(WorkerEvent::FailureInterference {
-        request,
-        hints: FailureInterference {
-            other_vpns: vec!["Stale VPN".into()],
-            ..FailureInterference::default()
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::FailureInterference {
+            request,
+            hints: FailureInterference {
+                other_vpns: vec!["Stale VPN".into()],
+                ..FailureInterference::default()
+            },
         },
-    });
+    ));
     assert!(state.failure_interference.is_none());
 }
 
@@ -415,13 +526,15 @@ fn unrelated_dns_timeout_and_no_network_failures_do_not_scan_for_conflicts() {
         Some(FailureKind::DnsTimeout),
         Some(FailureKind::NoNetwork),
     ] {
-        state.reduce(WorkerEvent::Status(Status {
-            state: ConnectionState::Failed {
-                reason: "no DNS answer".into(),
-                failure_kind: kind,
-            },
-            ..Status::default()
-        }));
+        state.reduce(WorkerEvent::Connection(
+            crate::worker::ConnectionEvent::Status(Status {
+                state: ConnectionState::Failed {
+                    reason: "no DNS answer".into(),
+                    failure_kind: kind,
+                },
+                ..Status::default()
+            }),
+        ));
         assert!(state.take_failure_interference().is_none());
     }
 }
@@ -434,7 +547,10 @@ fn no_network_keeps_retry_and_protection_controls() {
         failure_kind: Some(FailureKind::NoNetwork),
     };
     assert_eq!(state.primary_action(), PrimaryAction::Retry);
-    assert!(matches!(state.act(Action::Primary), Some(Job::Connect(_))));
+    assert!(matches!(
+        state.act(Action::Connection(ConnectionAction::Primary)),
+        Some(Job::Connection(ConnectionJob::Connect(_)))
+    ));
     state.operations.helper = false;
 
     state.status.state = ConnectionState::FailedProtected {
@@ -442,9 +558,12 @@ fn no_network_keeps_retry_and_protection_controls() {
         failure_kind: Some(FailureKind::NoNetwork),
     };
     assert_eq!(state.primary_action(), PrimaryAction::Reconnect);
-    assert!(matches!(state.act(Action::Primary), Some(Job::Connect(_))));
+    assert!(matches!(
+        state.act(Action::Connection(ConnectionAction::Primary)),
+        Some(Job::Connection(ConnectionJob::Connect(_)))
+    ));
     state.operations.helper = false;
-    state.act(Action::RequestProtectionOff);
+    state.act(Action::Connection(ConnectionAction::RequestProtectionOff));
     assert!(state.protection_confirmation);
 }
 
@@ -453,31 +572,53 @@ fn cancelling_a_connect_ignores_a_late_success_in_either_order() {
     for connect_first in [false, true] {
         let mut state = state_for_auto_connect();
         let request = ConnectRequest::from_config(&state.config).unwrap();
-        assert!(matches!(state.act(Action::Primary), Some(Job::Connect(_))));
-        state.reduce(WorkerEvent::Status(Status {
-            state: ConnectionState::Connecting,
-            ..Status::default()
-        }));
         assert!(matches!(
-            state.act(Action::CancelConnection),
-            Some(Job::Disconnect)
+            state.act(Action::Connection(ConnectionAction::Primary)),
+            Some(Job::Connection(ConnectionJob::Connect(_)))
         ));
-        assert!(state.act(Action::CancelConnection).is_none());
+        state.reduce(WorkerEvent::Connection(
+            crate::worker::ConnectionEvent::Status(Status {
+                state: ConnectionState::Connecting,
+                ..Status::default()
+            }),
+        ));
+        assert!(matches!(
+            state.act(Action::Connection(ConnectionAction::CancelConnection)),
+            Some(Job::Connection(ConnectionJob::Disconnect))
+        ));
+        assert!(
+            state
+                .act(Action::Connection(ConnectionAction::CancelConnection))
+                .is_none()
+        );
         if connect_first {
-            state.reduce(WorkerEvent::Connect(Ok(request)));
+            state.reduce(WorkerEvent::Connection(
+                crate::worker::ConnectionEvent::Connect(Ok(request)),
+            ));
             assert!(state.operations.helper);
             assert!(state.session.session_request.is_none());
-            state.reduce(WorkerEvent::Disconnect(Ok(())));
+            state.reduce(WorkerEvent::Connection(
+                crate::worker::ConnectionEvent::Disconnect(Ok(())),
+            ));
         } else {
-            state.reduce(WorkerEvent::Disconnect(Ok(())));
+            state.reduce(WorkerEvent::Connection(
+                crate::worker::ConnectionEvent::Disconnect(Ok(())),
+            ));
             assert!(state.operations.helper);
-            state.reduce(WorkerEvent::Connect(Ok(request)));
+            state.reduce(WorkerEvent::Connection(
+                crate::worker::ConnectionEvent::Connect(Ok(request)),
+            ));
         }
-        state.reduce(WorkerEvent::Status(Status::default()));
+        state.reduce(WorkerEvent::Connection(
+            crate::worker::ConnectionEvent::Status(Status::default()),
+        ));
         assert!(state.session.session_request.is_none());
         assert!(!state.operations.helper);
         assert!(!state.cancel_in_flight);
-        assert!(matches!(state.act(Action::Primary), Some(Job::Connect(_))));
+        assert!(matches!(
+            state.act(Action::Connection(ConnectionAction::Primary)),
+            Some(Job::Connection(ConnectionJob::Connect(_)))
+        ));
         assert!(!state.cancelled_connect);
     }
 }
@@ -486,19 +627,28 @@ fn cancelling_a_connect_ignores_a_late_success_in_either_order() {
 fn failed_cancellation_restores_a_completed_connect() {
     let mut state = state_for_auto_connect();
     let request = ConnectRequest::from_config(&state.config).unwrap();
-    assert!(matches!(state.act(Action::Primary), Some(Job::Connect(_))));
-    state.reduce(WorkerEvent::Status(Status {
-        state: ConnectionState::Connecting,
-        ..Status::default()
-    }));
     assert!(matches!(
-        state.act(Action::CancelConnection),
-        Some(Job::Disconnect)
+        state.act(Action::Connection(ConnectionAction::Primary)),
+        Some(Job::Connection(ConnectionJob::Connect(_)))
     ));
-    state.reduce(WorkerEvent::Connect(Ok(request.clone())));
-    state.reduce(WorkerEvent::Disconnect(Err(HelperCommandError::Client(
-        ClientError::Closed,
-    ))));
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::Status(Status {
+            state: ConnectionState::Connecting,
+            ..Status::default()
+        }),
+    ));
+    assert!(matches!(
+        state.act(Action::Connection(ConnectionAction::CancelConnection)),
+        Some(Job::Connection(ConnectionJob::Disconnect))
+    ));
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::Connect(Ok(request.clone())),
+    ));
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::Disconnect(Err(HelperCommandError::Client(
+            ClientError::Closed,
+        ))),
+    ));
     assert_eq!(state.session.session_request, Some(request));
     assert!(!state.cancel_in_flight);
     assert!(!state.cancelled_connect);
@@ -509,15 +659,19 @@ fn failed_cancellation_restores_a_completed_connect() {
 #[test]
 fn cancelling_an_automatic_reconnect_needs_no_connect_worker() {
     let mut state = state_for_auto_connect();
-    state.reduce(WorkerEvent::Status(Status {
-        state: ConnectionState::Reconnecting,
-        ..Status::default()
-    }));
-    assert!(matches!(
-        state.act(Action::CancelConnection),
-        Some(Job::Disconnect)
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::Status(Status {
+            state: ConnectionState::Reconnecting,
+            ..Status::default()
+        }),
     ));
-    state.reduce(WorkerEvent::Disconnect(Ok(())));
+    assert!(matches!(
+        state.act(Action::Connection(ConnectionAction::CancelConnection)),
+        Some(Job::Connection(ConnectionJob::Disconnect))
+    ));
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::Disconnect(Ok(())),
+    ));
     assert!(!state.operations.helper);
 }
 
@@ -525,25 +679,33 @@ fn cancelling_an_automatic_reconnect_needs_no_connect_worker() {
 fn command_completion_clears_flags_and_maps_selection_errors() {
     let mut state = State::default();
     state.operations.helper = true;
-    state.reduce(WorkerEvent::Connect(Err(HelperCommandError::Request(
-        ConnectRequestError::NodeNotFound,
-    ))));
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::Connect(Err(HelperCommandError::Request(
+            ConnectRequestError::NodeNotFound,
+        ))),
+    ));
     assert!(!state.operations.helper);
     assert_eq!(
         state.operation_error.as_deref(),
         Some(tr!("select-server")).as_deref()
     );
     state.operations.selection = true;
-    state.reduce(WorkerEvent::SelectNode(Err(
-        rosetun_core::SelectNodeError::NodeNotFound,
-    )));
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::SelectNode(Err(
+            rosetun_core::SelectNodeError::NodeNotFound,
+        )),
+    ));
     assert!(!state.operations.selection);
     state.operations.rules = true;
-    state.reduce(WorkerEvent::SelectRuleSet(Ok(())));
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::SelectRuleSet(Ok(())),
+    ));
     assert!(!state.operations.rules);
     assert!(state.operation_error.is_none());
     state.operations.kill_switch = true;
-    state.reduce(WorkerEvent::SetKillSwitch(Err(StoreError::NoConfigDir)));
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::SetKillSwitch(Err(StoreError::NoConfigDir)),
+    ));
     assert!(!state.operations.kill_switch);
     assert!(state.operation_error.is_some());
 }
@@ -568,9 +730,11 @@ fn failed_connect_reported_by_status_has_no_second_error() {
             ..State::default()
         };
         state.operations.helper = true;
-        state.reduce(WorkerEvent::Connect(Err(HelperCommandError::Client(
-            ClientError::Helper(HelperError::new(code, "boom")),
-        ))));
+        state.reduce(WorkerEvent::Connection(
+            crate::worker::ConnectionEvent::Connect(Err(HelperCommandError::Client(
+                ClientError::Helper(HelperError::new(code, "boom")),
+            ))),
+        ));
         assert!(!state.operations.helper);
         assert!(state.operation_error.is_none());
         assert!(matches!(state.status.state, ConnectionState::Failed { .. }));
@@ -600,9 +764,11 @@ fn a_tunnel_held_by_windows_is_told_apart_from_other_engine_failures() {
 fn busy_connect_and_failed_disconnect_still_show_errors() {
     let mut state = State::default();
     state.operations.helper = true;
-    state.reduce(WorkerEvent::Connect(Err(HelperCommandError::Client(
-        ClientError::Helper(HelperError::new(ErrorCode::Busy, "retry")),
-    ))));
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::Connect(Err(HelperCommandError::Client(
+            ClientError::Helper(HelperError::new(ErrorCode::Busy, "retry")),
+        ))),
+    ));
     assert!(!state.operations.helper);
     assert_eq!(
         state.operation_error.as_deref(),
@@ -610,9 +776,11 @@ fn busy_connect_and_failed_disconnect_still_show_errors() {
     );
 
     state.operations.helper = true;
-    state.reduce(WorkerEvent::Disconnect(Err(HelperCommandError::Client(
-        ClientError::Helper(HelperError::new(ErrorCode::EngineFailed, "boom")),
-    ))));
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::Disconnect(Err(HelperCommandError::Client(
+            ClientError::Helper(HelperError::new(ErrorCode::EngineFailed, "boom")),
+        ))),
+    ));
     assert!(!state.operations.helper);
     assert_eq!(
         state.operation_error.as_deref(),
@@ -633,78 +801,113 @@ fn protected_disconnect_requires_explicit_confirmation() {
         },
         ..State::default()
     };
-    assert!(state.act(Action::ConfirmProtectionOff).is_none());
-    assert!(matches!(state.act(Action::Primary), Some(Job::Connect(_))));
+    assert!(
+        state
+            .act(Action::Connection(ConnectionAction::ConfirmProtectionOff))
+            .is_none()
+    );
+    assert!(matches!(
+        state.act(Action::Connection(ConnectionAction::Primary)),
+        Some(Job::Connection(ConnectionJob::Connect(_)))
+    ));
     let request = ConnectRequest::from_config(&state_for_auto_connect().config).unwrap();
-    state.reduce(WorkerEvent::Connect(Ok(request)));
-    state.act(Action::RequestProtectionOff);
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::Connect(Ok(request)),
+    ));
+    state.act(Action::Connection(ConnectionAction::RequestProtectionOff));
     assert!(state.protection_confirmation);
     assert!(matches!(
-        state.act(Action::ConfirmProtectionOff),
-        Some(Job::Disconnect)
+        state.act(Action::Connection(ConnectionAction::ConfirmProtectionOff)),
+        Some(Job::Connection(ConnectionJob::Disconnect))
     ));
-    state.reduce(WorkerEvent::Disconnect(Err(HelperCommandError::Client(
-        ClientError::Closed,
-    ))));
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::Disconnect(Err(HelperCommandError::Client(
+            ClientError::Closed,
+        ))),
+    ));
     assert!(state.protection_confirmation);
     assert!(!state.operations.helper);
-    state.act(Action::KeepBlocked);
+    state.act(Action::Connection(ConnectionAction::KeepBlocked));
     assert!(!state.protection_confirmation);
 }
 
 fn state_with_lockdown(lockdown: bool) -> State {
     let mut state = state_for_auto_connect();
-    state.reduce(WorkerEvent::Status(Status {
-        lockdown,
-        ..Status::default()
-    }));
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::Status(Status {
+            lockdown,
+            ..Status::default()
+        }),
+    ));
     state
 }
 
 #[test]
 fn lockdown_changes_only_after_confirmation() {
     let mut state = state_with_lockdown(false);
-    assert!(state.act(Action::RequestLockdown(true)).is_none());
+    assert!(
+        state
+            .act(Action::Connection(ConnectionAction::RequestLockdown(true)))
+            .is_none()
+    );
     assert_eq!(state.lockdown_confirmation, Some(true));
     assert!(!state.operations.lockdown);
     assert!(matches!(
-        state.act(Action::ConfirmLockdown),
-        Some(Job::SetLockdown(true))
+        state.act(Action::Connection(ConnectionAction::ConfirmLockdown)),
+        Some(Job::Connection(ConnectionJob::SetLockdown(true)))
     ));
     assert!(state.operations.lockdown);
-    assert!(state.act(Action::ConfirmLockdown).is_none());
-    assert!(state.act(Action::CancelLockdown).is_none());
+    assert!(
+        state
+            .act(Action::Connection(ConnectionAction::ConfirmLockdown))
+            .is_none()
+    );
+    assert!(
+        state
+            .act(Action::Connection(ConnectionAction::CancelLockdown))
+            .is_none()
+    );
     assert_eq!(state.lockdown_confirmation, Some(true));
-    state.reduce(WorkerEvent::SetLockdown {
-        enabled: true,
-        result: Ok(LockdownChange::Done),
-    });
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::SetLockdown {
+            enabled: true,
+            result: Ok(LockdownChange::Done),
+        },
+    ));
     assert!(!state.operations.lockdown);
     assert!(state.lockdown_confirmation.is_none());
     assert!(state.lockdown_active());
 
-    assert!(state.act(Action::RequestLockdown(false)).is_none());
+    assert!(
+        state
+            .act(Action::Connection(ConnectionAction::RequestLockdown(false)))
+            .is_none()
+    );
     assert_eq!(state.lockdown_confirmation, Some(false));
     assert!(matches!(
-        state.act(Action::ConfirmLockdown),
-        Some(Job::SetLockdown(false))
+        state.act(Action::Connection(ConnectionAction::ConfirmLockdown)),
+        Some(Job::Connection(ConnectionJob::SetLockdown(false)))
     ));
-    state.reduce(WorkerEvent::SetLockdown {
-        enabled: false,
-        result: Ok(LockdownChange::Done),
-    });
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::SetLockdown {
+            enabled: false,
+            result: Ok(LockdownChange::Done),
+        },
+    ));
     assert!(!state.lockdown_active());
 }
 
 #[test]
 fn a_declined_administrator_prompt_closes_the_dialog_quietly() {
     let mut state = state_with_lockdown(false);
-    state.act(Action::RequestLockdown(true));
-    state.act(Action::ConfirmLockdown);
-    state.reduce(WorkerEvent::SetLockdown {
-        enabled: true,
-        result: Ok(LockdownChange::Declined),
-    });
+    state.act(Action::Connection(ConnectionAction::RequestLockdown(true)));
+    state.act(Action::Connection(ConnectionAction::ConfirmLockdown));
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::SetLockdown {
+            enabled: true,
+            result: Ok(LockdownChange::Declined),
+        },
+    ));
     assert!(!state.operations.lockdown);
     assert!(state.lockdown_confirmation.is_none());
     assert!(!state.lockdown_active());
@@ -729,10 +932,18 @@ fn a_failed_lockdown_command_names_the_way_out() {
 #[test]
 fn cancelled_lockdown_sends_nothing() {
     let mut state = state_with_lockdown(false);
-    state.act(Action::RequestLockdown(true));
-    assert!(state.act(Action::CancelLockdown).is_none());
+    state.act(Action::Connection(ConnectionAction::RequestLockdown(true)));
+    assert!(
+        state
+            .act(Action::Connection(ConnectionAction::CancelLockdown))
+            .is_none()
+    );
     assert!(state.lockdown_confirmation.is_none());
-    assert!(state.act(Action::ConfirmLockdown).is_none());
+    assert!(
+        state
+            .act(Action::Connection(ConnectionAction::ConfirmLockdown))
+            .is_none()
+    );
     assert!(!state.operations.lockdown);
 }
 
@@ -740,8 +951,10 @@ fn cancelled_lockdown_sends_nothing() {
 fn unsupported_lockdown_keeps_the_state_and_explains_unavailability() {
     for enabled in [false, true] {
         let mut state = state_with_lockdown(!enabled);
-        state.act(Action::RequestLockdown(enabled));
-        state.act(Action::ConfirmLockdown);
+        state.act(Action::Connection(ConnectionAction::RequestLockdown(
+            enabled,
+        )));
+        state.act(Action::Connection(ConnectionAction::ConfirmLockdown));
         let error = HelperCommandError::LockdownLaunch(std::io::Error::new(
             std::io::ErrorKind::Unsupported,
             "test",
@@ -758,10 +971,12 @@ fn unsupported_lockdown_keeps_the_state_and_explains_unavailability() {
         ] {
             assert_eq!(errors::helper_command(language, &error), expected);
         }
-        state.reduce(WorkerEvent::SetLockdown {
-            enabled,
-            result: Err(error),
-        });
+        state.reduce(WorkerEvent::Connection(
+            crate::worker::ConnectionEvent::SetLockdown {
+                enabled,
+                result: Err(error),
+            },
+        ));
         assert_eq!(state.status.lockdown, !enabled);
         assert!(!state.operations.lockdown);
         assert_eq!(state.lockdown_confirmation, Some(enabled));
@@ -772,17 +987,19 @@ fn unsupported_lockdown_keeps_the_state_and_explains_unavailability() {
 #[test]
 fn failed_lockdown_keeps_the_dialog_and_the_state() {
     let mut state = state_with_lockdown(false);
-    state.act(Action::RequestLockdown(true));
-    state.act(Action::ConfirmLockdown);
-    state.reduce(WorkerEvent::SetLockdown {
-        enabled: true,
-        result: Err(HelperCommandError::Client(ClientError::Helper(
-            HelperError {
-                code: ErrorCode::RoutingFailed,
-                message: "test".into(),
-            },
-        ))),
-    });
+    state.act(Action::Connection(ConnectionAction::RequestLockdown(true)));
+    state.act(Action::Connection(ConnectionAction::ConfirmLockdown));
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::SetLockdown {
+            enabled: true,
+            result: Err(HelperCommandError::Client(ClientError::Helper(
+                HelperError {
+                    code: ErrorCode::RoutingFailed,
+                    message: "test".into(),
+                },
+            ))),
+        },
+    ));
     assert!(!state.operations.lockdown);
     assert_eq!(state.lockdown_confirmation, Some(true));
     assert!(!state.lockdown_active());
@@ -793,19 +1010,33 @@ fn failed_lockdown_keeps_the_dialog_and_the_state() {
 fn lockdown_needs_the_service_and_no_running_operation() {
     let mut state = state_for_auto_connect();
     assert!(!state.can_change_lockdown());
-    assert!(state.act(Action::RequestLockdown(true)).is_none());
+    assert!(
+        state
+            .act(Action::Connection(ConnectionAction::RequestLockdown(true)))
+            .is_none()
+    );
     assert!(state.lockdown_confirmation.is_none());
 
     let mut state = state_with_lockdown(false);
     state.operations.helper = true;
-    assert!(state.act(Action::RequestLockdown(true)).is_none());
+    assert!(
+        state
+            .act(Action::Connection(ConnectionAction::RequestLockdown(true)))
+            .is_none()
+    );
     assert!(state.lockdown_confirmation.is_none());
     state.operations.helper = false;
-    assert!(state.act(Action::RequestLockdown(false)).is_none());
+    assert!(
+        state
+            .act(Action::Connection(ConnectionAction::RequestLockdown(false)))
+            .is_none()
+    );
     assert!(state.lockdown_confirmation.is_none());
 
     let mut state = state_with_lockdown(true);
-    state.reduce(WorkerEvent::HelperUnavailable(ClientError::Closed));
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::HelperUnavailable(ClientError::Closed),
+    ));
     assert!(!state.lockdown_active());
     assert!(!state.can_change_lockdown());
 }
@@ -813,13 +1044,17 @@ fn lockdown_needs_the_service_and_no_running_operation() {
 #[test]
 fn kill_switch_is_locked_while_lockdown_is_on() {
     let mut state = state_with_lockdown(true);
-    assert!(state.act(Action::SetKillSwitch(false)).is_none());
+    assert!(
+        state
+            .act(Action::Connection(ConnectionAction::SetKillSwitch(false)))
+            .is_none()
+    );
     assert!(!state.operations.kill_switch);
 
     let mut state = state_with_lockdown(false);
     assert!(matches!(
-        state.act(Action::SetKillSwitch(false)),
-        Some(Job::SetKillSwitch(false))
+        state.act(Action::Connection(ConnectionAction::SetKillSwitch(false))),
+        Some(Job::Connection(ConnectionJob::SetKillSwitch(false)))
     ));
 }
 
@@ -828,14 +1063,18 @@ fn local_network_change_updates_lockdown_only_while_it_is_on() {
     for lockdown in [true, false] {
         let mut state = state_with_lockdown(lockdown);
         assert!(matches!(
-            state.act(Action::SetAllowLan(true)),
-            Some(Job::Setting(SettingChange::AllowLan(true)))
+            state.act(Action::Settings(SettingsAction::SetAllowLan(true))),
+            Some(Job::Settings(SettingsJob::Setting(
+                SettingChange::AllowLan(true)
+            )))
         ));
-        state.reduce(WorkerEvent::Setting(SettingChange::AllowLan(true), Ok(())));
+        state.reduce(WorkerEvent::Settings(
+            crate::worker::SettingsEvent::Setting(SettingChange::AllowLan(true), Ok(())),
+        ));
         if lockdown {
             assert!(matches!(
                 state.take_lockdown_lan(),
-                Some(Job::SetLockdown(true))
+                Some(Job::Connection(ConnectionJob::SetLockdown(true)))
             ));
             assert!(state.operations.lockdown);
         }
@@ -843,63 +1082,77 @@ fn local_network_change_updates_lockdown_only_while_it_is_on() {
     }
 
     let mut state = state_with_lockdown(true);
-    state.act(Action::SetAllowLan(true));
-    state.reduce(WorkerEvent::Setting(
-        SettingChange::AllowLan(true),
-        Err(rosetun_core::SettingsError::Store(StoreError::NoConfigDir)),
+    state.act(Action::Settings(SettingsAction::SetAllowLan(true)));
+    state.reduce(WorkerEvent::Settings(
+        crate::worker::SettingsEvent::Setting(
+            SettingChange::AllowLan(true),
+            Err(rosetun_core::SettingsError::Store(StoreError::NoConfigDir)),
+        ),
     ));
     assert!(state.take_lockdown_lan().is_none());
 
     let mut state = state_with_lockdown(true);
-    state.act(Action::SetAllowLan(true));
+    state.act(Action::Settings(SettingsAction::SetAllowLan(true)));
     state.operations.helper = true;
-    state.reduce(WorkerEvent::Setting(SettingChange::AllowLan(true), Ok(())));
+    state.reduce(WorkerEvent::Settings(
+        crate::worker::SettingsEvent::Setting(SettingChange::AllowLan(true), Ok(())),
+    ));
     assert!(state.take_lockdown_lan().is_none());
     state.operations.helper = false;
     assert!(matches!(
         state.take_lockdown_lan(),
-        Some(Job::SetLockdown(true))
+        Some(Job::Connection(ConnectionJob::SetLockdown(true)))
     ));
 }
 
 #[test]
 fn a_declined_prompt_for_a_local_network_change_says_lockdown_kept_it() {
     let mut state = state_with_lockdown(true);
-    state.act(Action::SetAllowLan(true));
-    state.reduce(WorkerEvent::Setting(SettingChange::AllowLan(true), Ok(())));
+    state.act(Action::Settings(SettingsAction::SetAllowLan(true)));
+    state.reduce(WorkerEvent::Settings(
+        crate::worker::SettingsEvent::Setting(SettingChange::AllowLan(true), Ok(())),
+    ));
     assert!(matches!(
         state.take_lockdown_lan(),
-        Some(Job::SetLockdown(true))
+        Some(Job::Connection(ConnectionJob::SetLockdown(true)))
     ));
-    state.reduce(WorkerEvent::SetLockdown {
-        enabled: true,
-        result: Ok(LockdownChange::Declined),
-    });
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::SetLockdown {
+            enabled: true,
+            result: Ok(LockdownChange::Declined),
+        },
+    ));
     assert!(state.lockdown_lan_kept);
     assert!(state.lockdown_active());
 
-    state.act(Action::SetAllowLan(false));
-    state.reduce(WorkerEvent::Setting(SettingChange::AllowLan(false), Ok(())));
+    state.act(Action::Settings(SettingsAction::SetAllowLan(false)));
+    state.reduce(WorkerEvent::Settings(
+        crate::worker::SettingsEvent::Setting(SettingChange::AllowLan(false), Ok(())),
+    ));
     assert!(state.take_lockdown_lan().is_some());
-    state.reduce(WorkerEvent::SetLockdown {
-        enabled: true,
-        result: Ok(LockdownChange::Done),
-    });
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::SetLockdown {
+            enabled: true,
+            result: Ok(LockdownChange::Done),
+        },
+    ));
     assert!(!state.lockdown_lan_kept);
 }
 
 #[test]
 fn declining_the_prompt_to_turn_lockdown_off_is_no_lan_notice() {
     let mut state = state_with_lockdown(true);
-    state.act(Action::RequestLockdown(false));
+    state.act(Action::Connection(ConnectionAction::RequestLockdown(false)));
     assert!(matches!(
-        state.act(Action::ConfirmLockdown),
-        Some(Job::SetLockdown(false))
+        state.act(Action::Connection(ConnectionAction::ConfirmLockdown)),
+        Some(Job::Connection(ConnectionJob::SetLockdown(false)))
     ));
-    state.reduce(WorkerEvent::SetLockdown {
-        enabled: false,
-        result: Ok(LockdownChange::Declined),
-    });
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::SetLockdown {
+            enabled: false,
+            result: Ok(LockdownChange::Declined),
+        },
+    ));
     assert!(!state.lockdown_lan_kept);
     assert!(state.lockdown_active());
 }
@@ -911,7 +1164,7 @@ fn failure_details_are_scrubbed_and_fold_on_a_new_state() {
         ..State::default()
     };
     assert!(state.failure_details().is_none());
-    state.act(Action::ToggleFailureDetails);
+    state.act(Action::Connection(ConnectionAction::ToggleFailureDetails));
     assert!(!state.failure_details_open);
     for failure_kind in [None, Some(FailureKind::ServerUnreachable)] {
         for failed in [
@@ -924,20 +1177,24 @@ fn failure_details_are_scrubbed_and_fold_on_a_new_state() {
                 failure_kind,
             },
         ] {
-            state.reduce(WorkerEvent::Status(Status {
-                state: failed,
-                ..Status::default()
-            }));
+            state.reduce(WorkerEvent::Connection(
+                crate::worker::ConnectionEvent::Status(Status {
+                    state: failed,
+                    ..Status::default()
+                }),
+            ));
             let details = state.failure_details().unwrap();
             assert!(details.contains("i/o timeout"), "{details}");
             assert!(!details.contains("203.0.113"), "{details}");
             assert!(!state.failure_details_open);
-            state.act(Action::ToggleFailureDetails);
+            state.act(Action::Connection(ConnectionAction::ToggleFailureDetails));
             assert!(state.failure_details_open);
-            state.reduce(WorkerEvent::Status(Status {
-                state: ConnectionState::Connecting,
-                ..Status::default()
-            }));
+            state.reduce(WorkerEvent::Connection(
+                crate::worker::ConnectionEvent::Status(Status {
+                    state: ConnectionState::Connecting,
+                    ..Status::default()
+                }),
+            ));
             assert!(!state.failure_details_open);
         }
     }
@@ -1021,7 +1278,9 @@ fn the_upgrade_hold_banner_shows_only_while_held_without_a_connection() {
             failure_kind: None,
         },
     ] {
-        state.reduce(WorkerEvent::Status(held(shown)));
+        state.reduce(WorkerEvent::Connection(
+            crate::worker::ConnectionEvent::Status(held(shown)),
+        ));
         assert!(state.upgrade_hold_shown());
     }
     for hidden in [
@@ -1029,12 +1288,18 @@ fn the_upgrade_hold_banner_shows_only_while_held_without_a_connection() {
         ConnectionState::Connected,
         ConnectionState::Reconnecting,
     ] {
-        state.reduce(WorkerEvent::Status(held(hidden)));
+        state.reduce(WorkerEvent::Connection(
+            crate::worker::ConnectionEvent::Status(held(hidden)),
+        ));
         assert!(!state.upgrade_hold_shown());
     }
-    state.reduce(WorkerEvent::Status(Status::default()));
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::Status(Status::default()),
+    ));
     assert!(!state.upgrade_hold_shown());
-    state.reduce(WorkerEvent::Status(held(ConnectionState::Disconnected)));
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::Status(held(ConnectionState::Disconnected)),
+    ));
     state.helper_available = false;
     assert!(!state.upgrade_hold_shown());
 }
@@ -1042,22 +1307,38 @@ fn the_upgrade_hold_banner_shows_only_while_held_without_a_connection() {
 #[test]
 fn the_upgrade_hold_banner_connects_or_opens_the_network() {
     let mut state = state_for_auto_connect();
-    state.reduce(WorkerEvent::Status(held(ConnectionState::Disconnected)));
-    assert!(matches!(state.act(Action::Primary), Some(Job::Connect(_))));
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::Status(held(ConnectionState::Disconnected)),
+    ));
+    assert!(matches!(
+        state.act(Action::Connection(ConnectionAction::Primary)),
+        Some(Job::Connection(ConnectionJob::Connect(_)))
+    ));
 
     let mut state = state_for_auto_connect();
-    state.reduce(WorkerEvent::Status(held(ConnectionState::Disconnected)));
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::Status(held(ConnectionState::Disconnected)),
+    ));
     assert!(matches!(
-        state.act(Action::OpenNetwork),
-        Some(Job::OpenNetwork)
+        state.act(Action::Connection(ConnectionAction::OpenNetwork)),
+        Some(Job::Connection(ConnectionJob::OpenNetwork))
     ));
     assert!(state.operations.helper);
-    assert!(state.act(Action::OpenNetwork).is_none(), "one at a time");
-    state.reduce(WorkerEvent::OpenNetwork(Ok(())));
+    assert!(
+        state
+            .act(Action::Connection(ConnectionAction::OpenNetwork))
+            .is_none(),
+        "one at a time"
+    );
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::OpenNetwork(Ok(())),
+    ));
     assert!(!state.operations.helper);
     assert!(!state.upgrade_hold_shown());
     assert!(
-        state.act(Action::OpenNetwork).is_none(),
+        state
+            .act(Action::Connection(ConnectionAction::OpenNetwork))
+            .is_none(),
         "nothing left to open"
     );
 }
@@ -1065,11 +1346,15 @@ fn the_upgrade_hold_banner_connects_or_opens_the_network() {
 #[test]
 fn a_failure_to_open_the_network_keeps_the_banner_and_says_why() {
     let mut state = state_for_auto_connect();
-    state.reduce(WorkerEvent::Status(held(ConnectionState::Disconnected)));
-    state.act(Action::OpenNetwork);
-    state.reduce(WorkerEvent::OpenNetwork(Err(HelperCommandError::Client(
-        ClientError::Helper(HelperError::new(ErrorCode::AccessDenied, "")),
-    ))));
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::Status(held(ConnectionState::Disconnected)),
+    ));
+    state.act(Action::Connection(ConnectionAction::OpenNetwork));
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::OpenNetwork(Err(HelperCommandError::Client(
+            ClientError::Helper(HelperError::new(ErrorCode::AccessDenied, "")),
+        ))),
+    ));
     assert!(!state.operations.helper);
     assert!(state.upgrade_hold_shown());
     assert!(state.operation_error.is_some());
@@ -1079,12 +1364,21 @@ fn a_failure_to_open_the_network_keeps_the_banner_and_says_why() {
 fn reconnect_runs_once_and_only_while_connected() {
     let mut state = connected_state_for_apply();
     assert!(state.can_reconnect());
-    assert!(matches!(state.act(Action::Reconnect), Some(Job::Reconnect)));
+    assert!(matches!(
+        state.act(Action::Connection(ConnectionAction::Reconnect)),
+        Some(Job::Connection(ConnectionJob::Reconnect))
+    ));
     assert!(state.operations.helper);
     assert!(!state.can_reconnect());
-    assert!(state.act(Action::Reconnect).is_none());
+    assert!(
+        state
+            .act(Action::Connection(ConnectionAction::Reconnect))
+            .is_none()
+    );
 
-    state.reduce(WorkerEvent::Reconnect(Ok(())));
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::Reconnect(Ok(())),
+    ));
     assert!(!state.operations.helper);
     assert!(state.can_reconnect());
 
@@ -1094,13 +1388,21 @@ fn reconnect_runs_once_and_only_while_connected() {
         ConnectionState::Disconnected,
     ] {
         state.status.state = connection;
-        assert!(state.act(Action::Reconnect).is_none());
+        assert!(
+            state
+                .act(Action::Connection(ConnectionAction::Reconnect))
+                .is_none()
+        );
         assert!(!state.operations.helper);
     }
 
     state.status.state = ConnectionState::Connected;
     state.helper_available = false;
-    assert!(state.act(Action::Reconnect).is_none());
+    assert!(
+        state
+            .act(Action::Connection(ConnectionAction::Reconnect))
+            .is_none()
+    );
 }
 
 #[test]
@@ -1109,20 +1411,26 @@ fn a_refused_reconnect_shows_why_and_a_failed_engine_leaves_it_to_the_status() {
         HelperCommandError::Client(ClientError::Helper(HelperError::new(code, message)))
     };
     let mut state = connected_state_for_apply();
-    assert!(state.act(Action::Reconnect).is_some());
-    state.reduce(WorkerEvent::Reconnect(Err(refused(
-        ErrorCode::AccessDenied,
-        "denied",
-    ))));
+    assert!(
+        state
+            .act(Action::Connection(ConnectionAction::Reconnect))
+            .is_some()
+    );
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::Reconnect(Err(refused(ErrorCode::AccessDenied, "denied"))),
+    ));
     assert!(!state.operations.helper);
     assert!(state.operation_error.is_some());
 
-    assert!(state.act(Action::Reconnect).is_some());
+    assert!(
+        state
+            .act(Action::Connection(ConnectionAction::Reconnect))
+            .is_some()
+    );
     assert!(state.operation_error.is_none());
-    state.reduce(WorkerEvent::Reconnect(Err(refused(
-        ErrorCode::EngineFailed,
-        "stopped",
-    ))));
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::Reconnect(Err(refused(ErrorCode::EngineFailed, "stopped"))),
+    ));
     assert!(!state.operations.helper);
     assert!(state.operation_error.is_none());
 }
@@ -1131,11 +1439,13 @@ fn connected_with_the_mode(mode: DelayMode) -> State {
     let mut state = state_for_auto_connect();
     state.config.interface.delay_mode = mode;
     state.tunnel_delay_mode = mode;
-    state.reduce(WorkerEvent::Status(Status {
-        state: ConnectionState::Connected,
-        since_unix: Some(1_000),
-        ..Status::default()
-    }));
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::Status(Status {
+            state: ConnectionState::Connected,
+            since_unix: Some(1_000),
+            ..Status::default()
+        }),
+    ));
     state
 }
 
@@ -1153,12 +1463,18 @@ fn choosing_a_delay_mode_saves_it_and_the_same_mode_does_nothing() {
     };
     assert!(
         state
-            .act(Action::SetDelayMode(DelayMode::Repeated))
+            .act(Action::Settings(SettingsAction::SetDelayMode(
+                DelayMode::Repeated
+            )))
             .is_none()
     );
     assert!(matches!(
-        state.act(Action::SetDelayMode(DelayMode::Full)),
-        Some(Job::Setting(SettingChange::DelayMode(DelayMode::Full)))
+        state.act(Action::Settings(SettingsAction::SetDelayMode(
+            DelayMode::Full
+        ))),
+        Some(Job::Settings(SettingsJob::Setting(
+            SettingChange::DelayMode(DelayMode::Full)
+        )))
     ));
 }
 
@@ -1167,11 +1483,15 @@ fn a_new_delay_mode_starts_a_new_check_at_once_and_drops_the_old_number() {
     let mut state = connected_with_the_mode(DelayMode::Repeated);
     assert!(matches!(
         state.take_tunnel_delay(1_003),
-        Some(Job::TunnelDelay(DelayMode::Repeated))
+        Some(Job::Connection(ConnectionJob::TunnelDelay(
+            DelayMode::Repeated
+        )))
     ));
-    state.reduce(WorkerEvent::TunnelDelay(
-        DelayMode::Repeated,
-        Ok(main_delay(ProbeOutcome::Works { millis: 40 })),
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::TunnelDelay(
+            DelayMode::Repeated,
+            Ok(main_delay(ProbeOutcome::Works { millis: 40 })),
+        ),
     ));
     assert!(state.tunnel_delay.proxy().is_some());
 
@@ -1181,7 +1501,7 @@ fn a_new_delay_mode_starts_a_new_check_at_once_and_drops_the_old_number() {
     assert_eq!(state.tunnel_delay, TunnelDelay::Idle);
     assert!(matches!(
         state.take_tunnel_delay(1_004),
-        Some(Job::TunnelDelay(DelayMode::Full))
+        Some(Job::Connection(ConnectionJob::TunnelDelay(DelayMode::Full)))
     ));
     assert_eq!(state.tunnel_delay, TunnelDelay::Measuring);
 }
@@ -1194,17 +1514,21 @@ fn an_answer_to_the_mode_before_the_change_is_ignored() {
     state.reduce(event);
     assert!(matches!(
         state.take_tunnel_delay(1_004),
-        Some(Job::TunnelDelay(DelayMode::Full))
+        Some(Job::Connection(ConnectionJob::TunnelDelay(DelayMode::Full)))
     ));
 
-    state.reduce(WorkerEvent::TunnelDelay(
-        DelayMode::Repeated,
-        Ok(main_delay(ProbeOutcome::Works { millis: 40 })),
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::TunnelDelay(
+            DelayMode::Repeated,
+            Ok(main_delay(ProbeOutcome::Works { millis: 40 })),
+        ),
     ));
     assert_eq!(state.tunnel_delay, TunnelDelay::Measuring);
-    state.reduce(WorkerEvent::TunnelDelay(
-        DelayMode::Full,
-        Ok(main_delay(ProbeOutcome::Works { millis: 260 })),
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::TunnelDelay(
+            DelayMode::Full,
+            Ok(main_delay(ProbeOutcome::Works { millis: 260 })),
+        ),
     ));
     assert_eq!(
         state.tunnel_delay,
@@ -1216,7 +1540,7 @@ fn an_answer_to_the_mode_before_the_change_is_ignored() {
 fn a_manual_check_asks_in_the_saved_mode() {
     let mut state = connected_with_the_mode(DelayMode::Full);
     assert!(matches!(
-        state.act(Action::MeasureDelay),
-        Some(Job::TunnelDelay(DelayMode::Full))
+        state.act(Action::Connection(ConnectionAction::MeasureDelay)),
+        Some(Job::Connection(ConnectionJob::TunnelDelay(DelayMode::Full)))
     ));
 }

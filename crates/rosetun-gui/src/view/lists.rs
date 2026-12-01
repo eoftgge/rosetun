@@ -61,7 +61,7 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) 
             if header_has_add_button(state)
                 && widgets::button_fill(ui, tr!("new-list-button"), true).clicked()
             {
-                actions.push(Action::OpenAddList);
+                actions.push(Action::Lists(crate::state::ListsAction::OpenAddList));
             }
         },
     );
@@ -69,7 +69,7 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) 
     if let Some(error) = &state.lists.error
         && widgets::dismissible_error(ui, error)
     {
-        actions.push(Action::DismissListsError);
+        actions.push(Action::Lists(crate::state::ListsAction::DismissListsError));
     }
     if let Some(error) = &state.lists.scan_error {
         ui.colored_label(theme::error(), error);
@@ -90,7 +90,7 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) 
                 ui.add(egui::Label::new(tr!("lists-empty-prompt")).wrap());
                 ui.add_space(theme::space::M);
                 if widgets::button_fill(ui, tr!("new-list-button"), true).clicked() {
-                    actions.push(Action::OpenAddList);
+                    actions.push(Action::Lists(crate::state::ListsAction::OpenAddList));
                 }
                 ui.add_space(theme::space::L);
             });
@@ -147,7 +147,9 @@ fn base_lists_section(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action
                         preset.name.to_owned()
                     };
                     if widgets::outline_button(ui, &label, enabled).clicked() {
-                        actions.push(Action::RequestListPreset(preset.id));
+                        actions.push(Action::Lists(crate::state::ListsAction::RequestListPreset(
+                            preset.id,
+                        )));
                     }
                 }
             });
@@ -334,8 +336,12 @@ fn list_menu(
         );
         if update.clicked() {
             actions.push(match &list.source {
-                ListSource::Url(_) => Action::UpdateListManual(list.id.clone()),
-                ListSource::File { .. } => Action::UpdateListFile(list.id.clone()),
+                ListSource::Url(_) => {
+                    Action::Lists(crate::state::ListsAction::UpdateListManual(list.id.clone()))
+                }
+                ListSource::File { .. } => {
+                    Action::Lists(crate::state::ListsAction::UpdateListFile(list.id.clone()))
+                }
             });
             ui.close();
         }
@@ -356,7 +362,9 @@ fn list_menu(
         )
         .clicked()
         {
-            actions.push(Action::OpenRenameList(list.id.clone()));
+            actions.push(Action::Lists(crate::state::ListsAction::OpenRenameList(
+                list.id.clone(),
+            )));
             ui.close();
         }
         let remove = widgets::menu_item(
@@ -375,7 +383,9 @@ fn list_menu(
                 sets = display::safe_text(&used.join(", "))
             ));
         } else if remove.clicked() {
-            actions.push(Action::OpenRemoveList(list.id.clone()));
+            actions.push(Action::Lists(crate::state::ListsAction::OpenRemoveList(
+                list.id.clone(),
+            )));
             ui.close();
         }
     });
@@ -411,7 +421,7 @@ pub(crate) fn add_dialog(
                 };
                 ui.label(summary);
                 if widgets::dialog_done(ui, tr!("done")).clicked() {
-                    actions.push(Action::CancelAddList);
+                    actions.push(Action::Lists(crate::state::ListsAction::CancelAddList));
                 }
                 return;
             }
@@ -427,7 +437,7 @@ pub(crate) fn add_dialog(
             }
             ui.add_space(theme::space::S);
             if widgets::outline_button(ui, tr!("choose-list-file"), !busy).clicked() {
-                actions.push(Action::BrowseListFile);
+                actions.push(Action::Lists(crate::state::ListsAction::BrowseListFile));
             }
             if dialog.dialog_missing {
                 ui.add(
@@ -473,13 +483,17 @@ pub(crate) fn add_dialog(
             )
             .busy(busy);
             match widgets::dialog_footer(ui, footer).choice() {
-                widgets::FooterChoice::Primary => actions.push(Action::SubmitAddList),
-                widgets::FooterChoice::Cancel => actions.push(Action::CancelAddList),
+                widgets::FooterChoice::Primary => {
+                    actions.push(Action::Lists(crate::state::ListsAction::SubmitAddList));
+                }
+                widgets::FooterChoice::Cancel => {
+                    actions.push(Action::Lists(crate::state::ListsAction::CancelAddList));
+                }
                 widgets::FooterChoice::Other | widgets::FooterChoice::None => {}
             }
         });
     if !busy && response.should_close() {
-        actions.push(Action::CancelAddList);
+        actions.push(Action::Lists(crate::state::ListsAction::CancelAddList));
     }
 }
 
@@ -504,8 +518,12 @@ pub(crate) fn rename_dialog(ctx: &egui::Context, state: &mut State, actions: &mu
             },
         );
         match choice {
-            widgets::ModalChoice::Cancel => actions.push(Action::CancelRenameList),
-            widgets::ModalChoice::Confirm => actions.push(Action::SubmitRenameList),
+            widgets::ModalChoice::Cancel => {
+                actions.push(Action::Lists(crate::state::ListsAction::CancelRenameList));
+            }
+            widgets::ModalChoice::Confirm => {
+                actions.push(Action::Lists(crate::state::ListsAction::SubmitRenameList));
+            }
             widgets::ModalChoice::None => {}
         }
         return;
@@ -553,17 +571,21 @@ pub(crate) fn rename_dialog(ctx: &egui::Context, state: &mut State, actions: &mu
             .primary_enabled(can_save)
             .busy(busy);
             match widgets::dialog_footer(ui, footer).choice() {
-                widgets::FooterChoice::Primary => actions.push(Action::SubmitRenameList),
-                widgets::FooterChoice::Cancel => actions.push(Action::CancelRenameList),
+                widgets::FooterChoice::Primary => {
+                    actions.push(Action::Lists(crate::state::ListsAction::SubmitRenameList));
+                }
+                widgets::FooterChoice::Cancel => {
+                    actions.push(Action::Lists(crate::state::ListsAction::CancelRenameList));
+                }
                 widgets::FooterChoice::Other | widgets::FooterChoice::None => {
                     if submitted && can_save {
-                        actions.push(Action::SubmitRenameList);
+                        actions.push(Action::Lists(crate::state::ListsAction::SubmitRenameList));
                     }
                 }
             }
         });
     if !busy && response.should_close() {
-        actions.push(Action::CancelRenameList);
+        actions.push(Action::Lists(crate::state::ListsAction::CancelRenameList));
     }
 }
 
@@ -605,8 +627,12 @@ pub(crate) fn preset_confirm_dialog(ctx: &egui::Context, state: &State, actions:
         },
     );
     match choice {
-        widgets::ModalChoice::Cancel => actions.push(Action::CancelListPreset),
-        widgets::ModalChoice::Confirm => actions.push(Action::ConfirmListPreset),
+        widgets::ModalChoice::Cancel => {
+            actions.push(Action::Lists(crate::state::ListsAction::CancelListPreset));
+        }
+        widgets::ModalChoice::Confirm => {
+            actions.push(Action::Lists(crate::state::ListsAction::ConfirmListPreset));
+        }
         widgets::ModalChoice::None => {}
     }
 }
@@ -638,8 +664,12 @@ pub(crate) fn remove_dialog(ctx: &egui::Context, state: &State, actions: &mut Ve
         },
     );
     match choice {
-        widgets::ModalChoice::Cancel => actions.push(Action::CancelRemoveList),
-        widgets::ModalChoice::Confirm => actions.push(Action::ConfirmRemoveList),
+        widgets::ModalChoice::Cancel => {
+            actions.push(Action::Lists(crate::state::ListsAction::CancelRemoveList));
+        }
+        widgets::ModalChoice::Confirm => {
+            actions.push(Action::Lists(crate::state::ListsAction::ConfirmRemoveList));
+        }
         widgets::ModalChoice::None => {}
     }
 }

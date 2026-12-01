@@ -211,13 +211,13 @@ fn selected_drag_targets_use_the_list_without_selected_rules() {
     assert_eq!(target, 3);
     assert!(matches!(
         drop_action(rules, 5, target),
-        Action::DropRules(_, 3)
+        Action::Rules(crate::state::RulesAction::DropRules(_, 3))
     ));
     let (rules, target) = drag_target(&state, &set, &RuleId::new("2"), 0).unwrap();
     assert_eq!(rules, vec![RuleId::new("2")]);
     assert!(matches!(
         drop_action(rules, 0, target),
-        Action::DropRule(_, 0)
+        Action::Rules(crate::state::RulesAction::DropRule(_, 0))
     ));
     assert_eq!(state.rules.screen.selected_rules.len(), 2);
 }
@@ -299,9 +299,10 @@ fn row_body_selects_without_selecting_from_the_handle_or_controls() {
             }],
         );
         assert_eq!(
-            actions
-                .iter()
-                .any(|action| matches!(action, Action::SelectRule { .. })),
+            actions.iter().any(|action| matches!(
+                action,
+                Action::Rules(crate::state::RulesAction::SelectRule { .. })
+            )),
             select,
             "click at {pos:?}"
         );
@@ -357,11 +358,11 @@ fn row_click_forwards_ctrl_and_shift_modifiers() {
         );
         assert!(matches!(
             actions.as_slice(),
-            [Action::SelectRule {
+            [Action::Rules(crate::state::RulesAction::SelectRule {
                 additive: actual_additive,
                 range: actual_range,
                 ..
-            }] if *actual_additive == additive && *actual_range == range
+            })] if *actual_additive == additive && *actual_range == range
         ));
     }
 }
@@ -418,7 +419,10 @@ fn clicking_away_clears_selection_but_selected_rows_and_actions_keep_it() {
             Vec::new(),
         );
         assert_eq!(
-            matches!(actions.as_slice(), [Action::ClearRuleSelection]),
+            matches!(
+                actions.as_slice(),
+                [Action::Rules(crate::state::RulesAction::ClearRuleSelection)]
+            ),
             clear,
             "click at {pos:?}"
         );
@@ -582,12 +586,14 @@ fn table_shortcuts_select_visible_clear_and_ignore_text_focus() {
         if expected {
             assert!(matches!(
                 actions.as_slice(),
-                [Action::SelectVisibleRules
-                    | Action::ClearRuleSelection
-                    | Action::DeleteSelectedRules
-                    | Action::StepRuleSelection { .. }
-                    | Action::UndoRules
-                    | Action::RedoRules]
+                [Action::Rules(
+                    crate::state::RulesAction::SelectVisibleRules
+                        | crate::state::RulesAction::ClearRuleSelection
+                        | crate::state::RulesAction::DeleteSelectedRules
+                        | crate::state::RulesAction::StepRuleSelection { .. }
+                        | crate::state::RulesAction::UndoRules
+                        | crate::state::RulesAction::RedoRules,
+                )]
             ));
         }
     }
@@ -640,9 +646,15 @@ fn ctrl_z_undoes_and_ctrl_shift_z_or_ctrl_y_redo() {
         );
         output.textures_delta.clear();
         if redo {
-            assert!(matches!(actions.as_slice(), [Action::RedoRules]));
+            assert!(matches!(
+                actions.as_slice(),
+                [Action::Rules(crate::state::RulesAction::RedoRules)]
+            ));
         } else {
-            assert!(matches!(actions.as_slice(), [Action::UndoRules]));
+            assert!(matches!(
+                actions.as_slice(),
+                [Action::Rules(crate::state::RulesAction::UndoRules)]
+            ));
         }
     }
 }
@@ -668,7 +680,10 @@ fn pending_apply_notice_shows_apply_before_revert_in_bottom_pill() {
     screen.click_text(&tr!("apply-now"), |ui| {
         show_apply_notice(ui.ctx(), true, true, true, true, "hint", &mut actions);
     });
-    assert!(matches!(actions.as_slice(), [Action::Apply]));
+    assert!(matches!(
+        actions.as_slice(),
+        [Action::Session(crate::state::SessionAction::Apply)]
+    ));
 
     actions.clear();
     let shown = screen.settle(|ui| {
@@ -1114,7 +1129,7 @@ fn the_check_shows_its_answer_and_a_link_that_asks_for_the_rule() {
                 "{language:?}: {answer:?} {link:?}"
             );
             assert!(
-                matches!(actions.as_slice(), [Action::ShowCheckedRule(rule)] if rule.as_str() == "one"),
+                matches!(actions.as_slice(), [Action::Rules(crate::state::RulesAction::ShowCheckedRule(rule))] if rule.as_str() == "one"),
                 "{language:?}: one click asks for the rule once"
             );
         });
@@ -1129,7 +1144,9 @@ fn catalog_dialog_places_destination_picker_to_the_left_of_add_button() {
             state.config_ready = true;
             state.config.rule_sets.push(drag_set());
             state.rules.screen.selected_set = Some(rosetun_config::RuleSetId::new("set"));
-            state.act(Action::OpenTemplatesCatalog);
+            state.act(Action::Rules(
+                crate::state::RulesAction::OpenTemplatesCatalog,
+            ));
 
             let ctx = egui::Context::default();
             theme::apply(&ctx);
@@ -1220,7 +1237,7 @@ fn group_editor_dialog_renders_all_item_kinds_in_both_languages() {
                 sha256: Some("abc".into()),
             });
             state.rules.screen.selected_set = Some(rosetun_config::RuleSetId::new("set"));
-            state.act(Action::OpenNewGroup);
+            state.act(Action::Rules(crate::state::RulesAction::OpenNewGroup));
 
             let ctx = egui::Context::default();
             theme::apply(&ctx);
@@ -1373,9 +1390,10 @@ fn right_clicking_selected_rules_opens_context_menu_with_group_and_delete() {
             let mut actions = Vec::new();
             screen.click_text(&group_label, |ui| render(ui, &state, &mut actions));
             assert!(
-                actions
-                    .iter()
-                    .any(|a| matches!(a, Action::OpenGroupSelection)),
+                actions.iter().any(|a| matches!(
+                    a,
+                    Action::Rules(crate::state::RulesAction::OpenGroupSelection)
+                )),
                 "{language:?}: expected OpenGroupSelection (got {} actions)",
                 actions.len()
             );
@@ -1385,9 +1403,10 @@ fn right_clicking_selected_rules_opens_context_menu_with_group_and_delete() {
             let mut actions = Vec::new();
             screen.click_text(&delete_label, |ui| render(ui, &state, &mut actions));
             assert!(
-                actions
-                    .iter()
-                    .any(|a| matches!(a, Action::DeleteSelectedRules)),
+                actions.iter().any(|a| matches!(
+                    a,
+                    Action::Rules(crate::state::RulesAction::DeleteSelectedRules)
+                )),
                 "{language:?}: expected DeleteSelectedRules (got {} actions)",
                 actions.len()
             );
@@ -1398,11 +1417,11 @@ fn right_clicking_selected_rules_opens_context_menu_with_group_and_delete() {
             assert!(
                 row2_actions.iter().any(|a| matches!(
                     a,
-                    Action::SelectRule {
+                    Action::Rules(crate::state::RulesAction::SelectRule {
                         rule,
                         additive: false,
                         range: false
-                    } if rule == &RuleId::new("2")
+                    }) if rule == &RuleId::new("2")
                 )),
                 "{language:?}: expected SelectRule for unselected row (got {} actions)",
                 row2_actions.len()
@@ -1567,7 +1586,7 @@ fn context_menu_add_to_group_submenu_emits_add_rules_to_group() {
             assert!(
                 click_actions.iter().any(|action| matches!(
                     action,
-                    Action::AddRulesToGroup(sources, target)
+                    Action::Rules(crate::state::RulesAction::AddRulesToGroup(sources, target))
                         if sources == &vec![RuleId::new("0"), RuleId::new("1")]
                             && target == &group_id
                 )),
@@ -1592,7 +1611,7 @@ fn group_editor_dialog_reorders_items_and_renders_reorder_controls() {
                 rules: Vec::new(),
             });
             state.rules.screen.selected_set = Some(set_id);
-            state.act(Action::OpenNewGroup);
+            state.act(Action::Rules(crate::state::RulesAction::OpenNewGroup));
             let dialog = state.rules.screen.group_editor.as_mut().unwrap();
             dialog.name = "Bundle".into();
             dialog.items = vec![

@@ -82,7 +82,9 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) 
                 .on_disabled_hover_text(tr!("kill-switch-unavailable"))
                 .clicked()
                 {
-                    actions.push(Action::SetKillSwitch(true));
+                    actions.push(Action::Connection(
+                        crate::state::ConnectionAction::SetKillSwitch(true),
+                    ));
                 }
             });
         });
@@ -142,7 +144,9 @@ fn group_access_banner(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Actio
                     )
                     .clicked()
                 {
-                    actions.push(Action::JoinServiceGroup);
+                    actions.push(Action::Connection(
+                        crate::state::ConnectionAction::JoinServiceGroup,
+                    ));
                 }
             },
         );
@@ -343,7 +347,9 @@ fn upgrade_hold_strip(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action
                     )
                     .clicked()
                     {
-                        actions.push(Action::OpenNetwork);
+                        actions.push(Action::Connection(
+                            crate::state::ConnectionAction::OpenNetwork,
+                        ));
                     }
                     let can_connect = !state.operations.helper
                         && matches!(
@@ -352,7 +358,7 @@ fn upgrade_hold_strip(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action
                         );
                     if widgets::button_fill(ui, tr!("upgrade-hold-connect"), can_connect).clicked()
                     {
-                        actions.push(Action::Primary);
+                        actions.push(Action::Connection(crate::state::ConnectionAction::Primary));
                     }
                 },
             );
@@ -456,8 +462,12 @@ pub(crate) fn proxy_kill_switch_dialog(
         },
     );
     match choice {
-        widgets::ModalChoice::Cancel => actions.push(Action::CancelProxyKillSwitch),
-        widgets::ModalChoice::Confirm => actions.push(Action::ConfirmProxyKillSwitch),
+        widgets::ModalChoice::Cancel => actions.push(Action::Connection(
+            crate::state::ConnectionAction::CancelProxyKillSwitch,
+        )),
+        widgets::ModalChoice::Confirm => actions.push(Action::Connection(
+            crate::state::ConnectionAction::ConfirmProxyKillSwitch,
+        )),
         widgets::ModalChoice::None => {}
     }
 }
@@ -486,8 +496,12 @@ pub(crate) fn protection_dialog(ctx: &egui::Context, state: &State, actions: &mu
         },
     );
     match choice {
-        widgets::ModalChoice::Cancel => actions.push(Action::KeepBlocked),
-        widgets::ModalChoice::Confirm => actions.push(Action::ConfirmProtectionOff),
+        widgets::ModalChoice::Cancel => actions.push(Action::Connection(
+            crate::state::ConnectionAction::KeepBlocked,
+        )),
+        widgets::ModalChoice::Confirm => actions.push(Action::Connection(
+            crate::state::ConnectionAction::ConfirmProtectionOff,
+        )),
         widgets::ModalChoice::None => {}
     }
 }
@@ -513,14 +527,26 @@ pub(crate) fn quit_dialog(ctx: &egui::Context, state: &State, actions: &mut Vec<
             ui.add_space(theme::space::M);
             let mut remember = state.quit.remember;
             if widgets::checkbox(ui, &mut remember, tr!("quit-remember"), true).changed() {
-                actions.push(Action::SetRememberQuit(remember));
+                actions.push(Action::Quit(crate::state::QuitUiAction::SetRemember(
+                    remember,
+                )));
             }
         },
     );
     match choice {
-        widgets::ThreeWayChoice::Cancel => actions.push(Action::CancelQuit),
-        widgets::ThreeWayChoice::Other => actions.push(Action::Quit { disconnect: false }),
-        widgets::ThreeWayChoice::Confirm => actions.push(Action::Quit { disconnect: true }),
+        widgets::ThreeWayChoice::Cancel => {
+            actions.push(Action::Quit(crate::state::QuitUiAction::Cancel));
+        }
+        widgets::ThreeWayChoice::Other => {
+            actions.push(Action::Quit(crate::state::QuitUiAction::Confirm {
+                disconnect: false,
+            }));
+        }
+        widgets::ThreeWayChoice::Confirm => {
+            actions.push(Action::Quit(crate::state::QuitUiAction::Confirm {
+                disconnect: true,
+            }));
+        }
         widgets::ThreeWayChoice::None => {}
     }
 }
@@ -575,8 +601,12 @@ pub(crate) fn lockdown_dialog(ctx: &egui::Context, state: &State, actions: &mut 
         },
     );
     match choice {
-        widgets::ModalChoice::Cancel => actions.push(Action::CancelLockdown),
-        widgets::ModalChoice::Confirm => actions.push(Action::ConfirmLockdown),
+        widgets::ModalChoice::Cancel => actions.push(Action::Connection(
+            crate::state::ConnectionAction::CancelLockdown,
+        )),
+        widgets::ModalChoice::Confirm => actions.push(Action::Connection(
+            crate::state::ConnectionAction::ConfirmLockdown,
+        )),
         widgets::ModalChoice::None => {}
     }
 }

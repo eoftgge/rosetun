@@ -344,7 +344,7 @@ fn same_group_item(a: &RuleMatcher, b: &RuleMatcher) -> bool {
 impl State {
     pub(super) fn act_rule_groups(&mut self, action: Action) -> Option<Job> {
         match action {
-            Action::OpenTemplatesCatalog => {
+            Action::Rules(crate::state::RulesAction::OpenTemplatesCatalog) => {
                 if self.config_ready && self.selected_rules().is_some() {
                     self.rules
                         .screen
@@ -352,29 +352,29 @@ impl State {
                         .get_or_insert_with(TemplatesCatalogDialog::default);
                 }
             }
-            Action::CloseTemplatesCatalog => {
+            Action::Rules(crate::state::RulesAction::CloseTemplatesCatalog) => {
                 self.rules.screen.templates_catalog = None;
             }
-            Action::AddPresetGroup(template, destination) => {
+            Action::Rules(crate::state::RulesAction::AddPresetGroup(template, destination)) => {
                 if self.can_edit_rules()
                     && let Some(set) = self.selected_rules()
                 {
                     let name = crate::i18n::template_name(template);
                     let matcher = template.to_group(name);
-                    return self.start_rule_edit(Job::AddRule(
+                    return self.start_rule_edit(Job::Rules(crate::state::RulesJob::AddRule(
                         set.id.clone(),
                         matcher,
                         destination,
-                    ));
+                    )));
                 }
             }
-            Action::ToggleGroupExpanded(id) => {
+            Action::Rules(crate::state::RulesAction::ToggleGroupExpanded(id)) => {
                 let expanded = &mut self.rules.screen.expanded_groups;
                 if !expanded.insert(id.clone()) {
                     expanded.remove(&id);
                 }
             }
-            Action::OpenGroupSelection => {
+            Action::Rules(crate::state::RulesAction::OpenGroupSelection) => {
                 if self.can_edit_rules()
                     && self.rules.screen.group_selection.is_none()
                     && let Some(set) = self.selected_rules()
@@ -404,12 +404,12 @@ impl State {
                     }
                 }
             }
-            Action::CancelGroupSelection => {
+            Action::Rules(crate::state::RulesAction::CancelGroupSelection) => {
                 if !self.operations.rules_edit {
                     self.rules.screen.group_selection = None;
                 }
             }
-            Action::SubmitGroupSelection => {
+            Action::Rules(crate::state::RulesAction::SubmitGroupSelection) => {
                 if self.can_edit_rules()
                     && let Some(dialog) = &mut self.rules.screen.group_selection
                 {
@@ -418,17 +418,17 @@ impl State {
                         dialog.error = Some(tr!("group-name-empty-error"));
                         return None;
                     }
-                    let job = Job::GroupRules(
+                    let job = Job::Rules(crate::state::RulesJob::GroupRules(
                         dialog.set.clone(),
                         dialog.rules.clone(),
                         name,
                         dialog.target.clone(),
-                    );
+                    ));
                     dialog.error = None;
                     return self.start_rule_edit(job);
                 }
             }
-            Action::AddRulesToGroup(rules, target_group) => {
+            Action::Rules(crate::state::RulesAction::AddRulesToGroup(rules, target_group)) => {
                 if self.can_edit_rules()
                     && let Some(set) = self.selected_rules()
                     && set.rules.iter().any(|item| {
@@ -446,15 +446,13 @@ impl State {
                         for id in &sources {
                             self.rules.screen.expanded_groups.remove(id);
                         }
-                        return self.start_rule_edit(Job::AddRulesToGroup(
-                            set_id,
-                            sources,
-                            target_group,
+                        return self.start_rule_edit(Job::Rules(
+                            crate::state::RulesJob::AddRulesToGroup(set_id, sources, target_group),
                         ));
                     }
                 }
             }
-            Action::UngroupRule(rule) => {
+            Action::Rules(crate::state::RulesAction::UngroupRule(rule)) => {
                 if self.can_edit_rules()
                     && let Some(set_id) = self.selected_rules().and_then(|set| {
                         set.rules
@@ -466,10 +464,12 @@ impl State {
                     })
                 {
                     self.rules.screen.expanded_groups.remove(&rule);
-                    return self.start_rule_edit(Job::UngroupRule(set_id, rule));
+                    return self.start_rule_edit(Job::Rules(crate::state::RulesJob::UngroupRule(
+                        set_id, rule,
+                    )));
                 }
             }
-            Action::RemoveGroupItem(rule, index) => {
+            Action::Rules(crate::state::RulesAction::RemoveGroupItem(rule, index)) => {
                 if self.can_edit_rules()
                     && let Some(set_id) = self.selected_rules().and_then(|set| {
                         set.rules
@@ -485,10 +485,12 @@ impl State {
                             .then(|| set.id.clone())
                     })
                 {
-                    return self.start_rule_edit(Job::RemoveGroupItem(set_id, rule, index));
+                    return self.start_rule_edit(Job::Rules(
+                        crate::state::RulesJob::RemoveGroupItem(set_id, rule, index),
+                    ));
                 }
             }
-            Action::OpenNewGroup => {
+            Action::Rules(crate::state::RulesAction::OpenNewGroup) => {
                 if self.can_edit_rules()
                     && self.rules.screen.group_editor.is_none()
                     && let Some(set_id) = self.selected_rules().map(|set| set.id.clone())
@@ -497,12 +499,12 @@ impl State {
                     self.rules.screen.group_editor = Some(GroupEditorDialog::new(set_id));
                 }
             }
-            Action::CancelGroupEditor => {
+            Action::Rules(crate::state::RulesAction::CancelGroupEditor) => {
                 if !self.operations.rules_edit {
                     self.rules.screen.group_editor = None;
                 }
             }
-            Action::SubmitGroupEditor => {
+            Action::Rules(crate::state::RulesAction::SubmitGroupEditor) => {
                 if self.can_edit_rules()
                     && let Some(dialog) = &mut self.rules.screen.group_editor
                 {
@@ -540,9 +542,11 @@ impl State {
                             self.rules.screen.group_editor = None;
                             return None;
                         }
-                        Job::UpdateRule(set_id, id, matcher, target)
+                        Job::Rules(crate::state::RulesJob::UpdateRule(
+                            set_id, id, matcher, target,
+                        ))
                     } else {
-                        Job::AddRule(set_id, matcher, target)
+                        Job::Rules(crate::state::RulesJob::AddRule(set_id, matcher, target))
                     };
                     return self.start_rule_edit(job);
                 }

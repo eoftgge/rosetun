@@ -17,7 +17,7 @@ pub(super) fn set_controls(ui: &mut egui::Ui, state: &State, actions: &mut Vec<A
                         tr!("rules-transfer-export"),
                         tr!("rules-transfer-all")
                     ),
-                    Action::OpenRulesExport(false),
+                    Action::Rules(crate::state::RulesAction::OpenRulesExport(false)),
                     state.can_edit_rules(),
                 ),
                 (
@@ -26,7 +26,7 @@ pub(super) fn set_controls(ui: &mut egui::Ui, state: &State, actions: &mut Vec<A
                         tr!("rules-transfer-export"),
                         tr!("rules-transfer-selected")
                     ),
-                    Action::OpenRulesExport(true),
+                    Action::Rules(crate::state::RulesAction::OpenRulesExport(true)),
                     state.can_edit_rules() && !state.rules.screen.selected_rules.is_empty(),
                 ),
                 (
@@ -35,7 +35,7 @@ pub(super) fn set_controls(ui: &mut egui::Ui, state: &State, actions: &mut Vec<A
                         tr!("rules-transfer-import"),
                         tr!("rules-transfer-clipboard")
                     ),
-                    Action::ReadRulesImport(false),
+                    Action::Rules(crate::state::RulesAction::ReadRulesImport(false)),
                     state.can_edit_rules(),
                 ),
                 #[cfg(any(windows, target_os = "linux"))]
@@ -45,7 +45,7 @@ pub(super) fn set_controls(ui: &mut egui::Ui, state: &State, actions: &mut Vec<A
                         tr!("rules-transfer-import"),
                         tr!("rules-transfer-file")
                     ),
-                    Action::ReadRulesImport(true),
+                    Action::Rules(crate::state::RulesAction::ReadRulesImport(true)),
                     state.can_edit_rules(),
                 ),
             ];
@@ -71,7 +71,9 @@ pub(super) fn set_controls(ui: &mut egui::Ui, state: &State, actions: &mut Vec<A
                 )
                 .clicked()
             {
-                actions.push(Action::SelectRuleSet(Some(set.id.clone())));
+                actions.push(Action::Connection(
+                    crate::state::ConnectionAction::SelectRuleSet(Some(set.id.clone())),
+                ));
                 ui.close();
             }
             if widgets::menu_item(
@@ -86,7 +88,7 @@ pub(super) fn set_controls(ui: &mut egui::Ui, state: &State, actions: &mut Vec<A
             )
             .clicked()
             {
-                actions.push(Action::OpenCreateSet);
+                actions.push(Action::Rules(crate::state::RulesAction::OpenCreateSet));
                 ui.close();
             }
             if widgets::menu_item(
@@ -101,7 +103,7 @@ pub(super) fn set_controls(ui: &mut egui::Ui, state: &State, actions: &mut Vec<A
             )
             .clicked()
             {
-                actions.push(Action::OpenRenameSet);
+                actions.push(Action::Rules(crate::state::RulesAction::OpenRenameSet));
                 ui.close();
             }
             ui.separator();
@@ -135,7 +137,7 @@ pub(super) fn set_controls(ui: &mut egui::Ui, state: &State, actions: &mut Vec<A
             )
             .clicked()
             {
-                actions.push(Action::RequestDeleteSet);
+                actions.push(Action::Rules(crate::state::RulesAction::RequestDeleteSet));
                 ui.close();
             }
         });
@@ -242,7 +244,9 @@ fn set_picker(ui: &mut egui::Ui, state: &State, set: &RuleSet, actions: &mut Vec
             )
             .clicked()
             {
-                actions.push(Action::ChooseRuleSet(item.id.clone()));
+                actions.push(Action::Rules(crate::state::RulesAction::ChooseRuleSet(
+                    item.id.clone(),
+                )));
                 ui.close();
             }
         }

@@ -182,10 +182,10 @@ impl State {
         let revision = self.lists.scan_revision;
         self.lists.scan_in_flight = Some(revision);
         self.lists.scan_needed = false;
-        Some(Job::InspectListCategories {
+        Some(Job::Lists(crate::state::ListsJob::InspectListCategories {
             revision,
             temporary: self.session.temporary_rules.clone(),
-        })
+        }))
     }
 
     pub(crate) fn missing_list_rule(
@@ -261,7 +261,10 @@ impl State {
 
     pub(super) fn reduce_lists(&mut self, event: WorkerEvent) {
         match event {
-            WorkerEvent::ListAvailability { revision, result } => {
+            WorkerEvent::Lists(crate::worker::ListsEvent::ListAvailability {
+                revision,
+                result,
+            }) => {
                 if self.lists.scan_in_flight != Some(revision) {
                     return;
                 }
@@ -278,7 +281,7 @@ impl State {
                     }
                 }
             }
-            WorkerEvent::BrowsedListFile(path) => {
+            WorkerEvent::Lists(crate::worker::ListsEvent::BrowsedListFile(path)) => {
                 if let Some(dialog) = &mut self.lists.add {
                     dialog.browsing = false;
                     if let Some(path) = path {
@@ -286,14 +289,14 @@ impl State {
                     }
                 }
             }
-            WorkerEvent::FileDialogUnavailable => {
+            WorkerEvent::Lists(crate::worker::ListsEvent::FileDialogUnavailable) => {
                 if let Some(dialog) = &mut self.lists.add {
                     dialog.dialog_missing = true;
                 } else {
                     self.lists.error = Some(tr!("error-file-dialog-unavailable"));
                 }
             }
-            WorkerEvent::AddList(result) => {
+            WorkerEvent::Lists(crate::worker::ListsEvent::AddList(result)) => {
                 if self.lists.adding_preset.take().is_some() {
                     if let Err(error) = result {
                         self.lists.error =
@@ -310,7 +313,7 @@ impl State {
                     }
                 }
             }
-            WorkerEvent::UpdateList { id, result, manual } => {
+            WorkerEvent::Lists(crate::worker::ListsEvent::UpdateList { id, result, manual }) => {
                 self.operations.updating_lists.remove(&id);
                 if manual
                     && result.is_ok()
@@ -329,10 +332,10 @@ impl State {
                     },
                 );
             }
-            WorkerEvent::FileListUpdateCancelled(id) => {
+            WorkerEvent::Lists(crate::worker::ListsEvent::FileListUpdateCancelled(id)) => {
                 self.operations.updating_lists.remove(&id);
             }
-            WorkerEvent::RenameList(result) => {
+            WorkerEvent::Lists(crate::worker::ListsEvent::RenameList(result)) => {
                 let result = result
                     .map_err(|error| self.text(&errors::list(crate::i18n::language(), &error)));
                 if let Some(dialog) = &mut self.lists.rename {
@@ -343,7 +346,7 @@ impl State {
                     }
                 }
             }
-            WorkerEvent::RemoveList(result) => {
+            WorkerEvent::Lists(crate::worker::ListsEvent::RemoveList(result)) => {
                 let result = result
                     .map_err(|error| self.text(&errors::list(crate::i18n::language(), &error)));
                 if let Some(dialog) = &mut self.lists.remove {
@@ -354,7 +357,7 @@ impl State {
                     }
                 }
             }
-            WorkerEvent::ImportHappRouting(result) => {
+            WorkerEvent::Lists(crate::worker::ListsEvent::ImportHappRouting(result)) => {
                 self.lists.importing_happ_routing = false;
                 match result {
                     Ok(report) => {
@@ -376,17 +379,19 @@ impl State {
 
     pub(super) fn act_lists(&mut self, action: Action) -> Option<Job> {
         match action {
-            Action::ShowLists => {
+            Action::Lists(crate::state::ListsAction::ShowLists) => {
                 self.lists.tab = RulesTab::Lists;
-                return self.act_rules(Action::OpenRules);
+                return self.act_rules(Action::Rules(crate::state::RulesAction::OpenRules));
             }
-            Action::ShowRuleSets => self.lists.tab = RulesTab::Rules,
-            Action::OpenAddList => {
+            Action::Lists(crate::state::ListsAction::ShowRuleSets) => {
+                self.lists.tab = RulesTab::Rules;
+            }
+            Action::Lists(crate::state::ListsAction::OpenAddList) => {
                 if self.config_ready && self.lists.add.is_none() {
                     self.lists.add = Some(AddListDialog::default());
                 }
             }
-            Action::CancelAddList => {
+            Action::Lists(crate::state::ListsAction::CancelAddList) => {
                 if self
                     .lists
                     .add
@@ -396,17 +401,17 @@ impl State {
                     self.lists.add = None;
                 }
             }
-            Action::BrowseListFile => {
+            Action::Lists(crate::state::ListsAction::BrowseListFile) => {
                 if let Some(dialog) = &mut self.lists.add
                     && !dialog.busy
                     && !dialog.browsing
                     && dialog.result.is_none()
                 {
                     dialog.browsing = true;
-                    return Some(Job::BrowseListFile);
+                    return Some(Job::Lists(crate::state::ListsJob::BrowseListFile));
                 }
             }
-            Action::SubmitAddList => {
+            Action::Lists(crate::state::ListsAction::SubmitAddList) => {
                 if let Some(dialog) = &mut self.lists.add
                     && !dialog.busy
                     && !dialog.browsing
@@ -418,29 +423,38 @@ impl State {
                     } else if let Some(path) = dialog.file.as_ref() {
                         dialog.busy = true;
                         dialog.error = None;
-                        return Some(Job::AddListFile(path.clone(), name.to_owned()));
+                        return Some(Job::Lists(crate::state::ListsJob::AddListFile(
+                            path.clone(),
+                            name.to_owned(),
+                        )));
                     } else if let Some(path) = typed_path(&dialog.url) {
                         dialog.busy = true;
                         dialog.error = None;
-                        return Some(Job::AddListFile(path, name.to_owned()));
+                        return Some(Job::Lists(crate::state::ListsJob::AddListFile(
+                            path,
+                            name.to_owned(),
+                        )));
                     } else if url::Url::parse(dialog.url.trim()).is_ok_and(|url| {
                         matches!(url.scheme(), "http" | "https") && url.host_str().is_some()
                     }) {
                         dialog.busy = true;
                         dialog.error = None;
-                        return Some(Job::AddListUrl(
+                        return Some(Job::Lists(crate::state::ListsJob::AddListUrl(
                             dialog.url.trim().to_owned(),
                             name.to_owned(),
-                        ));
+                        )));
                     } else {
                         dialog.error = Some(ListError::InvalidUrl);
                     }
                 }
             }
-            action @ (Action::UpdateListManual(_) | Action::UpdateListFile(_)) => {
+            action @ Action::Lists(
+                crate::state::ListsAction::UpdateListManual(_)
+                | crate::state::ListsAction::UpdateListFile(_),
+            ) => {
                 let (id, choose_file) = match action {
-                    Action::UpdateListManual(id) => (id, false),
-                    Action::UpdateListFile(id) => (id, true),
+                    Action::Lists(crate::state::ListsAction::UpdateListManual(id)) => (id, false),
+                    Action::Lists(crate::state::ListsAction::UpdateListFile(id)) => (id, true),
                     _ => unreachable!(),
                 };
                 if self.config_ready
@@ -453,14 +467,14 @@ impl State {
                         self.operations.updating_lists.insert(id.clone());
                         self.lists.outcomes.remove(&id);
                         return Some(if file {
-                            Job::UpdateListFile(id)
+                            Job::Lists(crate::state::ListsJob::UpdateListFile(id))
                         } else {
-                            Job::UpdateListManual(id)
+                            Job::Lists(crate::state::ListsJob::UpdateListManual(id))
                         });
                     }
                 }
             }
-            Action::OpenRenameList(id) => {
+            Action::Lists(crate::state::ListsAction::OpenRenameList(id)) => {
                 if self.lists.rename.is_none()
                     && let Some(list) = self.config.lists.iter().find(|list| list.id == id)
                 {
@@ -478,7 +492,7 @@ impl State {
                     });
                 }
             }
-            Action::CancelRenameList => {
+            Action::Lists(crate::state::ListsAction::CancelRenameList) => {
                 if self
                     .lists
                     .rename
@@ -488,7 +502,7 @@ impl State {
                     self.lists.rename = None;
                 }
             }
-            Action::SubmitRenameList => {
+            Action::Lists(crate::state::ListsAction::SubmitRenameList) => {
                 if let Some(dialog) = &mut self.lists.rename
                     && !dialog.busy
                 {
@@ -500,15 +514,15 @@ impl State {
                     } else {
                         dialog.busy = true;
                         dialog.error = None;
-                        return Some(Job::RenameList(
+                        return Some(Job::Lists(crate::state::ListsJob::RenameList(
                             dialog.id.clone(),
                             name.to_owned(),
                             dialog.auto_update,
-                        ));
+                        )));
                     }
                 }
             }
-            Action::OpenRemoveList(id) => {
+            Action::Lists(crate::state::ListsAction::OpenRemoveList(id)) => {
                 if self.lists.remove.is_none()
                     && self.config.lists.iter().any(|list| list.id == id)
                     && used_by(&self.config, &id).is_empty()
@@ -520,7 +534,7 @@ impl State {
                     });
                 }
             }
-            Action::CancelRemoveList => {
+            Action::Lists(crate::state::ListsAction::CancelRemoveList) => {
                 if self
                     .lists
                     .remove
@@ -530,17 +544,19 @@ impl State {
                     self.lists.remove = None;
                 }
             }
-            Action::ConfirmRemoveList => {
+            Action::Lists(crate::state::ListsAction::ConfirmRemoveList) => {
                 if let Some(dialog) = &mut self.lists.remove
                     && !dialog.busy
                     && used_by(&self.config, &dialog.id).is_empty()
                 {
                     dialog.busy = true;
                     dialog.error = None;
-                    return Some(Job::RemoveList(dialog.id.clone()));
+                    return Some(Job::Lists(crate::state::ListsJob::RemoveList(
+                        dialog.id.clone(),
+                    )));
                 }
             }
-            Action::RequestListPreset(preset_id) => {
+            Action::Lists(crate::state::ListsAction::RequestListPreset(preset_id)) => {
                 if self.config_ready
                     && self.lists.adding_preset.is_none()
                     && self.lists.confirm_preset.is_none()
@@ -555,10 +571,10 @@ impl State {
                     self.lists.confirm_preset = Some(preset.id);
                 }
             }
-            Action::CancelListPreset => {
+            Action::Lists(crate::state::ListsAction::CancelListPreset) => {
                 self.lists.confirm_preset = None;
             }
-            Action::ConfirmListPreset => {
+            Action::Lists(crate::state::ListsAction::ConfirmListPreset) => {
                 if self.config_ready
                     && self.lists.adding_preset.is_none()
                     && let Some(preset_id) = self.lists.confirm_preset.take()
@@ -571,32 +587,32 @@ impl State {
                 {
                     self.lists.adding_preset = Some(preset.id);
                     self.lists.error = None;
-                    return Some(Job::AddListUrl(
+                    return Some(Job::Lists(crate::state::ListsJob::AddListUrl(
                         preset.url.to_owned(),
                         preset.name.to_owned(),
-                    ));
+                    )));
                 }
             }
-            Action::ImportHappRouting => {
+            Action::Lists(crate::state::ListsAction::ImportHappRouting) => {
                 if self.config_ready
                     && !self.lists.importing_happ_routing
                     && let Some((name, routing)) = self.lists.pending_happ_routing.clone()
                 {
                     self.lists.importing_happ_routing = true;
                     self.operation_error = None;
-                    return Some(Job::ImportHappRouting {
+                    return Some(Job::Lists(crate::state::ListsJob::ImportHappRouting {
                         routing: Box::new(routing),
                         fallback_name: name,
                         activate: false,
-                    });
+                    }));
                 }
             }
-            Action::DismissHappRouting => {
+            Action::Lists(crate::state::ListsAction::DismissHappRouting) => {
                 if !self.lists.importing_happ_routing {
                     self.lists.pending_happ_routing = None;
                 }
             }
-            Action::DismissListsError => self.lists.error = None,
+            Action::Lists(crate::state::ListsAction::DismissListsError) => self.lists.error = None,
             _ => unreachable!("only list actions are dispatched here"),
         }
         None

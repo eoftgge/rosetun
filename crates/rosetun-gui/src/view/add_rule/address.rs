@@ -87,7 +87,7 @@ pub(super) fn address_input(
         .any(|(_, error)| matches!(error, AddressError::Ip(IpCidrError::HostBits { .. })))
         && widgets::link(ui, &tr!("ip-fix"), !dialog.busy).clicked()
     {
-        actions.push(Action::CorrectRuleIps);
+        actions.push(Action::Rules(crate::state::RulesAction::CorrectRuleIps));
     }
     if dialog.local_ip_warning() {
         ui.add(
@@ -99,7 +99,9 @@ pub(super) fn address_input(
             .wrap(),
         );
         if widgets::link(ui, &tr!("allow-lan"), !dialog.busy).clicked() {
-            actions.push(Action::OpenLanSettings);
+            actions.push(Action::Settings(
+                crate::state::SettingsAction::OpenLanSettings,
+            ));
         }
     }
     let recent_shown = widgets::appear_progress(

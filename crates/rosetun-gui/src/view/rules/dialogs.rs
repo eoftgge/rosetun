@@ -25,8 +25,12 @@ pub(crate) fn name_dialog(ctx: &egui::Context, state: &mut State, actions: &mut 
         },
     );
     match choice {
-        widgets::ModalChoice::Cancel => actions.push(Action::CancelSetName),
-        widgets::ModalChoice::Confirm => actions.push(Action::SubmitSetName),
+        widgets::ModalChoice::Cancel => {
+            actions.push(Action::Rules(crate::state::RulesAction::CancelSetName));
+        }
+        widgets::ModalChoice::Confirm => {
+            actions.push(Action::Rules(crate::state::RulesAction::SubmitSetName));
+        }
         widgets::ModalChoice::None => {}
     }
 }
@@ -63,8 +67,12 @@ pub(crate) fn delete_dialog(ctx: &egui::Context, state: &State, actions: &mut Ve
         },
     );
     match choice {
-        widgets::ModalChoice::Cancel => actions.push(Action::CancelDeleteSet),
-        widgets::ModalChoice::Confirm => actions.push(Action::ConfirmDeleteSet),
+        widgets::ModalChoice::Cancel => {
+            actions.push(Action::Rules(crate::state::RulesAction::CancelDeleteSet));
+        }
+        widgets::ModalChoice::Confirm => {
+            actions.push(Action::Rules(crate::state::RulesAction::ConfirmDeleteSet));
+        }
         widgets::ModalChoice::None => {}
     }
 }
@@ -166,8 +174,12 @@ pub(crate) fn group_selection_dialog(
         choice = widgets::ModalChoice::Cancel;
     }
     match choice {
-        widgets::ModalChoice::Cancel => actions.push(Action::CancelGroupSelection),
-        widgets::ModalChoice::Confirm => actions.push(Action::SubmitGroupSelection),
+        widgets::ModalChoice::Cancel => actions.push(Action::Rules(
+            crate::state::RulesAction::CancelGroupSelection,
+        )),
+        widgets::ModalChoice::Confirm => actions.push(Action::Rules(
+            crate::state::RulesAction::SubmitGroupSelection,
+        )),
         widgets::ModalChoice::None => {}
     }
 }

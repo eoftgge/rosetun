@@ -19,7 +19,7 @@ impl WorkerDispatcher {
             emit(
                 &publisher.tx,
                 &publisher.repaint,
-                WorkerEvent::ProgramNames(names),
+                WorkerEvent::Traffic(TrafficEvent::ProgramNames(names)),
             );
         });
     }
@@ -32,7 +32,7 @@ impl WorkerDispatcher {
             emit(
                 &publisher.tx,
                 &publisher.repaint,
-                WorkerEvent::SessionLists { request, result },
+                WorkerEvent::Traffic(TrafficEvent::SessionLists { request, result }),
             );
         });
     }
@@ -45,7 +45,7 @@ impl WorkerDispatcher {
             emit(
                 &publisher.tx,
                 &publisher.repaint,
-                WorkerEvent::CheckLists { request, result },
+                WorkerEvent::Traffic(TrafficEvent::CheckLists { request, result }),
             );
         });
     }

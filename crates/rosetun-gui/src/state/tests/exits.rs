@@ -55,13 +55,13 @@ fn state_with_exits() -> State {
 #[test]
 fn rule_count_click_opens_the_rules_with_that_exit() {
     let mut state = state_with_exits();
-    state.act(Action::ShowExits);
+    state.act(Action::Exits(ExitsAction::ShowExits));
     assert_eq!(state.lists.tab, RulesTab::Exits);
     assert_eq!(state.exit_rules(&ExitId::new("1")), 1);
     assert_eq!(state.exit_rules(&ExitId::new("2")), 0);
     state.rules.screen.filter.search = "first".into();
 
-    state.act(Action::ShowExitRules(ExitId::new("1")));
+    state.act(Action::Exits(ExitsAction::ShowExitRules(ExitId::new("1"))));
 
     assert_eq!(state.lists.tab, RulesTab::Rules);
     assert_eq!(state.rules.screen.selected_set, Some(RuleSetId::new("b")));
@@ -71,9 +71,13 @@ fn rule_count_click_opens_the_rules_with_that_exit() {
     assert!(filter.search.is_empty());
     assert_eq!(visible(&state), [RuleId::new("e")]);
 
-    state.act(Action::SetRuleTargetFilter(Some(RuleTarget::Exit)));
+    state.act(Action::Rules(RulesAction::SetRuleTargetFilter(Some(
+        RuleTarget::Exit,
+    ))));
     assert_eq!(state.rules.screen.filter.exit, None);
-    state.act(Action::SetRuleExitFilter(ExitId::new("2")));
+    state.act(Action::Rules(RulesAction::SetRuleExitFilter(ExitId::new(
+        "2",
+    ))));
     assert_eq!(state.rules.screen.filter.exit, Some(ExitId::new("2")));
     assert!(visible(&state).is_empty());
 }
@@ -87,20 +91,22 @@ fn deleting_a_used_exit_asks_and_blocks_its_rules() {
 
     assert!(
         state
-            .act(Action::RequestDeleteExit(ExitId::new("1")))
+            .act(Action::Exits(ExitsAction::RequestDeleteExit(ExitId::new(
+                "1"
+            ))))
             .is_none()
     );
     assert_eq!(state.exits.delete.as_ref().unwrap().rules, 2);
     assert!(matches!(
-        state.act(Action::ConfirmDeleteExit),
-        Some(Job::DeleteExit(id)) if id == ExitId::new("1")
+        state.act(Action::Exits(ExitsAction::ConfirmDeleteExit)),
+        Some(Job::Exits(ExitsJob::Delete(id))) if id == ExitId::new("1")
     ));
     assert!(state.operations.rules_edit);
 
-    state.reduce(WorkerEvent::DeleteExit {
+    state.reduce(WorkerEvent::Exits(crate::worker::ExitsEvent::Delete {
         id: ExitId::new("1"),
         result: Ok(1),
-    });
+    }));
     assert!(state.exits.delete.is_none());
     assert!(!state.operations.rules_edit);
     let temporary = &state.session.temporary_rules[0];
@@ -114,12 +120,14 @@ fn deleting_a_used_exit_asks_and_blocks_its_rules() {
 fn failed_delete_keeps_the_dialog_and_temporary_rules() {
     let mut state = state_with_exits();
     state.session.temporary_rules = vec![exit_rule("temp", "1")];
-    state.act(Action::RequestDeleteExit(ExitId::new("1")));
-    state.act(Action::ConfirmDeleteExit);
-    state.reduce(WorkerEvent::DeleteExit {
+    state.act(Action::Exits(ExitsAction::RequestDeleteExit(ExitId::new(
+        "1",
+    ))));
+    state.act(Action::Exits(ExitsAction::ConfirmDeleteExit));
+    state.reduce(WorkerEvent::Exits(crate::worker::ExitsEvent::Delete {
         id: ExitId::new("1"),
         result: Err(rosetun_core::ExitError::NotFound),
-    });
+    }));
     let dialog = state.exits.delete.as_ref().unwrap();
     assert!(!dialog.busy && dialog.error.is_some());
     assert_eq!(state.session.temporary_rules[0].target, RuleTarget::Exit);
@@ -129,8 +137,8 @@ fn failed_delete_keeps_the_dialog_and_temporary_rules() {
 fn deleting_an_unused_exit_needs_no_confirmation() {
     let mut state = state_with_exits();
     assert!(matches!(
-        state.act(Action::RequestDeleteExit(ExitId::new("2"))),
-        Some(Job::DeleteExit(id)) if id == ExitId::new("2")
+        state.act(Action::Exits(ExitsAction::RequestDeleteExit(ExitId::new("2")))),
+        Some(Job::Exits(ExitsJob::Delete(id))) if id == ExitId::new("2")
     ));
     assert!(state.exits.delete.is_none());
 }
@@ -138,16 +146,16 @@ fn deleting_an_unused_exit_needs_no_confirmation() {
 #[test]
 fn exit_dialog_saves_a_new_node_and_a_new_country() {
     let mut state = state_with_exits();
-    state.act(Action::OpenEditExit(ExitId::new("1")));
+    state.act(Action::Exits(ExitsAction::OpenEditExit(ExitId::new("1"))));
     let dialog = state.exits.dialog.as_mut().unwrap();
     assert_eq!(dialog.kind, ExitKind::Country);
     assert_eq!(dialog.country, Some(country("NL")));
     dialog.kind = ExitKind::Node;
     dialog.name = " Work ".into();
     dialog.pick_node(&state.config, node("de"));
-    let Some(Job::SaveExit {
+    let Some(Job::Exits(ExitsJob::Save {
         id, name, target, ..
-    }) = state.act(Action::SubmitExitDialog)
+    })) = state.act(Action::Exits(ExitsAction::SubmitExitDialog))
     else {
         panic!("expected a save job");
     };
@@ -160,19 +168,21 @@ fn exit_dialog_saves_a_new_node_and_a_new_country() {
             fallback: Some(country("DE")),
         }
     );
-    state.reduce(WorkerEvent::SaveExit(Ok(())));
+    state.reduce(WorkerEvent::Exits(crate::worker::ExitsEvent::Save(Ok(()))));
     assert!(state.exits.dialog.is_none());
 
-    state.act(Action::OpenEditExit(ExitId::new("2")));
+    state.act(Action::Exits(ExitsAction::OpenEditExit(ExitId::new("2"))));
     let dialog = state.exits.dialog.as_mut().unwrap();
     dialog.country = Some(country("NL"));
-    let Some(Job::SaveExit { target, .. }) = state.act(Action::SubmitExitDialog) else {
+    let Some(Job::Exits(ExitsJob::Save { target, .. })) =
+        state.act(Action::Exits(ExitsAction::SubmitExitDialog))
+    else {
         panic!("expected a save job");
     };
     assert_eq!(target, ExitTarget::Country(country("NL")));
-    state.reduce(WorkerEvent::SaveExit(Err(
+    state.reduce(WorkerEvent::Exits(crate::worker::ExitsEvent::Save(Err(
         rosetun_core::ExitError::EmptyName,
-    )));
+    ))));
     let dialog = state.exits.dialog.as_ref().unwrap();
     assert!(!dialog.busy && dialog.error.is_some());
 }
@@ -180,7 +190,7 @@ fn exit_dialog_saves_a_new_node_and_a_new_country() {
 #[test]
 fn node_without_a_country_has_no_fallback() {
     let mut state = state_with_exits();
-    state.act(Action::OpenNewExit);
+    state.act(Action::Exits(ExitsAction::OpenNewExit));
     let dialog = state.exits.dialog.as_mut().unwrap();
     dialog.name = "Plain".into();
     dialog.kind = ExitKind::Node;
@@ -211,39 +221,45 @@ fn new_exit_respects_the_exit_limit_but_editing_does_not() {
     state.config.exits = (0..MAX_EXTRA_NODES)
         .map(|index| exit(&index.to_string(), ExitTarget::Country(country("NL"))))
         .collect();
-    state.act(Action::OpenNewExit);
+    state.act(Action::Exits(ExitsAction::OpenNewExit));
     let dialog = state.exits.dialog.as_mut().unwrap();
     dialog.name = "Extra".into();
     dialog.country = Some(country("DE"));
     assert!(!dialog.can_save(true));
-    assert!(state.act(Action::SubmitExitDialog).is_none());
-    state.act(Action::CancelExitDialog);
+    assert!(
+        state
+            .act(Action::Exits(ExitsAction::SubmitExitDialog))
+            .is_none()
+    );
+    state.act(Action::Exits(ExitsAction::CancelExitDialog));
 
-    state.act(Action::OpenEditExit(ExitId::new("0")));
+    state.act(Action::Exits(ExitsAction::OpenEditExit(ExitId::new("0"))));
     state.exits.dialog.as_mut().unwrap().country = Some(country("DE"));
     assert!(matches!(
-        state.act(Action::SubmitExitDialog),
-        Some(Job::SaveExit { id: Some(_), .. })
+        state.act(Action::Exits(ExitsAction::SubmitExitDialog)),
+        Some(Job::Exits(ExitsJob::Save { id: Some(_), .. }))
     ));
 }
 
 #[test]
 fn rename_exit_sends_the_trimmed_name() {
     let mut state = state_with_exits();
-    state.act(Action::OpenRenameExit(ExitId::new("2")));
+    state.act(Action::Exits(ExitsAction::OpenRenameExit(ExitId::new("2"))));
     state.exits.rename.as_mut().unwrap().name = " Germany ".into();
     assert!(matches!(
-        state.act(Action::SubmitRenameExit),
-        Some(Job::RenameExit(id, name)) if id == ExitId::new("2") && name == "Germany"
+        state.act(Action::Exits(ExitsAction::SubmitRenameExit)),
+        Some(Job::Exits(ExitsJob::Rename(id, name))) if id == ExitId::new("2") && name == "Germany"
     ));
-    state.reduce(WorkerEvent::RenameExit(Ok(())));
+    state.reduce(WorkerEvent::Exits(crate::worker::ExitsEvent::Rename(
+        Ok(()),
+    )));
     assert!(state.exits.rename.is_none());
 }
 
 #[test]
 fn deleted_exit_closes_its_dialogs_on_reload() {
     let mut state = state_with_exits();
-    state.act(Action::OpenEditExit(ExitId::new("2")));
+    state.act(Action::Exits(ExitsAction::OpenEditExit(ExitId::new("2"))));
     let mut config = state.config.clone();
     config
         .exits
@@ -268,24 +284,24 @@ fn chain_state() -> State {
 #[test]
 fn exit_path_draft_cancel_and_save_keep_the_dependency() {
     let mut state = chain_state();
-    state.act(Action::OpenEditExit(ExitId::new("2")));
+    state.act(Action::Exits(ExitsAction::OpenEditExit(ExitId::new("2"))));
     assert_eq!(
         state.exits.dialog.as_ref().unwrap().via,
         Some(ExitId::new("1"))
     );
     state.exits.dialog.as_mut().unwrap().via = None;
-    state.act(Action::CancelExitDialog);
+    state.act(Action::Exits(ExitsAction::CancelExitDialog));
     assert_eq!(state.config.exits[1].via, Some(ExitId::new("1")));
-    state.act(Action::OpenEditExit(ExitId::new("2")));
+    state.act(Action::Exits(ExitsAction::OpenEditExit(ExitId::new("2"))));
     assert!(
-        matches!(state.act(Action::SubmitExitDialog), Some(Job::SaveExit { via: Some(id), .. }) if id == ExitId::new("1"))
+        matches!(state.act(Action::Exits(ExitsAction::SubmitExitDialog)), Some(Job::Exits(ExitsJob::Save { via: Some(id), .. })) if id == ExitId::new("1"))
     );
 }
 
 #[test]
 fn vanished_parent_and_unsupported_target_do_not_clear_the_draft_path() {
     let mut state = chain_state();
-    state.act(Action::OpenEditExit(ExitId::new("2")));
+    state.act(Action::Exits(ExitsAction::OpenEditExit(ExitId::new("2"))));
     state.exits.dialog.as_mut().unwrap().kind = ExitKind::Node;
     state
         .exits
@@ -294,10 +310,18 @@ fn vanished_parent_and_unsupported_target_do_not_clear_the_draft_path() {
         .unwrap()
         .pick_node(&state.config, node("plain"));
     state.config.subscriptions[0].nodes[2].server = "b.example.com".into();
-    assert!(state.act(Action::SubmitExitDialog).is_none());
+    assert!(
+        state
+            .act(Action::Exits(ExitsAction::SubmitExitDialog))
+            .is_none()
+    );
     state.config.exits.remove(0);
     state.reconcile_exits();
-    assert!(state.act(Action::SubmitExitDialog).is_none());
+    assert!(
+        state
+            .act(Action::Exits(ExitsAction::SubmitExitDialog))
+            .is_none()
+    );
     let dialog = state.exits.dialog.as_ref().unwrap();
     assert_eq!(dialog.via, Some(ExitId::new("1")));
     assert!(dialog.error.is_some());
@@ -306,12 +330,18 @@ fn vanished_parent_and_unsupported_target_do_not_clear_the_draft_path() {
 #[test]
 fn parent_deletion_names_its_children_and_cannot_be_confirmed() {
     let mut state = chain_state();
-    state.act(Action::RequestDeleteExit(ExitId::new("1")));
+    state.act(Action::Exits(ExitsAction::RequestDeleteExit(ExitId::new(
+        "1",
+    ))));
     assert_eq!(
         state.exits.delete.as_ref().unwrap().dependents,
         vec![state.config.exits[1].name.clone()]
     );
-    assert!(state.act(Action::ConfirmDeleteExit).is_none());
+    assert!(
+        state
+            .act(Action::Exits(ExitsAction::ConfirmDeleteExit))
+            .is_none()
+    );
 }
 
 #[test]
@@ -340,7 +370,7 @@ fn path_choices_reject_self_third_hop_domains_xray_and_fragmentation() {
 fn path_candidates_follow_the_draft_target() {
     let mut state = chain_state();
     state.config.subscriptions[0].nodes[2].server = "b.example.com".into();
-    state.act(Action::OpenEditExit(ExitId::new("2")));
+    state.act(Action::Exits(ExitsAction::OpenEditExit(ExitId::new("2"))));
     let config = state.config.clone();
     let dialog = state.exits.dialog.as_mut().unwrap();
     assert_eq!(dialog.via_candidates(&config), [ExitId::new("1")]);
@@ -378,12 +408,16 @@ fn failed_path_apply_restores_the_path_and_preserves_temporary_rules() {
         .exit = Some(ExitId::new("2"));
     state.config.exits[1].via = None;
     let request = ConnectRequest::from_config(&state.config).unwrap();
-    state.reduce(WorkerEvent::Connect(Ok(request)));
-    state.reduce(WorkerEvent::Status(Status {
-        state: ConnectionState::Connected,
-        node: Some(NodeId::new("nl")),
-        ..Status::default()
-    }));
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::Connect(Ok(request)),
+    ));
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::Status(Status {
+            state: ConnectionState::Connected,
+            node: Some(NodeId::new("nl")),
+            ..Status::default()
+        }),
+    ));
     state.session.temporary_rules_loaded = true;
     let temporary = temporary_rule("temp", "temporary.example.com");
     state.session.temporary_rules = vec![temporary.clone()];
@@ -403,7 +437,9 @@ fn failed_path_apply_restores_the_path_and_preserves_temporary_rules() {
     );
     assert!(state.has_pending_apply(), "no pending Apply");
     assert!(state.apply_request().is_some(), "no Apply request");
-    let Some(Job::Apply(request)) = state.act(Action::Apply) else {
+    let Some(Job::Session(SessionJob::Apply(request))) =
+        state.act(Action::Session(SessionAction::Apply))
+    else {
         panic!("expected Apply");
     };
     assert_eq!(
@@ -416,13 +452,12 @@ fn failed_path_apply_restores_the_path_and_preserves_temporary_rules() {
         Some(ExitId::new("1"))
     );
     assert_eq!(request.temporary_rules, vec![temporary.clone()]);
-    state.reduce(WorkerEvent::Apply(Err(HelperCommandError::Client(
-        ClientError::Helper(HelperError::new(
-            ErrorCode::UnsupportedRules,
-            "rejected path",
-        )),
-    ))));
-    let Some(Job::RestoreApplied(snapshot)) = state.take_restore() else {
+    state.reduce(WorkerEvent::Session(crate::worker::SessionEvent::Apply(
+        Err(HelperCommandError::Client(ClientError::Helper(
+            HelperError::new(ErrorCode::UnsupportedRules, "rejected path"),
+        ))),
+    )));
+    let Some(Job::Session(SessionJob::RestoreApplied(snapshot))) = state.take_restore() else {
         panic!("expected rollback");
     };
     assert_eq!(snapshot.exits[1].via, None);

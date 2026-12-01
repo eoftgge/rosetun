@@ -205,8 +205,8 @@ impl State {
             .then(|| self.neighbor_after_delete(&rules))
             .flatten();
         let job = match <[RuleId; 1]>::try_from(rules) {
-            Ok([rule]) => Job::RemoveRule(set, rule),
-            Err(rules) => Job::RemoveRules(set, rules),
+            Ok([rule]) => Job::Rules(crate::state::RulesJob::RemoveRule(set, rule)),
+            Err(rules) => Job::Rules(crate::state::RulesJob::RemoveRules(set, rules)),
         };
         self.start_rule_edit(job)
     }
@@ -340,7 +340,7 @@ impl State {
         if !std::mem::take(&mut dialog.resubmit) {
             return None;
         }
-        self.act(Action::SubmitAddRule)
+        self.act(Action::Rules(crate::state::RulesAction::SubmitAddRule))
     }
 
     pub(super) fn start_rule_edit(&mut self, job: Job) -> Option<Job> {
@@ -351,7 +351,7 @@ impl State {
 
     pub(super) fn reduce_rules(&mut self, event: WorkerEvent) {
         match event {
-            WorkerEvent::CreateRuleSet(result) => {
+            WorkerEvent::Rules(crate::worker::RulesEvent::CreateRuleSet(result)) => {
                 self.operations.rules_edit = false;
                 match result {
                     Ok(set) => {
@@ -363,7 +363,7 @@ impl State {
                     }
                 }
             }
-            WorkerEvent::RenameRuleSet(result) => {
+            WorkerEvent::Rules(crate::worker::RulesEvent::RenameRuleSet(result)) => {
                 self.operations.rules_edit = false;
                 match result {
                     Ok(()) => self.rules.screen.name = None,
@@ -372,16 +372,24 @@ impl State {
                     }
                 }
             }
-            WorkerEvent::DeleteRuleSet(result) => {
+            WorkerEvent::Rules(crate::worker::RulesEvent::DeleteRuleSet(result)) => {
                 self.rules.screen.delete_set = None;
                 self.finish_rule_edit(result);
             }
-            WorkerEvent::SetDefaultTarget(result) => self.finish_rule_edit(result),
-            event @ WorkerEvent::Processes { .. } => self.reduce_rule_dialog(event),
+            WorkerEvent::Rules(crate::worker::RulesEvent::SetDefaultTarget(result)) => {
+                self.finish_rule_edit(result);
+            }
+            event @ WorkerEvent::Rules(crate::worker::RulesEvent::Processes { .. }) => {
+                self.reduce_rule_dialog(event);
+            }
             #[cfg(windows)]
-            event @ WorkerEvent::BrowsedExecutable(_) => self.reduce_rule_dialog(event),
-            WorkerEvent::AddRule(result) => self.finish_dialog_rule_edit(result.map(|_| ())),
-            WorkerEvent::AddRules(result) => {
+            event @ WorkerEvent::Rules(crate::worker::RulesEvent::BrowsedExecutable(_)) => {
+                self.reduce_rule_dialog(event);
+            }
+            WorkerEvent::Rules(crate::worker::RulesEvent::AddRule(result)) => {
+                self.finish_dialog_rule_edit(result.map(|_| ()));
+            }
+            WorkerEvent::Rules(crate::worker::RulesEvent::AddRules(result)) => {
                 if let Some(id) = self.session.keep_temporary.take() {
                     let success = result.is_ok();
                     self.finish_rule_edit(result.map(|_| ()));
@@ -392,9 +400,13 @@ impl State {
                     self.finish_dialog_rule_edit(result.map(|_| ()));
                 }
             }
-            WorkerEvent::UpdateRule(result) => self.finish_dialog_rule_edit(result),
-            WorkerEvent::SetRuleTarget(result) => self.finish_rule_edit(result),
-            WorkerEvent::CreateExit(result) => {
+            WorkerEvent::Rules(crate::worker::RulesEvent::UpdateRule(result)) => {
+                self.finish_dialog_rule_edit(result);
+            }
+            WorkerEvent::Rules(crate::worker::RulesEvent::SetRuleTarget(result)) => {
+                self.finish_rule_edit(result);
+            }
+            WorkerEvent::Rules(crate::worker::RulesEvent::CreateExit(result)) => {
                 self.operations.rules_edit = false;
                 let message = result
                     .as_ref()
@@ -413,10 +425,19 @@ impl State {
                     self.operation_error = message;
                 }
             }
-            WorkerEvent::SetRuleEnabled(result) => self.finish_rule_edit(result),
-            WorkerEvent::MoveRule(result) => self.finish_rule_edit(result),
-            WorkerEvent::MoveRules(result) => self.finish_rule_edit(result),
-            WorkerEvent::RemoveRule(result) | WorkerEvent::RemoveRules(result) => {
+            WorkerEvent::Rules(crate::worker::RulesEvent::SetRuleEnabled(result)) => {
+                self.finish_rule_edit(result);
+            }
+            WorkerEvent::Rules(crate::worker::RulesEvent::MoveRule(result)) => {
+                self.finish_rule_edit(result);
+            }
+            WorkerEvent::Rules(crate::worker::RulesEvent::MoveRules(result)) => {
+                self.finish_rule_edit(result);
+            }
+            WorkerEvent::Rules(
+                crate::worker::RulesEvent::RemoveRule(result)
+                | crate::worker::RulesEvent::RemoveRules(result),
+            ) => {
                 let next = self.rules.screen.select_after_delete.take();
                 if result.is_ok() {
                     self.rules.screen.clear_selection();
@@ -426,23 +447,31 @@ impl State {
                 }
                 self.finish_rule_edit(result);
             }
-            WorkerEvent::GroupRules(result) => self.finish_group_selection(result),
-            WorkerEvent::AddRulesToGroup(result) => self.finish_add_rules_to_group(result),
-            WorkerEvent::UngroupRule(result) => {
+            WorkerEvent::Rules(crate::worker::RulesEvent::GroupRules(result)) => {
+                self.finish_group_selection(result);
+            }
+            WorkerEvent::Rules(crate::worker::RulesEvent::AddRulesToGroup(result)) => {
+                self.finish_add_rules_to_group(result);
+            }
+            WorkerEvent::Rules(crate::worker::RulesEvent::UngroupRule(result)) => {
                 if result.is_ok() {
                     self.rules.screen.clear_selection();
                 }
                 self.finish_rule_edit(result.map(|_| ()));
             }
-            WorkerEvent::RemoveGroupItem(result) => self.finish_rule_edit(result),
-            WorkerEvent::RestoreRuleSets(result) => self.reduce_rule_restore(result),
+            WorkerEvent::Rules(crate::worker::RulesEvent::RemoveGroupItem(result)) => {
+                self.finish_rule_edit(result);
+            }
+            WorkerEvent::Rules(crate::worker::RulesEvent::RestoreRuleSets(result)) => {
+                self.reduce_rule_restore(result);
+            }
             _ => unreachable!("only rule events are dispatched here"),
         }
     }
 
     pub(super) fn act_rules(&mut self, action: Action) -> Option<Job> {
         match action {
-            Action::OpenRules => {
+            Action::Rules(crate::state::RulesAction::OpenRules) => {
                 if !self.rules.screen.opened {
                     self.rules.screen.selected_set = self.preferred_set();
                     self.rules.screen.clear_selection();
@@ -450,7 +479,7 @@ impl State {
                 self.rules.screen.opened = true;
                 return self.show_screen(Screen::Rules);
             }
-            Action::OpenActiveRules => {
+            Action::Rules(crate::state::RulesAction::OpenActiveRules) => {
                 self.lists.tab = super::RulesTab::Rules;
                 let preferred = self.preferred_set();
                 if self.rules.screen.selected_set != preferred {
@@ -460,7 +489,7 @@ impl State {
                 self.rules.screen.opened = true;
                 return self.show_screen(Screen::Rules);
             }
-            Action::ChooseRuleSet(id) => {
+            Action::Rules(crate::state::RulesAction::ChooseRuleSet(id)) => {
                 if self.config.rule_sets.iter().any(|set| set.id == id) {
                     if self.rules.screen.selected_set.as_ref() != Some(&id) {
                         self.rules.screen.clear_selection();
@@ -468,13 +497,13 @@ impl State {
                     self.rules.screen.selected_set = Some(id);
                 }
             }
-            Action::SetRuleTypeFilter(kind) => {
+            Action::Rules(crate::state::RulesAction::SetRuleTypeFilter(kind)) => {
                 if self.rules.screen.filter.kind != kind {
                     self.rules.screen.filter.kind = kind;
                     self.rules.screen.clear_selection();
                 }
             }
-            Action::SetRuleTargetFilter(target) => {
+            Action::Rules(crate::state::RulesAction::SetRuleTargetFilter(target)) => {
                 let filter = &mut self.rules.screen.filter;
                 if filter.target != target || filter.exit.is_some() {
                     filter.target = target;
@@ -482,7 +511,7 @@ impl State {
                     self.rules.screen.clear_selection();
                 }
             }
-            Action::SetRuleExitFilter(exit) => {
+            Action::Rules(crate::state::RulesAction::SetRuleExitFilter(exit)) => {
                 let filter = &mut self.rules.screen.filter;
                 if filter.exit.as_ref() != Some(&exit) {
                     filter.target = Some(RuleTarget::Exit);
@@ -490,30 +519,34 @@ impl State {
                     self.rules.screen.clear_selection();
                 }
             }
-            Action::SelectRule {
+            Action::Rules(crate::state::RulesAction::SelectRule {
                 rule,
                 additive,
                 range,
-            } => {
+            }) => {
                 if self.screen == Screen::Rules {
                     self.select_rule(rule, additive, range);
                 }
             }
-            Action::SelectVisibleRules => {
+            Action::Rules(crate::state::RulesAction::SelectVisibleRules) => {
                 if self.screen == Screen::Rules {
                     let visible = self.visible_rule_ids();
                     self.rules.screen.selected_rules = visible.iter().cloned().collect();
                     self.rules.screen.selection_anchor = visible.last().cloned();
                 }
             }
-            Action::ClearRuleSelection => self.rules.screen.clear_selection(),
-            Action::ShowCheckedRule(rule) => self.show_checked_rule(rule),
-            Action::StepRuleSelection { down } => {
+            Action::Rules(crate::state::RulesAction::ClearRuleSelection) => {
+                self.rules.screen.clear_selection();
+            }
+            Action::Rules(crate::state::RulesAction::ShowCheckedRule(rule)) => {
+                self.show_checked_rule(rule);
+            }
+            Action::Rules(crate::state::RulesAction::StepRuleSelection { down }) => {
                 if self.screen == Screen::Rules {
                     self.step_rule_selection(down);
                 }
             }
-            Action::OpenCreateSet => {
+            Action::Rules(crate::state::RulesAction::OpenCreateSet) => {
                 if self.can_edit_rules() && self.rules.screen.name.is_none() {
                     self.rules.screen.name = Some(NameDialog {
                         kind: NameDialogKind::Create,
@@ -523,7 +556,7 @@ impl State {
                     });
                 }
             }
-            Action::OpenRenameSet => {
+            Action::Rules(crate::state::RulesAction::OpenRenameSet) => {
                 if self.can_edit_rules()
                     && self.rules.screen.name.is_none()
                     && let Some(set) = self.selected_rules()
@@ -536,20 +569,24 @@ impl State {
                     });
                 }
             }
-            Action::CancelSetName => {
+            Action::Rules(crate::state::RulesAction::CancelSetName) => {
                 if !self.operations.rules_edit {
                     self.rules.screen.name = None;
                 }
             }
-            Action::SubmitSetName => {
+            Action::Rules(crate::state::RulesAction::SubmitSetName) => {
                 if self.can_edit_rules()
                     && let Some(dialog) = &self.rules.screen.name
                     && !dialog.name.trim().is_empty()
                 {
                     let name = dialog.name.trim().to_owned();
                     let job = match &dialog.kind {
-                        NameDialogKind::Create => Job::CreateRuleSet(name),
-                        NameDialogKind::Rename(id) => Job::RenameRuleSet(id.clone(), name),
+                        NameDialogKind::Create => {
+                            Job::Rules(crate::state::RulesJob::CreateRuleSet(name))
+                        }
+                        NameDialogKind::Rename(id) => {
+                            Job::Rules(crate::state::RulesJob::RenameRuleSet(id.clone(), name))
+                        }
                     };
                     if let Some(dialog) = &mut self.rules.screen.name {
                         dialog.error = None;
@@ -557,7 +594,7 @@ impl State {
                     return self.start_rule_edit(job);
                 }
             }
-            Action::RequestDeleteSet => {
+            Action::Rules(crate::state::RulesAction::RequestDeleteSet) => {
                 if self.can_edit_rules()
                     && self.rules.screen.delete_set.is_none()
                     && let Some(set) = self.selected_rules()
@@ -565,66 +602,77 @@ impl State {
                     self.rules.screen.delete_set = Some(set.id.clone());
                 }
             }
-            Action::CancelDeleteSet => {
+            Action::Rules(crate::state::RulesAction::CancelDeleteSet) => {
                 if !self.operations.rules_edit {
                     self.rules.screen.delete_set = None;
                 }
             }
-            Action::ConfirmDeleteSet => {
+            Action::Rules(crate::state::RulesAction::ConfirmDeleteSet) => {
                 if self.can_edit_rules()
                     && let Some(id) = &self.rules.screen.delete_set
                 {
-                    return self.start_rule_edit(Job::DeleteRuleSet(id.clone()));
+                    return self.start_rule_edit(Job::Rules(
+                        crate::state::RulesJob::DeleteRuleSet(id.clone()),
+                    ));
                 }
             }
-            Action::DeleteRule(rule) => {
+            Action::Rules(crate::state::RulesAction::DeleteRule(rule)) => {
                 if self.can_edit_rules() {
                     return self.delete_rules(vec![rule]);
                 }
             }
-            Action::DeleteSelectedRules => {
+            Action::Rules(crate::state::RulesAction::DeleteSelectedRules) => {
                 if self.can_edit_rules() {
                     let rules = self.selected_rule_ids();
                     return self.delete_rules(rules);
                 }
             }
-            Action::SetDefaultTarget(target) => {
+            Action::Rules(crate::state::RulesAction::SetDefaultTarget(target)) => {
                 if self.can_edit_rules()
                     && matches!(target, RuleTarget::Proxy | RuleTarget::Direct)
                     && let Some(set) = self.selected_rules()
                     && set.default_target != target
                 {
-                    return self.start_rule_edit(Job::SetDefaultTarget(set.id.clone(), target));
+                    return self.start_rule_edit(Job::Rules(
+                        crate::state::RulesJob::SetDefaultTarget(set.id.clone(), target),
+                    ));
                 }
             }
-            action @ (Action::OpenTemplatesCatalog
-            | Action::CloseTemplatesCatalog
-            | Action::AddPresetGroup(_, _)
-            | Action::ToggleGroupExpanded(_)
-            | Action::OpenGroupSelection
-            | Action::CancelGroupSelection
-            | Action::SubmitGroupSelection
-            | Action::AddRulesToGroup(_, _)
-            | Action::UngroupRule(_)
-            | Action::RemoveGroupItem(_, _)
-            | Action::OpenNewGroup
-            | Action::CancelGroupEditor
-            | Action::SubmitGroupEditor) => {
+            action @ Action::Rules(
+                crate::state::RulesAction::OpenTemplatesCatalog
+                | crate::state::RulesAction::CloseTemplatesCatalog
+                | crate::state::RulesAction::AddPresetGroup(_, _)
+                | crate::state::RulesAction::ToggleGroupExpanded(_)
+                | crate::state::RulesAction::OpenGroupSelection
+                | crate::state::RulesAction::CancelGroupSelection
+                | crate::state::RulesAction::SubmitGroupSelection
+                | crate::state::RulesAction::AddRulesToGroup(_, _)
+                | crate::state::RulesAction::UngroupRule(_)
+                | crate::state::RulesAction::RemoveGroupItem(_, _)
+                | crate::state::RulesAction::OpenNewGroup
+                | crate::state::RulesAction::CancelGroupEditor
+                | crate::state::RulesAction::SubmitGroupEditor,
+            ) => {
                 return self.act_rule_groups(action);
             }
-            action @ (Action::OpenAddRule
-            | Action::OpenAddRuleFor(_)
-            | Action::OpenEditRule(_)
-            | Action::CancelAddRule
-            | Action::SelectRuleInput(_)
-            | Action::CorrectRuleIps
-            | Action::RefreshProcesses
-            | Action::SubmitAddRule) => {
+            action @ Action::Rules(
+                crate::state::RulesAction::OpenAddRule
+                | crate::state::RulesAction::OpenAddRuleFor(_)
+                | crate::state::RulesAction::OpenEditRule(_)
+                | crate::state::RulesAction::CancelAddRule
+                | crate::state::RulesAction::SelectRuleInput(_)
+                | crate::state::RulesAction::CorrectRuleIps
+                | crate::state::RulesAction::RefreshProcesses
+                | crate::state::RulesAction::SubmitAddRule,
+            ) => {
                 return self.act_rule_dialog(action);
             }
             #[cfg(windows)]
-            Action::BrowseExecutable => return self.act_rule_dialog(Action::BrowseExecutable),
-            Action::SetRuleTarget(rule, target) => {
+            Action::Rules(crate::state::RulesAction::BrowseExecutable) => {
+                return self
+                    .act_rule_dialog(Action::Rules(crate::state::RulesAction::BrowseExecutable));
+            }
+            Action::Rules(crate::state::RulesAction::SetRuleTarget(rule, target)) => {
                 if self.can_edit_rules()
                     && let Some(set) = self.selected_rules()
                     && set
@@ -632,10 +680,12 @@ impl State {
                         .iter()
                         .any(|item| item.id == rule && RuleDestination::of(item) != target)
                 {
-                    return self.start_rule_edit(Job::SetRuleTarget(set.id.clone(), rule, target));
+                    return self.start_rule_edit(Job::Rules(
+                        crate::state::RulesJob::SetRuleTarget(set.id.clone(), rule, target),
+                    ));
                 }
             }
-            Action::SetRuleEnabled(rule, enabled) => {
+            Action::Rules(crate::state::RulesAction::SetRuleEnabled(rule, enabled)) => {
                 if self.can_edit_rules()
                     && let Some(set) = self.selected_rules()
                     && set
@@ -643,24 +693,26 @@ impl State {
                         .iter()
                         .any(|item| item.id == rule && item.enabled != enabled)
                 {
-                    return self.start_rule_edit(Job::SetRuleEnabled(
-                        set.id.clone(),
-                        rule,
-                        enabled,
+                    return self.start_rule_edit(Job::Rules(
+                        crate::state::RulesJob::SetRuleEnabled(set.id.clone(), rule, enabled),
                     ));
                 }
             }
-            Action::DropRule(rule, slot) => {
+            Action::Rules(crate::state::RulesAction::DropRule(rule, slot)) => {
                 if self.can_edit_rules()
                     && !self.rules.screen.filter.is_active()
                     && let Some(set) = self.selected_rules()
                     && let Some(from) = set.rules.iter().position(|item| item.id == rule)
                     && let Some(to) = drop_target(from, slot, set.rules.len())
                 {
-                    return self.start_rule_edit(Job::MoveRule(set.id.clone(), rule, to));
+                    return self.start_rule_edit(Job::Rules(crate::state::RulesJob::MoveRule(
+                        set.id.clone(),
+                        rule,
+                        to,
+                    )));
                 }
             }
-            Action::DropRules(rules, slot) => {
+            Action::Rules(crate::state::RulesAction::DropRules(rules, slot)) => {
                 if self.can_edit_rules()
                     && !self.rules.screen.filter.is_active()
                     && rules.len() >= 2
@@ -674,10 +726,14 @@ impl State {
                         .iter()
                         .all(|id| set.rules.iter().any(|rule| &rule.id == id))
                 {
-                    return self.start_rule_edit(Job::MoveRules(set.id.clone(), rules, slot));
+                    return self.start_rule_edit(Job::Rules(crate::state::RulesJob::MoveRules(
+                        set.id.clone(),
+                        rules,
+                        slot,
+                    )));
                 }
             }
-            Action::MoveRuleToTop(rule) => {
+            Action::Rules(crate::state::RulesAction::MoveRuleToTop(rule)) => {
                 if self.can_edit_rules()
                     && let Some(set) = self.selected_rules()
                     && set
@@ -686,10 +742,17 @@ impl State {
                         .position(|item| item.id == rule)
                         .is_some_and(|index| index > 0)
                 {
-                    return self.start_rule_edit(Job::MoveRule(set.id.clone(), rule, 0));
+                    return self.start_rule_edit(Job::Rules(crate::state::RulesJob::MoveRule(
+                        set.id.clone(),
+                        rule,
+                        0,
+                    )));
                 }
             }
-            move_action @ (Action::MoveSelectedRulesToTop | Action::MoveSelectedRulesToEnd) => {
+            move_action @ Action::Rules(
+                crate::state::RulesAction::MoveSelectedRulesToTop
+                | crate::state::RulesAction::MoveSelectedRulesToEnd,
+            ) => {
                 if self.can_edit_rules()
                     && !self.rules.screen.filter.is_active()
                     && let Some(set) = self.selected_rules()
@@ -698,7 +761,10 @@ impl State {
                     let len = set.rules.len();
                     let rules = self.selected_rule_ids();
                     if rules.len() >= 2 {
-                        let at_end = matches!(move_action, Action::MoveSelectedRulesToEnd);
+                        let at_end = matches!(
+                            move_action,
+                            Action::Rules(crate::state::RulesAction::MoveSelectedRulesToEnd)
+                        );
                         let index = if at_end { len - rules.len() } else { 0 };
                         let already_there = if at_end {
                             set.rules[len - rules.len()..]
@@ -710,7 +776,9 @@ impl State {
                                 .all(|rule| self.rules.screen.selected_rules.contains(&rule.id))
                         };
                         if !already_there {
-                            return self.start_rule_edit(Job::MoveRules(set_id, rules, index));
+                            return self.start_rule_edit(Job::Rules(
+                                crate::state::RulesJob::MoveRules(set_id, rules, index),
+                            ));
                         }
                     }
                 }

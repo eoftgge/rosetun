@@ -71,13 +71,19 @@ pub(crate) fn offer_button(
         return;
     }
     match button {
-        OfferButton::Download => actions.push(Action::DownloadUpdate),
-        OfferButton::Cancel => actions.push(Action::CancelUpdateDownload),
-        OfferButton::Install => actions.push(Action::InstallUpdate),
+        OfferButton::Download => {
+            actions.push(Action::Updates(crate::state::UpdatesAction::Download));
+        }
+        OfferButton::Cancel => {
+            actions.push(Action::Updates(crate::state::UpdatesAction::CancelDownload));
+        }
+        OfferButton::Install => actions.push(Action::Updates(crate::state::UpdatesAction::Install)),
         OfferButton::OpenGithub => {
             display::open_web_link(ui.ctx(), &release.url);
         }
-        OfferButton::Skip => actions.push(Action::SkipVersion),
+        OfferButton::Skip => {
+            actions.push(Action::Updates(crate::state::UpdatesAction::SkipVersion));
+        }
     }
 }
 
@@ -140,8 +146,12 @@ pub(crate) fn install_dialog(ctx: &egui::Context, actions: &mut Vec<Action>) {
         },
     );
     match choice {
-        widgets::ModalChoice::Cancel => actions.push(Action::ConfirmInstallUpdate(false)),
-        widgets::ModalChoice::Confirm => actions.push(Action::ConfirmInstallUpdate(true)),
+        widgets::ModalChoice::Cancel => actions.push(Action::Updates(
+            crate::state::UpdatesAction::ConfirmInstall(false),
+        )),
+        widgets::ModalChoice::Confirm => actions.push(Action::Updates(
+            crate::state::UpdatesAction::ConfirmInstall(true),
+        )),
         widgets::ModalChoice::None => {}
     }
 }

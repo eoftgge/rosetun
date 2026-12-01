@@ -25,7 +25,9 @@ pub(super) fn check_result(ui: &mut egui::Ui, line: CheckLine, actions: &mut Vec
         if let Some((label, rule)) = &line.rule
             && widgets::link(ui, label, true).clicked()
         {
-            actions.push(Action::ShowCheckedRule(rule.clone()));
+            actions.push(Action::Rules(crate::state::RulesAction::ShowCheckedRule(
+                rule.clone(),
+            )));
         }
     });
 }

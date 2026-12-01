@@ -110,54 +110,63 @@ pub(crate) struct SettingsState {
 /// Changes that replace each other's pending value share a slot.
 fn queue_slot(action: &Action) -> Discriminant<Action> {
     match action {
-        Action::SetDnsPreset(_) => discriminant(&Action::SaveDns),
-        Action::EnableXrayAutoAndConnect => discriminant(&Action::SetXray(XrayUse::Auto)),
+        Action::Settings(crate::state::SettingsAction::SetDnsPreset(_)) => {
+            discriminant(&Action::Settings(crate::state::SettingsAction::SaveDns))
+        }
+        Action::Settings(crate::state::SettingsAction::EnableXrayAutoAndConnect) => discriminant(
+            &Action::Settings(crate::state::SettingsAction::SetXray(XrayUse::Auto)),
+        ),
         action => discriminant(action),
     }
 }
 
 fn waits_for_save(action: &Action) -> bool {
     match action {
-        Action::SetInterfaceScale(_)
-        | Action::SetLanguage(_)
-        | Action::SetAccent(_)
-        | Action::SetReduceMotion(_)
-        | Action::SetShowCountryFlags(_)
-        | Action::SetDelayMode(_)
-        | Action::SetConnectOnStart(_)
-        | Action::SetAutoReconnect(_)
-        | Action::SetAllowLan(_)
-        | Action::SetConnectionMode(_)
-        | Action::SetLocalProxyPort(_)
-        | Action::SetShareOnLan(_)
-        | Action::SetPrivateNetworks(_)
-        | Action::SetXray(_)
-        | Action::SetTlsFragment(_)
-        | Action::SaveTlsFragment
-        | Action::EnableXrayAutoAndConnect
-        | Action::SetSubscriptionsViaVpn(_)
-        | Action::SetAutoUpdateSubscriptions(_)
-        | Action::SetAutoUpdateLists(_)
-        | Action::SetCheckUpdates(_)
-        | Action::SaveDns
-        | Action::SetDnsPreset(_)
-        | Action::RequestResetSettings
-        | Action::ConfirmResetSettings
-        | Action::SetVerboseLog(_)
-        | Action::SkipVersion
-        | Action::Apply
-        | Action::RestoreMyEdits => true,
+        Action::Settings(
+            crate::state::SettingsAction::SetInterfaceScale(_)
+            | crate::state::SettingsAction::SetLanguage(_)
+            | crate::state::SettingsAction::SetAccent(_)
+            | crate::state::SettingsAction::SetReduceMotion(_)
+            | crate::state::SettingsAction::SetShowCountryFlags(_)
+            | crate::state::SettingsAction::SetDelayMode(_)
+            | crate::state::SettingsAction::SetConnectOnStart(_)
+            | crate::state::SettingsAction::SetAutoReconnect(_)
+            | crate::state::SettingsAction::SetAllowLan(_)
+            | crate::state::SettingsAction::SetConnectionMode(_)
+            | crate::state::SettingsAction::SetLocalProxyPort(_)
+            | crate::state::SettingsAction::SetShareOnLan(_)
+            | crate::state::SettingsAction::SetPrivateNetworks(_)
+            | crate::state::SettingsAction::SetXray(_)
+            | crate::state::SettingsAction::SetTlsFragment(_)
+            | crate::state::SettingsAction::SaveTlsFragment
+            | crate::state::SettingsAction::EnableXrayAutoAndConnect
+            | crate::state::SettingsAction::SetSubscriptionsViaVpn(_)
+            | crate::state::SettingsAction::SetAutoUpdateSubscriptions(_)
+            | crate::state::SettingsAction::SetAutoUpdateLists(_)
+            | crate::state::SettingsAction::SetCheckUpdates(_)
+            | crate::state::SettingsAction::SaveDns
+            | crate::state::SettingsAction::SetDnsPreset(_)
+            | crate::state::SettingsAction::RequestResetSettings
+            | crate::state::SettingsAction::ConfirmResetSettings
+            | crate::state::SettingsAction::SetVerboseLog(_),
+        )
+        | Action::Updates(crate::state::UpdatesAction::SkipVersion)
+        | Action::Session(
+            crate::state::SessionAction::Apply | crate::state::SessionAction::RestoreMyEdits,
+        ) => true,
         #[cfg(any(windows, target_os = "linux", test))]
-        Action::AnnounceUpdate(_) => true,
+        Action::Updates(crate::state::UpdatesAction::Announce(_)) => true,
         #[cfg(any(windows, target_os = "linux"))]
-        Action::SetAutostart(_)
-        | Action::SetCloseToTray(_)
-        | Action::SetOnQuit(_)
-        | Action::SetNotifications(_) => true,
+        Action::Settings(
+            crate::state::SettingsAction::SetAutostart(_)
+            | crate::state::SettingsAction::SetCloseToTray(_)
+            | crate::state::SettingsAction::SetOnQuit(_)
+            | crate::state::SettingsAction::SetNotifications(_),
+        ) => true,
         #[cfg(any(windows, target_os = "linux"))]
-        Action::ShowReportFolder => true,
+        Action::Settings(crate::state::SettingsAction::ShowReportFolder) => true,
         #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-        Action::OpenFolder(_) => true,
+        Action::Settings(crate::state::SettingsAction::OpenFolder(_)) => true,
         _ => false,
     }
 }
@@ -281,7 +290,7 @@ impl State {
             return None;
         }
         self.settings.screen.xray_connect_ready = false;
-        self.act_connection(Action::Primary)
+        self.act_connection(Action::Connection(crate::state::ConnectionAction::Primary))
     }
 
     /// Reset is allowed only when the running tunnel cannot disagree with the
@@ -422,20 +431,28 @@ impl State {
 
     pub(super) fn reduce_settings(&mut self, event: WorkerEvent) {
         match event {
-            WorkerEvent::SetInterfaceScale(result) => self.finish_settings(result),
-            WorkerEvent::SetLanguage(result) => self.finish_settings(result),
-            WorkerEvent::SetAccent(result) => self.finish_settings(result),
+            WorkerEvent::Settings(crate::worker::SettingsEvent::SetInterfaceScale(result)) => {
+                self.finish_settings(result);
+            }
+            WorkerEvent::Settings(crate::worker::SettingsEvent::SetLanguage(result)) => {
+                self.finish_settings(result);
+            }
+            WorkerEvent::Settings(crate::worker::SettingsEvent::SetAccent(result)) => {
+                self.finish_settings(result);
+            }
             #[cfg(any(windows, target_os = "linux"))]
-            WorkerEvent::AutostartLoaded(result) => match result {
-                Ok(enabled) => self.settings.screen.autostart = Some(enabled),
-                Err(error) => {
-                    self.settings.screen.autostart = None;
-                    let message = tr!("error-autostart-read", detail = error.to_string());
-                    self.operation_error = Some(self.text(&message));
+            WorkerEvent::Settings(crate::worker::SettingsEvent::AutostartLoaded(result)) => {
+                match result {
+                    Ok(enabled) => self.settings.screen.autostart = Some(enabled),
+                    Err(error) => {
+                        self.settings.screen.autostart = None;
+                        let message = tr!("error-autostart-read", detail = error.to_string());
+                        self.operation_error = Some(self.text(&message));
+                    }
                 }
-            },
+            }
             #[cfg(any(windows, target_os = "linux"))]
-            WorkerEvent::SetAutostart(result) => {
+            WorkerEvent::Settings(crate::worker::SettingsEvent::SetAutostart(result)) => {
                 self.settings.screen.autostart = result.as_ref().ok().copied();
                 let error = result.err().map(|error| {
                     let message = tr!("error-autostart-write", detail = error.to_string());
@@ -443,7 +460,7 @@ impl State {
                 });
                 self.end_settings(error);
             }
-            WorkerEvent::Setting(change, result) => {
+            WorkerEvent::Settings(crate::worker::SettingsEvent::Setting(change, result)) => {
                 if change == SettingChange::Xray(XrayUse::Auto)
                     && self.settings.screen.connect_after_xray_change
                 {
@@ -469,11 +486,15 @@ impl State {
                 }
                 self.finish_settings(result);
             }
-            WorkerEvent::SkipVersion(result) => self.finish_settings(result),
+            WorkerEvent::Settings(crate::worker::SettingsEvent::SkipVersion(result)) => {
+                self.finish_settings(result);
+            }
             // A background record: its failure costs one more notice at most.
             #[cfg(any(windows, target_os = "linux", test))]
-            WorkerEvent::AnnounceUpdate => self.end_settings(None),
-            WorkerEvent::SetDns(result) => {
+            WorkerEvent::Settings(crate::worker::SettingsEvent::AnnounceUpdate) => {
+                self.end_settings(None);
+            }
+            WorkerEvent::Settings(crate::worker::SettingsEvent::SetDns(result)) => {
                 if result.is_ok() {
                     self.settings.screen.dirty = false;
                     self.settings.screen.sync_dns(&self.config.settings.dns);
@@ -482,7 +503,7 @@ impl State {
                 }
                 self.finish_settings(result);
             }
-            WorkerEvent::ResetSettings(result) => {
+            WorkerEvent::Settings(crate::worker::SettingsEvent::ResetSettings(result)) => {
                 if result.is_ok() {
                     self.settings.screen.dirty = false;
                     self.settings.screen.fragment_dirty = false;
@@ -494,9 +515,14 @@ impl State {
                 self.settings.screen.reset_open = false;
                 self.finish_settings(result);
             }
-            WorkerEvent::SetVerboseLog(result) => self.finish_settings(result),
+            WorkerEvent::Settings(crate::worker::SettingsEvent::SetVerboseLog(result)) => {
+                self.finish_settings(result);
+            }
             #[cfg(any(windows, target_os = "linux"))]
-            WorkerEvent::ReportSaved { result, new_checks } => {
+            WorkerEvent::Settings(crate::worker::SettingsEvent::ReportSaved {
+                result,
+                new_checks,
+            }) => {
                 self.settings.screen.report_running = false;
                 if let Some(checks) = new_checks
                     && self.system_checks.results.is_none()
@@ -515,7 +541,7 @@ impl State {
                 }
             }
             #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-            WorkerEvent::OpenFolder(result) => {
+            WorkerEvent::Settings(crate::worker::SettingsEvent::OpenFolder(result)) => {
                 let error = result.err().map(|error| {
                     let message = tr!("error-open-folder", detail = error.to_string());
                     self.text(&message)
@@ -529,7 +555,7 @@ impl State {
     pub(super) fn act_settings(&mut self, action: Action) -> Option<Job> {
         let action = self.defer_setting(action)?;
         match action {
-            Action::OpenSettings => {
+            Action::Settings(crate::state::SettingsAction::OpenSettings) => {
                 if !self.settings.screen.opened {
                     self.settings.screen.opened = true;
                     if self.config_ready {
@@ -544,18 +570,20 @@ impl State {
                 {
                     self.session.queued_leave_apply = job;
                     self.settings.screen.autostart = None;
-                    return Some(Job::LoadAutostart);
+                    return Some(Job::Settings(crate::state::SettingsJob::LoadAutostart));
                 }
                 #[cfg(not(any(windows, target_os = "linux")))]
                 return job;
             }
-            Action::OpenSettingsSection(section) => {
+            Action::Settings(crate::state::SettingsAction::OpenSettingsSection(section)) => {
                 self.settings.screen.section = section;
                 if self.screen != Screen::Settings {
-                    return self.act_settings(Action::OpenSettings);
+                    return self.act_settings(Action::Settings(
+                        crate::state::SettingsAction::OpenSettings,
+                    ));
                 }
             }
-            Action::OpenLanSettings => {
+            Action::Settings(crate::state::SettingsAction::OpenLanSettings) => {
                 if self
                     .rules
                     .screen
@@ -565,140 +593,173 @@ impl State {
                 {
                     self.rules.screen.add = None;
                     self.settings.screen.section = SettingsSection::Connection;
-                    return self.act_settings(Action::OpenSettings);
+                    return self.act_settings(Action::Settings(
+                        crate::state::SettingsAction::OpenSettings,
+                    ));
                 }
             }
-            Action::SetInterfaceScale(percent) => {
+            Action::Settings(crate::state::SettingsAction::SetInterfaceScale(percent)) => {
                 if self.can_edit_settings()
                     && self.config.interface.scale_percent != percent
                     && rosetun_core::INTERFACE_SCALES.contains(&percent)
                 {
-                    return self.start_settings(Job::SetInterfaceScale(percent));
+                    return self.start_settings(Job::Settings(
+                        crate::state::SettingsJob::SetInterfaceScale(percent),
+                    ));
                 }
             }
-            Action::SetLanguage(language) => {
+            Action::Settings(crate::state::SettingsAction::SetLanguage(language)) => {
                 if self.can_edit_settings() && self.config.interface.language != language {
-                    return self.start_settings(Job::SetLanguage(language));
+                    return self.start_settings(Job::Settings(
+                        crate::state::SettingsJob::SetLanguage(language),
+                    ));
                 }
             }
-            Action::SetAccent(accent) => {
+            Action::Settings(crate::state::SettingsAction::SetAccent(accent)) => {
                 if self.can_edit_settings() && self.config.interface.accent != accent {
-                    return self.start_settings(Job::SetAccent(accent));
+                    return self.start_settings(Job::Settings(
+                        crate::state::SettingsJob::SetAccent(accent),
+                    ));
                 }
             }
-            Action::SetReduceMotion(enabled) => {
+            Action::Settings(crate::state::SettingsAction::SetReduceMotion(enabled)) => {
                 if self.can_edit_settings() && self.config.interface.reduce_motion != enabled {
-                    return self.start_settings(Job::Setting(SettingChange::ReduceMotion(enabled)));
+                    return self.start_settings(Job::Settings(crate::state::SettingsJob::Setting(
+                        SettingChange::ReduceMotion(enabled),
+                    )));
                 }
             }
-            Action::SetShowCountryFlags(enabled) => {
+            Action::Settings(crate::state::SettingsAction::SetShowCountryFlags(enabled)) => {
                 if self.can_edit_settings() && self.config.interface.show_country_flags != enabled {
-                    return self
-                        .start_settings(Job::Setting(SettingChange::ShowCountryFlags(enabled)));
+                    return self.start_settings(Job::Settings(crate::state::SettingsJob::Setting(
+                        SettingChange::ShowCountryFlags(enabled),
+                    )));
                 }
             }
-            Action::SetDelayMode(mode) => {
+            Action::Settings(crate::state::SettingsAction::SetDelayMode(mode)) => {
                 if self.can_edit_settings() && self.config.interface.delay_mode != mode {
-                    return self.start_settings(Job::Setting(SettingChange::DelayMode(mode)));
+                    return self.start_settings(Job::Settings(crate::state::SettingsJob::Setting(
+                        SettingChange::DelayMode(mode),
+                    )));
                 }
             }
             #[cfg(any(windows, target_os = "linux"))]
-            Action::SetAutostart(enabled) => {
+            Action::Settings(crate::state::SettingsAction::SetAutostart(enabled)) => {
                 if self.can_edit_settings()
                     && self.settings.screen.autostart.is_some()
                     && self.settings.screen.autostart != Some(enabled)
                 {
-                    return self.start_settings(Job::SetAutostart(enabled));
+                    return self.start_settings(Job::Settings(
+                        crate::state::SettingsJob::SetAutostart(enabled),
+                    ));
                 }
             }
             #[cfg(any(windows, target_os = "linux"))]
-            Action::SetCloseToTray(enabled) => {
+            Action::Settings(crate::state::SettingsAction::SetCloseToTray(enabled)) => {
                 if self.can_edit_settings() && self.config.interface.close_to_tray != enabled {
-                    return self.start_settings(Job::Setting(SettingChange::CloseToTray(enabled)));
+                    return self.start_settings(Job::Settings(crate::state::SettingsJob::Setting(
+                        SettingChange::CloseToTray(enabled),
+                    )));
                 }
             }
             #[cfg(any(windows, target_os = "linux"))]
-            Action::SetOnQuit(action) => {
+            Action::Settings(crate::state::SettingsAction::SetOnQuit(action)) => {
                 if self.can_edit_settings() && self.config.interface.quit_action != action {
-                    return self.start_settings(Job::Setting(SettingChange::QuitAction(action)));
+                    return self.start_settings(Job::Settings(crate::state::SettingsJob::Setting(
+                        SettingChange::QuitAction(action),
+                    )));
                 }
             }
             #[cfg(any(windows, target_os = "linux"))]
-            Action::SetNotifications(enabled) => {
+            Action::Settings(crate::state::SettingsAction::SetNotifications(enabled)) => {
                 if self.can_edit_settings() && self.config.interface.notifications != enabled {
-                    return self
-                        .start_settings(Job::Setting(SettingChange::Notifications(enabled)));
+                    return self.start_settings(Job::Settings(crate::state::SettingsJob::Setting(
+                        SettingChange::Notifications(enabled),
+                    )));
                 }
             }
-            Action::SetConnectOnStart(enabled) => {
+            Action::Settings(crate::state::SettingsAction::SetConnectOnStart(enabled)) => {
                 if self.can_edit_settings() && self.config.interface.connect_on_start != enabled {
-                    return self
-                        .start_settings(Job::Setting(SettingChange::ConnectOnStart(enabled)));
+                    return self.start_settings(Job::Settings(crate::state::SettingsJob::Setting(
+                        SettingChange::ConnectOnStart(enabled),
+                    )));
                 }
             }
-            Action::SetAutoReconnect(enabled) => {
+            Action::Settings(crate::state::SettingsAction::SetAutoReconnect(enabled)) => {
                 if self.can_edit_settings() && self.config.settings.auto_reconnect != enabled {
-                    return self
-                        .start_settings(Job::Setting(SettingChange::AutoReconnect(enabled)));
+                    return self.start_settings(Job::Settings(crate::state::SettingsJob::Setting(
+                        SettingChange::AutoReconnect(enabled),
+                    )));
                 }
             }
-            Action::SetAllowLan(enabled) => {
+            Action::Settings(crate::state::SettingsAction::SetAllowLan(enabled)) => {
                 if self.can_edit_settings() && self.config.settings.allow_lan != enabled {
-                    return self.start_settings(Job::Setting(SettingChange::AllowLan(enabled)));
+                    return self.start_settings(Job::Settings(crate::state::SettingsJob::Setting(
+                        SettingChange::AllowLan(enabled),
+                    )));
                 }
             }
-            Action::SetConnectionMode(mode) => {
+            Action::Settings(crate::state::SettingsAction::SetConnectionMode(mode)) => {
                 if self.can_edit_settings()
                     && self.config.settings.connection_mode != mode
                     && !(mode == rosetun_config::ConnectionMode::SystemProxy
                         && self.system_proxy_blocked_by_rules())
                 {
-                    return self.start_settings(Job::Setting(SettingChange::ConnectionMode(mode)));
+                    return self.start_settings(Job::Settings(crate::state::SettingsJob::Setting(
+                        SettingChange::ConnectionMode(mode),
+                    )));
                 }
             }
-            Action::SetLocalProxyPort(port) => {
+            Action::Settings(crate::state::SettingsAction::SetLocalProxyPort(port)) => {
                 if self.can_edit_settings()
                     && LocalProxySettings::port_is_valid(port)
                     && self.config.settings.local_proxy.port != port
                 {
                     self.system_proxy.follow_session();
-                    return self.start_settings(Job::Setting(SettingChange::LocalProxyPort(port)));
+                    return self.start_settings(Job::Settings(crate::state::SettingsJob::Setting(
+                        SettingChange::LocalProxyPort(port),
+                    )));
                 }
             }
-            Action::SetShareOnLan(enabled) => {
+            Action::Settings(crate::state::SettingsAction::SetShareOnLan(enabled)) => {
                 if self.can_edit_settings()
                     && self.config.settings.local_proxy.share_on_lan != enabled
                 {
                     self.system_proxy.follow_session();
-                    return self.start_settings(Job::Setting(SettingChange::ShareOnLan(enabled)));
+                    return self.start_settings(Job::Settings(crate::state::SettingsJob::Setting(
+                        SettingChange::ShareOnLan(enabled),
+                    )));
                 }
             }
-            Action::SetPrivateNetworks(enabled) => {
+            Action::Settings(crate::state::SettingsAction::SetPrivateNetworks(enabled)) => {
                 if self.can_edit_settings()
                     && self.config.settings.allow_lan
                     && self.config.settings.private_networks != enabled
                 {
-                    return self
-                        .start_settings(Job::Setting(SettingChange::PrivateNetworks(enabled)));
+                    return self.start_settings(Job::Settings(crate::state::SettingsJob::Setting(
+                        SettingChange::PrivateNetworks(enabled),
+                    )));
                 }
             }
-            Action::SetXray(setting) => {
+            Action::Settings(crate::state::SettingsAction::SetXray(setting)) => {
                 if self.can_edit_settings() && self.config.settings.xray != setting {
-                    return self.start_settings(Job::Setting(SettingChange::Xray(setting)));
+                    return self.start_settings(Job::Settings(crate::state::SettingsJob::Setting(
+                        SettingChange::Xray(setting),
+                    )));
                 }
             }
-            Action::SetTlsFragment(enabled) => {
+            Action::Settings(crate::state::SettingsAction::SetTlsFragment(enabled)) => {
                 let current = self.config.settings.tls_fragment;
                 if self.can_edit_settings()
                     && self.config.settings.xray != XrayUse::Off
                     && current.enabled != enabled
                 {
-                    return self.start_settings(Job::Setting(SettingChange::TlsFragment(
-                        TlsFragment { enabled, ..current },
+                    return self.start_settings(Job::Settings(crate::state::SettingsJob::Setting(
+                        SettingChange::TlsFragment(TlsFragment { enabled, ..current }),
                     )));
                 }
             }
-            Action::SaveTlsFragment => {
+            Action::Settings(crate::state::SettingsAction::SaveTlsFragment) => {
                 if self.can_edit_settings()
                     && self.config.settings.xray != XrayUse::Off
                     && let Ok(fragment) = self
@@ -707,10 +768,12 @@ impl State {
                         .parsed_fragment(self.config.settings.tls_fragment.enabled)
                     && fragment != self.config.settings.tls_fragment
                 {
-                    return self.start_settings(Job::Setting(SettingChange::TlsFragment(fragment)));
+                    return self.start_settings(Job::Settings(crate::state::SettingsJob::Setting(
+                        SettingChange::TlsFragment(fragment),
+                    )));
                 }
             }
-            Action::EnableXrayAutoAndConnect => {
+            Action::Settings(crate::state::SettingsAction::EnableXrayAutoAndConnect) => {
                 let rejected = matches!(
                     self.status.state,
                     ConnectionState::Failed {
@@ -739,90 +802,102 @@ impl State {
                     && self.config.settings.xray == XrayUse::Off
                 {
                     self.settings.screen.connect_after_xray_change = true;
-                    return self.start_settings(Job::Setting(SettingChange::Xray(XrayUse::Auto)));
+                    return self.start_settings(Job::Settings(crate::state::SettingsJob::Setting(
+                        SettingChange::Xray(XrayUse::Auto),
+                    )));
                 }
             }
-            Action::SetAutoUpdateSubscriptions(enabled) => {
+            Action::Settings(crate::state::SettingsAction::SetAutoUpdateSubscriptions(enabled)) => {
                 if self.can_edit_settings()
                     && self.config.interface.auto_update_subscriptions != enabled
                 {
-                    return self.start_settings(Job::Setting(
+                    return self.start_settings(Job::Settings(crate::state::SettingsJob::Setting(
                         SettingChange::AutoUpdateSubscriptions(enabled),
-                    ));
+                    )));
                 }
             }
-            Action::SetAutoUpdateLists(enabled) => {
+            Action::Settings(crate::state::SettingsAction::SetAutoUpdateLists(enabled)) => {
                 if self.can_edit_settings() && self.config.interface.auto_update_lists != enabled {
-                    return self
-                        .start_settings(Job::Setting(SettingChange::AutoUpdateLists(enabled)));
+                    return self.start_settings(Job::Settings(crate::state::SettingsJob::Setting(
+                        SettingChange::AutoUpdateLists(enabled),
+                    )));
                 }
             }
-            Action::SetSubscriptionsViaVpn(enabled) => {
+            Action::Settings(crate::state::SettingsAction::SetSubscriptionsViaVpn(enabled)) => {
                 if self.can_edit_settings()
                     && self.config.interface.subscriptions_via_vpn != enabled
                 {
-                    return self
-                        .start_settings(Job::Setting(SettingChange::SubscriptionsViaVpn(enabled)));
+                    return self.start_settings(Job::Settings(crate::state::SettingsJob::Setting(
+                        SettingChange::SubscriptionsViaVpn(enabled),
+                    )));
                 }
             }
-            Action::SetCheckUpdates(enabled) => {
+            Action::Settings(crate::state::SettingsAction::SetCheckUpdates(enabled)) => {
                 if self.can_edit_settings() && self.config.interface.check_updates != enabled {
-                    return self.start_settings(Job::Setting(SettingChange::CheckUpdates(enabled)));
+                    return self.start_settings(Job::Settings(crate::state::SettingsJob::Setting(
+                        SettingChange::CheckUpdates(enabled),
+                    )));
                 }
             }
-            Action::SaveDns => {
+            Action::Settings(crate::state::SettingsAction::SaveDns) => {
                 if self.can_edit_settings()
                     && self.settings.screen.custom_dns
                     && let Ok(dns) = self.settings.screen.parsed_dns()
                     && dns != self.config.settings.dns
                 {
-                    return self.start_settings(Job::SetDns(dns));
+                    return self
+                        .start_settings(Job::Settings(crate::state::SettingsJob::SetDns(dns)));
                 }
             }
-            Action::SelectCustomDns => {
+            Action::Settings(crate::state::SettingsAction::SelectCustomDns) => {
                 if self.config_ready {
                     self.settings.screen.custom_dns = true;
                 }
             }
-            Action::SetDnsPreset(preset) => {
+            Action::Settings(crate::state::SettingsAction::SetDnsPreset(preset)) => {
                 if self.can_edit_settings() {
                     self.settings.screen.custom_dns = false;
                     self.settings.screen.dirty = false;
                     self.settings.screen.sync_dns(&preset.settings());
                     if self.config.settings.dns != preset.settings() {
-                        return self.start_settings(Job::SetDns(preset.settings()));
+                        return self.start_settings(Job::Settings(
+                            crate::state::SettingsJob::SetDns(preset.settings()),
+                        ));
                     }
                 }
             }
-            Action::RequestResetSettings => {
+            Action::Settings(crate::state::SettingsAction::RequestResetSettings) => {
                 if self.can_reset_settings() {
                     self.settings.screen.reset_open = true;
                 }
             }
-            Action::CancelResetSettings => {
+            Action::Settings(crate::state::SettingsAction::CancelResetSettings) => {
                 if self.operations.settings.is_none() {
                     self.settings.screen.reset_open = false;
                 }
             }
-            Action::ConfirmResetSettings => {
+            Action::Settings(crate::state::SettingsAction::ConfirmResetSettings) => {
                 if self.settings.screen.reset_open && self.can_reset_settings() {
-                    return self.start_settings(Job::ResetSettings);
+                    return self
+                        .start_settings(Job::Settings(crate::state::SettingsJob::ResetSettings));
                 }
             }
-            Action::SetVerboseLog(on) => {
+            Action::Settings(crate::state::SettingsAction::SetVerboseLog(on)) => {
                 if self.can_edit_settings()
                     && self.config.settings.verbose_log_active(now_unix()) != on
                 {
-                    return self.start_settings(Job::SetVerboseLog(on));
+                    return self.start_settings(Job::Settings(
+                        crate::state::SettingsJob::SetVerboseLog(on),
+                    ));
                 }
             }
             #[cfg(any(windows, target_os = "linux"))]
-            Action::SaveReport => {
+            Action::Settings(crate::state::SettingsAction::SaveReport) => {
                 if self.can_save_report() {
                     self.settings.screen.report_running = true;
                     self.settings.screen.report_saved = None;
                     self.operation_error = None;
-                    return Some(Job::SaveReport {
+                    return Some(Job::Settings(crate::state::SettingsJob::SaveReport {
                         snapshot: Box::new(
                             crate::report::ReportSnapshot::new(
                                 &self.config,
@@ -836,11 +911,11 @@ impl State {
                             .with_last_dns(self.system_checks.last_dns.as_ref()),
                         ),
                         own_alias: self.config.settings.tun.name.clone(),
-                    });
+                    }));
                 }
             }
             #[cfg(any(windows, target_os = "linux"))]
-            Action::ShowReportFolder => {
+            Action::Settings(crate::state::SettingsAction::ShowReportFolder) => {
                 if let Some(folder) = self
                     .settings
                     .screen
@@ -849,11 +924,13 @@ impl State {
                     .and_then(|path| path.parent())
                     .map(PathBuf::from)
                 {
-                    return self.start_settings(Job::OpenFolder(folder));
+                    return self.start_settings(Job::Settings(
+                        crate::state::SettingsJob::OpenFolder(folder),
+                    ));
                 }
             }
             #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-            Action::OpenFolder(folder) => {
+            Action::Settings(crate::state::SettingsAction::OpenFolder(folder)) => {
                 let path = match folder {
                     AboutFolder::Config => &self.settings.screen.config_folder,
                     AboutFolder::Licenses => &self.settings.screen.licenses_folder,
@@ -861,7 +938,9 @@ impl State {
                 if self.can_open_folders()
                     && let Some(path) = path
                 {
-                    return self.start_settings(Job::OpenFolder(path.clone()));
+                    return self.start_settings(Job::Settings(
+                        crate::state::SettingsJob::OpenFolder(path.clone()),
+                    ));
                 }
             }
             _ => unreachable!("only settings actions are dispatched here"),

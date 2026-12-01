@@ -353,7 +353,9 @@ impl App {
         if let Some(job) = self.state.apply_on_leave() {
             self.dispatch(job);
         }
-        let _ = self.state.act(Action::CancelQuit);
+        let _ = self
+            .state
+            .act(Action::Quit(crate::state::QuitUiAction::Cancel));
         self.window_hidden = true;
         self.leave_window(ctx, Leave::Hide);
     }
@@ -474,157 +476,296 @@ impl App {
 
     fn dispatch(&self, job: Job) {
         match job {
-            Job::Connect(inputs) => self.workers.connect(inputs),
+            Job::Connection(crate::state::ConnectionJob::Connect(inputs)) => {
+                self.workers.connect(inputs);
+            }
             Job::CheckSystem {
                 request,
                 own_alias,
                 guarded,
             } => self.workers.check_system(request, own_alias, guarded),
-            Job::CheckFailureInterference { request, own_alias } => {
+            Job::Connection(crate::state::ConnectionJob::CheckFailureInterference {
+                request,
+                own_alias,
+            }) => {
                 self.workers.check_failure_interference(request, own_alias);
             }
-            Job::Apply(request) => self.workers.apply(request),
-            Job::RestoreApplied(snapshot) => self.workers.restore_applied(snapshot),
-            Job::RestoreEdits(snapshot) => self.workers.restore_edits(snapshot),
-            Job::LoadTemporaryRules(request) => self.workers.load_temporary_rules(request),
-            Job::Disconnect => self.workers.disconnect(),
+            Job::Session(crate::state::SessionJob::Apply(request)) => self.workers.apply(request),
+            Job::Session(crate::state::SessionJob::RestoreApplied(snapshot)) => {
+                self.workers.restore_applied(snapshot);
+            }
+            Job::Session(crate::state::SessionJob::RestoreEdits(snapshot)) => {
+                self.workers.restore_edits(snapshot);
+            }
+            Job::Session(crate::state::SessionJob::LoadTemporaryRules(request)) => {
+                self.workers.load_temporary_rules(request);
+            }
+            Job::Connection(crate::state::ConnectionJob::Disconnect) => self.workers.disconnect(),
             #[cfg(any(windows, target_os = "linux", test))]
-            Job::Reconnect => self.workers.reconnect(),
-            Job::OpenNetwork => self.workers.open_network(),
-            Job::SyncSystemProxy(wish) => self.workers.sync_system_proxy(wish),
-            Job::ReadLanAddress => self.workers.read_lan_address(),
-            Job::JoinServiceGroup => self.workers.join_service_group(),
-            Job::SetInterfaceScale(percent) => self.workers.set_interface_scale(percent),
-            Job::SetLanguage(language) => self.workers.set_language(language),
-            Job::SetAccent(accent) => self.workers.set_accent(accent),
-            Job::Setting(change) => self.workers.change_setting(change),
+            Job::Connection(crate::state::ConnectionJob::Reconnect) => self.workers.reconnect(),
+            Job::Connection(crate::state::ConnectionJob::OpenNetwork) => {
+                self.workers.open_network();
+            }
+            Job::Connection(crate::state::ConnectionJob::SyncSystemProxy(wish)) => {
+                self.workers.sync_system_proxy(wish);
+            }
+            Job::Connection(crate::state::ConnectionJob::ReadLanAddress) => {
+                self.workers.read_lan_address();
+            }
+            Job::Connection(crate::state::ConnectionJob::JoinServiceGroup) => {
+                self.workers.join_service_group();
+            }
+            Job::Settings(crate::state::SettingsJob::SetInterfaceScale(percent)) => {
+                self.workers.set_interface_scale(percent);
+            }
+            Job::Settings(crate::state::SettingsJob::SetLanguage(language)) => {
+                self.workers.set_language(language);
+            }
+            Job::Settings(crate::state::SettingsJob::SetAccent(accent)) => {
+                self.workers.set_accent(accent);
+            }
+            Job::Settings(crate::state::SettingsJob::Setting(change)) => {
+                self.workers.change_setting(change);
+            }
             #[cfg(any(windows, target_os = "linux"))]
-            Job::LoadAutostart => self.workers.load_autostart(),
+            Job::Settings(crate::state::SettingsJob::LoadAutostart) => {
+                self.workers.load_autostart();
+            }
             #[cfg(any(windows, target_os = "linux"))]
-            Job::SetAutostart(enabled) => self.workers.set_autostart(enabled),
-            Job::SkipVersion(version) => self.workers.skip_version(version),
+            Job::Settings(crate::state::SettingsJob::SetAutostart(enabled)) => {
+                self.workers.set_autostart(enabled);
+            }
+            Job::Updates(crate::state::UpdatesJob::SkipVersion(version)) => {
+                self.workers.skip_version(version);
+            }
             #[cfg(any(windows, target_os = "linux", test))]
-            Job::AnnounceUpdate(version) => self.workers.announce_update(version),
-            Job::CheckUpdates => self.workers.check_updates(),
-            Job::DownloadUpdate {
+            Job::Updates(crate::state::UpdatesJob::Announce(version)) => {
+                self.workers.announce_update(version);
+            }
+            Job::Updates(crate::state::UpdatesJob::Check) => self.workers.check_updates(),
+            Job::Updates(crate::state::UpdatesJob::Download {
                 version,
                 via_vpn,
                 cancel,
-            } => self.workers.download_update(version, via_vpn, cancel),
-            Job::InstallUpdate(update) => self.workers.install_update(update),
-            Job::SetDns(dns) => self.workers.set_dns(dns),
-            Job::ResetSettings => self.workers.reset_settings(),
-            Job::SetVerboseLog(on) => self.workers.set_verbose_log(on),
+            }) => self.workers.download_update(version, via_vpn, cancel),
+            Job::Updates(crate::state::UpdatesJob::Install(update)) => {
+                self.workers.install_update(update);
+            }
+            Job::Settings(crate::state::SettingsJob::SetDns(dns)) => self.workers.set_dns(dns),
+            Job::Settings(crate::state::SettingsJob::ResetSettings) => {
+                self.workers.reset_settings();
+            }
+            Job::Settings(crate::state::SettingsJob::SetVerboseLog(on)) => {
+                self.workers.set_verbose_log(on);
+            }
             #[cfg(any(windows, target_os = "linux"))]
-            Job::SaveReport {
+            Job::Settings(crate::state::SettingsJob::SaveReport {
                 snapshot,
                 own_alias,
-            } => self.workers.save_report(snapshot, own_alias),
+            }) => self.workers.save_report(snapshot, own_alias),
             #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-            Job::OpenFolder(folder) => self.workers.open_folder(folder),
-            Job::SelectNode(subscription, node) => self.workers.select_node(subscription, node),
-            Job::SelectRuleSet(id) => self.workers.select_rule_set(id),
-            Job::CreateRuleSet(name) => self.workers.create_rule_set(name),
-            Job::RenameRuleSet(id, name) => self.workers.rename_rule_set(id, name),
-            Job::DeleteRuleSet(id) => self.workers.delete_rule_set(id),
-            Job::SetDefaultTarget(id, target) => self.workers.set_default_target(id, target),
-            Job::LoadProcesses(request) => self.workers.load_processes(request),
+            Job::Settings(crate::state::SettingsJob::OpenFolder(folder)) => {
+                self.workers.open_folder(folder);
+            }
+            Job::Connection(crate::state::ConnectionJob::SelectNode(subscription, node)) => {
+                self.workers.select_node(subscription, node);
+            }
+            Job::Connection(crate::state::ConnectionJob::SelectRuleSet(id)) => {
+                self.workers.select_rule_set(id);
+            }
+            Job::Rules(crate::state::RulesJob::CreateRuleSet(name)) => {
+                self.workers.create_rule_set(name);
+            }
+            Job::Rules(crate::state::RulesJob::RenameRuleSet(id, name)) => {
+                self.workers.rename_rule_set(id, name);
+            }
+            Job::Rules(crate::state::RulesJob::DeleteRuleSet(id)) => {
+                self.workers.delete_rule_set(id);
+            }
+            Job::Rules(crate::state::RulesJob::SetDefaultTarget(id, target)) => {
+                self.workers.set_default_target(id, target);
+            }
+            Job::Rules(crate::state::RulesJob::LoadProcesses(request)) => {
+                self.workers.load_processes(request);
+            }
             #[cfg(windows)]
-            Job::BrowseExecutable => self.workers.browse_executable(),
-            Job::WriteRules(text, file) => self.workers.write_rules(text, file),
-            Job::ReadRules(file) => self.workers.read_rules(file),
-            Job::ImportRules(set, preview, replace, default_target) => {
+            Job::Rules(crate::state::RulesJob::BrowseExecutable) => {
+                self.workers.browse_executable();
+            }
+            Job::Rules(crate::state::RulesJob::WriteRules(text, file)) => {
+                self.workers.write_rules(text, file);
+            }
+            Job::Rules(crate::state::RulesJob::ReadRules(file)) => self.workers.read_rules(file),
+            Job::Rules(crate::state::RulesJob::ImportRules(
+                set,
+                preview,
+                replace,
+                default_target,
+            )) => {
                 self.workers
                     .import_rules(set, preview, replace, default_target);
             }
-            Job::AddRule(set, matcher, target) => self.workers.add_rule(set, matcher, target),
-            Job::AddRules(set, matchers, target) => self.workers.add_rules(set, matchers, target),
-            Job::UpdateRule(set, rule, matcher, target) => {
+            Job::Rules(crate::state::RulesJob::AddRule(set, matcher, target)) => {
+                self.workers.add_rule(set, matcher, target);
+            }
+            Job::Rules(crate::state::RulesJob::AddRules(set, matchers, target)) => {
+                self.workers.add_rules(set, matchers, target);
+            }
+            Job::Rules(crate::state::RulesJob::UpdateRule(set, rule, matcher, target)) => {
                 self.workers.update_rule(set, rule, matcher, target);
             }
-            Job::SetRuleTarget(set, rule, target) => {
+            Job::Rules(crate::state::RulesJob::SetRuleTarget(set, rule, target)) => {
                 self.workers.set_rule_target(set, rule, target);
             }
-            Job::CreateExit(exit) => self.workers.create_exit(exit),
-            Job::SaveExit {
+            Job::Exits(crate::state::ExitsJob::Create(exit)) => self.workers.create_exit(exit),
+            Job::Exits(crate::state::ExitsJob::Save {
                 id,
                 name,
                 target,
                 via,
-            } => self.workers.save_exit(id, name, target, via),
-            Job::RenameExit(id, name) => self.workers.rename_exit(id, name),
-            Job::DeleteExit(id) => self.workers.delete_exit(id),
-            Job::SetRuleEnabled(set, rule, enabled) => {
+            }) => self.workers.save_exit(id, name, target, via),
+            Job::Exits(crate::state::ExitsJob::Rename(id, name)) => {
+                self.workers.rename_exit(id, name);
+            }
+            Job::Exits(crate::state::ExitsJob::Delete(id)) => self.workers.delete_exit(id),
+            Job::Rules(crate::state::RulesJob::SetRuleEnabled(set, rule, enabled)) => {
                 self.workers.set_rule_enabled(set, rule, enabled);
             }
-            Job::MoveRule(set, rule, to_index) => self.workers.move_rule(set, rule, to_index),
-            Job::MoveRules(set, rules, to_index) => self.workers.move_rules(set, rules, to_index),
-            Job::RemoveRule(set, rule) => self.workers.remove_rule(set, rule),
-            Job::RemoveRules(set, rules) => self.workers.remove_rules(set, rules),
-            Job::GroupRules(set, rules, name, target) => {
+            Job::Rules(crate::state::RulesJob::MoveRule(set, rule, to_index)) => {
+                self.workers.move_rule(set, rule, to_index);
+            }
+            Job::Rules(crate::state::RulesJob::MoveRules(set, rules, to_index)) => {
+                self.workers.move_rules(set, rules, to_index);
+            }
+            Job::Rules(crate::state::RulesJob::RemoveRule(set, rule)) => {
+                self.workers.remove_rule(set, rule);
+            }
+            Job::Rules(crate::state::RulesJob::RemoveRules(set, rules)) => {
+                self.workers.remove_rules(set, rules);
+            }
+            Job::Rules(crate::state::RulesJob::GroupRules(set, rules, name, target)) => {
                 self.workers.group_rules(set, rules, name, target);
             }
-            Job::AddRulesToGroup(set, rules, target_group) => {
+            Job::Rules(crate::state::RulesJob::AddRulesToGroup(set, rules, target_group)) => {
                 self.workers.add_rules_to_group(set, rules, target_group);
             }
-            Job::UngroupRule(set, rule) => self.workers.ungroup_rule(set, rule),
-            Job::RemoveGroupItem(set, rule, index) => {
+            Job::Rules(crate::state::RulesJob::UngroupRule(set, rule)) => {
+                self.workers.ungroup_rule(set, rule);
+            }
+            Job::Rules(crate::state::RulesJob::RemoveGroupItem(set, rule, index)) => {
                 self.workers.remove_group_item(set, rule, index);
             }
-            Job::RestoreRuleSets(snapshot) => self.workers.restore_rule_sets(snapshot),
-            Job::SetKillSwitch(enabled) => self.workers.set_kill_switch(enabled),
-            Job::SetLockdown(enabled) => self.workers.set_lockdown(enabled),
-            Job::Add { input, options } => self.workers.add(input, options),
-            Job::SaveProxy(id, node) => self.workers.save_proxy(id, *node),
-            Job::ImportConfig {
+            Job::Rules(crate::state::RulesJob::RestoreRuleSets(snapshot)) => {
+                self.workers.restore_rule_sets(snapshot);
+            }
+            Job::Connection(crate::state::ConnectionJob::SetKillSwitch(enabled)) => {
+                self.workers.set_kill_switch(enabled);
+            }
+            Job::Connection(crate::state::ConnectionJob::SetLockdown(enabled)) => {
+                self.workers.set_lockdown(enabled);
+            }
+            Job::Subscriptions(crate::state::SubscriptionsJob::Add { input, options }) => {
+                self.workers.add(input, options);
+            }
+            Job::Subscriptions(crate::state::SubscriptionsJob::SaveProxy(id, node)) => {
+                self.workers.save_proxy(id, *node);
+            }
+            Job::Subscriptions(crate::state::SubscriptionsJob::ImportConfig {
                 body,
                 name,
                 default_name,
-            } => self.workers.import_config(body, name, default_name),
-            Job::PickConfigFile => self.workers.pick_config_file(),
-            Job::ReadQr { request, source } => self.workers.read_qr(request, source),
-            Job::PollScreenClip { request, sequence } => {
+            }) => self.workers.import_config(body, name, default_name),
+            Job::Subscriptions(crate::state::SubscriptionsJob::PickConfigFile) => {
+                self.workers.pick_config_file();
+            }
+            Job::Subscriptions(crate::state::SubscriptionsJob::ReadQr { request, source }) => {
+                self.workers.read_qr(request, source);
+            }
+            Job::Subscriptions(crate::state::SubscriptionsJob::PollScreenClip {
+                request,
+                sequence,
+            }) => {
                 self.workers.poll_screen_clip(request, sequence);
             }
-            Job::Update(id) => self.workers.update(id),
-            Job::UpdateList(id) => self.workers.update_list(id),
-            Job::UpdateListManual(id) => self.workers.update_list_manual(id),
-            Job::UpdateListFile(id) => self.workers.update_list_file(id),
-            Job::AddListUrl(url, name) => self.workers.add_list_url(url, name),
-            Job::AddListFile(path, name) => self.workers.add_list_file(path, name),
-            Job::BrowseListFile => self.workers.browse_list_file(),
-            Job::InspectListCategories {
+            Job::Subscriptions(crate::state::SubscriptionsJob::Update(id)) => {
+                self.workers.update(id);
+            }
+            Job::Lists(crate::state::ListsJob::UpdateList(id)) => self.workers.update_list(id),
+            Job::Lists(crate::state::ListsJob::UpdateListManual(id)) => {
+                self.workers.update_list_manual(id);
+            }
+            Job::Lists(crate::state::ListsJob::UpdateListFile(id)) => {
+                self.workers.update_list_file(id);
+            }
+            Job::Lists(crate::state::ListsJob::AddListUrl(url, name)) => {
+                self.workers.add_list_url(url, name);
+            }
+            Job::Lists(crate::state::ListsJob::AddListFile(path, name)) => {
+                self.workers.add_list_file(path, name);
+            }
+            Job::Lists(crate::state::ListsJob::BrowseListFile) => self.workers.browse_list_file(),
+            Job::Lists(crate::state::ListsJob::InspectListCategories {
                 revision,
                 temporary,
-            } => self.workers.inspect_list_categories(revision, temporary),
-            Job::RenameList(id, name, auto_update) => {
+            }) => self.workers.inspect_list_categories(revision, temporary),
+            Job::Lists(crate::state::ListsJob::RenameList(id, name, auto_update)) => {
                 self.workers.rename_list(id, name, auto_update);
             }
-            Job::RemoveList(id) => self.workers.remove_list(id),
-            Job::ImportHappRouting {
+            Job::Lists(crate::state::ListsJob::RemoveList(id)) => self.workers.remove_list(id),
+            Job::Lists(crate::state::ListsJob::ImportHappRouting {
                 routing,
                 fallback_name,
                 activate,
-            } => self
+            }) => self
                 .workers
                 .import_happ_routing(*routing, fallback_name, activate),
-            Job::Ping(id) => self.workers.ping(id, None),
-            Job::PingNode(id, node) => self.workers.ping(id, Some(node)),
-            Job::FullCheck(id) => self.workers.full_check(id, None),
-            Job::FullCheckNode(id, node) => self.workers.full_check(id, Some(node)),
-            Job::TunnelDelay(mode) => self.workers.tunnel_delay(mode),
-            Job::Connections => self.workers.connections(),
-            Job::ProgramNames(paths) => self.workers.program_names(paths),
-            Job::SessionLists { request, session } => self.workers.session_lists(request, *session),
-            Job::CheckLists { request, session } => self.workers.check_lists(request, *session),
-            Job::CloseConnection(id) => self.workers.close_connection(id),
-            Job::LookupExit { generation, route } => self.workers.lookup_exit(generation, route),
-            Job::UpdateAll => self.workers.update_all(),
-            Job::Remove(id) => self.workers.remove(id),
-            Job::RenameSubscription(id, name, user_agent) => {
+            Job::Subscriptions(crate::state::SubscriptionsJob::Ping(id)) => {
+                self.workers.ping(id, None);
+            }
+            Job::Subscriptions(crate::state::SubscriptionsJob::PingNode(id, node)) => {
+                self.workers.ping(id, Some(node));
+            }
+            Job::Subscriptions(crate::state::SubscriptionsJob::FullCheck(id)) => {
+                self.workers.full_check(id, None);
+            }
+            Job::Subscriptions(crate::state::SubscriptionsJob::FullCheckNode(id, node)) => {
+                self.workers.full_check(id, Some(node));
+            }
+            Job::Connection(crate::state::ConnectionJob::TunnelDelay(mode)) => {
+                self.workers.tunnel_delay(mode);
+            }
+            Job::Traffic(crate::state::TrafficJob::Connections) => self.workers.connections(),
+            Job::Traffic(crate::state::TrafficJob::ProgramNames(paths)) => {
+                self.workers.program_names(paths);
+            }
+            Job::Traffic(crate::state::TrafficJob::SessionLists { request, session }) => {
+                self.workers.session_lists(request, *session);
+            }
+            Job::Traffic(crate::state::TrafficJob::CheckLists { request, session }) => {
+                self.workers.check_lists(request, *session);
+            }
+            Job::Traffic(crate::state::TrafficJob::CloseConnection(id)) => {
+                self.workers.close_connection(id);
+            }
+            Job::Connection(crate::state::ConnectionJob::LookupExit { generation, route }) => {
+                self.workers.lookup_exit(generation, route);
+            }
+            Job::Subscriptions(crate::state::SubscriptionsJob::UpdateAll) => {
+                self.workers.update_all();
+            }
+            Job::Subscriptions(crate::state::SubscriptionsJob::Remove(id)) => {
+                self.workers.remove(id);
+            }
+            Job::Subscriptions(crate::state::SubscriptionsJob::RenameSubscription(
+                id,
+                name,
+                user_agent,
+            )) => {
                 self.workers.rename_subscription(id, name, user_agent);
             }
-            Job::MoveSubscription(id, to_index) => self.workers.move_subscription(id, to_index),
+            Job::Subscriptions(crate::state::SubscriptionsJob::MoveSubscription(id, to_index)) => {
+                self.workers.move_subscription(id, to_index);
+            }
         }
     }
 }
@@ -716,7 +857,10 @@ impl eframe::App for App {
         }
         for action in actions {
             #[cfg(windows)]
-            if matches!(action, Action::WindowMinimized) {
+            if matches!(
+                action,
+                Action::Session(crate::state::SessionAction::WindowMinimized)
+            ) {
                 self.window_minimized = true;
             }
             if let Some(job) = self.state.act(action) {
@@ -902,30 +1046,42 @@ impl App {
                 match event {
                     ShellEvent::Show => self.show_window(ctx),
                     ShellEvent::OpenLink(link) => {
-                        if let Some(job) = self.state.act(Action::OpenLink(link)) {
+                        if let Some(job) = self.state.act(Action::Subscriptions(
+                            crate::state::SubscriptionsAction::OpenLink(link),
+                        )) {
                             self.dispatch(job);
                         }
                     }
                     ShellEvent::Hide => self.hide_window(ctx),
                     ShellEvent::Primary => {
-                        if let Some(job) = self.state.act(Action::Primary) {
+                        if let Some(job) = self
+                            .state
+                            .act(Action::Connection(crate::state::ConnectionAction::Primary))
+                        {
                             self.dispatch(job);
                         }
                     }
                     ShellEvent::Reconnect => {
-                        if let Some(job) = self.state.act(Action::Reconnect) {
+                        if let Some(job) = self.state.act(Action::Connection(
+                            crate::state::ConnectionAction::Reconnect,
+                        )) {
                             self.dispatch(job);
                         }
                     }
                     ShellEvent::SelectServer(selection) => {
                         let action =
-                            Action::SelectNodeFromTray(selection.subscription, selection.node);
+                            Action::Connection(crate::state::ConnectionAction::SelectNodeFromTray(
+                                selection.subscription,
+                                selection.node,
+                            ));
                         if let Some(job) = self.state.act(action) {
                             self.dispatch(job);
                         }
                     }
                     ShellEvent::ShowServers => {
-                        if let Some(job) = self.state.act(Action::ShowConnection) {
+                        if let Some(job) = self.state.act(Action::Connection(
+                            crate::state::ConnectionAction::ShowConnection,
+                        )) {
                             self.dispatch(job);
                         }
                         self.show_window(ctx);
@@ -1019,7 +1175,12 @@ impl App {
                 if let Some(tray) = &self.tray {
                     tray.notify_update(&version);
                 }
-                if let Some(job) = self.state.act(Action::AnnounceUpdate(version)) {
+                if let Some(job) =
+                    self.state
+                        .act(Action::Updates(crate::state::UpdatesAction::Announce(
+                            version,
+                        )))
+                {
                     self.dispatch(job);
                 }
             }
@@ -1263,15 +1424,19 @@ mod tests",
         use rosetun_config::{ConnectionState, Status};
 
         let mut state = crate::state::State::default();
-        state.reduce(crate::worker::WorkerEvent::HelperAvailable {
-            version: "0.9.0".into(),
-            protection: crate::worker::FULL_PROTECTION,
-        });
-        state.reduce(crate::worker::WorkerEvent::Status(Status {
-            state: ConnectionState::Connected,
-            since_unix: Some(1_000),
-            ..Status::default()
-        }));
+        state.reduce(crate::worker::WorkerEvent::Connection(
+            crate::worker::ConnectionEvent::HelperAvailable {
+                version: "0.9.0".into(),
+                protection: crate::worker::FULL_PROTECTION,
+            },
+        ));
+        state.reduce(crate::worker::WorkerEvent::Connection(
+            crate::worker::ConnectionEvent::Status(Status {
+                state: ConnectionState::Connected,
+                since_unix: Some(1_000),
+                ..Status::default()
+            }),
+        ));
         assert!(state.take_temporary_load(1_000).is_some());
         assert!(state.take_tunnel_delay(1_003).is_some());
         state.screen = crate::state::Screen::Rules;

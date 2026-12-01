@@ -39,7 +39,9 @@ pub(crate) fn show(
             });
         });
     if !dialog.busy && response.should_close() {
-        actions.push(Action::CancelAdd);
+        actions.push(Action::Subscriptions(
+            crate::state::SubscriptionsAction::CancelAdd,
+        ));
     }
 }
 
@@ -203,8 +205,12 @@ fn submit_or_cancel(
     actions: &mut Vec<Action>,
 ) {
     match widgets::dialog_footer(ui, footer).choice() {
-        widgets::FooterChoice::Primary => actions.push(Action::SubmitAdd),
-        widgets::FooterChoice::Cancel => actions.push(Action::CancelAdd),
+        widgets::FooterChoice::Primary => actions.push(Action::Subscriptions(
+            crate::state::SubscriptionsAction::SubmitAdd,
+        )),
+        widgets::FooterChoice::Cancel => actions.push(Action::Subscriptions(
+            crate::state::SubscriptionsAction::CancelAdd,
+        )),
         widgets::FooterChoice::Other | widgets::FooterChoice::None => {}
     }
 }
@@ -256,7 +262,9 @@ fn config_body(
     ui.add_space(theme::space::XS);
     ui.horizontal(|ui| {
         if widgets::outline_button(ui, tr!("import-pick-file"), editable).clicked() {
-            actions.push(Action::PickConfigFile);
+            actions.push(Action::Subscriptions(
+                crate::state::SubscriptionsAction::PickConfigFile,
+            ));
         }
         if widgets::outline_button(ui, tr!("paste"), editable).clicked() {
             ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste);
@@ -608,7 +616,9 @@ fn qr_menu(ui: &mut egui::Ui, reading: bool, enabled: bool, actions: &mut Vec<Ac
             )
             .clicked()
             {
-                actions.push(Action::ReadQr(source));
+                actions.push(Action::Subscriptions(
+                    crate::state::SubscriptionsAction::ReadQr(source),
+                ));
                 ui.close();
             }
         }
@@ -624,7 +634,9 @@ fn qr_status(ui: &mut egui::Ui, dialog: &AddDialog, actions: &mut Vec<Action>) {
             egui::Layout::right_to_left(egui::Align::Center),
             |ui| {
                 if widgets::outline_button_compact(ui, &tr!("cancel"), true).clicked() {
-                    actions.push(Action::CancelQr);
+                    actions.push(Action::Subscriptions(
+                        crate::state::SubscriptionsAction::CancelQr,
+                    ));
                 }
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                     ui.colored_label(theme::palette().text_muted, tr!("qr-select-region"));
@@ -645,7 +657,9 @@ fn qr_status(ui: &mut egui::Ui, dialog: &AddDialog, actions: &mut Vec<Action>) {
         ui.colored_label(theme::palette().text_muted, tr!("qr-choose-link"));
         for (index, link) in dialog.qr.choices.iter().enumerate() {
             if widgets::outline_button(ui, choice_label(index, link), !dialog.busy).clicked() {
-                actions.push(Action::ChooseQrLink(index));
+                actions.push(Action::Subscriptions(
+                    crate::state::SubscriptionsAction::ChooseQrLink(index),
+                ));
             }
         }
     }

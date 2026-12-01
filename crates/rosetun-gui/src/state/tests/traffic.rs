@@ -11,10 +11,10 @@ fn arrived(
         HelperCommandError,
     >,
 ) -> WorkerEvent {
-    WorkerEvent::Connections {
+    WorkerEvent::Traffic(crate::worker::TrafficEvent::Connections {
         result,
         received_ms: 0,
-    }
+    })
 }
 
 #[test]
@@ -24,10 +24,10 @@ fn samples_remember_their_arrival_and_pace_until_the_tunnel_stops() {
         ..State::default()
     };
     let connected = || {
-        WorkerEvent::Status(Status {
+        WorkerEvent::Connection(crate::worker::ConnectionEvent::Status(Status {
             state: ConnectionState::Connected,
             ..Status::default()
-        })
+        }))
     };
     state.set_frame_time(10_000);
     state.reduce(connected());
@@ -44,7 +44,9 @@ fn samples_remember_their_arrival_and_pace_until_the_tunnel_stops() {
     assert_eq!(state.traffic.sample_interval_ms, Some(1_100));
     assert_eq!(state.traffic.samples_taken, 4);
 
-    state.reduce(WorkerEvent::Status(Status::default()));
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::Status(Status::default()),
+    ));
     assert_eq!(state.traffic.sample_arrived_ms, None);
     assert_eq!(state.traffic.samples_taken, 4);
 }
@@ -56,13 +58,13 @@ fn queued_timestamped_statuses_keep_their_real_arrival_time_and_pace() {
         ..State::default()
     };
     let connected = |at_ms| {
-        WorkerEvent::StatusAt(
+        WorkerEvent::Connection(crate::worker::ConnectionEvent::StatusAt(
             Status {
                 state: ConnectionState::Connected,
                 ..Status::default()
             },
             at_ms,
-        )
+        ))
     };
     // Samples queued while the user was on another tab are drained together on tab switch.
     state.set_frame_time(12_400);
@@ -91,31 +93,43 @@ fn traffic_history_tracks_15_minutes_and_clears_when_tunnel_or_helper_stops() {
         };
         status.traffic.down_bps = down;
         status.traffic.up_bps = down + 1;
-        state.reduce(WorkerEvent::Status(status));
+        state.reduce(WorkerEvent::Connection(
+            crate::worker::ConnectionEvent::Status(status),
+        ));
     }
     assert_eq!(state.traffic.traffic_history.len(), TRAFFIC_HISTORY);
     assert_eq!(state.traffic.traffic_history.front(), Some(&(1, 2)));
     assert_eq!(state.traffic.traffic_history.back(), Some(&(900, 901)));
 
-    state.reduce(WorkerEvent::Status(Status {
-        state: ConnectionState::Reconnecting,
-        ..Status::default()
-    }));
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::Status(Status {
+            state: ConnectionState::Reconnecting,
+            ..Status::default()
+        }),
+    ));
     assert_eq!(state.traffic.traffic_history.len(), TRAFFIC_HISTORY);
-    state.reduce(WorkerEvent::Status(Status::default()));
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::Status(Status::default()),
+    ));
     assert!(state.traffic.traffic_history.is_empty());
 
-    state.reduce(WorkerEvent::Status(Status {
-        state: ConnectionState::Connected,
-        ..Status::default()
-    }));
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::Status(Status {
+            state: ConnectionState::Connected,
+            ..Status::default()
+        }),
+    ));
     assert_eq!(state.traffic.traffic_history.len(), 1);
-    state.reduce(WorkerEvent::HelperUnavailable(ClientError::Closed));
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::HelperUnavailable(ClientError::Closed),
+    ));
     assert!(state.traffic.traffic_history.is_empty());
-    state.reduce(WorkerEvent::Status(Status {
-        state: ConnectionState::Connected,
-        ..Status::default()
-    }));
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::Status(Status {
+            state: ConnectionState::Connected,
+            ..Status::default()
+        }),
+    ));
     assert!(state.traffic.traffic_history.is_empty());
 }
 
@@ -123,23 +137,39 @@ fn traffic_history_tracks_15_minutes_and_clears_when_tunnel_or_helper_stops() {
 fn opening_traffic_and_selecting_range_only_changes_ui_state() {
     let mut state = State::default();
     assert_eq!(state.traffic.traffic_range, TrafficRange::OneMinute);
-    assert!(state.act(Action::OpenTraffic).is_none());
+    assert!(
+        state
+            .act(Action::Traffic(TrafficAction::OpenTraffic))
+            .is_none()
+    );
     assert_eq!(state.screen, Screen::Traffic);
     assert!(
         state
-            .act(Action::SetTrafficRange(TrafficRange::FiveMinutes))
+            .act(Action::Traffic(TrafficAction::SetTrafficRange(
+                TrafficRange::FiveMinutes
+            )))
             .is_none()
     );
     assert_eq!(state.traffic.traffic_range, TrafficRange::FiveMinutes);
     assert!(
         state
-            .act(Action::SetTrafficRange(TrafficRange::FifteenMinutes))
+            .act(Action::Traffic(TrafficAction::SetTrafficRange(
+                TrafficRange::FifteenMinutes
+            )))
             .is_none()
     );
     assert_eq!(state.traffic.traffic_range, TrafficRange::FifteenMinutes);
-    assert!(state.act(Action::ShowConnection).is_none());
+    assert!(
+        state
+            .act(Action::Connection(ConnectionAction::ShowConnection))
+            .is_none()
+    );
     assert_eq!(state.screen, Screen::Connection);
-    assert!(state.act(Action::OpenTraffic).is_none());
+    assert!(
+        state
+            .act(Action::Traffic(TrafficAction::OpenTraffic))
+            .is_none()
+    );
     assert_eq!(state.traffic.traffic_range, TrafficRange::FifteenMinutes);
 }
 
@@ -148,11 +178,17 @@ fn connected_on_traffic() -> State {
         helper_available: true,
         ..State::default()
     };
-    state.reduce(WorkerEvent::Status(Status {
-        state: ConnectionState::Connected,
-        ..Status::default()
-    }));
-    assert!(state.act(Action::OpenTraffic).is_none());
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::Status(Status {
+            state: ConnectionState::Connected,
+            ..Status::default()
+        }),
+    ));
+    assert!(
+        state
+            .act(Action::Traffic(TrafficAction::OpenTraffic))
+            .is_none()
+    );
     state
 }
 
@@ -182,16 +218,22 @@ fn connections_are_requested_only_while_the_traffic_tab_is_open() {
         helper_available: true,
         ..State::default()
     };
-    state.reduce(WorkerEvent::Status(Status {
-        state: ConnectionState::Connected,
-        ..Status::default()
-    }));
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::Status(Status {
+            state: ConnectionState::Connected,
+            ..Status::default()
+        }),
+    ));
     assert!(state.take_connections(100).is_none(), "another tab is open");
 
-    assert!(state.act(Action::OpenTraffic).is_none());
+    assert!(
+        state
+            .act(Action::Traffic(TrafficAction::OpenTraffic))
+            .is_none()
+    );
     assert!(matches!(
         state.take_connections(100),
-        Some(Job::Connections)
+        Some(Job::Traffic(TrafficJob::Connections))
     ));
     assert!(
         state.take_connections(105).is_none(),
@@ -202,7 +244,7 @@ fn connections_are_requested_only_while_the_traffic_tab_is_open() {
     assert_eq!(state.connections_due(), Some(101));
     assert!(matches!(
         state.take_connections(101),
-        Some(Job::Connections)
+        Some(Job::Traffic(TrafficJob::Connections))
     ));
     state.reduce(arrived(Ok((Vec::new(), Vec::new()))));
 
@@ -214,12 +256,22 @@ fn connections_are_requested_only_while_the_traffic_tab_is_open() {
     assert_eq!(state.connections_due(), None);
     state.set_window_hidden(false);
 
-    assert!(state.act(Action::ShowConnection).is_none());
+    assert!(
+        state
+            .act(Action::Connection(ConnectionAction::ShowConnection))
+            .is_none()
+    );
     assert!(state.take_connections(103).is_none(), "the tab was left");
     assert_eq!(state.connections_due(), None);
 
-    state.reduce(WorkerEvent::Status(Status::default()));
-    assert!(state.act(Action::OpenTraffic).is_none());
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::Status(Status::default()),
+    ));
+    assert!(
+        state
+            .act(Action::Traffic(TrafficAction::OpenTraffic))
+            .is_none()
+    );
     assert!(state.take_connections(104).is_none(), "not connected");
 }
 
@@ -263,14 +315,18 @@ fn connections_filter_matches_program_and_address_ignoring_case() {
     ] {
         assert!(
             state
-                .act(Action::SetConnectionsFilter(filter.to_owned()))
+                .act(Action::Traffic(TrafficAction::SetConnectionsFilter(
+                    filter.to_owned()
+                )))
                 .is_none()
         );
         assert_eq!(hosts(&state), expected, "{filter}");
     }
     assert!(
         state
-            .act(Action::SetConnectionsFilter("nothing".to_owned()))
+            .act(Action::Traffic(TrafficAction::SetConnectionsFilter(
+                "nothing".to_owned()
+            )))
             .is_none()
     );
     assert_eq!(state.connections_notice(), Some(ConnectionsNotice::NoMatch));
@@ -309,7 +365,11 @@ fn connection_routes_name_the_exit() {
 #[test]
 fn connections_empty_states_follow_the_session_and_the_answer() {
     let mut state = State::default();
-    assert!(state.act(Action::OpenTraffic).is_none());
+    assert!(
+        state
+            .act(Action::Traffic(TrafficAction::OpenTraffic))
+            .is_none()
+    );
     assert_eq!(
         state.connections_notice(),
         Some(ConnectionsNotice::Disconnected)
@@ -333,7 +393,9 @@ fn connections_empty_states_follow_the_session_and_the_answer() {
     assert_eq!(state.connections_notice(), None);
     assert!(
         state
-            .act(Action::SetConnectionsTab(ConnectionsTab::Closed))
+            .act(Action::Traffic(TrafficAction::SetConnectionsTab(
+                ConnectionsTab::Closed
+            )))
             .is_none()
     );
     assert_eq!(state.connections_notice(), Some(ConnectionsNotice::Empty));
@@ -354,7 +416,9 @@ fn connections_empty_states_follow_the_session_and_the_answer() {
         )],
         Vec::new(),
     ))));
-    state.reduce(WorkerEvent::Status(Status::default()));
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::Status(Status::default()),
+    ));
     assert_eq!(
         state.connections_notice(),
         Some(ConnectionsNotice::Disconnected)
@@ -377,8 +441,16 @@ fn an_old_answer_is_dropped_when_the_tab_is_opened_again() {
         )],
         Vec::new(),
     ))));
-    assert!(state.act(Action::ShowConnection).is_none());
-    assert!(state.act(Action::OpenTraffic).is_none());
+    assert!(
+        state
+            .act(Action::Connection(ConnectionAction::ShowConnection))
+            .is_none()
+    );
+    assert!(
+        state
+            .act(Action::Traffic(TrafficAction::OpenTraffic))
+            .is_none()
+    );
     assert!(state.take_connections(200).is_some());
     assert_eq!(state.connections_notice(), Some(ConnectionsNotice::Loading));
 }
@@ -409,7 +481,7 @@ fn program_names_are_read_once_per_path_and_cleared_on_disconnect() {
             rosetun_config::ConnectionRoute::Direct,
         )],
     ))));
-    let Some(Job::ProgramNames(paths)) = state.take_program_names() else {
+    let Some(Job::Traffic(TrafficJob::ProgramNames(paths))) = state.take_program_names() else {
         panic!("new paths are read");
     };
     assert_eq!(paths, [browser, game]);
@@ -424,17 +496,21 @@ fn program_names_are_read_once_per_path_and_cleared_on_disconnect() {
     assert_eq!(programs.name(Some(game)), "Game");
     assert_eq!(programs.name(None), tr!("connections-system-program"));
 
-    state.reduce(WorkerEvent::ProgramNames(vec![(
-        browser.to_owned(),
-        "Example Browser".to_owned(),
-    )]));
+    state.reduce(WorkerEvent::Traffic(
+        crate::worker::TrafficEvent::ProgramNames(vec![(
+            browser.to_owned(),
+            "Example Browser".to_owned(),
+        )]),
+    ));
     assert_eq!(
         state.traffic.connections.programs.name(Some(browser)),
         "Example Browser"
     );
     assert!(
         state
-            .act(Action::SetConnectionsFilter("example browser".to_owned()))
+            .act(Action::Traffic(TrafficAction::SetConnectionsFilter(
+                "example browser".to_owned()
+            )))
             .is_none()
     );
     assert_eq!(state.traffic.connections.visible().len(), 2);
@@ -453,36 +529,41 @@ fn program_names_are_read_once_per_path_and_cleared_on_disconnect() {
         "a read path is not read again"
     );
 
-    state.reduce(WorkerEvent::Status(Status::default()));
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::Status(Status::default()),
+    ));
     assert_eq!(
         state.traffic.connections.programs.name(Some(browser)),
         "browser",
         "cleared on disconnect"
     );
-    state.reduce(WorkerEvent::ProgramNames(vec![(
-        game.to_owned(),
-        "Late Game".to_owned(),
-    )]));
+    state.reduce(WorkerEvent::Traffic(
+        crate::worker::TrafficEvent::ProgramNames(vec![(game.to_owned(), "Late Game".to_owned())]),
+    ));
     assert_eq!(state.traffic.connections.programs.name(Some(game)), "Game");
 }
 
 fn answer(state: &mut State, now: u64, active: Vec<rosetun_config::LiveConnection>) {
     assert!(matches!(
         state.take_connections(now),
-        Some(Job::Connections)
+        Some(Job::Traffic(TrafficJob::Connections))
     ));
-    state.reduce(WorkerEvent::Connections {
-        result: Ok((active, Vec::new())),
-        received_ms: now * 1_000,
-    });
+    state.reduce(WorkerEvent::Traffic(
+        crate::worker::TrafficEvent::Connections {
+            result: Ok((active, Vec::new())),
+            received_ms: now * 1_000,
+        },
+    ));
 }
 
 /// An answer that arrived at `received_ms`, between the once-a-second requests.
 fn arrive_at(state: &mut State, received_ms: u64, active: Vec<rosetun_config::LiveConnection>) {
-    state.reduce(WorkerEvent::Connections {
-        result: Ok((active, Vec::new())),
-        received_ms,
-    });
+    state.reduce(WorkerEvent::Traffic(
+        crate::worker::TrafficEvent::Connections {
+            result: Ok((active, Vec::new())),
+            received_ms,
+        },
+    ));
 }
 
 fn with_bytes(
@@ -532,7 +613,9 @@ fn connections_group_by_program_with_one_group_for_no_program() {
 
     assert!(
         state
-            .act(Action::SetConnectionsView(ConnectionsView::All))
+            .act(Action::Traffic(TrafficAction::SetConnectionsView(
+                ConnectionsView::All
+            )))
             .is_none()
     );
     assert_eq!(state.traffic.connections.view, ConnectionsView::All);
@@ -581,7 +664,9 @@ fn connections_filter_by_route_and_by_exit() {
     ] {
         assert!(
             state
-                .act(Action::SetConnectionsRoute(filter.clone()))
+                .act(Action::Traffic(TrafficAction::SetConnectionsRoute(
+                    filter.clone()
+                )))
                 .is_none()
         );
         assert_eq!(hosts(&state), expected, "{filter:?}");
@@ -589,9 +674,9 @@ fn connections_filter_by_route_and_by_exit() {
 
     assert!(
         state
-            .act(Action::SetConnectionsRoute(RouteFilter::Exit(ExitId::new(
-                "gone"
-            ))))
+            .act(Action::Traffic(TrafficAction::SetConnectionsRoute(
+                RouteFilter::Exit(ExitId::new("gone"))
+            )))
             .is_none()
     );
     assert_eq!(
@@ -600,12 +685,16 @@ fn connections_filter_by_route_and_by_exit() {
     );
     assert!(
         state
-            .act(Action::SetConnectionsRoute(RouteFilter::Direct))
+            .act(Action::Traffic(TrafficAction::SetConnectionsRoute(
+                RouteFilter::Direct
+            )))
             .is_none()
     );
     assert!(
         state
-            .act(Action::SetConnectionsFilter("example.com".to_owned()))
+            .act(Action::Traffic(TrafficAction::SetConnectionsFilter(
+                "example.com".to_owned()
+            )))
             .is_none()
     );
     assert_eq!(state.connections_notice(), Some(ConnectionsNotice::NoMatch));
@@ -820,10 +909,16 @@ fn expanded_programs_stay_open_across_answers() {
     assert_eq!(state.traffic.connections.rows().len(), 2, "collapsed");
     assert!(
         state
-            .act(Action::ToggleProgramGroup(Some(browser.to_owned())))
+            .act(Action::Traffic(TrafficAction::ToggleProgramGroup(Some(
+                browser.to_owned()
+            ))))
             .is_none()
     );
-    assert!(state.act(Action::ToggleProgramGroup(None)).is_none());
+    assert!(
+        state
+            .act(Action::Traffic(TrafficAction::ToggleProgramGroup(None)))
+            .is_none()
+    );
 
     answer(&mut state, 101, connections());
     let shape: Vec<_> = state
@@ -847,7 +942,11 @@ fn expanded_programs_stay_open_across_answers() {
         ]
     );
 
-    assert!(state.act(Action::ToggleProgramGroup(None)).is_none());
+    assert!(
+        state
+            .act(Action::Traffic(TrafficAction::ToggleProgramGroup(None)))
+            .is_none()
+    );
     assert_eq!(state.traffic.connections.rows().len(), 4);
 }
 
@@ -864,7 +963,9 @@ fn selection_follows_the_id_stays_when_closed_and_clears_when_gone() {
     );
     assert!(
         state
-            .act(Action::SelectConnection(Some("example.com-id".to_owned())))
+            .act(Action::Traffic(TrafficAction::SelectConnection(Some(
+                "example.com-id".to_owned()
+            ))))
             .is_none()
     );
     assert_eq!(
@@ -877,7 +978,9 @@ fn selection_follows_the_id_stays_when_closed_and_clears_when_gone() {
     );
     assert!(
         state
-            .act(Action::SelectConnection(Some(String::new())))
+            .act(Action::Traffic(TrafficAction::SelectConnection(Some(
+                String::new()
+            ))))
             .is_none()
     );
     assert_eq!(
@@ -886,7 +989,9 @@ fn selection_follows_the_id_stays_when_closed_and_clears_when_gone() {
     );
     assert!(
         state
-            .act(Action::SelectConnection(Some("example.com-id".to_owned())))
+            .act(Action::Traffic(TrafficAction::SelectConnection(Some(
+                "example.com-id".to_owned()
+            ))))
             .is_none()
     );
 
@@ -913,7 +1018,7 @@ fn selection_follows_the_id_stays_when_closed_and_clears_when_gone() {
     closed.end_unix_ms = Some(2_000);
     assert!(matches!(
         state.take_connections(102),
-        Some(Job::Connections)
+        Some(Job::Traffic(TrafficJob::Connections))
     ));
     state.reduce(arrived(Ok((Vec::new(), vec![closed]))));
     assert!(
@@ -958,8 +1063,12 @@ fn creating_a_rule_from_a_connection_opens_the_filled_dialog() {
     let path = r"C:\Program Files\Example\browser.exe";
     let open = |matcher: RuleMatcher| {
         let mut state = state_with_rules();
-        assert!(state.act(Action::OpenTraffic).is_none());
-        let job = state.act(Action::OpenAddRuleFor(matcher));
+        assert!(
+            state
+                .act(Action::Traffic(TrafficAction::OpenTraffic))
+                .is_none()
+        );
+        let job = state.act(Action::Rules(RulesAction::OpenAddRuleFor(matcher)));
         assert_eq!(state.screen, Screen::Rules);
         assert_eq!(
             state.rules.screen.selected_set,
@@ -984,7 +1093,7 @@ fn creating_a_rule_from_a_connection_opens_the_filled_dialog() {
     assert_eq!(dialog.address_text(), "192.0.2.10/32");
 
     let (state, job) = open(program_rule(path));
-    assert!(matches!(job, Some(Job::LoadProcesses(_))));
+    assert!(matches!(job, Some(Job::Rules(RulesJob::LoadProcesses(_)))));
     let dialog = state.rules.screen.add.as_ref().unwrap();
     assert_eq!(dialog.kind, RuleInputKind::Process);
     assert_eq!(dialog.chosen.len(), 1);
@@ -1004,7 +1113,7 @@ fn closing_sends_the_id_once_and_only_for_an_active_connection() {
     closed.end_unix_ms = Some(2_000);
     assert!(matches!(
         state.take_connections(100),
-        Some(Job::Connections)
+        Some(Job::Traffic(TrafficJob::Connections))
     ));
     state.reduce(arrived(Ok((
         vec![live("example.com", None, ConnectionRoute::Proxy)],
@@ -1013,18 +1122,22 @@ fn closing_sends_the_id_once_and_only_for_an_active_connection() {
 
     assert!(
         state
-            .act(Action::CloseConnection("example.net-id".to_owned()))
+            .act(Action::Traffic(TrafficAction::CloseConnection(
+                "example.net-id".to_owned()
+            )))
             .is_none(),
         "a closed connection cannot be closed"
     );
     assert!(
         state
-            .act(Action::CloseConnection("unknown".to_owned()))
+            .act(Action::Traffic(TrafficAction::CloseConnection(
+                "unknown".to_owned()
+            )))
             .is_none()
     );
-    let Some(Job::CloseConnection(id)) =
-        state.act(Action::CloseConnection("example.com-id".to_owned()))
-    else {
+    let Some(Job::Traffic(TrafficJob::CloseConnection(id))) = state.act(Action::Traffic(
+        TrafficAction::CloseConnection("example.com-id".to_owned()),
+    )) else {
         panic!("an active connection is closed through the worker");
     };
     assert_eq!(id, "example.com-id");
@@ -1034,22 +1147,30 @@ fn closing_sends_the_id_once_and_only_for_an_active_connection() {
     );
     assert!(
         state
-            .act(Action::CloseConnection("example.com-id".to_owned()))
+            .act(Action::Traffic(TrafficAction::CloseConnection(
+                "example.com-id".to_owned()
+            )))
             .is_none(),
         "one request at a time"
     );
 
-    state.reduce(WorkerEvent::CloseConnection(Err(
-        HelperCommandError::Client(ClientError::Closed),
-    )));
+    state.reduce(WorkerEvent::Traffic(
+        crate::worker::TrafficEvent::CloseConnection(Err(HelperCommandError::Client(
+            ClientError::Closed,
+        ))),
+    ));
     assert_eq!(state.traffic.connections.closing, None);
     assert!(state.operation_error.is_some(), "shown as other errors are");
 
     assert!(matches!(
-        state.act(Action::CloseConnection("example.com-id".to_owned())),
-        Some(Job::CloseConnection(_))
+        state.act(Action::Traffic(TrafficAction::CloseConnection(
+            "example.com-id".to_owned()
+        ))),
+        Some(Job::Traffic(TrafficJob::CloseConnection(_)))
     ));
-    state.reduce(WorkerEvent::CloseConnection(Ok(())));
+    state.reduce(WorkerEvent::Traffic(
+        crate::worker::TrafficEvent::CloseConnection(Ok(())),
+    ));
     assert_eq!(state.traffic.connections.closing, None);
     assert_eq!(state.operation_error, None);
 }
@@ -1100,7 +1221,11 @@ fn a_held_order_keeps_programs_in_place_and_puts_new_ones_last() {
         ],
     );
     assert_eq!(group_order(&state), paths(&[one, two, three]));
-    assert!(state.act(Action::HoldConnectionOrder(true)).is_none());
+    assert!(
+        state
+            .act(Action::Traffic(TrafficAction::HoldConnectionOrder(true)))
+            .is_none()
+    );
     assert!(state.traffic.connections.order_held());
 
     answer(
@@ -1124,7 +1249,11 @@ fn a_held_order_keeps_programs_in_place_and_puts_new_ones_last() {
         "two is gone, the new ones follow by speed"
     );
 
-    assert!(state.act(Action::HoldConnectionOrder(false)).is_none());
+    assert!(
+        state
+            .act(Action::Traffic(TrafficAction::HoldConnectionOrder(false)))
+            .is_none()
+    );
     assert!(!state.traffic.connections.order_held());
     assert_eq!(group_order(&state), paths(&[three, one, five, four]));
 }
@@ -1138,19 +1267,29 @@ fn a_new_list_or_a_disconnect_releases_the_held_order() {
         vec![downloading("one.example", r"C:\one.exe", 0)],
     );
     for action in [
-        Action::SetConnectionsFilter("one".to_owned()),
-        Action::SetConnectionsRoute(RouteFilter::Proxy),
-        Action::SetConnectionsView(ConnectionsView::All),
-        Action::SetConnectionsTab(ConnectionsTab::Closed),
+        Action::Traffic(TrafficAction::SetConnectionsFilter("one".to_owned())),
+        Action::Traffic(TrafficAction::SetConnectionsRoute(RouteFilter::Proxy)),
+        Action::Traffic(TrafficAction::SetConnectionsView(ConnectionsView::All)),
+        Action::Traffic(TrafficAction::SetConnectionsTab(ConnectionsTab::Closed)),
     ] {
-        assert!(state.act(Action::HoldConnectionOrder(true)).is_none());
+        assert!(
+            state
+                .act(Action::Traffic(TrafficAction::HoldConnectionOrder(true)))
+                .is_none()
+        );
         assert!(state.traffic.connections.order_held());
         assert!(state.act(action).is_none());
         assert!(!state.traffic.connections.order_held());
     }
 
-    assert!(state.act(Action::HoldConnectionOrder(true)).is_none());
-    state.reduce(WorkerEvent::Status(Status::default()));
+    assert!(
+        state
+            .act(Action::Traffic(TrafficAction::HoldConnectionOrder(true)))
+            .is_none()
+    );
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::Status(Status::default()),
+    ));
     assert!(!state.traffic.connections.order_held());
 }
 
@@ -1180,7 +1319,9 @@ fn connections_keep_the_service_order_whatever_their_speed() {
     );
     assert!(
         state
-            .act(Action::ToggleProgramGroup(Some(browser.to_owned())))
+            .act(Action::Traffic(TrafficAction::ToggleProgramGroup(Some(
+                browser.to_owned()
+            ))))
             .is_none()
     );
     answer(

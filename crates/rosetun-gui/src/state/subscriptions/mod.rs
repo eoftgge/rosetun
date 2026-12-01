@@ -403,7 +403,9 @@ impl State {
                 .insert(id.clone(), now);
             self.operations.updating.insert(id.clone());
             self.subscriptions.outcomes.remove(&id);
-            return Some(Job::Update(id));
+            return Some(Job::Subscriptions(crate::state::SubscriptionsJob::Update(
+                id,
+            )));
         }
 
         if !self.config.interface.auto_update_lists {
@@ -430,7 +432,7 @@ impl State {
             .list_auto_update_attempts
             .insert(id.clone(), now);
         self.operations.updating_lists.insert(id.clone());
-        Some(Job::UpdateList(id))
+        Some(Job::Lists(crate::state::ListsJob::UpdateList(id)))
     }
 
     pub(crate) fn subscription_busy(&self, id: &SubscriptionId) -> bool {
@@ -520,7 +522,9 @@ impl State {
 
     pub(super) fn reduce_subscriptions(&mut self, event: WorkerEvent) {
         match event {
-            WorkerEvent::ConfigFilePicked(result) => {
+            WorkerEvent::Subscriptions(crate::worker::SubscriptionsEvent::ConfigFilePicked(
+                result,
+            )) => {
                 if let Some(dialog) = &mut self.subscriptions.add {
                     dialog.picking_config_file = false;
                     match result {
@@ -541,36 +545,43 @@ impl State {
                     }
                 }
             }
-            WorkerEvent::Add(result) => match result {
-                Ok((subscription, report)) => {
-                    if let Some(routing) = report.routing.as_deref().cloned() {
-                        self.lists.pending_happ_routing =
-                            Some((self.text(&subscription.name), routing));
+            WorkerEvent::Subscriptions(crate::worker::SubscriptionsEvent::Add(result)) => {
+                match result {
+                    Ok((subscription, report)) => {
+                        if let Some(routing) = report.routing.as_deref().cloned() {
+                            self.lists.pending_happ_routing =
+                                Some((self.text(&subscription.name), routing));
+                        }
+                        self.subscriptions.expanded.insert(subscription.id.clone());
+                        self.subscriptions
+                            .outcomes
+                            .insert(subscription.id, UpdateOutcome::Success(report));
+                        self.subscriptions.add = None;
                     }
-                    self.subscriptions.expanded.insert(subscription.id.clone());
-                    self.subscriptions
-                        .outcomes
-                        .insert(subscription.id, UpdateOutcome::Success(report));
-                    self.subscriptions.add = None;
-                }
-                Err(error) => {
-                    if let Some(dialog) = &mut self.subscriptions.add {
-                        dialog.busy = false;
-                        dialog.error = Some(error);
+                    Err(error) => {
+                        if let Some(dialog) = &mut self.subscriptions.add {
+                            dialog.busy = false;
+                            dialog.error = Some(error);
+                        }
                     }
                 }
-            },
-            WorkerEvent::Update { id, result } => {
+            }
+            WorkerEvent::Subscriptions(crate::worker::SubscriptionsEvent::Update {
+                id,
+                result,
+            }) => {
                 self.operations.updating.remove(&id);
                 self.update_result(id, result);
             }
-            event @ (WorkerEvent::Ping { .. }
-            | WorkerEvent::PingDone(_)
-            | WorkerEvent::FullCheck { .. }) => self.reduce_subscription_check(event),
-            WorkerEvent::UpdateAll {
+            event @ WorkerEvent::Subscriptions(
+                crate::worker::SubscriptionsEvent::Ping { .. }
+                | crate::worker::SubscriptionsEvent::PingDone(_)
+                | crate::worker::SubscriptionsEvent::FullCheck { .. },
+            ) => self.reduce_subscription_check(event),
+            WorkerEvent::Subscriptions(crate::worker::SubscriptionsEvent::UpdateAll {
                 subscriptions,
                 lists,
-            } => {
+            }) => {
                 self.operations.update_all = false;
                 match subscriptions {
                     Ok(results) => {
@@ -603,7 +614,10 @@ impl State {
                     }
                 }
             }
-            WorkerEvent::Remove { id, result } => {
+            WorkerEvent::Subscriptions(crate::worker::SubscriptionsEvent::Remove {
+                id,
+                result,
+            }) => {
                 self.operations.removing = false;
                 match result {
                     Ok(()) => {
@@ -622,7 +636,9 @@ impl State {
                     }
                 }
             }
-            WorkerEvent::RenameSubscription(result) => {
+            WorkerEvent::Subscriptions(crate::worker::SubscriptionsEvent::RenameSubscription(
+                result,
+            )) => {
                 self.operations.renaming = false;
                 match result {
                     Ok(()) => self.subscriptions.rename = None,
@@ -639,7 +655,9 @@ impl State {
                     }
                 }
             }
-            WorkerEvent::MoveSubscription(result) => {
+            WorkerEvent::Subscriptions(crate::worker::SubscriptionsEvent::MoveSubscription(
+                result,
+            )) => {
                 self.operations.moving_subscription = false;
                 self.operation_error = result.err().map(|error| {
                     self.text(&errors::move_subscription(crate::i18n::language(), &error))
@@ -651,7 +669,7 @@ impl State {
 
     pub(super) fn act_subscriptions(&mut self, action: Action) -> Option<Job> {
         match action {
-            Action::RevealServer => {
+            Action::Subscriptions(crate::state::SubscriptionsAction::RevealServer) => {
                 self.subscriptions.reveal = None;
                 if let Some((subscription, node)) = self.config.active_node() {
                     let id = subscription.id.clone();
@@ -661,18 +679,23 @@ impl State {
                     self.subscriptions.expanded.insert(subscription.id.clone());
                 }
             }
-            Action::RevealDone => {
+            Action::Subscriptions(crate::state::SubscriptionsAction::RevealDone) => {
                 self.subscriptions.reveal = None;
                 self.subscriptions.reveal_card = None;
             }
             #[cfg(any(windows, target_os = "linux", test))]
-            Action::OpenLink(link) => return self.open_link(link),
-            Action::ToggleExpanded(id) => {
+            Action::Subscriptions(crate::state::SubscriptionsAction::OpenLink(link)) => {
+                return self.open_link(link);
+            }
+            Action::Subscriptions(crate::state::SubscriptionsAction::ToggleExpanded(id)) => {
                 if !self.subscriptions.expanded.remove(&id) {
                     self.subscriptions.expanded.insert(id);
                 }
             }
-            Action::DropSubscription(id, slot) => {
+            Action::Subscriptions(crate::state::SubscriptionsAction::DropSubscription(
+                id,
+                slot,
+            )) => {
                 if self.can_reorder_subscriptions()
                     && let Some(from) = self
                         .config
@@ -683,15 +706,17 @@ impl State {
                 {
                     self.operations.moving_subscription = true;
                     self.operation_error = None;
-                    return Some(Job::MoveSubscription(id, to));
+                    return Some(Job::Subscriptions(
+                        crate::state::SubscriptionsJob::MoveSubscription(id, to),
+                    ));
                 }
             }
-            Action::OpenAdd => {
+            Action::Subscriptions(crate::state::SubscriptionsAction::OpenAdd) => {
                 if self.subscriptions.add.is_none() {
                     self.subscriptions.add = Some(AddDialog::default());
                 }
             }
-            Action::CancelAdd => {
+            Action::Subscriptions(crate::state::SubscriptionsAction::CancelAdd) => {
                 if self
                     .subscriptions
                     .add
@@ -701,7 +726,7 @@ impl State {
                     self.subscriptions.add = None;
                 }
             }
-            Action::PickConfigFile => {
+            Action::Subscriptions(crate::state::SubscriptionsAction::PickConfigFile) => {
                 if let Some(dialog) = &mut self.subscriptions.add
                     && !dialog.busy
                     && !dialog.picking_config_file
@@ -709,10 +734,12 @@ impl State {
                 {
                     dialog.picking_config_file = true;
                     dialog.config_file_error = None;
-                    return Some(Job::PickConfigFile);
+                    return Some(Job::Subscriptions(
+                        crate::state::SubscriptionsJob::PickConfigFile,
+                    ));
                 }
             }
-            Action::SubmitAdd => {
+            Action::Subscriptions(crate::state::SubscriptionsAction::SubmitAdd) => {
                 if let Some(dialog) = &mut self.subscriptions.add
                     && !dialog.busy
                     && !dialog.qr.busy()
@@ -727,11 +754,13 @@ impl State {
                         dialog.config_file_error = None;
                         let name =
                             (!dialog.name.trim().is_empty()).then(|| dialog.name.trim().to_owned());
-                        return Some(Job::ImportConfig {
-                            body: dialog.config_text.clone(),
-                            name,
-                            default_name: tr!("import-tab-config"),
-                        });
+                        return Some(Job::Subscriptions(
+                            crate::state::SubscriptionsJob::ImportConfig {
+                                body: dialog.config_text.clone(),
+                                name,
+                                default_name: tr!("import-tab-config"),
+                            },
+                        ));
                     }
                     if dialog.proxy_tab {
                         let port = dialog.proxy_port_value();
@@ -748,9 +777,11 @@ impl State {
                             return None;
                         }
                         dialog.busy = true;
-                        return Some(Job::SaveProxy(
-                            dialog.editing_proxy.clone(),
-                            Box::new(node.clone()),
+                        return Some(Job::Subscriptions(
+                            crate::state::SubscriptionsJob::SaveProxy(
+                                dialog.editing_proxy.clone(),
+                                Box::new(node.clone()),
+                            ),
                         ));
                     }
                     if !dialog.user_agent_valid() {
@@ -771,11 +802,11 @@ impl State {
                         self.subscriptions.add = None;
                         self.lists.importing_happ_routing = true;
                         self.operation_error = None;
-                        return Some(Job::ImportHappRouting {
+                        return Some(Job::Lists(crate::state::ListsJob::ImportHappRouting {
                             routing: Box::new(routing),
                             fallback_name,
                             activate,
-                        });
+                        }));
                     }
                     match rosetun_core::normalize_subscription_url(&dialog.url) {
                         Ok(input) => {
@@ -784,36 +815,48 @@ impl State {
                             let name = (!dialog.name.trim().is_empty())
                                 .then(|| dialog.name.trim().to_owned());
                             let user_agent = dialog.user_agent.effective_value();
-                            return Some(Job::Add {
+                            return Some(Job::Subscriptions(crate::state::SubscriptionsJob::Add {
                                 input,
                                 options: AddOptions {
                                     name,
                                     user_agent,
                                     send_hwid: dialog.send_hwid,
                                 },
-                            });
+                            }));
                         }
                         Err(error) => dialog.error = Some(AddFromUrlError::Url(error)),
                     }
                 }
             }
-            Action::Update(id) => {
+            Action::Subscriptions(crate::state::SubscriptionsAction::Update(id)) => {
                 if self.config.subscriptions.iter().any(|subscription| {
                     subscription.id == id && rosetun_core::is_local_proxy(subscription)
                 }) {
-                    return self.act_subscriptions(Action::RequestRename(id));
+                    return self.act_subscriptions(Action::Subscriptions(
+                        crate::state::SubscriptionsAction::RequestRename(id),
+                    ));
                 }
                 if !self.subscription_busy(&id) {
                     self.operations.updating.insert(id.clone());
                     self.subscriptions.outcomes.remove(&id);
-                    return Some(Job::Update(id));
+                    return Some(Job::Subscriptions(crate::state::SubscriptionsJob::Update(
+                        id,
+                    )));
                 }
             }
-            Action::Ping(id) => return self.start_check(id, None, false),
-            Action::PingNode(id, node) => return self.start_check(id, Some(node), false),
-            Action::FullCheck(id) => return self.start_check(id, None, true),
-            Action::FullCheckNode(id, node) => return self.start_check(id, Some(node), true),
-            Action::UpdateAll => {
+            Action::Subscriptions(crate::state::SubscriptionsAction::Ping(id)) => {
+                return self.start_check(id, None, false);
+            }
+            Action::Subscriptions(crate::state::SubscriptionsAction::PingNode(id, node)) => {
+                return self.start_check(id, Some(node), false);
+            }
+            Action::Subscriptions(crate::state::SubscriptionsAction::FullCheck(id)) => {
+                return self.start_check(id, None, true);
+            }
+            Action::Subscriptions(crate::state::SubscriptionsAction::FullCheckNode(id, node)) => {
+                return self.start_check(id, Some(node), true);
+            }
+            Action::Subscriptions(crate::state::SubscriptionsAction::UpdateAll) => {
                 if self.config_ready
                     && (!self.config.subscriptions.is_empty()
                         || self
@@ -828,20 +871,22 @@ impl State {
                 {
                     self.operations.update_all = true;
                     self.subscriptions.outcomes.clear();
-                    return Some(Job::UpdateAll);
+                    return Some(Job::Subscriptions(
+                        crate::state::SubscriptionsJob::UpdateAll,
+                    ));
                 }
             }
-            Action::RequestRemove(id) => {
+            Action::Subscriptions(crate::state::SubscriptionsAction::RequestRemove(id)) => {
                 if !self.subscription_busy(&id) && !self.operations.removing {
                     self.subscriptions.remove = Some(RemoveDialog { id, error: None });
                 }
             }
-            Action::CancelRemove => {
+            Action::Subscriptions(crate::state::SubscriptionsAction::CancelRemove) => {
                 if !self.operations.removing {
                     self.subscriptions.remove = None;
                 }
             }
-            Action::ConfirmRemove => {
+            Action::Subscriptions(crate::state::SubscriptionsAction::ConfirmRemove) => {
                 if let Some(dialog) = &mut self.subscriptions.remove
                     && !self.operations.removing
                     && !self.operations.update_all
@@ -849,10 +894,12 @@ impl State {
                 {
                     self.operations.removing = true;
                     dialog.error = None;
-                    return Some(Job::Remove(dialog.id.clone()));
+                    return Some(Job::Subscriptions(crate::state::SubscriptionsJob::Remove(
+                        dialog.id.clone(),
+                    )));
                 }
             }
-            Action::RequestRename(id) => {
+            Action::Subscriptions(crate::state::SubscriptionsAction::RequestRename(id)) => {
                 if self.config_ready
                     && self.subscriptions.add.is_none()
                     && let Some(subscription) =
@@ -891,12 +938,12 @@ impl State {
                     });
                 }
             }
-            Action::CancelRename => {
+            Action::Subscriptions(crate::state::SubscriptionsAction::CancelRename) => {
                 if !self.operations.renaming {
                     self.subscriptions.rename = None;
                 }
             }
-            Action::SubmitRename => {
+            Action::Subscriptions(crate::state::SubscriptionsAction::SubmitRename) => {
                 if let Some(dialog) = &mut self.subscriptions.rename
                     && !self.operations.renaming
                 {
@@ -911,10 +958,12 @@ impl State {
                             } else {
                                 self.operations.renaming = true;
                                 dialog.error = None;
-                                return Some(Job::RenameSubscription(
-                                    dialog.id.clone(),
-                                    name.to_owned(),
-                                    user_agent,
+                                return Some(Job::Subscriptions(
+                                    crate::state::SubscriptionsJob::RenameSubscription(
+                                        dialog.id.clone(),
+                                        name.to_owned(),
+                                        user_agent,
+                                    ),
                                 ));
                             }
                         } else {
@@ -926,7 +975,7 @@ impl State {
                     }
                 }
             }
-            Action::DismissOutcome(id) => {
+            Action::Subscriptions(crate::state::SubscriptionsAction::DismissOutcome(id)) => {
                 self.subscriptions.outcomes.remove(&id);
             }
             _ => unreachable!("only subscription actions are dispatched here"),

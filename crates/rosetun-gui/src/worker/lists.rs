@@ -49,7 +49,7 @@ impl WorkerDispatcher {
             emit(
                 &publisher.tx,
                 &publisher.repaint,
-                WorkerEvent::ListAvailability { revision, result },
+                WorkerEvent::Lists(ListsEvent::ListAvailability { revision, result }),
             );
         });
     }
@@ -62,7 +62,7 @@ impl WorkerDispatcher {
                     emit(
                         &publisher.tx,
                         &publisher.repaint,
-                        WorkerEvent::FileDialogUnavailable,
+                        WorkerEvent::Lists(ListsEvent::FileDialogUnavailable),
                     );
                     None
                 }
@@ -70,7 +70,7 @@ impl WorkerDispatcher {
             emit(
                 &publisher.tx,
                 &publisher.repaint,
-                WorkerEvent::BrowsedListFile(path),
+                WorkerEvent::Lists(ListsEvent::BrowsedListFile(path)),
             );
         });
     }
@@ -84,7 +84,7 @@ impl WorkerDispatcher {
             if let Err(error) = &result {
                 subscriptions::log_list_error("add", error);
             }
-            WorkerEvent::AddList(result)
+            WorkerEvent::Lists(ListsEvent::AddList(result))
         });
     }
 
@@ -96,7 +96,7 @@ impl WorkerDispatcher {
             if let Err(error) = &result {
                 subscriptions::log_list_error("add", error);
             }
-            WorkerEvent::AddList(result)
+            WorkerEvent::Lists(ListsEvent::AddList(result))
         });
     }
 
@@ -106,11 +106,11 @@ impl WorkerDispatcher {
             if let Err(error) = &result {
                 subscriptions::log_list_error("update", error);
             }
-            WorkerEvent::UpdateList {
+            WorkerEvent::Lists(ListsEvent::UpdateList {
                 id,
                 result,
                 manual: true,
-            }
+            })
         });
     }
 
@@ -122,7 +122,7 @@ impl WorkerDispatcher {
                     emit(
                         &publisher.tx,
                         &publisher.repaint,
-                        WorkerEvent::FileDialogUnavailable,
+                        WorkerEvent::Lists(ListsEvent::FileDialogUnavailable),
                     );
                     None
                 }
@@ -131,7 +131,7 @@ impl WorkerDispatcher {
                 emit(
                     &publisher.tx,
                     &publisher.repaint,
-                    WorkerEvent::FileListUpdateCancelled(id),
+                    WorkerEvent::Lists(ListsEvent::FileListUpdateCancelled(id)),
                 );
                 return;
             };
@@ -146,23 +146,28 @@ impl WorkerDispatcher {
             if let Err(error) = &result {
                 subscriptions::log_list_error("update", error);
             }
-            publisher.complete(WorkerEvent::UpdateList {
+            publisher.complete(WorkerEvent::Lists(ListsEvent::UpdateList {
                 id,
                 result,
                 manual: true,
-            });
+            }));
         });
     }
 
     pub(crate) fn rename_list(&self, id: ListId, name: String, auto_update: bool) {
         self.spawn_complete("rosetun-rename-list", move |store| {
-            WorkerEvent::RenameList(update_list_settings(store, &id, &name, auto_update))
+            WorkerEvent::Lists(ListsEvent::RenameList(update_list_settings(
+                store,
+                &id,
+                &name,
+                auto_update,
+            )))
         });
     }
 
     pub(crate) fn remove_list(&self, id: ListId) {
         self.spawn_complete("rosetun-remove-list", move |store| {
-            WorkerEvent::RemoveList(remove_list(store, &id))
+            WorkerEvent::Lists(ListsEvent::RemoveList(remove_list(store, &id)))
         });
     }
 
@@ -183,7 +188,7 @@ impl WorkerDispatcher {
             if let Err(error) = &result {
                 subscriptions::log_list_error("happ routing import", error);
             }
-            WorkerEvent::ImportHappRouting(result)
+            WorkerEvent::Lists(ListsEvent::ImportHappRouting(result))
         });
     }
 }

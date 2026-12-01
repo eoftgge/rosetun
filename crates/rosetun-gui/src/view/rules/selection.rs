@@ -21,18 +21,20 @@ pub(super) fn clear_selection_on_click_away(
         || actions.iter().any(|action| {
             matches!(
                 action,
-                Action::OpenRulesExport(_)
-                    | Action::ReadRulesImport(_)
-                    | Action::SelectRule { .. }
-                    | Action::DropRule(_, _)
-                    | Action::DropRules(_, _)
-                    | Action::MoveSelectedRulesToTop
-                    | Action::MoveSelectedRulesToEnd
-                    | Action::DeleteSelectedRules
-                    | Action::OpenGroupSelection
-                    | Action::AddRulesToGroup(_, _)
-                    | Action::ToggleGroupExpanded(_)
-                    | Action::ClearRuleSelection
+                Action::Rules(
+                    crate::state::RulesAction::OpenRulesExport(_)
+                        | crate::state::RulesAction::ReadRulesImport(_)
+                        | crate::state::RulesAction::SelectRule { .. }
+                        | crate::state::RulesAction::DropRule(_, _)
+                        | crate::state::RulesAction::DropRules(_, _)
+                        | crate::state::RulesAction::MoveSelectedRulesToTop
+                        | crate::state::RulesAction::MoveSelectedRulesToEnd
+                        | crate::state::RulesAction::DeleteSelectedRules
+                        | crate::state::RulesAction::OpenGroupSelection
+                        | crate::state::RulesAction::AddRulesToGroup(_, _)
+                        | crate::state::RulesAction::ToggleGroupExpanded(_)
+                        | crate::state::RulesAction::ClearRuleSelection,
+                )
             )
         })
     {
@@ -46,7 +48,7 @@ pub(super) fn clear_selection_on_click_away(
             .flatten()
     });
     if click.is_some_and(|pos| !selection_regions.iter().any(|rect| rect.contains(pos))) {
-        actions.push(Action::ClearRuleSelection);
+        actions.push(Action::Rules(crate::state::RulesAction::ClearRuleSelection));
     }
 }
 
@@ -86,11 +88,17 @@ fn selection_toolbar(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>
     let count = state.rules.screen.selected_rules.len();
     ui.label(RichText::new(i18n::selected_rule_count(count)).color(theme::palette().text_muted));
     if widgets::outline_button_compact(ui, &tr!("group-selected"), can_edit).clicked() {
-        actions.push(Action::OpenGroupSelection);
+        actions.push(Action::Rules(crate::state::RulesAction::OpenGroupSelection));
     }
     for (label, action) in [
-        (tr!("move-selected-to-top"), Action::MoveSelectedRulesToTop),
-        (tr!("move-to-end"), Action::MoveSelectedRulesToEnd),
+        (
+            tr!("move-selected-to-top"),
+            Action::Rules(crate::state::RulesAction::MoveSelectedRulesToTop),
+        ),
+        (
+            tr!("move-to-end"),
+            Action::Rules(crate::state::RulesAction::MoveSelectedRulesToEnd),
+        ),
     ] {
         let button = widgets::outline_button_compact(ui, &label, can_move);
         let button = if state.rules.screen.filter.is_active() {
@@ -113,7 +121,9 @@ fn selection_toolbar(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>
         })
         .inner;
     if delete.clicked() {
-        actions.push(Action::DeleteSelectedRules);
+        actions.push(Action::Rules(
+            crate::state::RulesAction::DeleteSelectedRules,
+        ));
     }
 }
 
@@ -143,21 +153,27 @@ pub(super) fn selection_shortcuts(
     let pressed = |modifiers, key| ctx.input_mut(|input| input.consume_key(modifiers, key));
     let redo = egui::Modifiers::COMMAND | egui::Modifiers::SHIFT;
     if pressed(redo, egui::Key::Z) || pressed(egui::Modifiers::COMMAND, egui::Key::Y) {
-        actions.push(Action::RedoRules);
+        actions.push(Action::Rules(crate::state::RulesAction::RedoRules));
     } else if pressed(egui::Modifiers::COMMAND, egui::Key::Z) {
-        actions.push(Action::UndoRules);
+        actions.push(Action::Rules(crate::state::RulesAction::UndoRules));
     } else if pressed(egui::Modifiers::COMMAND, egui::Key::A) {
-        actions.push(Action::SelectVisibleRules);
+        actions.push(Action::Rules(crate::state::RulesAction::SelectVisibleRules));
     } else if selected && pressed(egui::Modifiers::NONE, egui::Key::Escape) {
-        actions.push(Action::ClearRuleSelection);
+        actions.push(Action::Rules(crate::state::RulesAction::ClearRuleSelection));
     } else if selected && pressed(egui::Modifiers::NONE, egui::Key::ArrowDown) {
-        actions.push(Action::StepRuleSelection { down: true });
+        actions.push(Action::Rules(
+            crate::state::RulesAction::StepRuleSelection { down: true },
+        ));
     } else if selected && pressed(egui::Modifiers::NONE, egui::Key::ArrowUp) {
-        actions.push(Action::StepRuleSelection { down: false });
+        actions.push(Action::Rules(
+            crate::state::RulesAction::StepRuleSelection { down: false },
+        ));
     } else if selected
         && state.can_edit_rules()
         && pressed(egui::Modifiers::NONE, egui::Key::Delete)
     {
-        actions.push(Action::DeleteSelectedRules);
+        actions.push(Action::Rules(
+            crate::state::RulesAction::DeleteSelectedRules,
+        ));
     }
 }

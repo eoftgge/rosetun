@@ -3,25 +3,30 @@ use super::*;
 impl WorkerDispatcher {
     pub(crate) fn set_interface_scale(&self, percent: u16) {
         self.spawn_complete("rosetun-set-interface-scale", move |store| {
-            WorkerEvent::SetInterfaceScale(set_interface_scale(store, percent))
+            WorkerEvent::Settings(SettingsEvent::SetInterfaceScale(set_interface_scale(
+                store, percent,
+            )))
         });
     }
 
     pub(crate) fn set_language(&self, language: LanguageSetting) {
         self.spawn_complete("rosetun-set-language", move |store| {
-            WorkerEvent::SetLanguage(set_language(store, language))
+            WorkerEvent::Settings(SettingsEvent::SetLanguage(set_language(store, language)))
         });
     }
 
     pub(crate) fn set_accent(&self, accent: AccentPreset) {
         self.spawn_complete("rosetun-set-accent", move |store| {
-            WorkerEvent::SetAccent(set_accent(store, accent))
+            WorkerEvent::Settings(SettingsEvent::SetAccent(set_accent(store, accent)))
         });
     }
 
     pub(crate) fn change_setting(&self, change: SettingChange) {
         self.spawn_complete("rosetun-change-setting", move |store| {
-            WorkerEvent::Setting(change, rosetun_core::change_setting(store, change))
+            WorkerEvent::Settings(SettingsEvent::Setting(
+                change,
+                rosetun_core::change_setting(store, change),
+            ))
         });
     }
 
@@ -36,7 +41,7 @@ impl WorkerDispatcher {
             emit(
                 &publisher.tx,
                 &publisher.repaint,
-                WorkerEvent::AutostartLoaded(result),
+                WorkerEvent::Settings(SettingsEvent::AutostartLoaded(result)),
             );
         });
     }
@@ -64,7 +69,7 @@ impl WorkerDispatcher {
             emit(
                 &publisher.tx,
                 &publisher.repaint,
-                WorkerEvent::SetAutostart(result),
+                WorkerEvent::Settings(SettingsEvent::SetAutostart(result)),
             );
         });
     }
@@ -91,7 +96,10 @@ impl WorkerDispatcher {
 
     pub(crate) fn skip_version(&self, version: String) {
         self.spawn_complete("rosetun-skip-version", move |store| {
-            WorkerEvent::SkipVersion(rosetun_core::skip_version(store, Some(version)))
+            WorkerEvent::Settings(SettingsEvent::SkipVersion(rosetun_core::skip_version(
+                store,
+                Some(version),
+            )))
         });
     }
 
@@ -101,19 +109,19 @@ impl WorkerDispatcher {
             if rosetun_core::record_update_announced(store, version).is_err() {
                 tracing::warn!("could not save the announced update");
             }
-            WorkerEvent::AnnounceUpdate
+            WorkerEvent::Settings(SettingsEvent::AnnounceUpdate)
         });
     }
 
     pub(crate) fn set_dns(&self, dns: DnsSettings) {
         self.spawn_complete("rosetun-set-dns", move |store| {
-            WorkerEvent::SetDns(set_dns(store, dns))
+            WorkerEvent::Settings(SettingsEvent::SetDns(set_dns(store, dns)))
         });
     }
 
     pub(crate) fn reset_settings(&self) {
         self.spawn_complete("rosetun-reset-settings", move |store| {
-            WorkerEvent::ResetSettings(reset_settings(store))
+            WorkerEvent::Settings(SettingsEvent::ResetSettings(reset_settings(store)))
         });
     }
 
@@ -124,7 +132,7 @@ impl WorkerDispatcher {
                 .map(|value| value.as_secs())
                 .unwrap_or_default();
             let result = set_verbose_log(&publisher.store, on, now_unix);
-            publisher.complete(WorkerEvent::SetVerboseLog(result));
+            publisher.complete(WorkerEvent::Settings(SettingsEvent::SetVerboseLog(result)));
         });
     }
 
@@ -138,7 +146,7 @@ impl WorkerDispatcher {
             emit(
                 &publisher.tx,
                 &publisher.repaint,
-                WorkerEvent::OpenFolder(result),
+                WorkerEvent::Settings(SettingsEvent::OpenFolder(result)),
             );
         });
     }

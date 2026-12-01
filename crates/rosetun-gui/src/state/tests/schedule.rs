@@ -2,15 +2,19 @@ use super::*;
 
 fn connected_since(since: u64) -> State {
     let mut state = State::default();
-    state.reduce(WorkerEvent::HelperAvailable {
-        version: "0.9.0".into(),
-        protection: crate::worker::FULL_PROTECTION,
-    });
-    state.reduce(WorkerEvent::Status(Status {
-        state: ConnectionState::Connected,
-        since_unix: Some(since),
-        ..Status::default()
-    }));
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::HelperAvailable {
+            version: "0.9.0".into(),
+            protection: crate::worker::FULL_PROTECTION,
+        },
+    ));
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::Status(Status {
+            state: ConnectionState::Connected,
+            since_unix: Some(since),
+            ..Status::default()
+        }),
+    ));
     assert!(state.take_temporary_load(since).is_some());
     state
 }

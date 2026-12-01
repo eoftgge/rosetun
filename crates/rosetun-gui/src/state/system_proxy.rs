@@ -86,7 +86,9 @@ impl State {
             return None;
         }
         self.system_proxy.in_flight = true;
-        Some(Job::SyncSystemProxy(wish))
+        Some(Job::Connection(
+            crate::state::ConnectionJob::SyncSystemProxy(wish),
+        ))
     }
 
     /// Port and sharing changes follow the session under its standing protection.
@@ -105,7 +107,7 @@ impl State {
             return None;
         }
         self.system_proxy.session_follows = false;
-        self.act(Action::Apply)
+        self.act(Action::Session(crate::state::SessionAction::Apply))
     }
 
     /// The kill switch's caption: in the proxy mode it holds all the time.
@@ -174,7 +176,7 @@ impl State {
         }
         self.system_proxy.lan_address_read_ms = Some(now);
         self.system_proxy.lan_address_in_flight = true;
-        Some(Job::ReadLanAddress)
+        Some(Job::Connection(crate::state::ConnectionJob::ReadLanAddress))
     }
 
     pub(super) fn reduce_lan_address(&mut self, address: Option<IpAddr>) {

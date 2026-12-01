@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use rosetun_core::Store;
 use rosetun_shell::{DesktopProxy, ProxySet};
 
-use super::{WorkerDispatcher, WorkerEvent, emit};
+use super::{ConnectionEvent, WorkerDispatcher, WorkerEvent, emit};
 
 /// Next to the configuration.
 const RECORD_FILE: &str = "desktop-proxy.json";
@@ -72,7 +72,7 @@ impl WorkerDispatcher {
             emit(
                 &publisher.tx,
                 &publisher.repaint,
-                WorkerEvent::SystemProxy { wish, outcome },
+                WorkerEvent::Connection(ConnectionEvent::SystemProxy { wish, outcome }),
             );
         });
     }
@@ -82,7 +82,7 @@ impl WorkerDispatcher {
             emit(
                 &publisher.tx,
                 &publisher.repaint,
-                WorkerEvent::LanAddress(rosetun_core::lan_address()),
+                WorkerEvent::Connection(ConnectionEvent::LanAddress(rosetun_core::lan_address())),
             );
         });
     }

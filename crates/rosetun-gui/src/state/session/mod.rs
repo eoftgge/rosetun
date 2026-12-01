@@ -505,7 +505,7 @@ impl State {
         }
         self.session.recovery.clear_block();
         if self.can_apply() {
-            return self.act(Action::Apply);
+            return self.act(Action::Session(crate::state::SessionAction::Apply));
         }
         if self.session.flow.applying() && self.has_pending_apply() {
             self.session.intent.set_leave(true);
@@ -532,7 +532,9 @@ impl State {
         match &mut self.session.flow {
             ApplyFlow::RestoringApplied {
                 queued_baseline, ..
-            } => queued_baseline.take().map(Job::RestoreApplied),
+            } => queued_baseline
+                .take()
+                .map(|v| Job::Session(crate::state::SessionJob::RestoreApplied(v))),
             _ => None,
         }
     }
@@ -556,7 +558,7 @@ impl State {
             return None;
         }
         self.session.intent = AutoApplyIntent::None;
-        self.act(Action::Apply)
+        self.act(Action::Session(crate::state::SessionAction::Apply))
     }
 
     pub(super) fn temporary_load_due(&self) -> Option<u64> {
@@ -585,7 +587,9 @@ impl State {
         self.session.temporary_load = Some(self.session.next_temporary_load);
         self.session.temporary_retry = false;
         self.session.temporary_last_load = Some(now);
-        Some(Job::LoadTemporaryRules(self.session.next_temporary_load))
+        Some(Job::Session(crate::state::SessionJob::LoadTemporaryRules(
+            self.session.next_temporary_load,
+        )))
     }
 
     pub(crate) fn take_keep_apply(&mut self) -> Option<Job> {
@@ -593,7 +597,9 @@ impl State {
             return None;
         }
         let id = self.session.keep_apply.take()?;
-        self.act(Action::RemoveTemporary(id))
+        self.act(Action::Session(
+            crate::state::SessionAction::RemoveTemporary(id),
+        ))
     }
 
     pub(super) fn clear_applied_state(&mut self) {
@@ -690,7 +696,10 @@ impl State {
 
     pub(super) fn reduce_session(&mut self, event: WorkerEvent) {
         match event {
-            WorkerEvent::TemporaryRules { request, result } => {
+            WorkerEvent::Session(crate::worker::SessionEvent::TemporaryRules {
+                request,
+                result,
+            }) => {
                 if self.session.temporary_load != Some(request)
                     || !self.helper_available
                     || matches!(
@@ -742,7 +751,7 @@ impl State {
                     }
                 }
             }
-            WorkerEvent::Apply(result) => {
+            WorkerEvent::Session(crate::worker::SessionEvent::Apply(result)) => {
                 if !self.helper_available || !self.session.flow.applying() {
                     return;
                 }
@@ -822,7 +831,7 @@ impl State {
                     }
                 }
             }
-            WorkerEvent::RestoreApplied(result) => {
+            WorkerEvent::Session(crate::worker::SessionEvent::RestoreApplied(result)) => {
                 if !self.session.flow.restore_pending() {
                     return;
                 }
@@ -856,7 +865,7 @@ impl State {
                     }
                 }
             }
-            WorkerEvent::RestoreEdits(result) => {
+            WorkerEvent::Session(crate::worker::SessionEvent::RestoreEdits(result)) => {
                 if !self.session.flow.restore_pending() {
                     return;
                 }
@@ -888,8 +897,10 @@ impl State {
         let action = self.defer_setting(action)?;
         match action {
             #[cfg(windows)]
-            Action::WindowMinimized => return self.apply_on_leave(),
-            Action::AddTemporary(matchers, target) => {
+            Action::Session(crate::state::SessionAction::WindowMinimized) => {
+                return self.apply_on_leave();
+            }
+            Action::Session(crate::state::SessionAction::AddTemporary(matchers, target)) => {
                 if self.can_change_temporary()
                     && self.can_edit_rules()
                     && let Some(dialog) = &self.rules.screen.add
@@ -928,13 +939,15 @@ impl State {
                         self.rules.screen.add = None;
                         self.rules.screen.filter = RuleFilter::default();
                         self.rules.screen.clear_selection();
-                        return Some(Job::Apply(Box::new(request)));
+                        return Some(Job::Session(crate::state::SessionJob::Apply(Box::new(
+                            request,
+                        ))));
                     }
                     self.session.temporary_rules = before;
                     self.refresh_cached_request();
                 }
             }
-            Action::RemoveTemporary(id) => {
+            Action::Session(crate::state::SessionAction::RemoveTemporary(id)) => {
                 if self.can_change_temporary()
                     && !self.operations.rules_edit
                     && let Some(index) = self
@@ -948,13 +961,15 @@ impl State {
                     self.refresh_cached_request();
                     if let Some(request) = self.apply_request() {
                         self.start_apply(Some(before));
-                        return Some(Job::Apply(Box::new(request)));
+                        return Some(Job::Session(crate::state::SessionJob::Apply(Box::new(
+                            request,
+                        ))));
                     }
                     self.session.temporary_rules = before;
                     self.refresh_cached_request();
                 }
             }
-            Action::KeepTemporary(id) => {
+            Action::Session(crate::state::SessionAction::KeepTemporary(id)) => {
                 if self.can_change_temporary()
                     && self.can_edit_rules()
                     && self.session.keep_apply.is_none()
@@ -966,16 +981,16 @@ impl State {
                         .iter()
                         .find(|rule| rule.id == id)
                 {
-                    let job = Job::AddRules(
+                    let job = Job::Rules(crate::state::RulesJob::AddRules(
                         set.id.clone(),
                         vec![rule.matcher.clone()],
                         RuleDestination::of(rule),
-                    );
+                    ));
                     self.session.keep_temporary = Some(id);
                     return self.start_rule_edit(job);
                 }
             }
-            Action::ApplyConnectionMode => {
+            Action::Session(crate::state::SessionAction::ApplyConnectionMode) => {
                 if self.can_change_temporary()
                     && self.config_ready
                     && !self.saving_config()
@@ -984,18 +999,22 @@ impl State {
                 {
                     request.settings.connection_mode = self.config.settings.connection_mode;
                     self.start_apply(None);
-                    return Some(Job::Apply(Box::new(request)));
+                    return Some(Job::Session(crate::state::SessionJob::Apply(Box::new(
+                        request,
+                    ))));
                 }
             }
-            Action::Apply => {
+            Action::Session(crate::state::SessionAction::Apply) => {
                 if self.can_apply()
                     && let Some(request) = self.apply_request()
                 {
                     self.start_apply(None);
-                    return Some(Job::Apply(Box::new(request)));
+                    return Some(Job::Session(crate::state::SessionJob::Apply(Box::new(
+                        request,
+                    ))));
                 }
             }
-            Action::RestoreMyEdits => {
+            Action::Session(crate::state::SessionAction::RestoreMyEdits) => {
                 if self.can_restore_edits() {
                     self.session.flow = ApplyFlow::RestoringEdits;
                     return self
@@ -1003,10 +1022,12 @@ impl State {
                         .recovery
                         .failed_edits()
                         .cloned()
-                        .map(Job::RestoreEdits);
+                        .map(|v| Job::Session(crate::state::SessionJob::RestoreEdits(v)));
                 }
             }
-            Action::DismissApplyFailure => self.session.recovery.clear_message(),
+            Action::Session(crate::state::SessionAction::DismissApplyFailure) => {
+                self.session.recovery.clear_message();
+            }
             _ => unreachable!("only session actions are dispatched here"),
         }
         None

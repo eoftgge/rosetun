@@ -76,13 +76,13 @@ impl State {
             return None;
         }
         match self.status.state {
-            ConnectionState::Connecting | ConnectionState::Reconnecting => {
-                self.act_connection(Action::CancelConnection)
-            }
+            ConnectionState::Connecting | ConnectionState::Reconnecting => self.act_connection(
+                Action::Connection(crate::state::ConnectionAction::CancelConnection),
+            ),
             ConnectionState::Connected | ConnectionState::FailedProtected { .. } => {
                 self.operations.helper = true;
                 self.operation_error = None;
-                Some(Job::Disconnect)
+                Some(Job::Connection(crate::state::ConnectionJob::Disconnect))
             }
             ConnectionState::Disconnected | ConnectionState::Failed { .. } => None,
         }
@@ -102,9 +102,11 @@ impl State {
 
     pub(super) fn act_quit(&mut self, action: Action) -> Option<Job> {
         match action {
-            Action::SetRememberQuit(remember) => self.quit.remember = remember,
-            Action::CancelQuit => self.quit = QuitState::default(),
-            Action::Quit { disconnect } => {
+            Action::Quit(crate::state::QuitUiAction::SetRemember(remember)) => {
+                self.quit.remember = remember;
+            }
+            Action::Quit(crate::state::QuitUiAction::Cancel) => self.quit = QuitState::default(),
+            Action::Quit(crate::state::QuitUiAction::Confirm { disconnect }) => {
                 if !self.quit.asking {
                     return None;
                 }
@@ -119,7 +121,9 @@ impl State {
                     } else {
                         QuitAction::KeepConnected
                     };
-                    return self.act(Action::SetOnQuit(action));
+                    return self.act(Action::Settings(crate::state::SettingsAction::SetOnQuit(
+                        action,
+                    )));
                 }
             }
             _ => unreachable!("only quit actions are dispatched here"),

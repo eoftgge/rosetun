@@ -172,8 +172,13 @@ pub(super) fn check_menu_items(
     };
     if ping.clicked() {
         actions.push(match node {
-            Some(node) => Action::PingNode(subscription.id.clone(), node.clone()),
-            None => Action::Ping(subscription.id.clone()),
+            Some(node) => Action::Subscriptions(crate::state::SubscriptionsAction::PingNode(
+                subscription.id.clone(),
+                node.clone(),
+            )),
+            None => Action::Subscriptions(crate::state::SubscriptionsAction::Ping(
+                subscription.id.clone(),
+            )),
         });
         ui.close();
     }
@@ -190,8 +195,13 @@ pub(super) fn check_menu_items(
     .clicked()
     {
         actions.push(match node {
-            Some(node) => Action::FullCheckNode(subscription.id.clone(), node.clone()),
-            None => Action::FullCheck(subscription.id.clone()),
+            Some(node) => Action::Subscriptions(crate::state::SubscriptionsAction::FullCheckNode(
+                subscription.id.clone(),
+                node.clone(),
+            )),
+            None => Action::Subscriptions(crate::state::SubscriptionsAction::FullCheck(
+                subscription.id.clone(),
+            )),
         });
         ui.close();
     }
@@ -297,10 +307,14 @@ pub(super) fn server_row(
         .is_some_and(|(id, selected)| id == &subscription.id && selected == &node.id)
     {
         response.scroll_to_me(Some(egui::Align::Center));
-        actions.push(Action::RevealDone);
+        actions.push(Action::Subscriptions(
+            crate::state::SubscriptionsAction::RevealDone,
+        ));
     }
     if enabled && response.clicked() {
-        actions.push(Action::SelectNode(subscription.id.clone(), node.id.clone()));
+        actions.push(Action::Connection(
+            crate::state::ConnectionAction::SelectNode(subscription.id.clone(), node.id.clone()),
+        ));
     }
     let available = state.config_ready
         && !state.operations.pinging.contains(&subscription.id)

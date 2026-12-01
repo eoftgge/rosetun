@@ -419,7 +419,9 @@ pub(super) fn hero_card(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Acti
                                     state.config.interface.reduce_motion,
                                 ),
                             ) {
-                                actions.push(Action::Primary);
+                                actions.push(Action::Connection(
+                                    crate::state::ConnectionAction::Primary,
+                                ));
                             }
                         },
                     );
@@ -465,7 +467,9 @@ pub(super) fn hero_card(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Acti
                             )
                             .clicked()
                             {
-                                actions.push(Action::EnableXrayAutoAndConnect);
+                                actions.push(Action::Settings(
+                                    crate::state::SettingsAction::EnableXrayAutoAndConnect,
+                                ));
                             }
                         }
                         if let Some(status) = visible_status {
@@ -526,7 +530,9 @@ pub(super) fn hero_card(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Acti
                                 )
                                 .clicked()
                                 {
-                                    actions.push(Action::CancelConnection);
+                                    actions.push(Action::Connection(
+                                        crate::state::ConnectionAction::CancelConnection,
+                                    ));
                                 }
                             }
                             if let ConnectionState::Failed { failure_kind, .. }
@@ -626,7 +632,9 @@ pub(super) fn hero_card(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Acti
                             }
                         }
                         if server_button(ui, state) {
-                            actions.push(Action::RevealServer);
+                            actions.push(Action::Subscriptions(
+                                crate::state::SubscriptionsAction::RevealServer,
+                            ));
                         }
                         if selection_changed.is_some() {
                             let applying = server_pending && state.operations.helper;
@@ -674,7 +682,9 @@ pub(super) fn hero_card(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Acti
                                         .on_hover_text(hint)
                                         .clicked()
                                     {
-                                        actions.push(Action::Apply);
+                                        actions.push(Action::Session(
+                                            crate::state::SessionAction::Apply,
+                                        ));
                                     }
                                 }
                             });
@@ -735,7 +745,9 @@ pub(super) fn hero_card(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Acti
                                         .on_hover_cursor(egui::CursorIcon::PointingHand)
                                         .clicked()
                                     {
-                                        actions.push(Action::ToggleExitReveal);
+                                        actions.push(Action::Connection(
+                                            crate::state::ConnectionAction::ToggleExitReveal,
+                                        ));
                                     }
                                 }
                             });
@@ -786,7 +798,9 @@ pub(super) fn hero_card(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Acti
                                             false
                                         };
                                     if response.clicked() || refresh {
-                                        actions.push(Action::MeasureDelay);
+                                        actions.push(Action::Connection(
+                                            crate::state::ConnectionAction::MeasureDelay,
+                                        ));
                                     }
                                 });
                             }
@@ -811,7 +825,9 @@ pub(super) fn hero_card(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Acti
                                         .on_hover_cursor(egui::CursorIcon::PointingHand)
                                         .clicked()
                                     {
-                                        actions.push(Action::OpenTraffic);
+                                        actions.push(Action::Traffic(
+                                            crate::state::TrafficAction::OpenTraffic,
+                                        ));
                                     }
                                 });
                             }
@@ -953,9 +969,11 @@ fn failure_actions(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) 
                 match item {
                     FailureAction::Check => {
                         if let Some(selection) = &state.config.active {
-                            actions.push(Action::FullCheckNode(
-                                selection.subscription.clone(),
-                                selection.node.clone(),
+                            actions.push(Action::Subscriptions(
+                                crate::state::SubscriptionsAction::FullCheckNode(
+                                    selection.subscription.clone(),
+                                    selection.node.clone(),
+                                ),
                             ));
                         }
                     }
@@ -965,9 +983,15 @@ fn failure_actions(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) 
                             "https://github.com/eoftgge/rosetun/releases",
                         );
                     }
-                    FailureAction::XrayAuto => actions.push(Action::EnableXrayAutoAndConnect),
-                    FailureAction::OtherServer => actions.push(Action::RevealServer),
-                    FailureAction::ProtectionOff => actions.push(Action::RequestProtectionOff),
+                    FailureAction::XrayAuto => actions.push(Action::Settings(
+                        crate::state::SettingsAction::EnableXrayAutoAndConnect,
+                    )),
+                    FailureAction::OtherServer => actions.push(Action::Subscriptions(
+                        crate::state::SubscriptionsAction::RevealServer,
+                    )),
+                    FailureAction::ProtectionOff => actions.push(Action::Connection(
+                        crate::state::ConnectionAction::RequestProtectionOff,
+                    )),
                 }
             }
         }
@@ -988,7 +1012,9 @@ fn failure_details(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) 
             })
             .clicked()
         {
-            actions.push(Action::ToggleFailureDetails);
+            actions.push(Action::Connection(
+                crate::state::ConnectionAction::ToggleFailureDetails,
+            ));
         }
         if open {
             let id = egui::Id::unique("failure_details_copied");

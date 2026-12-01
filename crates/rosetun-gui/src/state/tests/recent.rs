@@ -22,23 +22,27 @@ fn live(host: &str, ip: Option<&str>, start: u64, end: Option<u64>) -> LiveConne
 }
 
 fn answer(active: Vec<LiveConnection>, closed: Vec<LiveConnection>) -> WorkerEvent {
-    WorkerEvent::Connections {
+    WorkerEvent::Traffic(crate::worker::TrafficEvent::Connections {
         result: Ok((active, closed)),
         received_ms: 0,
-    }
+    })
 }
 
 /// A tunnel that is up and the add-rule dialog open on the address kind.
 fn address_dialog() -> State {
     let mut state = state_with_rules();
     state.helper_available = true;
-    state.reduce(WorkerEvent::Status(Status {
-        state: ConnectionState::Connected,
-        ..Status::default()
-    }));
-    state.act(Action::OpenRules);
-    state.act(Action::OpenAddRule);
-    state.act(Action::SelectRuleInput(RuleInputKind::Address));
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::Status(Status {
+            state: ConnectionState::Connected,
+            ..Status::default()
+        }),
+    ));
+    state.act(Action::Rules(RulesAction::OpenRules));
+    state.act(Action::Rules(RulesAction::OpenAddRule));
+    state.act(Action::Rules(RulesAction::SelectRuleInput(
+        RuleInputKind::Address,
+    )));
     state
 }
 
@@ -54,21 +58,25 @@ fn sites(state: &State) -> Vec<String> {
 fn the_address_tab_asks_once_and_keeps_the_sites_as_they_were() {
     let mut state = state_with_rules();
     state.helper_available = true;
-    state.reduce(WorkerEvent::Status(Status {
-        state: ConnectionState::Connected,
-        ..Status::default()
-    }));
-    state.act(Action::OpenRules);
-    state.act(Action::OpenAddRule);
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::Status(Status {
+            state: ConnectionState::Connected,
+            ..Status::default()
+        }),
+    ));
+    state.act(Action::Rules(RulesAction::OpenRules));
+    state.act(Action::Rules(RulesAction::OpenAddRule));
     assert!(
         state.take_connections(100).is_none(),
         "the program tab does not need them"
     );
 
-    state.act(Action::SelectRuleInput(RuleInputKind::Address));
+    state.act(Action::Rules(RulesAction::SelectRuleInput(
+        RuleInputKind::Address,
+    )));
     assert!(matches!(
         state.take_connections(100),
-        Some(Job::Connections)
+        Some(Job::Traffic(TrafficJob::Connections))
     ));
     assert!(
         state.take_connections(100).is_none(),
@@ -91,15 +99,21 @@ fn the_address_tab_asks_once_and_keeps_the_sites_as_they_were() {
         vec![],
     ));
     assert_eq!(sites(&state), ["example.com"]);
-    state.act(Action::SelectRuleInput(RuleInputKind::List));
+    state.act(Action::Rules(RulesAction::SelectRuleInput(
+        RuleInputKind::List,
+    )));
     assert!(sites(&state).is_empty(), "shown on the address tab only");
-    state.act(Action::SelectRuleInput(RuleInputKind::Address));
+    state.act(Action::Rules(RulesAction::SelectRuleInput(
+        RuleInputKind::Address,
+    )));
     assert!(state.take_connections(102).is_none());
     assert_eq!(sites(&state), ["example.com"]);
 
-    state.act(Action::CancelAddRule);
-    state.act(Action::OpenAddRule);
-    state.act(Action::SelectRuleInput(RuleInputKind::Address));
+    state.act(Action::Rules(RulesAction::CancelAddRule));
+    state.act(Action::Rules(RulesAction::OpenAddRule));
+    state.act(Action::Rules(RulesAction::SelectRuleInput(
+        RuleInputKind::Address,
+    )));
     assert!(sites(&state).is_empty(), "a new dialog starts over");
     assert!(state.take_connections(103).is_some());
 }
@@ -108,10 +122,12 @@ fn the_address_tab_asks_once_and_keeps_the_sites_as_they_were() {
 fn a_failed_answer_is_asked_for_again_until_one_comes() {
     let mut state = address_dialog();
     assert!(state.take_connections(100).is_some());
-    state.reduce(WorkerEvent::Connections {
-        result: Err(HelperCommandError::Client(ClientError::Closed)),
-        received_ms: 0,
-    });
+    state.reduce(WorkerEvent::Traffic(
+        crate::worker::TrafficEvent::Connections {
+            result: Err(HelperCommandError::Client(ClientError::Closed)),
+            received_ms: 0,
+        },
+    ));
     assert!(sites(&state).is_empty());
     assert!(state.take_connections(101).is_some());
     state.reduce(answer(vec![live("example.com", None, 1_000, None)], vec![]));
@@ -122,11 +138,13 @@ fn a_failed_answer_is_asked_for_again_until_one_comes() {
 fn a_list_the_traffic_tab_holds_stays_when_the_dialog_closes() {
     let mut state = state_with_rules();
     state.helper_available = true;
-    state.reduce(WorkerEvent::Status(Status {
-        state: ConnectionState::Connected,
-        ..Status::default()
-    }));
-    state.act(Action::OpenTraffic);
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::Status(Status {
+            state: ConnectionState::Connected,
+            ..Status::default()
+        }),
+    ));
+    state.act(Action::Traffic(TrafficAction::OpenTraffic));
     assert!(state.take_connections(100).is_some());
     state.reduce(answer(vec![live("example.com", None, 1_000, None)], vec![]));
     assert!(!state.traffic.connections.active.is_empty());
@@ -240,14 +258,16 @@ fn without_a_tunnel_an_answer_or_a_new_rule_there_are_no_recent_sites() {
     state.reduce(answer(vec![live("example.com", None, 1_000, None)], vec![]));
     assert_eq!(sites(&state), ["example.com"]);
 
-    state.reduce(WorkerEvent::Status(Status::default()));
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::Status(Status::default()),
+    ));
     assert!(sites(&state).is_empty(), "the tunnel is down");
     assert!(state.take_connections(101).is_none());
 
     let mut state = address_dialog();
     state.take_connections(100);
     state.reduce(answer(vec![live("example.com", None, 1_000, None)], vec![]));
-    state.act(Action::CancelAddRule);
+    state.act(Action::Rules(RulesAction::CancelAddRule));
     state.rules.screen.add = Some(
         AddRuleDialog::for_rule(
             RuleSetId::new("2"),
@@ -314,7 +334,7 @@ fn no_recent_site_reaches_the_log_at_any_level() {
         let recent = state.recent_sites();
         let dialog = state.rules.screen.add.as_mut().unwrap();
         dialog.toggle_address("private.example.com");
-        state.act(Action::CancelAddRule);
+        state.act(Action::Rules(RulesAction::CancelAddRule));
         state.take_connections(101);
         format!("{recent:?}")
     });

@@ -55,10 +55,12 @@ fn failed_and_failed_protected_start_once_per_connect_attempt() {
             config_ready: true,
             ..State::default()
         };
-        state.reduce(WorkerEvent::Status(Status {
-            state: ConnectionState::Connecting,
-            ..Status::default()
-        }));
+        state.reduce(WorkerEvent::Connection(
+            crate::worker::ConnectionEvent::Status(Status {
+                state: ConnectionState::Connecting,
+                ..Status::default()
+            }),
+        ));
         let mut failed = failure();
         if protected {
             failed.state = ConnectionState::FailedProtected {
@@ -66,7 +68,9 @@ fn failed_and_failed_protected_start_once_per_connect_attempt() {
                 failure_kind: None,
             };
         }
-        state.reduce(WorkerEvent::Status(failed.clone()));
+        state.reduce(WorkerEvent::Connection(
+            crate::worker::ConnectionEvent::Status(failed.clone()),
+        ));
         let Some(Job::CheckSystem { request, .. }) = state.take_system_check() else {
             panic!("expected an automatic check");
         };
@@ -76,14 +80,20 @@ fn failed_and_failed_protected_start_once_per_connect_attempt() {
             results: vec![warning()],
         });
         assert_eq!(state.system_checks.failure_warning, Some(warning()));
-        state.reduce(WorkerEvent::Status(failed));
+        state.reduce(WorkerEvent::Connection(
+            crate::worker::ConnectionEvent::Status(failed),
+        ));
         assert!(state.take_system_check().is_none());
-        state.reduce(WorkerEvent::Status(Status {
-            state: ConnectionState::Connecting,
-            ..Status::default()
-        }));
+        state.reduce(WorkerEvent::Connection(
+            crate::worker::ConnectionEvent::Status(Status {
+                state: ConnectionState::Connecting,
+                ..Status::default()
+            }),
+        ));
         assert!(state.system_checks.failure_warning.is_none());
-        state.reduce(WorkerEvent::Status(failure()));
+        state.reduce(WorkerEvent::Connection(
+            crate::worker::ConnectionEvent::Status(failure()),
+        ));
         assert!(matches!(
             state.take_system_check(),
             Some(Job::CheckSystem { .. })
@@ -98,14 +108,18 @@ fn late_results_from_an_old_attempt_cannot_create_a_failure_hint() {
         config_ready: true,
         ..State::default()
     };
-    state.reduce(WorkerEvent::Status(failure()));
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::Status(failure()),
+    ));
     let Some(Job::CheckSystem { request, .. }) = state.take_system_check() else {
         panic!("expected an automatic check");
     };
-    state.reduce(WorkerEvent::Status(Status {
-        state: ConnectionState::Connecting,
-        ..Status::default()
-    }));
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::Status(Status {
+            state: ConnectionState::Connecting,
+            ..Status::default()
+        }),
+    ));
     state.reduce(WorkerEvent::SystemChecks {
         request,
         results: vec![warning()],
@@ -136,7 +150,9 @@ fn an_unresolved_server_name_gets_no_system_check_hint() {
         },
         ..Status::default()
     };
-    state.reduce(WorkerEvent::Status(unresolved));
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::Status(unresolved),
+    ));
     assert!(state.take_system_check().is_none());
     let Some(Job::CheckSystem { request, .. }) = state.act(Action::CheckSystem) else {
         panic!("the button still checks");
@@ -215,10 +231,12 @@ fn dns_check_is_guarded_under_a_tunnel_or_protection_only() {
         ),
     ] {
         let mut state = State::default();
-        state.reduce(WorkerEvent::Status(Status {
-            state: connection.clone(),
-            ..Status::default()
-        }));
+        state.reduce(WorkerEvent::Connection(
+            crate::worker::ConnectionEvent::Status(Status {
+                state: connection.clone(),
+                ..Status::default()
+            }),
+        ));
         assert_eq!(
             run_check(&mut state, Vec::new()),
             expected,
@@ -245,7 +263,9 @@ fn a_skipped_dns_check_keeps_the_last_verdict_and_gives_no_failure_hint() {
         Some(&[dns(CheckStatus::Skipped)][..])
     );
 
-    state.reduce(WorkerEvent::Status(failure()));
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::Status(failure()),
+    ));
     let Some(Job::CheckSystem { request, .. }) = state.take_system_check() else {
         panic!("expected an automatic check");
     };

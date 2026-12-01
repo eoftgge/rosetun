@@ -6,17 +6,25 @@ fn reveal_server_opens_the_selected_subscription_and_clears_after_scroll() {
     let mut state = state_for_auto_connect();
     let id = SubscriptionId::new("1");
     let node = NodeId::new("node");
-    assert!(state.act(Action::RevealServer).is_none());
+    assert!(
+        state
+            .act(Action::Subscriptions(SubscriptionsAction::RevealServer))
+            .is_none()
+    );
     assert!(state.subscriptions.expanded.contains(&id));
     assert_eq!(state.subscriptions.reveal, Some((id, node)));
-    assert!(state.act(Action::RevealDone).is_none());
+    assert!(
+        state
+            .act(Action::Subscriptions(SubscriptionsAction::RevealDone))
+            .is_none()
+    );
     assert_eq!(state.subscriptions.reveal, None);
 }
 
 #[test]
 fn reveal_server_clears_a_node_removed_by_a_config_update() {
     let mut state = state_for_auto_connect();
-    state.act(Action::RevealServer);
+    state.act(Action::Subscriptions(SubscriptionsAction::RevealServer));
     state.reduce(WorkerEvent::Config {
         generation: 1,
         config: AppConfig::default(),
@@ -27,7 +35,11 @@ fn reveal_server_clears_a_node_removed_by_a_config_update() {
 #[test]
 fn reveal_server_without_selection_opens_the_first_subscription() {
     let mut state = state_with_subscriptions();
-    assert!(state.act(Action::RevealServer).is_none());
+    assert!(
+        state
+            .act(Action::Subscriptions(SubscriptionsAction::RevealServer))
+            .is_none()
+    );
     assert_eq!(state.subscriptions.expanded.len(), 1);
     assert!(
         state
@@ -43,23 +55,45 @@ fn subscription_drops_resolve_gaps_and_reject_no_op_or_missing_ids() {
     for (id, slot, to_index) in [("3", 0, 0), ("1", 3, 2), ("2", 3, 2)] {
         let mut state = state_with_subscriptions();
         assert!(matches!(
-            state.act(Action::DropSubscription(SubscriptionId::new(id), slot)),
-            Some(Job::MoveSubscription(moved, to))
+            state.act(Action::Subscriptions(SubscriptionsAction::DropSubscription(SubscriptionId::new(id), slot))),
+            Some(Job::Subscriptions(SubscriptionsJob::MoveSubscription(moved, to)))
                 if moved == SubscriptionId::new(id) && to == to_index
         ));
         assert!(state.operations.moving_subscription);
-        state.reduce(WorkerEvent::MoveSubscription(Ok(())));
+        state.reduce(WorkerEvent::Subscriptions(
+            crate::worker::SubscriptionsEvent::MoveSubscription(Ok(())),
+        ));
         assert!(!state.operations.moving_subscription);
     }
 
     let mut state = state_with_subscriptions();
     let id = SubscriptionId::new("2");
-    assert!(state.act(Action::DropSubscription(id.clone(), 1)).is_none());
-    assert!(state.act(Action::DropSubscription(id.clone(), 2)).is_none());
-    assert!(state.act(Action::DropSubscription(id, 4)).is_none());
     assert!(
         state
-            .act(Action::DropSubscription(SubscriptionId::new("missing"), 0))
+            .act(Action::Subscriptions(
+                SubscriptionsAction::DropSubscription(id.clone(), 1)
+            ))
+            .is_none()
+    );
+    assert!(
+        state
+            .act(Action::Subscriptions(
+                SubscriptionsAction::DropSubscription(id.clone(), 2)
+            ))
+            .is_none()
+    );
+    assert!(
+        state
+            .act(Action::Subscriptions(
+                SubscriptionsAction::DropSubscription(id, 4)
+            ))
+            .is_none()
+    );
+    assert!(
+        state
+            .act(Action::Subscriptions(
+                SubscriptionsAction::DropSubscription(SubscriptionId::new("missing"), 0)
+            ))
             .is_none()
     );
     assert!(!state.operations.moving_subscription);
@@ -68,7 +102,12 @@ fn subscription_drops_resolve_gaps_and_reject_no_op_or_missing_ids() {
 #[test]
 fn subscription_drops_wait_for_other_subscription_operations() {
     let mut state = state_with_subscriptions();
-    let drop = || Action::DropSubscription(SubscriptionId::new("2"), 0);
+    let drop = || {
+        Action::Subscriptions(SubscriptionsAction::DropSubscription(
+            SubscriptionId::new("2"),
+            0,
+        ))
+    };
     state.config_ready = false;
     assert!(state.act(drop()).is_none());
     state.config_ready = true;
@@ -89,7 +128,7 @@ fn subscription_drops_wait_for_other_subscription_operations() {
     state.operations.removing = false;
     assert!(matches!(
         state.act(drop()),
-        Some(Job::MoveSubscription(_, 0))
+        Some(Job::Subscriptions(SubscriptionsJob::MoveSubscription(_, 0)))
     ));
     assert!(state.act(drop()).is_none());
 }
@@ -99,12 +138,16 @@ fn subscription_move_completion_clears_busy_and_reports_errors() {
     let mut state = state_with_subscriptions();
     assert!(
         state
-            .act(Action::DropSubscription(SubscriptionId::new("2"), 0))
+            .act(Action::Subscriptions(
+                SubscriptionsAction::DropSubscription(SubscriptionId::new("2"), 0)
+            ))
             .is_some()
     );
-    state.reduce(WorkerEvent::MoveSubscription(Err(
-        rosetun_core::MoveSubscriptionError::NotFound,
-    )));
+    state.reduce(WorkerEvent::Subscriptions(
+        crate::worker::SubscriptionsEvent::MoveSubscription(Err(
+            rosetun_core::MoveSubscriptionError::NotFound,
+        )),
+    ));
     assert!(!state.operations.moving_subscription);
     assert_eq!(
         state.operation_error.as_deref(),
@@ -112,11 +155,15 @@ fn subscription_move_completion_clears_busy_and_reports_errors() {
     );
     assert!(
         state
-            .act(Action::DropSubscription(SubscriptionId::new("2"), 0))
+            .act(Action::Subscriptions(
+                SubscriptionsAction::DropSubscription(SubscriptionId::new("2"), 0)
+            ))
             .is_some()
     );
     assert!(state.operation_error.is_none());
-    state.reduce(WorkerEvent::MoveSubscription(Ok(())));
+    state.reduce(WorkerEvent::Subscriptions(
+        crate::worker::SubscriptionsEvent::MoveSubscription(Ok(())),
+    ));
     assert!(!state.operations.moving_subscription);
     assert!(state.operation_error.is_none());
 }
@@ -192,7 +239,7 @@ fn automatic_list_update_runs_only_after_subscriptions_and_once_per_check() {
     }];
     let now = 200_000;
     assert!(
-        matches!(state.take_auto_update(now), Some(Job::Update(id)) if id == SubscriptionId::new("1"))
+        matches!(state.take_auto_update(now), Some(Job::Subscriptions(SubscriptionsJob::Update(id))) if id == SubscriptionId::new("1"))
     );
 
     let mut state = State {
@@ -204,7 +251,7 @@ fn automatic_list_update_runs_only_after_subscriptions_and_once_per_check() {
         ..State::default()
     };
     assert!(
-        matches!(state.take_auto_update(now), Some(Job::UpdateList(id)) if id == ListId::new("1"))
+        matches!(state.take_auto_update(now), Some(Job::Lists(ListsJob::UpdateList(id))) if id == ListId::new("1"))
     );
     assert!(state.take_auto_update(now).is_none());
 
@@ -243,37 +290,61 @@ fn renaming_subscription_validates_and_tracks_the_result() {
     let mut state = state_with_subscriptions();
     let id = SubscriptionId::new("1");
     state.config.subscriptions[0].name = "🇳🇱 Provider".to_owned();
-    state.act(Action::RequestRename(id.clone()));
+    state.act(Action::Subscriptions(SubscriptionsAction::RequestRename(
+        id.clone(),
+    )));
     let dialog = state.subscriptions.rename.as_ref().unwrap();
     assert_eq!(dialog.name, "[NL] Provider");
     assert_eq!(dialog.original, dialog.name);
     assert!(dialog.focus);
-    assert!(state.act(Action::RequestRename(id.clone())).is_none());
+    assert!(
+        state
+            .act(Action::Subscriptions(SubscriptionsAction::RequestRename(
+                id.clone()
+            )))
+            .is_none()
+    );
     assert_eq!(
         state.subscriptions.rename.as_ref().unwrap().name,
         "[NL] Provider"
     );
 
     state.subscriptions.rename.as_mut().unwrap().name = "  [NL] Provider  ".to_owned();
-    assert!(state.act(Action::SubmitRename).is_none());
+    assert!(
+        state
+            .act(Action::Subscriptions(SubscriptionsAction::SubmitRename))
+            .is_none()
+    );
     assert!(state.subscriptions.rename.is_none());
-    state.act(Action::RequestRename(id.clone()));
+    state.act(Action::Subscriptions(SubscriptionsAction::RequestRename(
+        id.clone(),
+    )));
     state.subscriptions.rename.as_mut().unwrap().name = "   ".to_owned();
-    assert!(state.act(Action::SubmitRename).is_none());
+    assert!(
+        state
+            .act(Action::Subscriptions(SubscriptionsAction::SubmitRename))
+            .is_none()
+    );
     assert!(state.subscriptions.rename.is_some());
 
     state.subscriptions.rename.as_mut().unwrap().name = "  New name  ".to_owned();
     assert!(matches!(
-        state.act(Action::SubmitRename),
-        Some(Job::RenameSubscription(job_id, name, None)) if job_id == id && name == "New name"
+        state.act(Action::Subscriptions(SubscriptionsAction::SubmitRename)),
+        Some(Job::Subscriptions(SubscriptionsJob::RenameSubscription(job_id, name, None))) if job_id == id && name == "New name"
     ));
     assert!(state.operations.renaming);
-    assert!(state.act(Action::SubmitRename).is_none());
-    state.act(Action::CancelRename);
+    assert!(
+        state
+            .act(Action::Subscriptions(SubscriptionsAction::SubmitRename))
+            .is_none()
+    );
+    state.act(Action::Subscriptions(SubscriptionsAction::CancelRename));
     assert!(state.subscriptions.rename.is_some());
-    state.reduce(WorkerEvent::RenameSubscription(Err(
-        rosetun_core::RenameSubscriptionError::EmptyName,
-    )));
+    state.reduce(WorkerEvent::Subscriptions(
+        crate::worker::SubscriptionsEvent::RenameSubscription(Err(
+            rosetun_core::RenameSubscriptionError::EmptyName,
+        )),
+    ));
     assert!(!state.operations.renaming);
     assert_eq!(
         state
@@ -285,14 +356,22 @@ fn renaming_subscription_validates_and_tracks_the_result() {
             .as_deref(),
         Some(tr!("error-subscription-name-empty")).as_deref()
     );
-    assert!(state.act(Action::SubmitRename).is_some());
-    state.reduce(WorkerEvent::RenameSubscription(Ok(())));
+    assert!(
+        state
+            .act(Action::Subscriptions(SubscriptionsAction::SubmitRename))
+            .is_some()
+    );
+    state.reduce(WorkerEvent::Subscriptions(
+        crate::worker::SubscriptionsEvent::RenameSubscription(Ok(())),
+    ));
     assert!(state.subscriptions.rename.is_none());
     assert!(!state.operations.renaming);
 
     // Changing only User-Agent saves even when the name is unchanged, recognizes Happ, and rejects non-ASCII custom UA.
     state.config.subscriptions[0].user_agent = Some("OldClient/1".to_owned());
-    state.act(Action::RequestRename(id.clone()));
+    state.act(Action::Subscriptions(SubscriptionsAction::RequestRename(
+        id.clone(),
+    )));
     let draft = &state.subscriptions.rename.as_ref().unwrap().user_agent;
     assert_eq!(draft.choice, UserAgentChoice::Custom);
     assert_eq!(draft.custom, "OldClient/1");
@@ -304,7 +383,11 @@ fn renaming_subscription_validates_and_tracks_the_result() {
         .unwrap()
         .user_agent
         .custom = "НеASCII/1".to_owned();
-    assert!(state.act(Action::SubmitRename).is_none());
+    assert!(
+        state
+            .act(Action::Subscriptions(SubscriptionsAction::SubmitRename))
+            .is_none()
+    );
     assert_eq!(
         state
             .subscriptions
@@ -324,16 +407,20 @@ fn renaming_subscription_validates_and_tracks_the_result() {
         .user_agent
         .choice = UserAgentChoice::Happ;
     assert!(matches!(
-        state.act(Action::SubmitRename),
-        Some(Job::RenameSubscription(job_id, name, Some(ua)))
+        state.act(Action::Subscriptions(SubscriptionsAction::SubmitRename)),
+        Some(Job::Subscriptions(SubscriptionsJob::RenameSubscription(job_id, name, Some(ua))))
             if job_id == id && name == "[NL] Provider" && ua == rosetun_core::HAPP_USER_AGENT
     ));
-    state.reduce(WorkerEvent::RenameSubscription(Ok(())));
+    state.reduce(WorkerEvent::Subscriptions(
+        crate::worker::SubscriptionsEvent::RenameSubscription(Ok(())),
+    ));
     assert!(state.subscriptions.rename.is_none());
 
     // Reopening a subscription with the Happ preset pre-selects Happ; switching to Rosetun resets to None.
     state.config.subscriptions[0].user_agent = Some(rosetun_core::HAPP_USER_AGENT.to_owned());
-    state.act(Action::RequestRename(id.clone()));
+    state.act(Action::Subscriptions(SubscriptionsAction::RequestRename(
+        id.clone(),
+    )));
     assert_eq!(
         state
             .subscriptions
@@ -352,11 +439,13 @@ fn renaming_subscription_validates_and_tracks_the_result() {
         .user_agent
         .choice = UserAgentChoice::Rosetun;
     assert!(matches!(
-        state.act(Action::SubmitRename),
-        Some(Job::RenameSubscription(job_id, name, None))
+        state.act(Action::Subscriptions(SubscriptionsAction::SubmitRename)),
+        Some(Job::Subscriptions(SubscriptionsJob::RenameSubscription(job_id, name, None)))
             if job_id == id && name == "[NL] Provider"
     ));
-    state.reduce(WorkerEvent::RenameSubscription(Ok(())));
+    state.reduce(WorkerEvent::Subscriptions(
+        crate::worker::SubscriptionsEvent::RenameSubscription(Ok(())),
+    ));
     assert!(state.subscriptions.rename.is_none());
 }
 
@@ -365,15 +454,17 @@ fn auto_update_checks_once_per_minute_and_starts_one_due_subscription() {
     let mut state = state_with_subscriptions();
     let now = 200_000;
     assert!(
-        matches!(state.take_auto_update(now), Some(Job::Update(id)) if id == SubscriptionId::new("1"))
+        matches!(state.take_auto_update(now), Some(Job::Subscriptions(SubscriptionsJob::Update(id))) if id == SubscriptionId::new("1"))
     );
     assert!(state.take_auto_update(now).is_none());
-    state.reduce(WorkerEvent::Update {
-        id: SubscriptionId::new("1"),
-        result: Err(UpdateSubscriptionError::NotFound),
-    });
+    state.reduce(WorkerEvent::Subscriptions(
+        crate::worker::SubscriptionsEvent::Update {
+            id: SubscriptionId::new("1"),
+            result: Err(UpdateSubscriptionError::NotFound),
+        },
+    ));
     assert!(
-        matches!(state.take_auto_update(now + AUTO_UPDATE_CHECK), Some(Job::Update(id)) if id == SubscriptionId::new("2"))
+        matches!(state.take_auto_update(now + AUTO_UPDATE_CHECK), Some(Job::Subscriptions(SubscriptionsJob::Update(id))) if id == SubscriptionId::new("2"))
     );
     assert!(
         !state
@@ -413,7 +504,7 @@ fn auto_update_never_starts_a_manual_proxy_but_still_updates_a_subscription() {
             let now = 200_000 + round * 2 * 60 * 60 + step * AUTO_UPDATE_CHECK;
             if let Some(job) = state.take_auto_update(now) {
                 match job {
-                    Job::Update(id) => started.push(id),
+                    Job::Subscriptions(SubscriptionsJob::Update(id)) => started.push(id),
                     _ => panic!("only a subscription update was expected"),
                 }
             }
@@ -439,7 +530,7 @@ fn auto_update_waits_for_config_and_update_all() {
     state.operations.update_all = false;
     assert!(matches!(
         state.take_auto_update(1_120),
-        Some(Job::Update(_))
+        Some(Job::Subscriptions(SubscriptionsJob::Update(_)))
     ));
 }
 
@@ -461,7 +552,7 @@ fn auto_update_respects_setting_and_connection_transitions() {
     state.status.state = ConnectionState::Connected;
     assert!(matches!(
         state.take_auto_update(1_240),
-        Some(Job::Update(_))
+        Some(Job::Subscriptions(SubscriptionsJob::Update(_)))
     ));
 }
 
@@ -477,19 +568,35 @@ fn ping_starts_only_with_tunnel_down_and_marks_nodes_pending() {
     let id = SubscriptionId::new("1");
     let node = NodeId::new("node");
     state.status.state = ConnectionState::Connected;
-    assert!(state.act(Action::Ping(id.clone())).is_none());
+    assert!(
+        state
+            .act(Action::Subscriptions(SubscriptionsAction::Ping(id.clone())))
+            .is_none()
+    );
     state.status.state = ConnectionState::Disconnected;
     state.operations.helper = true;
-    assert!(state.act(Action::Ping(id.clone())).is_none());
+    assert!(
+        state
+            .act(Action::Subscriptions(SubscriptionsAction::Ping(id.clone())))
+            .is_none()
+    );
     state.operations.helper = false;
-    assert!(matches!(state.act(Action::Ping(id.clone())), Some(Job::Ping(found)) if found == id));
+    assert!(
+        matches!(state.act(Action::Subscriptions(SubscriptionsAction::Ping(id.clone()))), Some(Job::Subscriptions(SubscriptionsJob::Ping(found))) if found == id)
+    );
     assert_eq!(
         state.subscriptions.pings[&(id.clone(), node)],
         PingResult::Pending
     );
     assert!(state.operations.pinging.contains(&id));
-    assert!(state.act(Action::Ping(id.clone())).is_none());
-    state.reduce(WorkerEvent::PingDone(id.clone()));
+    assert!(
+        state
+            .act(Action::Subscriptions(SubscriptionsAction::Ping(id.clone())))
+            .is_none()
+    );
+    state.reduce(WorkerEvent::Subscriptions(
+        crate::worker::SubscriptionsEvent::PingDone(id.clone()),
+    ));
     assert!(!state.operations.pinging.contains(&id));
 }
 
@@ -513,20 +620,26 @@ fn ping_results_finish_missing_answers_and_prune_removed_nodes() {
     let first = NodeId::new("node");
     let second = NodeId::new("second");
     assert!(matches!(
-        state.act(Action::Ping(id.clone())),
-        Some(Job::Ping(_))
+        state.act(Action::Subscriptions(SubscriptionsAction::Ping(id.clone()))),
+        Some(Job::Subscriptions(SubscriptionsJob::Ping(_)))
     ));
-    state.reduce(WorkerEvent::Ping {
-        subscription: id.clone(),
-        node: first.clone(),
-        result: Ping::Answered(Duration::from_millis(118)),
-    });
-    state.reduce(WorkerEvent::Ping {
-        subscription: id.clone(),
-        node: NodeId::new("udp"),
-        result: Ping::Unsupported,
-    });
-    state.reduce(WorkerEvent::PingDone(id.clone()));
+    state.reduce(WorkerEvent::Subscriptions(
+        crate::worker::SubscriptionsEvent::Ping {
+            subscription: id.clone(),
+            node: first.clone(),
+            result: Ping::Answered(Duration::from_millis(118)),
+        },
+    ));
+    state.reduce(WorkerEvent::Subscriptions(
+        crate::worker::SubscriptionsEvent::Ping {
+            subscription: id.clone(),
+            node: NodeId::new("udp"),
+            result: Ping::Unsupported,
+        },
+    ));
+    state.reduce(WorkerEvent::Subscriptions(
+        crate::worker::SubscriptionsEvent::PingDone(id.clone()),
+    ));
     assert_eq!(
         state.subscriptions.pings[&(id.clone(), first.clone())],
         PingResult::Answered(Duration::from_millis(118))
@@ -568,16 +681,20 @@ fn ping_waits_for_the_first_status_and_drops_answers_once_connecting() {
 
     let mut state = state_for_ping();
     assert!(matches!(
-        state.act(Action::Ping(id.clone())),
-        Some(Job::Ping(_))
+        state.act(Action::Subscriptions(SubscriptionsAction::Ping(id.clone()))),
+        Some(Job::Subscriptions(SubscriptionsJob::Ping(_)))
     ));
     state.status.state = ConnectionState::Connecting;
-    state.reduce(WorkerEvent::Ping {
-        subscription: id.clone(),
-        node: node.clone(),
-        result: Ping::Answered(Duration::from_millis(1)),
-    });
-    state.reduce(WorkerEvent::PingDone(id.clone()));
+    state.reduce(WorkerEvent::Subscriptions(
+        crate::worker::SubscriptionsEvent::Ping {
+            subscription: id.clone(),
+            node: node.clone(),
+            result: Ping::Answered(Duration::from_millis(1)),
+        },
+    ));
+    state.reduce(WorkerEvent::Subscriptions(
+        crate::worker::SubscriptionsEvent::PingDone(id.clone()),
+    ));
     assert!(!state.subscriptions.pings.contains_key(&(id.clone(), node)));
     assert!(!state.operations.pinging.contains(&id));
 }
@@ -598,8 +715,8 @@ fn single_node_ping_preserves_other_results_and_rejects_busy_checks() {
         .insert((id.clone(), second.clone()), previous);
 
     assert!(matches!(
-        state.act(Action::PingNode(id.clone(), first.clone())),
-        Some(Job::PingNode(subscription, node)) if subscription == id && node == first
+        state.act(Action::Subscriptions(SubscriptionsAction::PingNode(id.clone(), first.clone()))),
+        Some(Job::Subscriptions(SubscriptionsJob::PingNode(subscription, node))) if subscription == id && node == first
     ));
     assert_eq!(
         state.subscriptions.pings[&(id.clone(), first.clone())],
@@ -609,14 +726,23 @@ fn single_node_ping_preserves_other_results_and_rejects_busy_checks() {
         state.subscriptions.pings[&(id.clone(), second.clone())],
         previous
     );
-    assert!(state.act(Action::Ping(id.clone())).is_none());
     assert!(
         state
-            .act(Action::FullCheckNode(id.clone(), second.clone()))
+            .act(Action::Subscriptions(SubscriptionsAction::Ping(id.clone())))
+            .is_none()
+    );
+    assert!(
+        state
+            .act(Action::Subscriptions(SubscriptionsAction::FullCheckNode(
+                id.clone(),
+                second.clone()
+            )))
             .is_none()
     );
 
-    state.reduce(WorkerEvent::PingDone(id.clone()));
+    state.reduce(WorkerEvent::Subscriptions(
+        crate::worker::SubscriptionsEvent::PingDone(id.clone()),
+    ));
     assert_eq!(
         state.subscriptions.pings[&(id.clone(), first.clone())],
         PingResult::NoAnswer
@@ -626,15 +752,22 @@ fn single_node_ping_preserves_other_results_and_rejects_busy_checks() {
         previous
     );
     assert!(matches!(
-        state.act(Action::PingNode(id.clone(), first.clone())),
-        Some(Job::PingNode(_, _))
+        state.act(Action::Subscriptions(SubscriptionsAction::PingNode(
+            id.clone(),
+            first.clone()
+        ))),
+        Some(Job::Subscriptions(SubscriptionsJob::PingNode(_, _)))
     ));
-    state.reduce(WorkerEvent::Ping {
-        subscription: id.clone(),
-        node: first.clone(),
-        result: Ping::Answered(Duration::from_millis(90)),
-    });
-    state.reduce(WorkerEvent::PingDone(id.clone()));
+    state.reduce(WorkerEvent::Subscriptions(
+        crate::worker::SubscriptionsEvent::Ping {
+            subscription: id.clone(),
+            node: first.clone(),
+            result: Ping::Answered(Duration::from_millis(90)),
+        },
+    ));
+    state.reduce(WorkerEvent::Subscriptions(
+        crate::worker::SubscriptionsEvent::PingDone(id.clone()),
+    ));
     assert_eq!(
         state.subscriptions.pings[&(id.clone(), first)],
         PingResult::Answered(Duration::from_millis(90))
@@ -650,12 +783,18 @@ fn single_node_check_rejects_missing_nodes_and_connected_quick_checks() {
     let missing = NodeId::new("missing");
     assert!(
         state
-            .act(Action::PingNode(id.clone(), missing.clone()))
+            .act(Action::Subscriptions(SubscriptionsAction::PingNode(
+                id.clone(),
+                missing.clone()
+            )))
             .is_none()
     );
     assert!(
         state
-            .act(Action::FullCheckNode(id.clone(), missing))
+            .act(Action::Subscriptions(SubscriptionsAction::FullCheckNode(
+                id.clone(),
+                missing
+            )))
             .is_none()
     );
     assert!(state.subscriptions.pings.is_empty());
@@ -664,12 +803,15 @@ fn single_node_check_rejects_missing_nodes_and_connected_quick_checks() {
     state.status.state = ConnectionState::Connected;
     assert!(
         state
-            .act(Action::PingNode(id.clone(), node.clone()))
+            .act(Action::Subscriptions(SubscriptionsAction::PingNode(
+                id.clone(),
+                node.clone()
+            )))
             .is_none()
     );
     assert!(matches!(
-        state.act(Action::FullCheckNode(id.clone(), node.clone())),
-        Some(Job::FullCheckNode(subscription, selected)) if subscription == id && selected == node
+        state.act(Action::Subscriptions(SubscriptionsAction::FullCheckNode(id.clone(), node.clone()))),
+        Some(Job::Subscriptions(SubscriptionsJob::FullCheckNode(subscription, selected))) if subscription == id && selected == node
     ));
 }
 
@@ -689,8 +831,11 @@ fn single_node_full_check_preserves_other_results_and_ignores_removed_node() {
         .insert((id.clone(), second.clone()), previous);
 
     assert!(matches!(
-        state.act(Action::FullCheckNode(id.clone(), first.clone())),
-        Some(Job::FullCheckNode(_, _))
+        state.act(Action::Subscriptions(SubscriptionsAction::FullCheckNode(
+            id.clone(),
+            first.clone()
+        ))),
+        Some(Job::Subscriptions(SubscriptionsJob::FullCheckNode(_, _)))
     ));
     assert_eq!(
         state.subscriptions.pings[&(id.clone(), first.clone())],
@@ -700,10 +845,12 @@ fn single_node_full_check_preserves_other_results_and_ignores_removed_node() {
         state.subscriptions.pings[&(id.clone(), second.clone())],
         previous
     );
-    state.reduce(WorkerEvent::FullCheck {
-        subscription: id.clone(),
-        result: Err(HelperCommandError::Client(ClientError::Closed)),
-    });
+    state.reduce(WorkerEvent::Subscriptions(
+        crate::worker::SubscriptionsEvent::FullCheck {
+            subscription: id.clone(),
+            result: Err(HelperCommandError::Client(ClientError::Closed)),
+        },
+    ));
     assert!(
         !state
             .subscriptions
@@ -716,14 +863,19 @@ fn single_node_full_check_preserves_other_results_and_ignores_removed_node() {
     );
     assert!(!state.operations.pinging.contains(&id));
 
-    state.act(Action::FullCheckNode(id.clone(), first.clone()));
-    state.reduce(WorkerEvent::FullCheck {
-        subscription: id.clone(),
-        result: Ok(vec![ProbeResult {
-            node: first.clone(),
-            outcome: ProbeOutcome::Works { millis: 76 },
-        }]),
-    });
+    state.act(Action::Subscriptions(SubscriptionsAction::FullCheckNode(
+        id.clone(),
+        first.clone(),
+    )));
+    state.reduce(WorkerEvent::Subscriptions(
+        crate::worker::SubscriptionsEvent::FullCheck {
+            subscription: id.clone(),
+            result: Ok(vec![ProbeResult {
+                node: first.clone(),
+                outcome: ProbeOutcome::Works { millis: 76 },
+            }]),
+        },
+    ));
     assert_eq!(
         state.subscriptions.pings[&(id.clone(), first.clone())],
         PingResult::Works(Duration::from_millis(76))
@@ -733,7 +885,10 @@ fn single_node_full_check_preserves_other_results_and_ignores_removed_node() {
         previous
     );
 
-    state.act(Action::FullCheckNode(id.clone(), first.clone()));
+    state.act(Action::Subscriptions(SubscriptionsAction::FullCheckNode(
+        id.clone(),
+        first.clone(),
+    )));
     state.config.subscriptions[0]
         .nodes
         .retain(|node| node.id != first);
@@ -741,13 +896,15 @@ fn single_node_full_check_preserves_other_results_and_ignores_removed_node() {
         generation: 1,
         config: state.config.clone(),
     });
-    state.reduce(WorkerEvent::FullCheck {
-        subscription: id.clone(),
-        result: Ok(vec![ProbeResult {
-            node: first.clone(),
-            outcome: ProbeOutcome::Fails,
-        }]),
-    });
+    state.reduce(WorkerEvent::Subscriptions(
+        crate::worker::SubscriptionsEvent::FullCheck {
+            subscription: id.clone(),
+            result: Ok(vec![ProbeResult {
+                node: first.clone(),
+                outcome: ProbeOutcome::Fails,
+            }]),
+        },
+    ));
     assert!(!state.subscriptions.pings.contains_key(&(id.clone(), first)));
     assert_eq!(state.subscriptions.pings[&(id.clone(), second)], previous);
     assert!(!state.operations.pinging.contains(&id));
@@ -764,8 +921,10 @@ fn full_check_runs_while_connected_and_maps_outcomes() {
     assert!(!state.can_ping());
     assert!(state.can_full_check());
     assert!(matches!(
-        state.act(Action::FullCheck(id.clone())),
-        Some(Job::FullCheck(_))
+        state.act(Action::Subscriptions(SubscriptionsAction::FullCheck(
+            id.clone()
+        ))),
+        Some(Job::Subscriptions(SubscriptionsJob::FullCheck(_)))
     ));
     assert_eq!(
         state.subscriptions.pings[&(id.clone(), NodeId::new("node"))],
@@ -775,24 +934,32 @@ fn full_check_runs_while_connected_and_maps_outcomes() {
         state.subscriptions.pings[&(id.clone(), NodeId::new("second"))],
         PingResult::Pending
     );
-    assert!(state.act(Action::FullCheck(id.clone())).is_none());
-    state.reduce(WorkerEvent::FullCheck {
-        subscription: id.clone(),
-        result: Ok(vec![
-            ProbeResult {
-                node: NodeId::new("node"),
-                outcome: ProbeOutcome::Works { millis: 85 },
-            },
-            ProbeResult {
-                node: NodeId::new("second"),
-                outcome: ProbeOutcome::Fails,
-            },
-            ProbeResult {
-                node: NodeId::new("removed"),
-                outcome: ProbeOutcome::Unresolved,
-            },
-        ]),
-    });
+    assert!(
+        state
+            .act(Action::Subscriptions(SubscriptionsAction::FullCheck(
+                id.clone()
+            )))
+            .is_none()
+    );
+    state.reduce(WorkerEvent::Subscriptions(
+        crate::worker::SubscriptionsEvent::FullCheck {
+            subscription: id.clone(),
+            result: Ok(vec![
+                ProbeResult {
+                    node: NodeId::new("node"),
+                    outcome: ProbeOutcome::Works { millis: 85 },
+                },
+                ProbeResult {
+                    node: NodeId::new("second"),
+                    outcome: ProbeOutcome::Fails,
+                },
+                ProbeResult {
+                    node: NodeId::new("removed"),
+                    outcome: ProbeOutcome::Unresolved,
+                },
+            ]),
+        },
+    ));
     assert_eq!(
         state.subscriptions.pings[&(id.clone(), NodeId::new("node"))],
         PingResult::Works(Duration::from_millis(85))
@@ -817,14 +984,18 @@ fn full_check_clears_missing_results_and_pending_on_error() {
     let mut second = state.config.subscriptions[0].nodes[0].clone();
     second.id = NodeId::new("second");
     state.config.subscriptions[0].nodes.push(second);
-    state.act(Action::FullCheck(id.clone()));
-    state.reduce(WorkerEvent::FullCheck {
-        subscription: id.clone(),
-        result: Ok(vec![ProbeResult {
-            node: NodeId::new("node"),
-            outcome: ProbeOutcome::Unresolved,
-        }]),
-    });
+    state.act(Action::Subscriptions(SubscriptionsAction::FullCheck(
+        id.clone(),
+    )));
+    state.reduce(WorkerEvent::Subscriptions(
+        crate::worker::SubscriptionsEvent::FullCheck {
+            subscription: id.clone(),
+            result: Ok(vec![ProbeResult {
+                node: NodeId::new("node"),
+                outcome: ProbeOutcome::Unresolved,
+            }]),
+        },
+    ));
     assert_eq!(
         state.subscriptions.pings[&(id.clone(), NodeId::new("node"))],
         PingResult::Unresolved
@@ -835,13 +1006,17 @@ fn full_check_clears_missing_results_and_pending_on_error() {
             .pings
             .contains_key(&(id.clone(), NodeId::new("second")))
     );
-    state.act(Action::FullCheck(id.clone()));
-    state.reduce(WorkerEvent::FullCheck {
-        subscription: id.clone(),
-        result: Err(HelperCommandError::Client(ClientError::Helper(
-            HelperError::new(ErrorCode::Busy, ""),
-        ))),
-    });
+    state.act(Action::Subscriptions(SubscriptionsAction::FullCheck(
+        id.clone(),
+    )));
+    state.reduce(WorkerEvent::Subscriptions(
+        crate::worker::SubscriptionsEvent::FullCheck {
+            subscription: id.clone(),
+            result: Err(HelperCommandError::Client(ClientError::Helper(
+                HelperError::new(ErrorCode::Busy, ""),
+            ))),
+        },
+    ));
     assert!(
         !state
             .subscriptions
@@ -854,11 +1029,15 @@ fn full_check_clears_missing_results_and_pending_on_error() {
         Some(tr!("full-check-busy")).as_deref()
     );
 
-    state.act(Action::FullCheck(id.clone()));
-    state.reduce(WorkerEvent::FullCheck {
-        subscription: id.clone(),
-        result: Err(HelperCommandError::Client(ClientError::Closed)),
-    });
+    state.act(Action::Subscriptions(SubscriptionsAction::FullCheck(
+        id.clone(),
+    )));
+    state.reduce(WorkerEvent::Subscriptions(
+        crate::worker::SubscriptionsEvent::FullCheck {
+            subscription: id.clone(),
+            result: Err(HelperCommandError::Client(ClientError::Closed)),
+        },
+    ));
     assert_eq!(
         state.operation_error.as_deref(),
         Some(
@@ -911,16 +1090,18 @@ fn best_ping_ignores_unanswered_nodes_and_chooses_smallest_answer() {
 fn update_all_associates_outcomes_with_subscription_ids() {
     let mut state = State::default();
     state.operations.update_all = true;
-    state.reduce(WorkerEvent::UpdateAll {
-        subscriptions: Ok(vec![
-            (
-                SubscriptionId::new("2"),
-                Err(UpdateSubscriptionError::NotFound),
-            ),
-            (SubscriptionId::new("1"), Ok((subscription("1"), report()))),
-        ]),
-        lists: Ok(Vec::new()),
-    });
+    state.reduce(WorkerEvent::Subscriptions(
+        crate::worker::SubscriptionsEvent::UpdateAll {
+            subscriptions: Ok(vec![
+                (
+                    SubscriptionId::new("2"),
+                    Err(UpdateSubscriptionError::NotFound),
+                ),
+                (SubscriptionId::new("1"), Ok((subscription("1"), report()))),
+            ]),
+            lists: Ok(Vec::new()),
+        },
+    ));
     assert!(!state.operations.update_all);
     assert!(matches!(
         state.subscriptions.outcomes[&SubscriptionId::new("1")],
@@ -931,10 +1112,12 @@ fn update_all_associates_outcomes_with_subscription_ids() {
         UpdateOutcome::Error(_)
     ));
     state.operations.update_all = true;
-    state.reduce(WorkerEvent::UpdateAll {
-        subscriptions: Err(StoreError::NoConfigDir),
-        lists: Ok(Vec::new()),
-    });
+    state.reduce(WorkerEvent::Subscriptions(
+        crate::worker::SubscriptionsEvent::UpdateAll {
+            subscriptions: Err(StoreError::NoConfigDir),
+            lists: Ok(Vec::new()),
+        },
+    ));
     assert!(!state.operations.update_all);
     assert!(state.operation_error.is_some());
 }
@@ -967,20 +1150,28 @@ fn provider_announcement_in_translated_error_redacts_subscription_url() {
 #[test]
 fn add_failure_keeps_inputs_and_success_closes_and_expands() {
     let mut state = State::default();
-    state.act(Action::OpenAdd);
+    state.act(Action::Subscriptions(SubscriptionsAction::OpenAdd));
     state.subscriptions.add.as_mut().unwrap().url = "https://example.com/sub".into();
     assert!(matches!(
-        state.act(Action::SubmitAdd),
-        Some(Job::Add { .. })
+        state.act(Action::Subscriptions(SubscriptionsAction::SubmitAdd)),
+        Some(Job::Subscriptions(SubscriptionsJob::Add { .. }))
     ));
-    assert!(state.act(Action::CancelAdd).is_none());
+    assert!(
+        state
+            .act(Action::Subscriptions(SubscriptionsAction::CancelAdd))
+            .is_none()
+    );
     assert!(state.subscriptions.add.is_some());
-    state.reduce(WorkerEvent::Add(Err(AddFromUrlError::MissingHost)));
+    state.reduce(WorkerEvent::Subscriptions(
+        crate::worker::SubscriptionsEvent::Add(Err(AddFromUrlError::MissingHost)),
+    ));
     let dialog = state.subscriptions.add.as_ref().unwrap();
     assert_eq!(dialog.url, "https://example.com/sub");
     assert!(!dialog.busy);
     assert!(dialog.error.is_some());
-    state.reduce(WorkerEvent::Add(Ok((subscription("1"), report()))));
+    state.reduce(WorkerEvent::Subscriptions(
+        crate::worker::SubscriptionsEvent::Add(Ok((subscription("1"), report()))),
+    ));
     assert!(state.subscriptions.add.is_none());
     assert!(
         state
@@ -993,12 +1184,16 @@ fn add_failure_keeps_inputs_and_success_closes_and_expands() {
 #[test]
 fn add_dialog_validates_and_forwards_user_agent() {
     let mut state = State::default();
-    state.act(Action::OpenAdd);
+    state.act(Action::Subscriptions(SubscriptionsAction::OpenAdd));
     let dialog = state.subscriptions.add.as_mut().unwrap();
     dialog.url = "https://example.com/sub".into();
     dialog.user_agent.choice = UserAgentChoice::Custom;
     dialog.user_agent.custom = "НеASCII/1".into();
-    assert!(state.act(Action::SubmitAdd).is_none());
+    assert!(
+        state
+            .act(Action::Subscriptions(SubscriptionsAction::SubmitAdd))
+            .is_none()
+    );
     assert!(matches!(
         state.subscriptions.add.as_ref().unwrap().error,
         Some(AddFromUrlError::Fetch {
@@ -1009,18 +1204,18 @@ fn add_dialog_validates_and_forwards_user_agent() {
 
     state.subscriptions.add.as_mut().unwrap().user_agent.custom = "  CustomClient/2  ".into();
     assert!(matches!(
-        state.act(Action::SubmitAdd),
-        Some(Job::Add { options, .. }) if options.user_agent.as_deref() == Some("CustomClient/2")
+        state.act(Action::Subscriptions(SubscriptionsAction::SubmitAdd)),
+        Some(Job::Subscriptions(SubscriptionsJob::Add { options, .. })) if options.user_agent.as_deref() == Some("CustomClient/2")
     ));
 
     let mut state = State::default();
-    state.act(Action::OpenAdd);
+    state.act(Action::Subscriptions(SubscriptionsAction::OpenAdd));
     let dialog = state.subscriptions.add.as_mut().unwrap();
     dialog.url = "https://example.com/sub".into();
     dialog.user_agent.choice = UserAgentChoice::Happ;
     assert!(matches!(
-        state.act(Action::SubmitAdd),
-        Some(Job::Add { options, .. })
+        state.act(Action::Subscriptions(SubscriptionsAction::SubmitAdd)),
+        Some(Job::Subscriptions(SubscriptionsJob::Add { options, .. }))
             if options.user_agent.as_deref() == Some(rosetun_core::HAPP_USER_AGENT)
     ));
 }
@@ -1030,24 +1225,38 @@ fn individual_update_and_remove_failures_clear_their_flags() {
     let mut state = State::default();
     let id = SubscriptionId::new("1");
     assert!(matches!(
-        state.act(Action::Update(id.clone())),
-        Some(Job::Update(_))
+        state.act(Action::Subscriptions(SubscriptionsAction::Update(
+            id.clone()
+        ))),
+        Some(Job::Subscriptions(SubscriptionsJob::Update(_)))
     ));
-    assert!(state.act(Action::Update(id.clone())).is_none());
-    state.reduce(WorkerEvent::Update {
-        id: id.clone(),
-        result: Err(UpdateSubscriptionError::NotFound),
-    });
+    assert!(
+        state
+            .act(Action::Subscriptions(SubscriptionsAction::Update(
+                id.clone()
+            )))
+            .is_none()
+    );
+    state.reduce(WorkerEvent::Subscriptions(
+        crate::worker::SubscriptionsEvent::Update {
+            id: id.clone(),
+            result: Err(UpdateSubscriptionError::NotFound),
+        },
+    ));
     assert!(!state.subscription_busy(&id));
-    state.act(Action::RequestRemove(id.clone()));
+    state.act(Action::Subscriptions(SubscriptionsAction::RequestRemove(
+        id.clone(),
+    )));
     assert!(matches!(
-        state.act(Action::ConfirmRemove),
-        Some(Job::Remove(_))
+        state.act(Action::Subscriptions(SubscriptionsAction::ConfirmRemove)),
+        Some(Job::Subscriptions(SubscriptionsJob::Remove(_)))
     ));
-    state.reduce(WorkerEvent::Remove {
-        id,
-        result: Err(RemoveSubscriptionError::SubscriptionNotFound),
-    });
+    state.reduce(WorkerEvent::Subscriptions(
+        crate::worker::SubscriptionsEvent::Remove {
+            id,
+            result: Err(RemoveSubscriptionError::SubscriptionNotFound),
+        },
+    ));
     assert!(!state.operations.removing);
     assert!(state.subscriptions.remove.as_ref().unwrap().error.is_some());
 }
@@ -1063,7 +1272,9 @@ fn provider_controlled_labels_cannot_echo_subscription_urls() {
 }
 
 fn open_link(state: &mut State, link: &str) -> Option<Job> {
-    state.act(Action::OpenLink(OpenedLink(link.to_owned())))
+    state.act(Action::Subscriptions(SubscriptionsAction::OpenLink(
+        OpenedLink(link.to_owned()),
+    )))
 }
 
 #[test]
@@ -1096,14 +1307,14 @@ fn a_link_to_an_added_subscription_only_shows_it() {
     assert_eq!(state.screen, Screen::Connection);
     assert!(state.subscriptions.expanded.contains(&id));
     assert_eq!(state.subscriptions.reveal_card, Some(id));
-    state.act(Action::RevealDone);
+    state.act(Action::Subscriptions(SubscriptionsAction::RevealDone));
     assert_eq!(state.subscriptions.reveal_card, None);
 }
 
 #[test]
 fn an_opened_link_does_not_replace_an_open_add_dialog() {
     let mut state = state_with_subscriptions();
-    state.act(Action::OpenAdd);
+    state.act(Action::Subscriptions(SubscriptionsAction::OpenAdd));
     state.subscriptions.add.as_mut().unwrap().url = "typed.example.com/sub".into();
 
     assert!(
@@ -1164,7 +1375,9 @@ fn manual_proxy_submission_and_edit_keep_the_credentials() {
     };
     dialog.set_proxy(node.clone());
     state.subscriptions.add = Some(dialog);
-    let Some(Job::SaveProxy(None, submitted)) = state.act(Action::SubmitAdd) else {
+    let Some(Job::Subscriptions(SubscriptionsJob::SaveProxy(None, submitted))) =
+        state.act(Action::Subscriptions(SubscriptionsAction::SubmitAdd))
+    else {
         panic!("expected proxy save")
     };
     assert_eq!(*submitted, node);
@@ -1174,7 +1387,9 @@ fn manual_proxy_submission_and_edit_keep_the_credentials() {
     subscription.url = "local-proxy://1".into();
     subscription.nodes = vec![node.clone()];
     state.config.subscriptions.push(subscription);
-    state.act(Action::RequestRename(SubscriptionId::new("1")));
+    state.act(Action::Subscriptions(SubscriptionsAction::RequestRename(
+        SubscriptionId::new("1"),
+    )));
     let dialog = state.subscriptions.add.as_ref().unwrap();
     assert_eq!(dialog.proxy.as_ref(), Some(&node));
     assert_eq!(dialog.editing_proxy, Some(SubscriptionId::new("1")));
@@ -1207,8 +1422,8 @@ fn import_tabs_keep_independent_drafts_and_submit_the_selected_kind() {
     assert_eq!(dialog.proxy_uri, "socks5://192.0.2.1:1080");
     state.subscriptions.add = Some(dialog);
     assert!(matches!(
-        state.act(Action::SubmitAdd),
-        Some(Job::Add { .. })
+        state.act(Action::Subscriptions(SubscriptionsAction::SubmitAdd)),
+        Some(Job::Subscriptions(SubscriptionsJob::Add { .. }))
     ));
     let dialog = state.subscriptions.add.as_mut().unwrap();
     assert!(!dialog.select_proxy_tab(true));
@@ -1216,8 +1431,8 @@ fn import_tabs_keep_independent_drafts_and_submit_the_selected_kind() {
     assert!(dialog.select_proxy_tab(true));
     assert_eq!(dialog.proxy, saved_proxy);
     assert!(matches!(
-        state.act(Action::SubmitAdd),
-        Some(Job::SaveProxy(None, _))
+        state.act(Action::Subscriptions(SubscriptionsAction::SubmitAdd)),
+        Some(Job::Subscriptions(SubscriptionsJob::SaveProxy(None, _)))
     ));
 }
 
@@ -1256,10 +1471,10 @@ fn the_proxy_port_must_be_plain_digits_from_1_to_65535() {
             valid,
             "ready with {text:?}"
         );
-        let job = state.act(Action::SubmitAdd);
+        let job = state.act(Action::Subscriptions(SubscriptionsAction::SubmitAdd));
         let dialog = state.subscriptions.add.as_ref().unwrap();
         if valid {
-            let Some(Job::SaveProxy(None, node)) = job else {
+            let Some(Job::Subscriptions(SubscriptionsJob::SaveProxy(None, node))) = job else {
                 panic!("a port of {text:?} should save");
             };
             assert_eq!(node.port.to_string(), text);
@@ -1392,14 +1607,18 @@ fn editing_a_manual_proxy_fills_every_field_and_keeps_its_id_and_selection() {
         subscription: SubscriptionId::new("7"),
         node: node.id.clone(),
     });
-    state.act(Action::RequestRename(SubscriptionId::new("7")));
+    state.act(Action::Subscriptions(SubscriptionsAction::RequestRename(
+        SubscriptionId::new("7"),
+    )));
     let dialog = state.subscriptions.add.as_ref().unwrap();
     assert!(dialog.proxy_tab);
     assert_eq!(dialog.editing_proxy, Some(SubscriptionId::new("7")));
     assert_eq!(dialog.proxy.as_ref(), Some(&node));
     assert_eq!(dialog.proxy_port, "8443");
     assert!(dialog.proxy_ready());
-    let Some(Job::SaveProxy(Some(id), saved)) = state.act(Action::SubmitAdd) else {
+    let Some(Job::Subscriptions(SubscriptionsJob::SaveProxy(Some(id), saved))) =
+        state.act(Action::Subscriptions(SubscriptionsAction::SubmitAdd))
+    else {
         panic!("expected the edit to save");
     };
     assert_eq!(id, SubscriptionId::new("7"));

@@ -9,7 +9,7 @@ impl WorkerDispatcher {
     pub(crate) fn read_qr(&self, request: u64, source: QrSource) {
         self.spawn_task("rosetun-read-qr", move |publisher| {
             let event = match source {
-                QrSource::File => WorkerEvent::Qr {
+                QrSource::File => WorkerEvent::Subscriptions(SubscriptionsEvent::Qr {
                     request,
                     result: match pick_image() {
                         Ok(path) => path.map(|path| qr::links_in_file(&path)),
@@ -17,17 +17,20 @@ impl WorkerDispatcher {
                             Some(Err(QrError::FileDialogUnavailable))
                         }
                     },
-                },
-                QrSource::Clipboard => WorkerEvent::Qr {
+                }),
+                QrSource::Clipboard => WorkerEvent::Subscriptions(SubscriptionsEvent::Qr {
                     request,
                     result: Some(clipboard_links()),
-                },
+                }),
                 QrSource::ScreenClip => match open_screen_clip() {
-                    Ok(sequence) => WorkerEvent::QrScreenClip { request, sequence },
-                    Err(error) => WorkerEvent::Qr {
+                    Ok(sequence) => WorkerEvent::Subscriptions(SubscriptionsEvent::QrScreenClip {
+                        request,
+                        sequence,
+                    }),
+                    Err(error) => WorkerEvent::Subscriptions(SubscriptionsEvent::Qr {
                         request,
                         result: Some(Err(error)),
-                    },
+                    }),
                 },
             };
             emit(&publisher.tx, &publisher.repaint, event);
@@ -43,21 +46,23 @@ impl WorkerDispatcher {
                 let current = rosetun_shell::clipboard_sequence();
                 match (current != sequence).then(clipboard_links) {
                     // Something else was copied meanwhile; keep waiting for the clip.
-                    None | Some(Err(QrError::NoClipboardImage)) => WorkerEvent::QrScreenClip {
-                        request,
-                        sequence: current,
-                    },
-                    Some(result) => WorkerEvent::Qr {
+                    None | Some(Err(QrError::NoClipboardImage)) => {
+                        WorkerEvent::Subscriptions(SubscriptionsEvent::QrScreenClip {
+                            request,
+                            sequence: current,
+                        })
+                    }
+                    Some(result) => WorkerEvent::Subscriptions(SubscriptionsEvent::Qr {
                         request,
                         result: Some(result),
-                    },
+                    }),
                 }
             };
             #[cfg(not(windows))]
-            let event = WorkerEvent::Qr {
+            let event = WorkerEvent::Subscriptions(SubscriptionsEvent::Qr {
                 request,
                 result: Some(Err(QrError::ScreenClipUnavailable)),
-            };
+            });
             emit(&publisher.tx, &publisher.repaint, event);
         });
     }
@@ -115,7 +120,7 @@ mod tests {
         )));
         let workers = WorkerDispatcher {
             clipboard: Arc::default(),
-            desktop_proxy: crate::worker::DesktopProxyKeeper::new(&store),
+            desktop_proxy: DesktopProxyKeeper::new(&store),
             publisher: ConfigPublisher {
                 store,
                 tx,
@@ -129,10 +134,10 @@ mod tests {
         let mut requests = Vec::new();
         for _ in 0..2 {
             match rx.recv_timeout(Duration::from_secs(5)).unwrap() {
-                WorkerEvent::Qr {
+                WorkerEvent::Subscriptions(SubscriptionsEvent::Qr {
                     request,
                     result: Some(Err(QrError::ScreenClipUnavailable)),
-                } => requests.push(request),
+                }) => requests.push(request),
                 _ => panic!("unexpected screen clip event"),
             }
         }

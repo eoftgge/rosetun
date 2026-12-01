@@ -4,52 +4,58 @@ use crate::rules::group_processes;
 #[test]
 fn rule_selection_click_toggle_and_visible_range() {
     let mut state = state_with_rules();
-    state.act(Action::OpenRules);
-    state.act(Action::SelectRule {
+    state.act(Action::Rules(RulesAction::OpenRules));
+    state.act(Action::Rules(RulesAction::SelectRule {
         rule: RuleId::new("0"),
         additive: false,
         range: false,
-    });
-    state.act(Action::SelectRule {
+    }));
+    state.act(Action::Rules(RulesAction::SelectRule {
         rule: RuleId::new("2"),
         additive: true,
         range: false,
-    });
+    }));
     assert_eq!(
         state.rules.screen.selected_rules,
         [RuleId::new("0"), RuleId::new("2")].into()
     );
-    state.act(Action::SelectRule {
+    state.act(Action::Rules(RulesAction::SelectRule {
         rule: RuleId::new("0"),
         additive: true,
         range: false,
-    });
+    }));
     assert_eq!(state.rules.screen.selected_rules, [RuleId::new("2")].into());
-    state.act(Action::SelectRule {
+    state.act(Action::Rules(RulesAction::SelectRule {
         rule: RuleId::new("0"),
         additive: false,
         range: true,
-    });
+    }));
     assert_eq!(
         state.rules.screen.selected_rules,
         [RuleId::new("0"), RuleId::new("1"), RuleId::new("2")].into()
     );
 
-    state.act(Action::SetRuleTypeFilter(TypeFilter::Processes));
+    state.act(Action::Rules(RulesAction::SetRuleTypeFilter(
+        TypeFilter::Processes,
+    )));
     assert!(state.rules.screen.selected_rules.is_empty());
-    state.act(Action::SetRuleTypeFilter(TypeFilter::All));
+    state.act(Action::Rules(RulesAction::SetRuleTypeFilter(
+        TypeFilter::All,
+    )));
     state.config.rule_sets[1].rules[1].target = RuleTarget::Direct;
-    state.act(Action::SetRuleTargetFilter(Some(RuleTarget::Proxy)));
-    state.act(Action::SelectRule {
+    state.act(Action::Rules(RulesAction::SetRuleTargetFilter(Some(
+        RuleTarget::Proxy,
+    ))));
+    state.act(Action::Rules(RulesAction::SelectRule {
         rule: RuleId::new("0"),
         additive: false,
         range: false,
-    });
-    state.act(Action::SelectRule {
+    }));
+    state.act(Action::Rules(RulesAction::SelectRule {
         rule: RuleId::new("2"),
         additive: false,
         range: true,
-    });
+    }));
     assert_eq!(
         state.rules.screen.selected_rules,
         [RuleId::new("0"), RuleId::new("2")].into()
@@ -59,45 +65,47 @@ fn rule_selection_click_toggle_and_visible_range() {
 #[test]
 fn select_all_ignores_temporary_and_unknown_rules_and_clears_on_set_change() {
     let mut state = state_with_rules();
-    state.act(Action::OpenRules);
+    state.act(Action::Rules(RulesAction::OpenRules));
     state.rules.screen.filter.search = "second".into();
-    state.act(Action::SelectVisibleRules);
+    state.act(Action::Rules(RulesAction::SelectVisibleRules));
     assert_eq!(state.rules.screen.selected_rules, [RuleId::new("1")].into());
-    state.act(Action::SelectRule {
+    state.act(Action::Rules(RulesAction::SelectRule {
         rule: RuleId::new("t1"),
         additive: true,
         range: false,
-    });
-    state.act(Action::SelectRule {
+    }));
+    state.act(Action::Rules(RulesAction::SelectRule {
         rule: RuleId::new("missing"),
         additive: true,
         range: false,
-    });
+    }));
     assert_eq!(state.rules.screen.selected_rules, [RuleId::new("1")].into());
-    state.act(Action::ChooseRuleSet(RuleSetId::new("1")));
+    state.act(Action::Rules(RulesAction::ChooseRuleSet(RuleSetId::new(
+        "1",
+    ))));
     assert!(state.rules.screen.selected_rules.is_empty());
     assert!(state.rules.screen.selection_anchor.is_none());
     state.rules.screen.filter.search.clear();
-    state.act(Action::SelectVisibleRules);
+    state.act(Action::Rules(RulesAction::SelectVisibleRules));
     assert_eq!(state.rules.screen.selected_rules.len(), 3);
-    state.act(Action::ClearRuleSelection);
+    state.act(Action::Rules(RulesAction::ClearRuleSelection));
     assert!(state.rules.screen.selected_rules.is_empty());
 }
 
 #[test]
 fn configuration_reload_prunes_missing_rule_ids_and_anchor() {
     let mut state = state_with_rules();
-    state.act(Action::OpenRules);
-    state.act(Action::SelectRule {
+    state.act(Action::Rules(RulesAction::OpenRules));
+    state.act(Action::Rules(RulesAction::SelectRule {
         rule: RuleId::new("0"),
         additive: false,
         range: false,
-    });
-    state.act(Action::SelectRule {
+    }));
+    state.act(Action::Rules(RulesAction::SelectRule {
         rule: RuleId::new("2"),
         additive: true,
         range: false,
-    });
+    }));
     let mut config = state.config.clone();
     config.rule_sets[1]
         .rules
@@ -108,7 +116,7 @@ fn configuration_reload_prunes_missing_rule_ids_and_anchor() {
     });
     assert_eq!(state.rules.screen.selected_rules, [RuleId::new("0")].into());
     assert!(state.rules.screen.selection_anchor.is_none());
-    state.act(Action::OpenActiveRules);
+    state.act(Action::Rules(RulesAction::OpenActiveRules));
     assert_eq!(state.rules.screen.selected_rules, [RuleId::new("0")].into());
 }
 
@@ -116,14 +124,16 @@ fn configuration_reload_prunes_missing_rule_ids_and_anchor() {
 fn opening_and_reloading_rules_selects_active_then_first_if_missing() {
     let mut state = state_with_rules();
     assert_eq!(state.screen, Screen::Connection);
-    state.act(Action::OpenRules);
+    state.act(Action::Rules(RulesAction::OpenRules));
     assert_eq!(state.screen, Screen::Rules);
     assert_eq!(state.rules.screen.selected_set, Some(RuleSetId::new("2")));
-    state.act(Action::ChooseRuleSet(RuleSetId::new("1")));
-    state.act(Action::ShowConnection);
-    state.act(Action::OpenRules);
+    state.act(Action::Rules(RulesAction::ChooseRuleSet(RuleSetId::new(
+        "1",
+    ))));
+    state.act(Action::Connection(ConnectionAction::ShowConnection));
+    state.act(Action::Rules(RulesAction::OpenRules));
     assert_eq!(state.rules.screen.selected_set, Some(RuleSetId::new("1")));
-    state.act(Action::OpenActiveRules);
+    state.act(Action::Rules(RulesAction::OpenActiveRules));
     assert_eq!(state.rules.screen.selected_set, Some(RuleSetId::new("2")));
     state.reduce(WorkerEvent::Config {
         generation: 1,
@@ -148,7 +158,7 @@ fn opening_and_reloading_rules_selects_active_then_first_if_missing() {
     assert_eq!(state.rules.screen.selected_set, Some(RuleSetId::new("3")));
 
     let mut before_load = State::default();
-    before_load.act(Action::OpenRules);
+    before_load.act(Action::Rules(RulesAction::OpenRules));
     before_load.reduce(WorkerEvent::Config {
         generation: 1,
         config: state_with_rules().config,
@@ -159,12 +169,14 @@ fn opening_and_reloading_rules_selects_active_then_first_if_missing() {
     );
     let mut no_active = state_with_rules();
     no_active.config.active_rule_set = None;
-    no_active.act(Action::OpenRules);
+    no_active.act(Action::Rules(RulesAction::OpenRules));
     assert_eq!(
         no_active.rules.screen.selected_set,
         Some(RuleSetId::new("1"))
     );
-    no_active.act(Action::ChooseRuleSet(RuleSetId::new("2")));
+    no_active.act(Action::Rules(RulesAction::ChooseRuleSet(RuleSetId::new(
+        "2",
+    ))));
     no_active.reduce(WorkerEvent::Config {
         generation: 1,
         config: AppConfig {
@@ -182,55 +194,91 @@ fn opening_and_reloading_rules_selects_active_then_first_if_missing() {
 #[test]
 fn set_name_dialog_keeps_errors_and_success_selects_created_set() {
     let mut state = state_with_rules();
-    state.act(Action::OpenCreateSet);
+    state.act(Action::Rules(RulesAction::OpenCreateSet));
     assert_eq!(state.rules.screen.name.as_ref().unwrap().name, tr!("basic"));
     state.rules.screen.name.as_mut().unwrap().name = "   ".into();
-    assert!(state.act(Action::SubmitSetName).is_none());
+    assert!(
+        state
+            .act(Action::Rules(RulesAction::SubmitSetName))
+            .is_none()
+    );
     state.rules.screen.name.as_mut().unwrap().name = "  Work  ".into();
     assert!(matches!(
-        state.act(Action::SubmitSetName),
-        Some(Job::CreateRuleSet(name)) if name == "Work"
+        state.act(Action::Rules(RulesAction::SubmitSetName)),
+        Some(Job::Rules(RulesJob::CreateRuleSet(name))) if name == "Work"
     ));
     assert!(state.operations.rules_edit);
-    assert!(state.act(Action::CancelSetName).is_none());
+    assert!(
+        state
+            .act(Action::Rules(RulesAction::CancelSetName))
+            .is_none()
+    );
     assert!(state.rules.screen.name.is_some());
-    state.reduce(WorkerEvent::CreateRuleSet(Err(RuleSetError::EmptyName)));
+    state.reduce(WorkerEvent::Rules(
+        crate::worker::RulesEvent::CreateRuleSet(Err(RuleSetError::EmptyName)),
+    ));
     assert!(!state.operations.rules_edit);
     assert!(state.operation_error.is_none());
     assert_eq!(
         state.rules.screen.name.as_ref().unwrap().error.as_deref(),
         Some("rule set name must not be empty")
     );
-    state.reduce(WorkerEvent::CreateRuleSet(Ok(rule_set("3"))));
+    state.reduce(WorkerEvent::Rules(
+        crate::worker::RulesEvent::CreateRuleSet(Ok(rule_set("3"))),
+    ));
     assert_eq!(state.rules.screen.selected_set, Some(RuleSetId::new("3")));
     assert!(state.rules.screen.name.is_none());
 
-    state.act(Action::ChooseRuleSet(RuleSetId::new("1")));
-    state.act(Action::OpenRenameSet);
+    state.act(Action::Rules(RulesAction::ChooseRuleSet(RuleSetId::new(
+        "1",
+    ))));
+    state.act(Action::Rules(RulesAction::OpenRenameSet));
     assert!(matches!(
-        state.act(Action::SubmitSetName),
-        Some(Job::RenameRuleSet(_, _))
+        state.act(Action::Rules(RulesAction::SubmitSetName)),
+        Some(Job::Rules(RulesJob::RenameRuleSet(_, _)))
     ));
-    state.reduce(WorkerEvent::RenameRuleSet(Err(RuleSetError::SetNotFound)));
+    state.reduce(WorkerEvent::Rules(
+        crate::worker::RulesEvent::RenameRuleSet(Err(RuleSetError::SetNotFound)),
+    ));
     assert!(!state.operations.rules_edit);
     assert!(state.operation_error.is_none());
     assert!(state.rules.screen.name.as_ref().unwrap().error.is_some());
-    state.reduce(WorkerEvent::RenameRuleSet(Ok(())));
+    state.reduce(WorkerEvent::Rules(
+        crate::worker::RulesEvent::RenameRuleSet(Ok(())),
+    ));
     assert!(state.rules.screen.name.is_none());
 }
 
 #[test]
 fn all_rule_operation_errors_clear_busy_and_use_shared_error() {
     let events = [
-        WorkerEvent::DeleteRuleSet(Err(RuleSetError::SetNotFound)),
-        WorkerEvent::SetDefaultTarget(Err(RuleSetError::SetNotFound)),
-        WorkerEvent::AddRule(Err(RuleSetError::DuplicateRule)),
-        WorkerEvent::SetRuleTarget(Err(RuleSetError::RuleNotFound)),
-        WorkerEvent::SetRuleEnabled(Err(RuleSetError::RuleNotFound)),
-        WorkerEvent::MoveRule(Err(RuleSetError::RuleNotFound)),
-        WorkerEvent::MoveRules(Err(RuleSetError::RuleNotFound)),
-        WorkerEvent::RemoveRule(Err(RuleSetError::RuleNotFound)),
-        WorkerEvent::RemoveRules(Err(RuleSetError::RuleNotFound)),
+        WorkerEvent::Rules(crate::worker::RulesEvent::DeleteRuleSet(Err(
+            RuleSetError::SetNotFound,
+        ))),
+        WorkerEvent::Rules(crate::worker::RulesEvent::SetDefaultTarget(Err(
+            RuleSetError::SetNotFound,
+        ))),
+        WorkerEvent::Rules(crate::worker::RulesEvent::AddRule(Err(
+            RuleSetError::DuplicateRule,
+        ))),
+        WorkerEvent::Rules(crate::worker::RulesEvent::SetRuleTarget(Err(
+            RuleSetError::RuleNotFound,
+        ))),
+        WorkerEvent::Rules(crate::worker::RulesEvent::SetRuleEnabled(Err(
+            RuleSetError::RuleNotFound,
+        ))),
+        WorkerEvent::Rules(crate::worker::RulesEvent::MoveRule(Err(
+            RuleSetError::RuleNotFound,
+        ))),
+        WorkerEvent::Rules(crate::worker::RulesEvent::MoveRules(Err(
+            RuleSetError::RuleNotFound,
+        ))),
+        WorkerEvent::Rules(crate::worker::RulesEvent::RemoveRule(Err(
+            RuleSetError::RuleNotFound,
+        ))),
+        WorkerEvent::Rules(crate::worker::RulesEvent::RemoveRules(Err(
+            RuleSetError::RuleNotFound,
+        ))),
     ];
     for event in events {
         let mut state = state_with_rules();
@@ -240,15 +288,17 @@ fn all_rule_operation_errors_clear_busy_and_use_shared_error() {
         assert!(state.operation_error.is_some());
     }
     let events = [
-        WorkerEvent::DeleteRuleSet(Ok(())),
-        WorkerEvent::SetDefaultTarget(Ok(())),
-        WorkerEvent::AddRule(Ok(rule_set("1").rules[0].clone())),
-        WorkerEvent::SetRuleTarget(Ok(())),
-        WorkerEvent::SetRuleEnabled(Ok(())),
-        WorkerEvent::MoveRule(Ok(())),
-        WorkerEvent::MoveRules(Ok(())),
-        WorkerEvent::RemoveRule(Ok(())),
-        WorkerEvent::RemoveRules(Ok(())),
+        WorkerEvent::Rules(crate::worker::RulesEvent::DeleteRuleSet(Ok(()))),
+        WorkerEvent::Rules(crate::worker::RulesEvent::SetDefaultTarget(Ok(()))),
+        WorkerEvent::Rules(crate::worker::RulesEvent::AddRule(Ok(rule_set("1").rules
+            [0]
+        .clone()))),
+        WorkerEvent::Rules(crate::worker::RulesEvent::SetRuleTarget(Ok(()))),
+        WorkerEvent::Rules(crate::worker::RulesEvent::SetRuleEnabled(Ok(()))),
+        WorkerEvent::Rules(crate::worker::RulesEvent::MoveRule(Ok(()))),
+        WorkerEvent::Rules(crate::worker::RulesEvent::MoveRules(Ok(()))),
+        WorkerEvent::Rules(crate::worker::RulesEvent::RemoveRule(Ok(()))),
+        WorkerEvent::Rules(crate::worker::RulesEvent::RemoveRules(Ok(()))),
     ];
     for event in events {
         let mut state = state_with_rules();
@@ -263,16 +313,26 @@ fn all_rule_operation_errors_clear_busy_and_use_shared_error() {
 #[test]
 fn set_deletion_requires_confirmation_and_reports_errors_outside_dialog() {
     let mut state = state_with_rules();
-    state.act(Action::OpenRules);
-    assert!(state.act(Action::ConfirmDeleteSet).is_none());
-    state.act(Action::RequestDeleteSet);
+    state.act(Action::Rules(RulesAction::OpenRules));
+    assert!(
+        state
+            .act(Action::Rules(RulesAction::ConfirmDeleteSet))
+            .is_none()
+    );
+    state.act(Action::Rules(RulesAction::RequestDeleteSet));
     assert_eq!(state.rules.screen.delete_set, Some(RuleSetId::new("2")));
     assert!(matches!(
-        state.act(Action::ConfirmDeleteSet),
-        Some(Job::DeleteRuleSet(id)) if id == RuleSetId::new("2")
+        state.act(Action::Rules(RulesAction::ConfirmDeleteSet)),
+        Some(Job::Rules(RulesJob::DeleteRuleSet(id))) if id == RuleSetId::new("2")
     ));
-    assert!(state.act(Action::CancelDeleteSet).is_none());
-    state.reduce(WorkerEvent::DeleteRuleSet(Err(RuleSetError::SetNotFound)));
+    assert!(
+        state
+            .act(Action::Rules(RulesAction::CancelDeleteSet))
+            .is_none()
+    );
+    state.reduce(WorkerEvent::Rules(
+        crate::worker::RulesEvent::DeleteRuleSet(Err(RuleSetError::SetNotFound)),
+    ));
     assert!(state.rules.screen.delete_set.is_none());
     assert_eq!(
         state.operation_error.as_deref(),
@@ -284,21 +344,33 @@ fn set_deletion_requires_confirmation_and_reports_errors_outside_dialog() {
 #[test]
 fn browse_executable_requires_an_idle_process_dialog() {
     let mut state = state_with_rules();
-    state.act(Action::OpenRules);
-    assert!(state.act(Action::BrowseExecutable).is_none());
+    state.act(Action::Rules(RulesAction::OpenRules));
+    assert!(
+        state
+            .act(Action::Rules(RulesAction::BrowseExecutable))
+            .is_none()
+    );
     assert!(matches!(
-        state.act(Action::OpenAddRule),
-        Some(Job::LoadProcesses(_))
+        state.act(Action::Rules(RulesAction::OpenAddRule)),
+        Some(Job::Rules(RulesJob::LoadProcesses(_)))
     ));
     state.rules.screen.add.as_mut().unwrap().busy = true;
-    assert!(state.act(Action::BrowseExecutable).is_none());
+    assert!(
+        state
+            .act(Action::Rules(RulesAction::BrowseExecutable))
+            .is_none()
+    );
     state.rules.screen.add.as_mut().unwrap().busy = false;
     assert!(matches!(
-        state.act(Action::BrowseExecutable),
-        Some(Job::BrowseExecutable)
+        state.act(Action::Rules(RulesAction::BrowseExecutable)),
+        Some(Job::Rules(RulesJob::BrowseExecutable))
     ));
     assert!(state.rules.screen.add.as_ref().unwrap().browsing);
-    assert!(state.act(Action::BrowseExecutable).is_none());
+    assert!(
+        state
+            .act(Action::Rules(RulesAction::BrowseExecutable))
+            .is_none()
+    );
 }
 
 #[cfg(windows)]
@@ -306,20 +378,24 @@ fn browse_executable_requires_an_idle_process_dialog() {
 fn a_browsed_file_is_ticked_with_its_path_whatever_the_folder_setting_says() {
     for mode in [ProcessMatchMode::Name, ProcessMatchMode::Path] {
         let mut state = state_with_rules();
-        state.act(Action::OpenRules);
-        state.act(Action::OpenAddRule);
-        state.act(Action::SelectRuleInput(RuleInputKind::Process));
+        state.act(Action::Rules(RulesAction::OpenRules));
+        state.act(Action::Rules(RulesAction::OpenAddRule));
+        state.act(Action::Rules(RulesAction::SelectRuleInput(
+            RuleInputKind::Process,
+        )));
         let dialog = state.rules.screen.add.as_mut().unwrap();
         dialog.match_mode = mode;
         dialog.tick_program("Other.exe");
         dialog.error = Some("previous error".into());
         dialog.focus_input = false;
         assert!(matches!(
-            state.act(Action::BrowseExecutable),
-            Some(Job::BrowseExecutable)
+            state.act(Action::Rules(RulesAction::BrowseExecutable)),
+            Some(Job::Rules(RulesJob::BrowseExecutable))
         ));
         let path = PathBuf::from(r"C:\Apps\Tool.exe");
-        state.reduce(WorkerEvent::BrowsedExecutable(Some(path.clone())));
+        state.reduce(WorkerEvent::Rules(
+            crate::worker::RulesEvent::BrowsedExecutable(Some(path.clone())),
+        ));
         let dialog = state.rules.screen.add.as_ref().unwrap();
         assert!(!dialog.browsing);
         assert_eq!(
@@ -344,9 +420,11 @@ fn a_browsed_file_is_ticked_with_its_path_whatever_the_folder_setting_says() {
 #[test]
 fn cancelled_or_late_browse_does_not_replace_input() {
     let mut state = state_with_rules();
-    state.act(Action::OpenRules);
-    state.act(Action::OpenAddRule);
-    state.act(Action::SelectRuleInput(RuleInputKind::Process));
+    state.act(Action::Rules(RulesAction::OpenRules));
+    state.act(Action::Rules(RulesAction::OpenAddRule));
+    state.act(Action::Rules(RulesAction::SelectRuleInput(
+        RuleInputKind::Process,
+    )));
     state
         .rules
         .screen
@@ -354,40 +432,56 @@ fn cancelled_or_late_browse_does_not_replace_input() {
         .as_mut()
         .unwrap()
         .tick_program("current.exe");
-    state.act(Action::BrowseExecutable);
-    state.reduce(WorkerEvent::BrowsedExecutable(None));
+    state.act(Action::Rules(RulesAction::BrowseExecutable));
+    state.reduce(WorkerEvent::Rules(
+        crate::worker::RulesEvent::BrowsedExecutable(None),
+    ));
     let dialog = state.rules.screen.add.as_ref().unwrap();
     assert!(!dialog.browsing);
     assert_eq!(dialog.chosen.len(), 1);
 
-    state.act(Action::BrowseExecutable);
-    state.act(Action::SelectRuleInput(RuleInputKind::Address));
-    state.reduce(WorkerEvent::BrowsedExecutable(Some(
-        r"C:\Apps\Tool.exe".into(),
+    state.act(Action::Rules(RulesAction::BrowseExecutable));
+    state.act(Action::Rules(RulesAction::SelectRuleInput(
+        RuleInputKind::Address,
     )));
+    state.reduce(WorkerEvent::Rules(
+        crate::worker::RulesEvent::BrowsedExecutable(Some(r"C:\Apps\Tool.exe".into())),
+    ));
     let dialog = state.rules.screen.add.as_ref().unwrap();
     assert!(!dialog.browsing);
     assert_eq!(dialog.chosen.len(), 1);
 
-    state.act(Action::SelectRuleInput(RuleInputKind::Process));
-    state.act(Action::BrowseExecutable);
-    state.act(Action::CancelAddRule);
-    state.reduce(WorkerEvent::BrowsedExecutable(Some(
-        r"C:\Apps\Tool.exe".into(),
+    state.act(Action::Rules(RulesAction::SelectRuleInput(
+        RuleInputKind::Process,
     )));
+    state.act(Action::Rules(RulesAction::BrowseExecutable));
+    state.act(Action::Rules(RulesAction::CancelAddRule));
+    state.reduce(WorkerEvent::Rules(
+        crate::worker::RulesEvent::BrowsedExecutable(Some(r"C:\Apps\Tool.exe".into())),
+    ));
     assert!(state.rules.screen.add.is_none());
 }
 
 #[test]
 fn process_results_fill_only_the_current_dialog_and_are_dropped_on_close() {
     let mut state = state_with_rules();
-    state.act(Action::OpenRules);
-    assert!(state.act(Action::RefreshProcesses).is_none());
-    let Some(Job::LoadProcesses(first)) = state.act(Action::OpenAddRule) else {
+    state.act(Action::Rules(RulesAction::OpenRules));
+    assert!(
+        state
+            .act(Action::Rules(RulesAction::RefreshProcesses))
+            .is_none()
+    );
+    let Some(Job::Rules(RulesJob::LoadProcesses(first))) =
+        state.act(Action::Rules(RulesAction::OpenAddRule))
+    else {
         panic!("new rule must load the process tab");
     };
-    assert!(state.act(Action::RefreshProcesses).is_none());
-    state.reduce(WorkerEvent::Processes {
+    assert!(
+        state
+            .act(Action::Rules(RulesAction::RefreshProcesses))
+            .is_none()
+    );
+    state.reduce(WorkerEvent::Rules(crate::worker::RulesEvent::Processes {
         request: first,
         result: Ok(group_processes(vec![RunningProcess {
             pid: 100,
@@ -395,19 +489,21 @@ fn process_results_fill_only_the_current_dialog_and_are_dropped_on_close() {
             path: Some(r"C:\Apps\Telegram.exe".into()),
             has_window: true,
         }])),
-    });
+    }));
     let dialog = state.rules.screen.add.as_ref().unwrap();
     assert!(dialog.processes_loaded);
     assert_eq!(dialog.processes[0].name, "Telegram.exe");
     assert_eq!(dialog.processes[0].count, 1);
-    state.act(Action::CancelAddRule);
+    state.act(Action::Rules(RulesAction::CancelAddRule));
     assert!(state.rules.screen.add.is_none());
 
-    let Some(Job::LoadProcesses(second)) = state.act(Action::OpenAddRule) else {
+    let Some(Job::Rules(RulesJob::LoadProcesses(second))) =
+        state.act(Action::Rules(RulesAction::OpenAddRule))
+    else {
         panic!("reopened dialog must start a new worker job");
     };
     assert_ne!(first, second);
-    state.reduce(WorkerEvent::Processes {
+    state.reduce(WorkerEvent::Rules(crate::worker::RulesEvent::Processes {
         request: first,
         result: Ok(group_processes(vec![RunningProcess {
             pid: 101,
@@ -415,7 +511,7 @@ fn process_results_fill_only_the_current_dialog_and_are_dropped_on_close() {
             path: None,
             has_window: false,
         }])),
-    });
+    }));
     assert!(
         state
             .rules
@@ -426,18 +522,18 @@ fn process_results_fill_only_the_current_dialog_and_are_dropped_on_close() {
             .processes
             .is_empty()
     );
-    state.reduce(WorkerEvent::Processes {
+    state.reduce(WorkerEvent::Rules(crate::worker::RulesEvent::Processes {
         request: second,
         result: Err(rosetun_processes::ProcessListError::Snapshot(
             std::io::Error::from_raw_os_error(5),
         )),
-    });
+    }));
     let dialog = state.rules.screen.add.as_ref().unwrap();
     assert!(!dialog.processes_loaded);
     assert!(dialog.processes_error.is_some());
     assert!(matches!(
-        state.act(Action::RefreshProcesses),
-        Some(Job::LoadProcesses(_))
+        state.act(Action::Rules(RulesAction::RefreshProcesses)),
+        Some(Job::Rules(RulesJob::LoadProcesses(_)))
     ));
 }
 
@@ -462,22 +558,28 @@ fn an_address_batch_requires_every_item_to_be_valid_and_obeys_the_subdomain_choi
         ),
     ] {
         let mut state = state_with_rules();
-        state.act(Action::OpenRules);
+        state.act(Action::Rules(RulesAction::OpenRules));
         assert!(matches!(
-            state.act(Action::OpenAddRule),
-            Some(Job::LoadProcesses(_))
+            state.act(Action::Rules(RulesAction::OpenAddRule)),
+            Some(Job::Rules(RulesJob::LoadProcesses(_)))
         ));
         assert_eq!(
             state.rules.screen.add.as_ref().unwrap().kind,
             RuleInputKind::Process
         );
-        state.act(Action::SelectRuleInput(RuleInputKind::Address));
+        state.act(Action::Rules(RulesAction::SelectRuleInput(
+            RuleInputKind::Address,
+        )));
         let dialog = state.rules.screen.add.as_mut().unwrap();
         dialog.set_addresses(
             "https://www.youtube.com/watch?v=1\n192.0.2.1\nbad..domain\ninstagram.com",
         );
         dialog.subdomains = subdomains;
-        assert!(state.act(Action::SubmitAddRule).is_none());
+        assert!(
+            state
+                .act(Action::Rules(RulesAction::SubmitAddRule))
+                .is_none()
+        );
         state
             .rules
             .screen
@@ -486,8 +588,8 @@ fn an_address_batch_requires_every_item_to_be_valid_and_obeys_the_subdomain_choi
             .unwrap()
             .set_addresses("https://www.youtube.com/watch?v=1, 192.0.2.1; instagram.com");
         assert!(matches!(
-            state.act(Action::SubmitAddRule),
-            Some(Job::AddRules(_, matchers, RuleDestination::Proxy)) if matchers == expected
+            state.act(Action::Rules(RulesAction::SubmitAddRule)),
+            Some(Job::Rules(RulesJob::AddRules(_, matchers, RuleDestination::Proxy))) if matchers == expected
         ));
     }
 }
@@ -495,19 +597,29 @@ fn an_address_batch_requires_every_item_to_be_valid_and_obeys_the_subdomain_choi
 #[test]
 fn the_address_field_adds_multiple_addresses_and_corrects_host_bits() {
     let mut state = state_with_rules();
-    state.act(Action::OpenRules);
-    state.act(Action::OpenAddRule);
-    state.act(Action::SelectRuleInput(RuleInputKind::Address));
+    state.act(Action::Rules(RulesAction::OpenRules));
+    state.act(Action::Rules(RulesAction::OpenAddRule));
+    state.act(Action::Rules(RulesAction::SelectRuleInput(
+        RuleInputKind::Address,
+    )));
     let dialog = state.rules.screen.add.as_mut().unwrap();
     dialog.set_addresses("192.0.2.5/24\nbad..domain\n2001:db8::1\n198.51.100.0/24");
-    assert!(state.act(Action::SubmitAddRule).is_none());
-    state.act(Action::CorrectRuleIps);
+    assert!(
+        state
+            .act(Action::Rules(RulesAction::SubmitAddRule))
+            .is_none()
+    );
+    state.act(Action::Rules(RulesAction::CorrectRuleIps));
     let dialog = state.rules.screen.add.as_ref().unwrap();
     assert_eq!(
         dialog.address_text(),
         "192.0.2.0/24\nbad..domain\n2001:db8::1\n198.51.100.0/24"
     );
-    assert!(state.act(Action::SubmitAddRule).is_none());
+    assert!(
+        state
+            .act(Action::Rules(RulesAction::SubmitAddRule))
+            .is_none()
+    );
     state
         .rules
         .screen
@@ -516,8 +628,8 @@ fn the_address_field_adds_multiple_addresses_and_corrects_host_bits() {
         .unwrap()
         .set_addresses("192.0.2.0/24\n2001:db8::1\n198.51.100.0/24\n192.0.2.0/24");
     assert!(matches!(
-        state.act(Action::SubmitAddRule),
-        Some(Job::AddRules(_, matchers, RuleDestination::Proxy))
+        state.act(Action::Rules(RulesAction::SubmitAddRule)),
+        Some(Job::Rules(RulesJob::AddRules(_, matchers, RuleDestination::Proxy)))
             if matchers == [
                 RuleMatcher::IpCidr("192.0.2.0/24".into()),
                 RuleMatcher::IpCidr("2001:db8::1/128".into()),
@@ -531,14 +643,18 @@ fn editing_an_ip_rule_opens_the_address_kind_and_updates_one_rule() {
     let mut state = state_with_rules();
     let id = state.config.rule_sets[1].rules[0].id.clone();
     state.config.rule_sets[1].rules[0].matcher = RuleMatcher::IpCidr("192.0.2.0/24".into());
-    state.act(Action::OpenRules);
-    state.act(Action::OpenEditRule(id.clone()));
+    state.act(Action::Rules(RulesAction::OpenRules));
+    state.act(Action::Rules(RulesAction::OpenEditRule(id.clone())));
     let dialog = state.rules.screen.add.as_ref().unwrap();
     assert_eq!(dialog.kind, RuleInputKind::Address);
     assert_eq!(dialog.address_text(), "192.0.2.0/24");
-    assert!(state.act(Action::SubmitAddRule).is_none());
+    assert!(
+        state
+            .act(Action::Rules(RulesAction::SubmitAddRule))
+            .is_none()
+    );
     assert!(state.rules.screen.add.is_none());
-    state.act(Action::OpenEditRule(id.clone()));
+    state.act(Action::Rules(RulesAction::OpenEditRule(id.clone())));
     state
         .rules
         .screen
@@ -547,8 +663,8 @@ fn editing_an_ip_rule_opens_the_address_kind_and_updates_one_rule() {
         .unwrap()
         .set_addresses("203.0.113.1");
     assert!(matches!(
-        state.act(Action::SubmitAddRule),
-        Some(Job::UpdateRule(_, rule, RuleMatcher::IpCidr(cidr), RuleDestination::Proxy))
+        state.act(Action::Rules(RulesAction::SubmitAddRule)),
+        Some(Job::Rules(RulesJob::UpdateRule(_, rule, RuleMatcher::IpCidr(cidr), RuleDestination::Proxy)))
             if rule == id && cidr == "203.0.113.1/32"
     ));
 }
@@ -556,9 +672,11 @@ fn editing_an_ip_rule_opens_the_address_kind_and_updates_one_rule() {
 #[test]
 fn ip_local_setting_link_closes_dialog_and_opens_connection_settings() {
     let mut state = state_with_rules();
-    state.act(Action::OpenRules);
-    state.act(Action::OpenAddRule);
-    state.act(Action::SelectRuleInput(RuleInputKind::Address));
+    state.act(Action::Rules(RulesAction::OpenRules));
+    state.act(Action::Rules(RulesAction::OpenAddRule));
+    state.act(Action::Rules(RulesAction::SelectRuleInput(
+        RuleInputKind::Address,
+    )));
     state
         .rules
         .screen
@@ -567,7 +685,7 @@ fn ip_local_setting_link_closes_dialog_and_opens_connection_settings() {
         .unwrap()
         .set_addresses("192.0.2.1");
     assert!(!state.rules.screen.add.as_ref().unwrap().local_ip_warning());
-    state.act(Action::OpenLanSettings);
+    state.act(Action::Settings(SettingsAction::OpenLanSettings));
     assert!(state.rules.screen.add.is_none());
     assert_eq!(state.screen, Screen::Settings);
     assert_eq!(state.settings.screen.section, SettingsSection::Connection);
@@ -580,35 +698,49 @@ fn editing_a_suffix_rule_populates_the_site_form_and_saves_only_changes() {
     state.config.rule_sets[1].rules[0].matcher =
         RuleMatcher::Domain(DomainMatch::Suffix("example.com".into()));
     state.config.rule_sets[1].rules[0].enabled = false;
-    state.act(Action::OpenRules);
-    assert!(state.act(Action::OpenEditRule(id.clone())).is_none());
+    state.act(Action::Rules(RulesAction::OpenRules));
+    assert!(
+        state
+            .act(Action::Rules(RulesAction::OpenEditRule(id.clone())))
+            .is_none()
+    );
     let dialog = state.rules.screen.add.as_ref().unwrap();
     assert_eq!(dialog.editing.as_ref(), Some(&id));
     assert_eq!(dialog.kind, RuleInputKind::Address);
     assert_eq!(dialog.address_text(), "example.com");
     assert!(dialog.subdomains);
-    state.act(Action::SelectRuleInput(RuleInputKind::Process));
+    state.act(Action::Rules(RulesAction::SelectRuleInput(
+        RuleInputKind::Process,
+    )));
     assert_eq!(
         state.rules.screen.add.as_ref().unwrap().kind,
         RuleInputKind::Address
     );
-    assert!(state.act(Action::SubmitAddRule).is_none());
+    assert!(
+        state
+            .act(Action::Rules(RulesAction::SubmitAddRule))
+            .is_none()
+    );
     assert!(state.rules.screen.add.is_none());
     assert!(!state.operations.rules_edit);
 
-    state.act(Action::OpenEditRule(id.clone()));
+    state.act(Action::Rules(RulesAction::OpenEditRule(id.clone())));
     state.rules.screen.add.as_mut().unwrap().target = RuleDestination::Direct;
     assert!(matches!(
-        state.act(Action::SubmitAddRule),
-        Some(Job::UpdateRule(set, rule, RuleMatcher::Domain(DomainMatch::Suffix(domain)), RuleDestination::Direct))
+        state.act(Action::Rules(RulesAction::SubmitAddRule)),
+        Some(Job::Rules(RulesJob::UpdateRule(set, rule, RuleMatcher::Domain(DomainMatch::Suffix(domain)), RuleDestination::Direct)))
             if set == RuleSetId::new("2") && rule == id && domain == "example.com"
     ));
     assert!(state.rules.screen.add.as_ref().unwrap().busy);
-    state.reduce(WorkerEvent::UpdateRule(Err(RuleSetError::DuplicateRule)));
+    state.reduce(WorkerEvent::Rules(crate::worker::RulesEvent::UpdateRule(
+        Err(RuleSetError::DuplicateRule),
+    )));
     let dialog = state.rules.screen.add.as_ref().unwrap();
     assert!(!dialog.busy);
     assert!(dialog.error.is_some());
-    state.reduce(WorkerEvent::UpdateRule(Ok(())));
+    state.reduce(WorkerEvent::Rules(crate::worker::RulesEvent::UpdateRule(
+        Ok(()),
+    )));
     assert!(state.rules.screen.add.is_none());
 }
 
@@ -619,19 +751,23 @@ fn editing_existing_suffixes_does_not_strip_www_or_reject_a_zone() {
         let id = state.config.rule_sets[1].rules[0].id.clone();
         state.config.rule_sets[1].rules[0].matcher =
             RuleMatcher::Domain(DomainMatch::Suffix(domain.into()));
-        state.act(Action::OpenRules);
-        state.act(Action::OpenEditRule(id.clone()));
+        state.act(Action::Rules(RulesAction::OpenRules));
+        state.act(Action::Rules(RulesAction::OpenEditRule(id.clone())));
         assert_eq!(
             state.rules.screen.add.as_ref().unwrap().address_text(),
             domain
         );
-        assert!(state.act(Action::SubmitAddRule).is_none());
+        assert!(
+            state
+                .act(Action::Rules(RulesAction::SubmitAddRule))
+                .is_none()
+        );
         assert!(state.rules.screen.add.is_none());
-        state.act(Action::OpenEditRule(id.clone()));
+        state.act(Action::Rules(RulesAction::OpenEditRule(id.clone())));
         state.rules.screen.add.as_mut().unwrap().target = RuleDestination::Block;
         assert!(matches!(
-            state.act(Action::SubmitAddRule),
-            Some(Job::UpdateRule(_, _, RuleMatcher::Domain(DomainMatch::Suffix(value)), RuleDestination::Block))
+            state.act(Action::Rules(RulesAction::SubmitAddRule)),
+            Some(Job::Rules(RulesJob::UpdateRule(_, _, RuleMatcher::Domain(DomainMatch::Suffix(value)), RuleDestination::Block)))
                 if value == domain
         ));
     }
@@ -655,8 +791,12 @@ fn editing_a_path_rule_keeps_the_path_and_groups_open_group_editor() {
         )
         .is_none()
     );
-    state.act(Action::OpenRules);
-    assert!(state.act(Action::OpenEditRule(RuleId::new("2"))).is_none());
+    state.act(Action::Rules(RulesAction::OpenRules));
+    assert!(
+        state
+            .act(Action::Rules(RulesAction::OpenEditRule(RuleId::new("2"))))
+            .is_none()
+    );
     assert!(state.rules.screen.add.is_none());
     assert_eq!(
         state
@@ -667,15 +807,20 @@ fn editing_a_path_rule_keeps_the_path_and_groups_open_group_editor() {
             .and_then(|dialog| dialog.editing.as_ref()),
         Some(&RuleId::new("2"))
     );
-    state.act(Action::CancelGroupEditor);
+    state.act(Action::Rules(RulesAction::CancelGroupEditor));
     assert!(state.rules.screen.group_editor.is_none());
     assert!(
         state
-            .act(Action::OpenEditRule(RuleId::new("missing")))
+            .act(Action::Rules(RulesAction::OpenEditRule(RuleId::new(
+                "missing"
+            ))))
             .is_none()
     );
-    let request = state.act(Action::OpenEditRule(id.clone()));
-    assert!(matches!(request, Some(Job::LoadProcesses(_))));
+    let request = state.act(Action::Rules(RulesAction::OpenEditRule(id.clone())));
+    assert!(matches!(
+        request,
+        Some(Job::Rules(RulesJob::LoadProcesses(_)))
+    ));
     let dialog = state.rules.screen.add.as_ref().unwrap();
     assert_eq!(dialog.editing.as_ref(), Some(&id));
     assert_eq!(dialog.kind, RuleInputKind::Process);
@@ -684,30 +829,46 @@ fn editing_a_path_rule_keeps_the_path_and_groups_open_group_editor() {
     assert_eq!(dialog.chosen.len(), 1);
     assert_eq!(dialog.chosen[0].name, "Tool.exe");
     assert_eq!(dialog.chosen[0].path, Some(PathBuf::from(path)));
-    assert!(state.act(Action::SubmitAddRule).is_none());
+    assert!(
+        state
+            .act(Action::Rules(RulesAction::SubmitAddRule))
+            .is_none()
+    );
     assert!(state.rules.screen.add.is_none());
 }
 
 #[test]
 fn add_rule_keeps_duplicate_error_in_dialog_and_resets_filters_on_success() {
     let mut state = state_with_rules();
-    state.act(Action::OpenRules);
+    state.act(Action::Rules(RulesAction::OpenRules));
     state.rules.screen.filter.search = "other".into();
     state.rules.screen.filter.kind = TypeFilter::Processes;
     state.rules.screen.filter.target = Some(RuleTarget::Direct);
-    state.act(Action::OpenAddRule);
-    assert!(state.act(Action::SubmitAddRule).is_none());
-    state.act(Action::SelectRuleInput(RuleInputKind::Address));
+    state.act(Action::Rules(RulesAction::OpenAddRule));
+    assert!(
+        state
+            .act(Action::Rules(RulesAction::SubmitAddRule))
+            .is_none()
+    );
+    state.act(Action::Rules(RulesAction::SelectRuleInput(
+        RuleInputKind::Address,
+    )));
     let dialog = state.rules.screen.add.as_mut().unwrap();
     dialog.set_addresses("*.example.com");
     dialog.target = RuleDestination::Direct;
     assert!(matches!(
-        state.act(Action::SubmitAddRule),
-        Some(Job::AddRules(set, matchers, RuleDestination::Direct))
+        state.act(Action::Rules(RulesAction::SubmitAddRule)),
+        Some(Job::Rules(RulesJob::AddRules(set, matchers, RuleDestination::Direct)))
             if set == RuleSetId::new("2") && matchers == vec![RuleMatcher::Domain(DomainMatch::Suffix("example.com".into()))]
     ));
-    assert!(state.act(Action::CancelAddRule).is_none());
-    state.reduce(WorkerEvent::AddRules(Err(RuleSetError::DuplicateRule)));
+    assert!(
+        state
+            .act(Action::Rules(RulesAction::CancelAddRule))
+            .is_none()
+    );
+    state.reduce(WorkerEvent::Rules(crate::worker::RulesEvent::AddRules(
+        Err(RuleSetError::DuplicateRule),
+    )));
     let dialog = state.rules.screen.add.as_ref().unwrap();
     assert_eq!(dialog.address_text(), "*.example.com");
     assert_eq!(
@@ -719,13 +880,15 @@ fn add_rule_keeps_duplicate_error_in_dialog_and_resets_filters_on_success() {
     assert!(state.operation_error.is_none());
     assert!(state.rules.screen.filter.is_active());
     assert!(matches!(
-        state.act(Action::SubmitAddRule),
-        Some(Job::AddRules(_, _, _))
+        state.act(Action::Rules(RulesAction::SubmitAddRule)),
+        Some(Job::Rules(RulesJob::AddRules(_, _, _)))
     ));
-    state.reduce(WorkerEvent::AddRules(Ok(rosetun_core::AddedRules {
-        added: vec![rule_set("2").rules[0].clone()],
-        skipped: 0,
-    })));
+    state.reduce(WorkerEvent::Rules(crate::worker::RulesEvent::AddRules(Ok(
+        rosetun_core::AddedRules {
+            added: vec![rule_set("2").rules[0].clone()],
+            skipped: 0,
+        },
+    ))));
     assert!(state.rules.screen.add.is_none());
     assert!(!state.rules.screen.filter.is_active());
 }
@@ -733,9 +896,11 @@ fn add_rule_keeps_duplicate_error_in_dialog_and_resets_filters_on_success() {
 #[test]
 fn process_input_and_missing_set_guard_submission() {
     let mut state = state_with_rules();
-    state.act(Action::OpenRules);
-    state.act(Action::OpenAddRule);
-    state.act(Action::SelectRuleInput(RuleInputKind::Process));
+    state.act(Action::Rules(RulesAction::OpenRules));
+    state.act(Action::Rules(RulesAction::OpenAddRule));
+    state.act(Action::Rules(RulesAction::SelectRuleInput(
+        RuleInputKind::Process,
+    )));
     state
         .rules
         .screen
@@ -744,26 +909,34 @@ fn process_input_and_missing_set_guard_submission() {
         .unwrap()
         .tick_program(r#""C:\Apps\curl.exe""#);
     assert!(matches!(
-        state.act(Action::SubmitAddRule),
-        Some(Job::AddRule(
+        state.act(Action::Rules(RulesAction::SubmitAddRule)),
+        Some(Job::Rules(RulesJob::AddRule(
             _,
             RuleMatcher::Process(ProcessMatch::Path(_)),
             _
-        ))
+        )))
     ));
-    state.reduce(WorkerEvent::AddRule(Err(RuleSetError::SetNotFound)));
+    state.reduce(WorkerEvent::Rules(crate::worker::RulesEvent::AddRule(Err(
+        RuleSetError::SetNotFound,
+    ))));
     state.rules.screen.selected_set = None;
-    assert!(state.act(Action::SubmitAddRule).is_none());
-    state.act(Action::CancelAddRule);
+    assert!(
+        state
+            .act(Action::Rules(RulesAction::SubmitAddRule))
+            .is_none()
+    );
+    state.act(Action::Rules(RulesAction::CancelAddRule));
     assert!(state.rules.screen.add.is_none());
 }
 
 #[test]
 fn rule_target_filter_can_be_set_and_cleared() {
     let mut state = state_with_rules();
-    state.act(Action::SetRuleTargetFilter(Some(RuleTarget::Block)));
+    state.act(Action::Rules(RulesAction::SetRuleTargetFilter(Some(
+        RuleTarget::Block,
+    ))));
     assert_eq!(state.rules.screen.filter.target, Some(RuleTarget::Block));
-    state.act(Action::SetRuleTargetFilter(None));
+    state.act(Action::Rules(RulesAction::SetRuleTargetFilter(None)));
     assert_eq!(state.rules.screen.filter.target, None);
 }
 
@@ -773,49 +946,61 @@ fn add_preset_group_copies_items_into_editable_group_with_chosen_destination() {
     let template = RuleTemplate::RussianSites;
     assert!(
         state
-            .act(Action::AddPresetGroup(template, RuleDestination::Direct))
+            .act(Action::Rules(RulesAction::AddPresetGroup(
+                template,
+                RuleDestination::Direct
+            )))
             .is_none()
     );
-    state.act(Action::OpenRules);
+    state.act(Action::Rules(RulesAction::OpenRules));
     state.config.rule_sets[1].rules.clear();
     let expected_name = crate::i18n::template_name(template);
     assert!(matches!(
-        state.act(Action::AddPresetGroup(template, RuleDestination::Block)),
-        Some(Job::AddRule(
+        state.act(Action::Rules(RulesAction::AddPresetGroup(template, RuleDestination::Block))),
+        Some(Job::Rules(RulesJob::AddRule(
             set,
             RuleMatcher::Group { name, items },
             RuleDestination::Block
-        )) if set == RuleSetId::new("2") && name == expected_name && items == template.matchers()
+        ))) if set == RuleSetId::new("2") && name == expected_name && items == template.matchers()
     ));
     assert!(
         state
-            .act(Action::AddPresetGroup(template, RuleDestination::Block))
+            .act(Action::Rules(RulesAction::AddPresetGroup(
+                template,
+                RuleDestination::Block
+            )))
             .is_none()
     );
-    state.reduce(WorkerEvent::AddRule(Err(RuleSetError::DuplicateRule)));
+    state.reduce(WorkerEvent::Rules(crate::worker::RulesEvent::AddRule(Err(
+        RuleSetError::DuplicateRule,
+    ))));
     assert!(state.operation_error.is_some());
 }
 
 #[test]
 fn group_selection_ungroup_and_remove_group_item_validate_and_dispatch_jobs() {
     let mut state = state_with_rules();
-    state.act(Action::OpenRules);
-    assert!(state.act(Action::OpenGroupSelection).is_none());
+    state.act(Action::Rules(RulesAction::OpenRules));
+    assert!(
+        state
+            .act(Action::Rules(RulesAction::OpenGroupSelection))
+            .is_none()
+    );
     for id in ["0", "2"] {
-        state.act(Action::SelectRule {
+        state.act(Action::Rules(RulesAction::SelectRule {
             rule: RuleId::new(id),
             additive: true,
             range: false,
-        });
+        }));
     }
-    state.act(Action::OpenGroupSelection);
+    state.act(Action::Rules(RulesAction::OpenGroupSelection));
     let dialog = state.rules.screen.group_selection.as_mut().unwrap();
     assert_eq!(dialog.rules, vec![RuleId::new("0"), RuleId::new("2")]);
     dialog.name = "Work sites".into();
     dialog.target = RuleDestination::Direct;
     assert!(matches!(
-        state.act(Action::SubmitGroupSelection),
-        Some(Job::GroupRules(set, ids, name, RuleDestination::Direct))
+        state.act(Action::Rules(RulesAction::SubmitGroupSelection)),
+        Some(Job::Rules(RulesJob::GroupRules(set, ids, name, RuleDestination::Direct)))
             if set == RuleSetId::new("2")
                 && ids == vec![RuleId::new("0"), RuleId::new("2")]
                 && name == "Work sites"
@@ -828,14 +1013,18 @@ fn group_selection_ungroup_and_remove_group_item_validate_and_dispatch_jobs() {
         exit: None,
     };
     state.config.rule_sets[1].rules.push(grouped.clone());
-    state.reduce(WorkerEvent::GroupRules(Ok(grouped)));
+    state.reduce(WorkerEvent::Rules(crate::worker::RulesEvent::GroupRules(
+        Ok(grouped),
+    )));
     assert!(state.rules.screen.group_selection.is_none());
     assert_eq!(
         state.rules.screen.selected_rules.iter().collect::<Vec<_>>(),
         [&RuleId::new("group")]
     );
 
-    state.act(Action::ToggleGroupExpanded(RuleId::new("group")));
+    state.act(Action::Rules(RulesAction::ToggleGroupExpanded(
+        RuleId::new("group"),
+    )));
     assert!(
         state
             .rules
@@ -844,14 +1033,16 @@ fn group_selection_ungroup_and_remove_group_item_validate_and_dispatch_jobs() {
             .contains(&RuleId::new("group"))
     );
     assert!(matches!(
-        state.act(Action::RemoveGroupItem(RuleId::new("group"), 0)),
-        Some(Job::RemoveGroupItem(set, rule, 0))
+        state.act(Action::Rules(RulesAction::RemoveGroupItem(RuleId::new("group"), 0))),
+        Some(Job::Rules(RulesJob::RemoveGroupItem(set, rule, 0)))
             if set == RuleSetId::new("2") && rule == RuleId::new("group")
     ));
-    state.reduce(WorkerEvent::RemoveGroupItem(Ok(())));
+    state.reduce(WorkerEvent::Rules(
+        crate::worker::RulesEvent::RemoveGroupItem(Ok(())),
+    ));
     assert!(matches!(
-        state.act(Action::UngroupRule(RuleId::new("group"))),
-        Some(Job::UngroupRule(set, rule))
+        state.act(Action::Rules(RulesAction::UngroupRule(RuleId::new("group")))),
+        Some(Job::Rules(RulesJob::UngroupRule(set, rule)))
             if set == RuleSetId::new("2") && rule == RuleId::new("group")
     ));
     assert!(
@@ -861,16 +1052,18 @@ fn group_selection_ungroup_and_remove_group_item_validate_and_dispatch_jobs() {
             .expanded_groups
             .contains(&RuleId::new("group"))
     );
-    state.reduce(WorkerEvent::UngroupRule(Ok(vec![])));
+    state.reduce(WorkerEvent::Rules(crate::worker::RulesEvent::UngroupRule(
+        Ok(vec![]),
+    )));
 }
 
 #[test]
 fn group_editor_creates_new_group_and_updates_existing_group() {
     let mut state = state_with_rules();
-    state.act(Action::OpenRules);
-    state.act(Action::OpenTemplatesCatalog);
+    state.act(Action::Rules(RulesAction::OpenRules));
+    state.act(Action::Rules(RulesAction::OpenTemplatesCatalog));
     assert!(state.rules.screen.templates_catalog.is_some());
-    state.act(Action::OpenNewGroup);
+    state.act(Action::Rules(RulesAction::OpenNewGroup));
     assert!(state.rules.screen.templates_catalog.is_none());
     let dialog = state.rules.screen.group_editor.as_mut().unwrap();
     dialog.name = "Custom".into();
@@ -879,8 +1072,8 @@ fn group_editor_creates_new_group_and_updates_existing_group() {
     dialog.set_item_kind(GroupItemKind::Process);
     dialog.input = "tool.exe".into();
     assert!(matches!(
-        state.act(Action::SubmitGroupEditor),
-        Some(Job::AddRule(set, RuleMatcher::Group { name, items }, RuleDestination::Proxy))
+        state.act(Action::Rules(RulesAction::SubmitGroupEditor)),
+        Some(Job::Rules(RulesJob::AddRule(set, RuleMatcher::Group { name, items }, RuleDestination::Proxy)))
             if set == RuleSetId::new("2")
                 && name == "Custom"
                 && items == vec![
@@ -888,15 +1081,17 @@ fn group_editor_creates_new_group_and_updates_existing_group() {
                     RuleMatcher::Process(ProcessMatch::Name("tool.exe".into())),
                 ]
     ));
-    state.reduce(WorkerEvent::AddRule(Ok(rule_set("2").rules[0].clone())));
+    state.reduce(WorkerEvent::Rules(crate::worker::RulesEvent::AddRule(Ok(
+        rule_set("2").rules[0].clone(),
+    ))));
     assert!(state.rules.screen.group_editor.is_none());
 }
 
 #[test]
 fn group_editor_parses_address_suffixes_exact_domains_and_batches() {
     let mut state = state_with_rules();
-    state.act(Action::OpenRules);
-    state.act(Action::OpenNewGroup);
+    state.act(Action::Rules(RulesAction::OpenRules));
+    state.act(Action::Rules(RulesAction::OpenNewGroup));
     let dialog = state.rules.screen.group_editor.as_mut().unwrap();
 
     // Multiple entries separated by commas and whitespace.
@@ -937,8 +1132,8 @@ fn group_editor_parses_address_suffixes_exact_domains_and_batches() {
 #[test]
 fn group_editor_process_mode_handles_dotted_linux_binaries_and_paths() {
     let mut state = state_with_rules();
-    state.act(Action::OpenRules);
-    state.act(Action::OpenNewGroup);
+    state.act(Action::Rules(RulesAction::OpenRules));
+    state.act(Action::Rules(RulesAction::OpenNewGroup));
     let dialog = state.rules.screen.group_editor.as_mut().unwrap();
     dialog.set_item_kind(GroupItemKind::Process);
 
@@ -993,8 +1188,8 @@ fn group_editor_list_mode_validates_and_toggles_categories() {
     };
     state.config.lists = vec![geosite.clone(), plain.clone()];
 
-    state.act(Action::OpenRules);
-    state.act(Action::OpenNewGroup);
+    state.act(Action::Rules(RulesAction::OpenRules));
+    state.act(Action::Rules(RulesAction::OpenNewGroup));
     let dialog = state.rules.screen.group_editor.as_mut().unwrap();
     dialog.set_item_kind(GroupItemKind::List);
     dialog.select_list(geosite.id.clone());
@@ -1063,8 +1258,8 @@ fn group_editor_reorders_items_and_saves_updated_order() {
         exit: None,
     });
 
-    state.act(Action::OpenRules);
-    state.act(Action::OpenEditRule(group_id.clone()));
+    state.act(Action::Rules(RulesAction::OpenRules));
+    state.act(Action::Rules(RulesAction::OpenEditRule(group_id.clone())));
     let dialog = state.rules.screen.group_editor.as_mut().unwrap();
 
     // Out-of-bounds and no-op moves keep items untouched.
@@ -1085,13 +1280,13 @@ fn group_editor_reorders_items_and_saves_updated_order() {
 
     // Submitting a reordered group emits UpdateRule (not treated as unchanged).
     assert!(matches!(
-        state.act(Action::SubmitGroupEditor),
-        Some(Job::UpdateRule(
+        state.act(Action::Rules(RulesAction::SubmitGroupEditor)),
+        Some(Job::Rules(RulesJob::UpdateRule(
             set,
             id,
             RuleMatcher::Group { name, items: saved },
             RuleDestination::Proxy
-        )) if set == RuleSetId::new("2")
+        ))) if set == RuleSetId::new("2")
             && id == group_id
             && name == "Bundle"
             && saved == expected
@@ -1116,8 +1311,8 @@ fn group_editor_submit_ignores_category_search_query() {
     };
     state.config.lists.push(geosite.clone());
 
-    state.act(Action::OpenRules);
-    state.act(Action::OpenNewGroup);
+    state.act(Action::Rules(RulesAction::OpenRules));
+    state.act(Action::Rules(RulesAction::OpenNewGroup));
     let dialog = state.rules.screen.group_editor.as_mut().unwrap();
     dialog.name = "Media".into();
     dialog.set_item_kind(GroupItemKind::List);
@@ -1131,12 +1326,12 @@ fn group_editor_submit_ignores_category_search_query() {
         category: Some("dailymotion".into()),
     }];
     assert!(matches!(
-        state.act(Action::SubmitGroupEditor),
-        Some(Job::AddRule(
+        state.act(Action::Rules(RulesAction::SubmitGroupEditor)),
+        Some(Job::Rules(RulesJob::AddRule(
             set,
             RuleMatcher::Group { name, items },
             RuleDestination::Proxy
-        )) if set == RuleSetId::new("2") && name == "Media" && items == expected
+        ))) if set == RuleSetId::new("2") && name == "Media" && items == expected
     ));
     assert!(
         state
@@ -1168,37 +1363,39 @@ fn add_rules_to_group_validates_target_and_selects_updated_group() {
     };
     state.config.rule_sets[1].rules.push(group.clone());
 
-    state.act(Action::OpenRules);
+    state.act(Action::Rules(RulesAction::OpenRules));
     // Rejects non-group target and self-only addition.
     assert!(
         state
-            .act(Action::AddRulesToGroup(
+            .act(Action::Rules(RulesAction::AddRulesToGroup(
                 vec![RuleId::new("0")],
                 RuleId::new("1")
-            ))
+            )))
             .is_none()
     );
     assert!(
         state
-            .act(Action::AddRulesToGroup(
+            .act(Action::Rules(RulesAction::AddRulesToGroup(
                 vec![group_id.clone()],
                 group_id.clone()
-            ))
+            )))
             .is_none()
     );
 
     // Filters out the target group if it was part of the selection.
     assert!(matches!(
-        state.act(Action::AddRulesToGroup(
+        state.act(Action::Rules(RulesAction::AddRulesToGroup(
             vec![RuleId::new("0"), group_id.clone(), RuleId::new("2")],
             group_id.clone()
-        )),
-        Some(Job::AddRulesToGroup(set, sources, target))
+        ))),
+        Some(Job::Rules(RulesJob::AddRulesToGroup(set, sources, target)))
             if set == RuleSetId::new("2")
                 && sources == vec![RuleId::new("0"), RuleId::new("2")]
                 && target == group_id
     ));
-    state.reduce(WorkerEvent::AddRulesToGroup(Ok(group)));
+    state.reduce(WorkerEvent::Rules(
+        crate::worker::RulesEvent::AddRulesToGroup(Ok(group)),
+    ));
     assert_eq!(
         state.rules.screen.selected_rules.iter().collect::<Vec<_>>(),
         vec![&group_id]
@@ -1210,75 +1407,111 @@ fn add_rules_to_group_validates_target_and_selects_updated_group() {
 #[test]
 fn move_rule_to_top_checks_position_and_busy_state_but_not_filters() {
     let mut state = state_with_rules();
-    state.act(Action::OpenRules);
-    assert!(state.act(Action::MoveRuleToTop(RuleId::new("0"))).is_none());
+    state.act(Action::Rules(RulesAction::OpenRules));
+    assert!(
+        state
+            .act(Action::Rules(RulesAction::MoveRuleToTop(RuleId::new("0"))))
+            .is_none()
+    );
     state.rules.screen.filter.search = "third".into();
     assert!(matches!(
-        state.act(Action::MoveRuleToTop(RuleId::new("2"))),
-        Some(Job::MoveRule(set, rule, 0))
+        state.act(Action::Rules(RulesAction::MoveRuleToTop(RuleId::new("2")))),
+        Some(Job::Rules(RulesJob::MoveRule(set, rule, 0)))
             if set == RuleSetId::new("2") && rule == RuleId::new("2")
     ));
-    assert!(state.act(Action::MoveRuleToTop(RuleId::new("1"))).is_none());
-    state.reduce(WorkerEvent::MoveRule(Ok(())));
-    assert!(state.act(Action::MoveRuleToTop(RuleId::new("0"))).is_none());
+    assert!(
+        state
+            .act(Action::Rules(RulesAction::MoveRuleToTop(RuleId::new("1"))))
+            .is_none()
+    );
+    state.reduce(WorkerEvent::Rules(crate::worker::RulesEvent::MoveRule(Ok(
+        (),
+    ))));
+    assert!(
+        state
+            .act(Action::Rules(RulesAction::MoveRuleToTop(RuleId::new("0"))))
+            .is_none()
+    );
     state.rules.screen.selected_set = None;
-    assert!(state.act(Action::MoveRuleToTop(RuleId::new("2"))).is_none());
+    assert!(
+        state
+            .act(Action::Rules(RulesAction::MoveRuleToTop(RuleId::new("2"))))
+            .is_none()
+    );
 }
 
 #[test]
 fn selected_rules_move_as_one_job_and_filters_block_reordering() {
     let mut state = state_with_rules();
-    state.act(Action::OpenRules);
+    state.act(Action::Rules(RulesAction::OpenRules));
     for id in ["0", "2"] {
-        state.act(Action::SelectRule {
+        state.act(Action::Rules(RulesAction::SelectRule {
             rule: RuleId::new(id),
             additive: true,
             range: false,
-        });
+        }));
     }
     assert!(matches!(
-        state.act(Action::DropRules(vec![RuleId::new("0"), RuleId::new("2")], 1)),
-        Some(Job::MoveRules(set, rules, 1))
+        state.act(Action::Rules(RulesAction::DropRules(vec![RuleId::new("0"), RuleId::new("2")], 1))),
+        Some(Job::Rules(RulesJob::MoveRules(set, rules, 1)))
             if set == RuleSetId::new("2") && rules == [RuleId::new("0"), RuleId::new("2")]
     ));
-    assert!(state.act(Action::MoveSelectedRulesToTop).is_none());
-    state.reduce(WorkerEvent::MoveRules(Ok(())));
-    assert!(matches!(
-        state.act(Action::MoveSelectedRulesToTop),
-        Some(Job::MoveRules(_, rules, 0)) if rules.len() == 2
-    ));
-    state.reduce(WorkerEvent::MoveRules(Ok(())));
-    assert!(matches!(
-        state.act(Action::MoveSelectedRulesToEnd),
-        Some(Job::MoveRules(_, rules, 1)) if rules.len() == 2
-    ));
-    state.reduce(WorkerEvent::MoveRules(Ok(())));
-    state.rules.screen.filter.search = "first".into();
-    assert!(state.act(Action::MoveSelectedRulesToTop).is_none());
-    assert!(state.act(Action::MoveSelectedRulesToEnd).is_none());
     assert!(
         state
-            .act(Action::DropRules(
+            .act(Action::Rules(RulesAction::MoveSelectedRulesToTop))
+            .is_none()
+    );
+    state.reduce(WorkerEvent::Rules(crate::worker::RulesEvent::MoveRules(
+        Ok(()),
+    )));
+    assert!(matches!(
+        state.act(Action::Rules(RulesAction::MoveSelectedRulesToTop)),
+        Some(Job::Rules(RulesJob::MoveRules(_, rules, 0))) if rules.len() == 2
+    ));
+    state.reduce(WorkerEvent::Rules(crate::worker::RulesEvent::MoveRules(
+        Ok(()),
+    )));
+    assert!(matches!(
+        state.act(Action::Rules(RulesAction::MoveSelectedRulesToEnd)),
+        Some(Job::Rules(RulesJob::MoveRules(_, rules, 1))) if rules.len() == 2
+    ));
+    state.reduce(WorkerEvent::Rules(crate::worker::RulesEvent::MoveRules(
+        Ok(()),
+    )));
+    state.rules.screen.filter.search = "first".into();
+    assert!(
+        state
+            .act(Action::Rules(RulesAction::MoveSelectedRulesToTop))
+            .is_none()
+    );
+    assert!(
+        state
+            .act(Action::Rules(RulesAction::MoveSelectedRulesToEnd))
+            .is_none()
+    );
+    assert!(
+        state
+            .act(Action::Rules(RulesAction::DropRules(
                 vec![RuleId::new("0"), RuleId::new("2")],
                 0
-            ))
+            )))
             .is_none()
     );
     state.rules.screen.filter.search.clear();
     assert!(
         state
-            .act(Action::DropRules(
+            .act(Action::Rules(RulesAction::DropRules(
                 vec![RuleId::new("0"), RuleId::new("2")],
                 2
-            ))
+            )))
             .is_none()
     );
     assert!(
         state
-            .act(Action::DropRules(
+            .act(Action::Rules(RulesAction::DropRules(
                 vec![RuleId::new("0"), RuleId::new("missing")],
                 0
-            ))
+            )))
             .is_none()
     );
 }
@@ -1286,93 +1519,157 @@ fn selected_rules_move_as_one_job_and_filters_block_reordering() {
 #[test]
 fn selected_rules_delete_at_once_in_one_job_and_clear_after_success() {
     let mut state = state_with_rules();
-    state.act(Action::OpenRules);
-    state.act(Action::SelectVisibleRules);
+    state.act(Action::Rules(RulesAction::OpenRules));
+    state.act(Action::Rules(RulesAction::SelectVisibleRules));
     state.rules.screen.filter.search = "first".into();
     assert!(matches!(
-        state.act(Action::DeleteSelectedRules),
-        Some(Job::RemoveRule(set, _)) if set == RuleSetId::new("2")
+        state.act(Action::Rules(RulesAction::DeleteSelectedRules)),
+        Some(Job::Rules(RulesJob::RemoveRule(set, _))) if set == RuleSetId::new("2")
     ));
-    state.reduce(WorkerEvent::RemoveRule(Err(RuleSetError::RuleNotFound)));
+    state.reduce(WorkerEvent::Rules(crate::worker::RulesEvent::RemoveRule(
+        Err(RuleSetError::RuleNotFound),
+    )));
     assert_eq!(state.rules.screen.selected_rules.len(), 3);
     state.rules.screen.filter.search.clear();
     assert!(matches!(
-        state.act(Action::DeleteSelectedRules),
-        Some(Job::RemoveRules(set, rules))
+        state.act(Action::Rules(RulesAction::DeleteSelectedRules)),
+        Some(Job::Rules(RulesJob::RemoveRules(set, rules)))
             if set == RuleSetId::new("2") && rules.len() == 3
     ));
-    assert!(state.act(Action::DeleteSelectedRules).is_none());
-    state.reduce(WorkerEvent::RemoveRules(Ok(())));
+    assert!(
+        state
+            .act(Action::Rules(RulesAction::DeleteSelectedRules))
+            .is_none()
+    );
+    state.reduce(WorkerEvent::Rules(crate::worker::RulesEvent::RemoveRules(
+        Ok(()),
+    )));
     assert!(state.rules.screen.selected_rules.is_empty());
 }
 
 #[test]
 fn rule_actions_reject_concurrent_changes_and_filtered_reordering() {
     let mut state = state_with_rules();
-    state.act(Action::OpenRules);
+    state.act(Action::Rules(RulesAction::OpenRules));
     let rule = RuleId::new("1");
     assert!(matches!(
-        state.act(Action::DropRule(rule.clone(), 0)),
-        Some(Job::MoveRule(_, _, 0))
+        state.act(Action::Rules(RulesAction::DropRule(rule.clone(), 0))),
+        Some(Job::Rules(RulesJob::MoveRule(_, _, 0)))
     ));
-    assert!(state.act(Action::DropRule(rule.clone(), 3)).is_none());
     assert!(
         state
-            .act(Action::SetRuleEnabled(rule.clone(), false))
+            .act(Action::Rules(RulesAction::DropRule(rule.clone(), 3)))
             .is_none()
     );
-    assert!(state.act(Action::SelectRuleSet(None)).is_none());
-    state.reduce(WorkerEvent::MoveRule(Ok(())));
+    assert!(
+        state
+            .act(Action::Rules(RulesAction::SetRuleEnabled(
+                rule.clone(),
+                false
+            )))
+            .is_none()
+    );
+    assert!(
+        state
+            .act(Action::Connection(ConnectionAction::SelectRuleSet(None)))
+            .is_none()
+    );
+    state.reduce(WorkerEvent::Rules(crate::worker::RulesEvent::MoveRule(Ok(
+        (),
+    ))));
     state.rules.screen.filter.search = "second".into();
-    assert!(state.act(Action::DropRule(rule.clone(), 0)).is_none());
-    assert!(state.act(Action::DropRule(rule.clone(), 3)).is_none());
-    state.rules.screen.filter.search.clear();
-    assert!(state.act(Action::DropRule(rule.clone(), 2)).is_none());
-    assert!(matches!(
-        state.act(Action::DropRule(rule.clone(), 3)),
-        Some(Job::MoveRule(_, _, 2))
-    ));
-    state.reduce(WorkerEvent::MoveRule(Ok(())));
-    assert!(matches!(
-        state.act(Action::SetRuleTarget(rule.clone(), RuleDestination::Direct)),
-        Some(Job::SetRuleTarget(_, _, RuleDestination::Direct))
-    ));
-    state.reduce(WorkerEvent::SetRuleTarget(Ok(())));
-    assert!(matches!(
-        state.act(Action::SetRuleEnabled(rule.clone(), false)),
-        Some(Job::SetRuleEnabled(_, _, false))
-    ));
-    state.reduce(WorkerEvent::SetRuleEnabled(Ok(())));
-    assert!(matches!(
-        state.act(Action::SetDefaultTarget(RuleTarget::Direct)),
-        Some(Job::SetDefaultTarget(_, RuleTarget::Direct))
-    ));
-    state.reduce(WorkerEvent::SetDefaultTarget(Ok(())));
     assert!(
         state
-            .act(Action::SetDefaultTarget(RuleTarget::Block))
+            .act(Action::Rules(RulesAction::DropRule(rule.clone(), 0)))
             .is_none()
     );
-    state.act(Action::OpenAddRule);
-    state.act(Action::SelectRuleInput(RuleInputKind::Address));
+    assert!(
+        state
+            .act(Action::Rules(RulesAction::DropRule(rule.clone(), 3)))
+            .is_none()
+    );
+    state.rules.screen.filter.search.clear();
+    assert!(
+        state
+            .act(Action::Rules(RulesAction::DropRule(rule.clone(), 2)))
+            .is_none()
+    );
+    assert!(matches!(
+        state.act(Action::Rules(RulesAction::DropRule(rule.clone(), 3))),
+        Some(Job::Rules(RulesJob::MoveRule(_, _, 2)))
+    ));
+    state.reduce(WorkerEvent::Rules(crate::worker::RulesEvent::MoveRule(Ok(
+        (),
+    ))));
+    assert!(matches!(
+        state.act(Action::Rules(RulesAction::SetRuleTarget(
+            rule.clone(),
+            RuleDestination::Direct
+        ))),
+        Some(Job::Rules(RulesJob::SetRuleTarget(
+            _,
+            _,
+            RuleDestination::Direct
+        )))
+    ));
+    state.reduce(WorkerEvent::Rules(
+        crate::worker::RulesEvent::SetRuleTarget(Ok(())),
+    ));
+    assert!(matches!(
+        state.act(Action::Rules(RulesAction::SetRuleEnabled(
+            rule.clone(),
+            false
+        ))),
+        Some(Job::Rules(RulesJob::SetRuleEnabled(_, _, false)))
+    ));
+    state.reduce(WorkerEvent::Rules(
+        crate::worker::RulesEvent::SetRuleEnabled(Ok(())),
+    ));
+    assert!(matches!(
+        state.act(Action::Rules(RulesAction::SetDefaultTarget(
+            RuleTarget::Direct
+        ))),
+        Some(Job::Rules(RulesJob::SetDefaultTarget(
+            _,
+            RuleTarget::Direct
+        )))
+    ));
+    state.reduce(WorkerEvent::Rules(
+        crate::worker::RulesEvent::SetDefaultTarget(Ok(())),
+    ));
+    assert!(
+        state
+            .act(Action::Rules(RulesAction::SetDefaultTarget(
+                RuleTarget::Block
+            )))
+            .is_none()
+    );
+    state.act(Action::Rules(RulesAction::OpenAddRule));
+    state.act(Action::Rules(RulesAction::SelectRuleInput(
+        RuleInputKind::Address,
+    )));
     let dialog = state.rules.screen.add.as_mut().unwrap();
     dialog.set_addresses("new.example");
     dialog.subdomains = false;
     dialog.target = RuleDestination::Block;
     assert!(matches!(
-        state.act(Action::SubmitAddRule),
-        Some(Job::AddRules(_, matchers, RuleDestination::Block))
+        state.act(Action::Rules(RulesAction::SubmitAddRule)),
+        Some(Job::Rules(RulesJob::AddRules(_, matchers, RuleDestination::Block)))
             if matchers == vec![RuleMatcher::Domain(DomainMatch::Exact("new.example".into()))]
     ));
-    state.reduce(WorkerEvent::AddRules(Ok(rosetun_core::AddedRules {
-        added: vec![rule_set("1").rules[0].clone()],
-        skipped: 0,
-    })));
+    state.reduce(WorkerEvent::Rules(crate::worker::RulesEvent::AddRules(Ok(
+        rosetun_core::AddedRules {
+            added: vec![rule_set("1").rules[0].clone()],
+            skipped: 0,
+        },
+    ))));
     assert!(matches!(
-        state.act(Action::DeleteRule(rule)),
-        Some(Job::RemoveRule(_, _))
+        state.act(Action::Rules(RulesAction::DeleteRule(rule))),
+        Some(Job::Rules(RulesJob::RemoveRule(_, _)))
     ));
-    state.reduce(WorkerEvent::RemoveRule(Ok(())));
+    state.reduce(WorkerEvent::Rules(crate::worker::RulesEvent::RemoveRule(
+        Ok(()),
+    )));
 }
 
 #[test]
@@ -1390,16 +1687,20 @@ fn editing_an_exit_rule_keeps_its_exit() {
         RuleMatcher::Domain(DomainMatch::Suffix("example.com".into()));
     state.config.rule_sets[1].rules[0].target = RuleTarget::Exit;
     state.config.rule_sets[1].rules[0].exit = Some(exit.clone());
-    state.act(Action::OpenRules);
-    state.act(Action::OpenEditRule(id.clone()));
+    state.act(Action::Rules(RulesAction::OpenRules));
+    state.act(Action::Rules(RulesAction::OpenEditRule(id.clone())));
     assert_eq!(
         state.rules.screen.add.as_ref().unwrap().target,
         RuleDestination::Exit(exit.clone())
     );
-    assert!(state.act(Action::SubmitAddRule).is_none());
+    assert!(
+        state
+            .act(Action::Rules(RulesAction::SubmitAddRule))
+            .is_none()
+    );
     assert!(state.rules.screen.add.is_none());
 
-    state.act(Action::OpenEditRule(id.clone()));
+    state.act(Action::Rules(RulesAction::OpenEditRule(id.clone())));
     state
         .rules
         .screen
@@ -1408,8 +1709,8 @@ fn editing_an_exit_rule_keeps_its_exit() {
         .unwrap()
         .set_addresses("example.org");
     assert!(matches!(
-        state.act(Action::SubmitAddRule),
-        Some(Job::UpdateRule(_, rule, _, RuleDestination::Exit(kept))) if rule == id && kept == exit
+        state.act(Action::Rules(RulesAction::SubmitAddRule)),
+        Some(Job::Rules(RulesJob::UpdateRule(_, rule, _, RuleDestination::Exit(kept)))) if rule == id && kept == exit
     ));
 }
 
@@ -1425,27 +1726,37 @@ fn running(name: &str, path: &str, has_window: bool) -> RunningProcess {
 #[test]
 fn the_program_kind_reads_the_list_again_once_it_is_stale() {
     let mut state = state_with_rules();
-    state.act(Action::OpenRules);
-    let Some(Job::LoadProcesses(request)) = state.act(Action::OpenAddRule) else {
+    state.act(Action::Rules(RulesAction::OpenRules));
+    let Some(Job::Rules(RulesJob::LoadProcesses(request))) =
+        state.act(Action::Rules(RulesAction::OpenAddRule))
+    else {
         panic!("a new rule loads the program list");
     };
     state.set_frame_time(1_000);
-    state.reduce(WorkerEvent::Processes {
+    state.reduce(WorkerEvent::Rules(crate::worker::RulesEvent::Processes {
         request,
         result: Ok(Vec::new()),
-    });
-    state.act(Action::SelectRuleInput(RuleInputKind::Address));
+    }));
+    state.act(Action::Rules(RulesAction::SelectRuleInput(
+        RuleInputKind::Address,
+    )));
     state.set_frame_time(1_000 + PROCESS_LIST_STALE_MS - 1);
     assert!(
         state
-            .act(Action::SelectRuleInput(RuleInputKind::Process))
+            .act(Action::Rules(RulesAction::SelectRuleInput(
+                RuleInputKind::Process
+            )))
             .is_none()
     );
-    state.act(Action::SelectRuleInput(RuleInputKind::Address));
+    state.act(Action::Rules(RulesAction::SelectRuleInput(
+        RuleInputKind::Address,
+    )));
     state.set_frame_time(1_000 + PROCESS_LIST_STALE_MS);
     assert!(matches!(
-        state.act(Action::SelectRuleInput(RuleInputKind::Process)),
-        Some(Job::LoadProcesses(_))
+        state.act(Action::Rules(RulesAction::SelectRuleInput(
+            RuleInputKind::Process
+        ))),
+        Some(Job::Rules(RulesJob::LoadProcesses(_)))
     ));
 }
 
@@ -1467,14 +1778,16 @@ fn tool_paths() -> (&'static str, &'static str, &'static str) {
 /// A new rule dialog on the program kind with `processes` listed, as the service answered.
 fn program_dialog(processes: Vec<RunningProcess>) -> State {
     let mut state = state_with_rules();
-    state.act(Action::OpenRules);
-    let Some(Job::LoadProcesses(request)) = state.act(Action::OpenAddRule) else {
+    state.act(Action::Rules(RulesAction::OpenRules));
+    let Some(Job::Rules(RulesJob::LoadProcesses(request))) =
+        state.act(Action::Rules(RulesAction::OpenAddRule))
+    else {
         panic!("a new rule loads the program list");
     };
-    state.reduce(WorkerEvent::Processes {
+    state.reduce(WorkerEvent::Rules(crate::worker::RulesEvent::Processes {
         request,
         result: Ok(group_processes(processes)),
-    });
+    }));
     state
 }
 
@@ -1501,18 +1814,18 @@ fn a_program_given_by_name_or_path_is_found_in_the_list_once_it_loads() {
         ),
     ] {
         let mut state = state_with_rules();
-        let Some(Job::LoadProcesses(request)) = state.act(Action::OpenAddRuleFor(
-            RuleMatcher::Process(matcher.clone()),
+        let Some(Job::Rules(RulesJob::LoadProcesses(request))) = state.act(Action::Rules(
+            RulesAction::OpenAddRuleFor(RuleMatcher::Process(matcher.clone())),
         )) else {
             panic!("a program rule loads the program list");
         };
-        state.reduce(WorkerEvent::Processes {
+        state.reduce(WorkerEvent::Rules(crate::worker::RulesEvent::Processes {
             request,
             result: Ok(group_processes(vec![
                 running("Tool.exe", path, true),
                 running("Tool.exe", other, false),
             ])),
-        });
+        }));
         let dialog = state.rules.screen.add.as_ref().unwrap();
         assert_eq!(dialog.chosen.len(), 1, "{matcher:?}");
         assert_eq!(dialog.chosen[0].key, expected, "{matcher:?}");
@@ -1550,8 +1863,8 @@ fn any_folder_or_only_this_folder_makes_a_name_or_a_path_rule() {
         dialog.toggle_listed(0);
         dialog.set_process_match_mode(mode);
         assert!(matches!(
-            state.act(Action::SubmitAddRule),
-            Some(Job::AddRule(_, RuleMatcher::Process(process), _)) if process == expected
+            state.act(Action::Rules(RulesAction::SubmitAddRule)),
+            Some(Job::Rules(RulesJob::AddRule(_, RuleMatcher::Process(process), _))) if process == expected
         ));
     }
 }
@@ -1585,7 +1898,11 @@ fn ticking_a_program_twice_unticks_it_and_clear_selection_unticks_all() {
     dialog.toggle_listed(index);
     dialog.clear_chosen();
     assert!(dialog.chosen.is_empty());
-    assert!(state.act(Action::SubmitAddRule).is_none());
+    assert!(
+        state
+            .act(Action::Rules(RulesAction::SubmitAddRule))
+            .is_none()
+    );
 }
 
 #[test]
@@ -1603,8 +1920,8 @@ fn several_ticked_programs_are_saved_as_one_rule_each_with_one_destination() {
     }
     dialog.set_process_match_mode(ProcessMatchMode::Path);
     assert_eq!(dialog.process_rule_count(), 3);
-    let Some(Job::AddRules(_, matchers, RuleDestination::Direct)) =
-        state.act(Action::SubmitAddRule)
+    let Some(Job::Rules(RulesJob::AddRules(_, matchers, RuleDestination::Direct))) =
+        state.act(Action::Rules(RulesAction::SubmitAddRule))
     else {
         panic!("several programs are added together");
     };
@@ -1635,12 +1952,12 @@ fn programs_with_the_same_name_make_one_rule_for_any_folder() {
     assert_eq!(dialog.chosen.len(), 2);
     assert_eq!(dialog.process_rule_count(), 1);
     assert!(matches!(
-        state.act(Action::SubmitAddRule),
-        Some(Job::AddRule(
+        state.act(Action::Rules(RulesAction::SubmitAddRule)),
+        Some(Job::Rules(RulesJob::AddRule(
             _,
             RuleMatcher::Process(ProcessMatch::Name(_)),
             _
-        ))
+        )))
     ));
 }
 
@@ -1702,18 +2019,20 @@ fn reading_the_process_list_again_keeps_the_ticks() {
     dialog.toggle_listed(0);
     dialog.toggle_listed(1);
     let before: Vec<_> = dialog.chosen.iter().map(|item| item.key.clone()).collect();
-    let Some(Job::LoadProcesses(request)) = state.act(Action::RefreshProcesses) else {
+    let Some(Job::Rules(RulesJob::LoadProcesses(request))) =
+        state.act(Action::Rules(RulesAction::RefreshProcesses))
+    else {
         panic!("the list is read again");
     };
     // The list changed meanwhile: one program closed, another started.
-    state.reduce(WorkerEvent::Processes {
+    state.reduce(WorkerEvent::Rules(crate::worker::RulesEvent::Processes {
         request,
         result: Ok(group_processes(vec![
             running("Other.exe", other, true),
             running("Curl.exe", third, true),
             running("Tool.exe", path, true),
         ])),
-    });
+    }));
     let dialog = state.rules.screen.add.as_ref().unwrap();
     let after: Vec<_> = dialog.chosen.iter().map(|item| item.key.clone()).collect();
     assert_eq!(after, before);
@@ -1725,13 +2044,15 @@ fn reading_the_process_list_again_keeps_the_ticks() {
             group.name
         );
     }
-    let Some(Job::LoadProcesses(request)) = state.act(Action::RefreshProcesses) else {
+    let Some(Job::Rules(RulesJob::LoadProcesses(request))) =
+        state.act(Action::Rules(RulesAction::RefreshProcesses))
+    else {
         panic!("the list is read again");
     };
-    state.reduce(WorkerEvent::Processes {
+    state.reduce(WorkerEvent::Rules(crate::worker::RulesEvent::Processes {
         request,
         result: Ok(group_processes(vec![running("Curl.exe", third, true)])),
-    });
+    }));
     let dialog = state.rules.screen.add.as_ref().unwrap();
     assert_eq!(dialog.chosen.len(), 2, "a program that closed stays ticked");
 }
@@ -1740,7 +2061,7 @@ fn reading_the_process_list_again_keeps_the_ticks() {
 fn editing_a_program_rule_keeps_one_ticked_and_ticking_another_replaces_it() {
     let (path, other, _) = tool_paths();
     let mut state = state_with_rules();
-    state.act(Action::OpenRules);
+    state.act(Action::Rules(RulesAction::OpenRules));
     let set = state.selected_rules().unwrap().id.clone();
     let rule = Rule {
         id: RuleId::new("program"),
@@ -1774,7 +2095,11 @@ fn too_many_programs_make_nothing_to_add() {
     }
     assert!(dialog.too_many_programs());
     assert!(dialog.process_rules().is_none());
-    assert!(state.act(Action::SubmitAddRule).is_none());
+    assert!(
+        state
+            .act(Action::Rules(RulesAction::SubmitAddRule))
+            .is_none()
+    );
     let dialog = state.rules.screen.add.as_mut().unwrap();
     dialog.tick_program("program0.exe");
     assert!(!dialog.too_many_programs());
@@ -1784,16 +2109,20 @@ fn too_many_programs_make_nothing_to_add() {
 #[test]
 fn clearing_the_chosen_programs_keeps_the_search() {
     let mut state = state_with_rules();
-    state.act(Action::OpenRules);
-    state.act(Action::OpenAddRuleFor(RuleMatcher::Process(
-        ProcessMatch::Name("Tool.exe".into()),
+    state.act(Action::Rules(RulesAction::OpenRules));
+    state.act(Action::Rules(RulesAction::OpenAddRuleFor(
+        RuleMatcher::Process(ProcessMatch::Name("Tool.exe".into())),
     )));
     let dialog = state.rules.screen.add.as_mut().unwrap();
     dialog.process_filter = "to".into();
     dialog.clear_chosen();
     assert!(dialog.chosen.is_empty());
     assert_eq!(dialog.process_filter, "to");
-    assert!(state.act(Action::SubmitAddRule).is_none());
+    assert!(
+        state
+            .act(Action::Rules(RulesAction::SubmitAddRule))
+            .is_none()
+    );
 }
 
 #[test]
@@ -1815,9 +2144,11 @@ fn the_address_kind_adds_domain_rules_and_ip_rules_from_one_field() {
         ),
     ] {
         let mut state = state_with_rules();
-        state.act(Action::OpenRules);
-        state.act(Action::OpenAddRule);
-        state.act(Action::SelectRuleInput(RuleInputKind::Address));
+        state.act(Action::Rules(RulesAction::OpenRules));
+        state.act(Action::Rules(RulesAction::OpenAddRule));
+        state.act(Action::Rules(RulesAction::SelectRuleInput(
+            RuleInputKind::Address,
+        )));
         let dialog = state.rules.screen.add.as_mut().unwrap();
         dialog.subdomains = subdomains;
         dialog.add_addresses(
@@ -1825,8 +2156,8 @@ fn the_address_kind_adds_domain_rules_and_ip_rules_from_one_field() {
         );
         assert_eq!(dialog.addresses.len(), 5);
         let count = dialog.address_rule_count();
-        let Some(Job::AddRules(_, matchers, RuleDestination::Proxy)) =
-            state.act(Action::SubmitAddRule)
+        let Some(Job::Rules(RulesJob::AddRules(_, matchers, RuleDestination::Proxy))) =
+            state.act(Action::Rules(RulesAction::SubmitAddRule))
         else {
             panic!("the field adds its rules in one job");
         };
@@ -1847,19 +2178,25 @@ fn the_address_kind_adds_domain_rules_and_ip_rules_from_one_field() {
 #[test]
 fn a_bad_or_repeated_address_never_reaches_the_rules() {
     let mut state = state_with_rules();
-    state.act(Action::OpenRules);
-    state.act(Action::OpenAddRule);
-    state.act(Action::SelectRuleInput(RuleInputKind::Address));
+    state.act(Action::Rules(RulesAction::OpenRules));
+    state.act(Action::Rules(RulesAction::OpenAddRule));
+    state.act(Action::Rules(RulesAction::SelectRuleInput(
+        RuleInputKind::Address,
+    )));
     let dialog = state.rules.screen.add.as_mut().unwrap();
     dialog.add_addresses("example.com bad..domain example.com");
     assert_eq!(dialog.addresses.len(), 2);
-    assert!(state.act(Action::SubmitAddRule).is_none());
+    assert!(
+        state
+            .act(Action::Rules(RulesAction::SubmitAddRule))
+            .is_none()
+    );
     let dialog = state.rules.screen.add.as_mut().unwrap();
     dialog.remove_last_address();
     dialog.address_input = "192.0.2.1".into();
     assert!(matches!(
-        state.act(Action::SubmitAddRule),
-        Some(Job::AddRules(_, matchers, _)) if matchers == [
+        state.act(Action::Rules(RulesAction::SubmitAddRule)),
+        Some(Job::Rules(RulesJob::AddRules(_, matchers, _))) if matchers == [
             RuleMatcher::Domain(DomainMatch::Suffix("example.com".into())),
             RuleMatcher::IpCidr("192.0.2.1/32".into()),
         ]
@@ -1900,8 +2237,8 @@ fn editing_a_domain_or_an_ip_rule_shows_one_chip_and_takes_one() {
         let mut state = state_with_rules();
         let id = state.config.rule_sets[1].rules[0].id.clone();
         state.config.rule_sets[1].rules[0].matcher = matcher.clone();
-        state.act(Action::OpenRules);
-        state.act(Action::OpenEditRule(id.clone()));
+        state.act(Action::Rules(RulesAction::OpenRules));
+        state.act(Action::Rules(RulesAction::OpenEditRule(id.clone())));
         let dialog = state.rules.screen.add.as_mut().unwrap();
         assert_eq!(dialog.kind, RuleInputKind::Address);
         assert_eq!(dialog.addresses.len(), 1);
@@ -1914,8 +2251,8 @@ fn editing_a_domain_or_an_ip_rule_shows_one_chip_and_takes_one() {
         dialog.remove_last_address();
         dialog.add_addresses("203.0.113.1 example.org");
         assert!(matches!(
-            state.act(Action::SubmitAddRule),
-            Some(Job::UpdateRule(_, rule, RuleMatcher::IpCidr(cidr), _))
+            state.act(Action::Rules(RulesAction::SubmitAddRule)),
+            Some(Job::Rules(RulesJob::UpdateRule(_, rule, RuleMatcher::IpCidr(cidr), _)))
                 if rule == id && cidr == "203.0.113.1/32"
         ));
     }
@@ -1927,8 +2264,12 @@ fn a_keyword_rule_does_not_open_the_dialog() {
     let id = state.config.rule_sets[1].rules[0].id.clone();
     state.config.rule_sets[1].rules[0].matcher =
         RuleMatcher::Domain(DomainMatch::Keyword("example".into()));
-    state.act(Action::OpenRules);
-    assert!(state.act(Action::OpenEditRule(id)).is_none());
+    state.act(Action::Rules(RulesAction::OpenRules));
+    assert!(
+        state
+            .act(Action::Rules(RulesAction::OpenEditRule(id)))
+            .is_none()
+    );
     assert!(state.rules.screen.add.is_none());
     assert!(
         AddRuleDialog::new(RuleSetId::new("set"))
@@ -1942,19 +2283,19 @@ fn a_keyword_rule_does_not_open_the_dialog() {
 fn a_program_given_by_name_is_found_in_its_own_letter_case_only() {
     for (name, found) in [("Tool", true), ("tool", false)] {
         let mut state = state_with_rules();
-        let Some(Job::LoadProcesses(request)) = state.act(Action::OpenAddRuleFor(
-            RuleMatcher::Process(ProcessMatch::Name(name.into())),
+        let Some(Job::Rules(RulesJob::LoadProcesses(request))) = state.act(Action::Rules(
+            RulesAction::OpenAddRuleFor(RuleMatcher::Process(ProcessMatch::Name(name.into()))),
         )) else {
             panic!("a program rule loads the program list");
         };
-        state.reduce(WorkerEvent::Processes {
+        state.reduce(WorkerEvent::Rules(crate::worker::RulesEvent::Processes {
             request,
             result: Ok(group_processes(vec![running(
                 "Tool",
                 "/opt/apps/Tool",
                 true,
             )])),
-        });
+        }));
         let dialog = state.rules.screen.add.as_ref().unwrap();
         assert_eq!(dialog.chosen[0].path.is_some(), found, "{name}");
         assert_eq!(

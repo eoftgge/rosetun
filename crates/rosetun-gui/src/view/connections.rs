@@ -124,8 +124,10 @@ fn details(
                     && widgets::link(ui, &tr!("connections-why-edit"), state.can_edit_rules())
                         .clicked()
                 {
-                    actions.push(Action::OpenActiveRules);
-                    actions.push(Action::OpenEditRule(rule.clone()));
+                    actions.push(Action::Rules(crate::state::RulesAction::OpenActiveRules));
+                    actions.push(Action::Rules(crate::state::RulesAction::OpenEditRule(
+                        rule.clone(),
+                    )));
                 }
             });
             detail_row(ui, &tr!("connections-network"), |ui| {
@@ -212,8 +214,8 @@ fn details(
                 .on_hover_text(&host)
                 .clicked()
             {
-                actions.push(Action::OpenAddRuleFor(crate::state::site_rule(
-                    &connection.host,
+                actions.push(Action::Rules(crate::state::RulesAction::OpenAddRuleFor(
+                    crate::state::site_rule(&connection.host),
                 )));
             }
             if let Some(process) = connection.process.as_deref() {
@@ -222,7 +224,9 @@ fn details(
                     .on_hover_text(path.as_deref().unwrap_or_default())
                     .clicked()
                 {
-                    actions.push(Action::OpenAddRuleFor(crate::state::program_rule(process)));
+                    actions.push(Action::Rules(crate::state::RulesAction::OpenAddRuleFor(
+                        crate::state::program_rule(process),
+                    )));
                 }
             }
 
@@ -238,7 +242,9 @@ fn details(
                 };
                 let enabled = list.closing.is_none() && state.connections_available();
                 if widgets::outline_button(ui, label, enabled).clicked() {
-                    actions.push(Action::CloseConnection(connection.id.clone()));
+                    actions.push(Action::Traffic(
+                        crate::state::TrafficAction::CloseConnection(connection.id.clone()),
+                    ));
                 }
                 ui.spacing_mut().item_spacing.y = theme::space::XS;
                 ui.label(
@@ -250,7 +256,9 @@ fn details(
         },
     );
     if dismissed || response.should_close() {
-        actions.push(Action::SelectConnection(None));
+        actions.push(Action::Traffic(
+            crate::state::TrafficAction::SelectConnection(None),
+        ));
     }
 }
 
@@ -426,7 +434,9 @@ fn toolbar(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) -> Toolb
                     if let Some(view) =
                         widgets::segmented(ui, "connections_view", list.view, &views, false, true)
                     {
-                        actions.push(Action::SetConnectionsView(view));
+                        actions.push(Action::Traffic(
+                            crate::state::TrafficAction::SetConnectionsView(view),
+                        ));
                     }
                 })
                 .response
@@ -446,7 +456,9 @@ fn toolbar(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) -> Toolb
                         false,
                         state.connections_available(),
                     ) {
-                        actions.push(Action::SetConnectionsTab(tab));
+                        actions.push(Action::Traffic(
+                            crate::state::TrafficAction::SetConnectionsTab(tab),
+                        ));
                     }
                 })
                 .response
@@ -477,7 +489,9 @@ fn search(ui: &mut egui::Ui, state: &State, width: f32, actions: &mut Vec<Action
     let mut filter = list.filter.clone();
     let rect = widgets::search_field(ui, &mut filter, &tr!("connections-filter"), width).rect;
     if filter != list.filter {
-        actions.push(Action::SetConnectionsFilter(filter));
+        actions.push(Action::Traffic(
+            crate::state::TrafficAction::SetConnectionsFilter(filter),
+        ));
     }
     rect
 }
@@ -552,7 +566,9 @@ fn route_filter(
     if let Some(choice) = choice
         && &choice != selected
     {
-        actions.push(Action::SetConnectionsRoute(choice));
+        actions.push(Action::Traffic(
+            crate::state::TrafficAction::SetConnectionsRoute(choice),
+        ));
     }
     rect
 }
@@ -731,7 +747,9 @@ fn hold_order(
             .request_repaint_after(std::time::Duration::from_secs_f64(remaining));
     }
     if hold != state.traffic.connections.order_held() {
-        actions.push(Action::HoldConnectionOrder(hold));
+        actions.push(Action::Traffic(
+            crate::state::TrafficAction::HoldConnectionOrder(hold),
+        ));
     }
 }
 
@@ -848,7 +866,9 @@ fn program_row(
         );
     });
     if response.clicked() {
-        actions.push(Action::ToggleProgramGroup(group.path.map(str::to_owned)));
+        actions.push(Action::Traffic(
+            crate::state::TrafficAction::ToggleProgramGroup(group.path.map(str::to_owned)),
+        ));
     }
 }
 
@@ -920,7 +940,9 @@ fn select_on_click(
     actions: &mut Vec<Action>,
 ) {
     if response.clicked() && !connection.id.is_empty() {
-        actions.push(Action::SelectConnection(Some(connection.id.clone())));
+        actions.push(Action::Traffic(
+            crate::state::TrafficAction::SelectConnection(Some(connection.id.clone())),
+        ));
     }
 }
 
