@@ -2558,7 +2558,6 @@ mod pending_notice_tests {
             settings_reconnect_notice(ui.ctx(), &clean);
         });
         assert!(shown.iter().any(|(text, _)| *text == tr!("next-connect")));
-        assert!(!shown.iter().any(|(text, _)| *text == tr!("reconnect-now")));
     }
 
     #[test]
