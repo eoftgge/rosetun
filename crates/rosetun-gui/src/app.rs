@@ -162,8 +162,7 @@ impl App {
         let applied_scale = initial_scale(&store);
         let (tx, events) = mpsc::channel();
         let mut state = State::default();
-        state.settings.screen.config_folder =
-            store.path().parent().map(ToOwned::to_owned);
+        state.settings.screen.config_folder = store.path().parent().map(ToOwned::to_owned);
         state.settings.screen.licenses_folder = std::env::current_exe()
             .ok()
             .and_then(|exe| find_licenses_folder(&exe));
@@ -644,7 +643,7 @@ fn session_ending() -> bool {
 
 #[cfg(all(any(windows, target_os = "linux", target_os = "macos"), not(test)))]
 fn system_language() -> Option<i18n::Language> {
-    rosetun_shell::user_language().and_then(|locale| i18n::language_of_locale(&locale))
+    rosetun_shell::user_language().and_then(|locale| rosetun_i18n::language_of_locale(&locale))
 }
 
 #[cfg(all(not(any(windows, target_os = "linux", target_os = "macos")), not(test)))]

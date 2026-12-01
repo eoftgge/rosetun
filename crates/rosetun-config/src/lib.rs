@@ -87,6 +87,32 @@ pub enum LanguageSetting {
     Russian,
 }
 
+impl LanguageSetting {
+    pub fn language(self) -> Option<rosetun_i18n::Language> {
+        match self {
+            Self::System => None,
+            Self::English => Some(rosetun_i18n::Language::English),
+            Self::Russian => Some(rosetun_i18n::Language::Russian),
+        }
+    }
+
+    pub fn from_language(language: rosetun_i18n::Language) -> Self {
+        match language {
+            rosetun_i18n::Language::English => Self::English,
+            rosetun_i18n::Language::Russian => Self::Russian,
+        }
+    }
+
+    /// Resolves this setting to an active language, falling back to English.
+    pub fn resolve(self, system: Option<rosetun_i18n::Language>) -> rosetun_i18n::Language {
+        match self {
+            Self::System => system,
+            chosen => chosen.language(),
+        }
+        .unwrap_or(rosetun_i18n::Language::English)
+    }
+}
+
 /// A ready colour scheme of the client: the accent and the surfaces tinted to match.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -509,12 +535,13 @@ fn migrate_10_to_11(_config: &mut Map<String, Value>) {
 }
 
 fn migrate_11_to_12(config: &mut Map<String, Value>) {
-    let russian = config
+    let language = config
         .get("interface")
         .and_then(Value::as_object)
         .and_then(|interface| interface.get("language"))
         .and_then(Value::as_str)
-        == Some("russian");
+        .and_then(rosetun_i18n::Language::from_setting_key)
+        .unwrap_or(rosetun_i18n::Language::English);
     let Some(rule_sets) = config.get_mut("rule_sets").and_then(Value::as_array_mut) else {
         return;
     };
@@ -541,7 +568,7 @@ fn migrate_11_to_12(config: &mut Map<String, Value>) {
                 continue;
             };
             if let Some(template) = RuleTemplate::from_key(key) {
-                let group = template.to_group(template.default_name(russian));
+                let group = template.to_group(template.default_name(language));
                 if let Ok(encoded) = serde_json::to_value(group) {
                     *matcher = encoded;
                 }

@@ -600,11 +600,12 @@ fn migration_from_twelve_preserves_saved_settings() {
 }
 
 fn with_migrated_templates(mut config: Value) -> Value {
-    let russian = config
+    let language = config
         .get("interface")
         .and_then(|interface| interface.get("language"))
         .and_then(Value::as_str)
-        == Some("russian");
+        .and_then(rosetun_i18n::Language::from_setting_key)
+        .unwrap_or(rosetun_i18n::Language::English);
     if let Some(rule_sets) = config.get_mut("rule_sets").and_then(Value::as_array_mut) {
         for set in rule_sets {
             if let Some(rules) = set.get_mut("rules").and_then(Value::as_array_mut) {
@@ -616,9 +617,10 @@ fn with_migrated_templates(mut config: Value) -> Value {
                         .map(str::to_owned)
                         && let Some(template) = RuleTemplate::from_key(&key)
                     {
-                        rule["matcher"] =
-                            serde_json::to_value(template.to_group(template.default_name(russian)))
-                                .unwrap();
+                        rule["matcher"] = serde_json::to_value(
+                            template.to_group(template.default_name(language)),
+                        )
+                        .unwrap();
                     }
                 }
             }

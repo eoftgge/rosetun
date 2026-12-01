@@ -90,25 +90,37 @@ impl RuleTemplate {
         Self::ALL.into_iter().find(|preset| preset.key() == key)
     }
 
-    /// Default group name used when migrating or importing a legacy template.
-    pub fn default_name(self, russian: bool) -> &'static str {
-        match (self, russian) {
-            (Self::RussianSites, true) => "Российские сайты",
-            (Self::RussianSites, false) => "Russian sites",
-            (Self::Messengers, true) => "Мессенджеры",
-            (Self::Messengers, false) => "Messengers",
-            (Self::Youtube, _) => "YouTube",
-            (Self::Torrents, true) => "Торренты",
-            (Self::Torrents, false) => "Torrents",
-            (Self::AiServices, true) => "ИИ-сервисы",
-            (Self::AiServices, false) => "AI services",
-            (Self::Social, true) => "Соцсети",
-            (Self::Social, false) => "Social media",
-            (Self::Streaming, true) => "Стриминг и музыка",
-            (Self::Streaming, false) => "Streaming & music",
-            (Self::Gaming, true) => "Игры и лаунчеры",
-            (Self::Gaming, false) => "Games & launchers",
+    /// Fluent message key for the preset's display name.
+    pub fn name_key(self) -> &'static str {
+        match self {
+            Self::RussianSites => "russian-sites-name",
+            Self::Messengers => "messengers-name",
+            Self::Youtube => "youtube-name",
+            Self::Torrents => "torrents-name",
+            Self::AiServices => "ai-services-name",
+            Self::Social => "social-name",
+            Self::Streaming => "streaming-name",
+            Self::Gaming => "gaming-name",
         }
+    }
+
+    /// Fluent message key for the preset's short description.
+    pub fn description_key(self) -> &'static str {
+        match self {
+            Self::RussianSites => "russian-sites-description",
+            Self::Messengers => "messengers-description",
+            Self::Youtube => "youtube-description",
+            Self::Torrents => "torrents-description",
+            Self::AiServices => "ai-services-description",
+            Self::Social => "social-description",
+            Self::Streaming => "streaming-description",
+            Self::Gaming => "gaming-description",
+        }
+    }
+
+    /// Localized group name used when migrating or importing a legacy template.
+    pub fn default_name(self, language: rosetun_i18n::Language) -> String {
+        rosetun_i18n::tr_plain(language, self.name_key())
     }
 
     pub fn default_target(self) -> RuleTarget {
@@ -172,22 +184,25 @@ impl RuleTemplate {
                         "DiscordCanary",
                     ]
                 };
-                (processes, &[
-                    "telegram.org",
-                    "t.me",
-                    "telegram.me",
-                    "telesco.pe",
-                    "tdesktop.com",
-                    "telegra.ph",
-                    "discord.com",
-                    "discord.gg",
-                    "discordapp.com",
-                    "discordapp.net",
-                    "discord.media",
-                    "whatsapp.com",
-                    "whatsapp.net",
-                    "wa.me",
-                ])
+                (
+                    processes,
+                    &[
+                        "telegram.org",
+                        "t.me",
+                        "telegram.me",
+                        "telesco.pe",
+                        "tdesktop.com",
+                        "telegra.ph",
+                        "discord.com",
+                        "discord.gg",
+                        "discordapp.com",
+                        "discordapp.net",
+                        "discord.media",
+                        "whatsapp.com",
+                        "whatsapp.net",
+                        "wa.me",
+                    ],
+                )
             }
             Self::Youtube => (
                 &[],
@@ -226,7 +241,7 @@ impl RuleTemplate {
                     ]
                 };
                 (processes, &[])
-            },
+            }
             Self::AiServices => (
                 &[],
                 &[
@@ -286,11 +301,8 @@ impl RuleTemplate {
                 } else {
                     &["steam", "heroic", "lutris", "bottles"]
                 };
-                (
-                    processes,
-                    &[],
-                )
-            },
+                (processes, &[])
+            }
         };
         processes
             .iter()
@@ -473,8 +485,9 @@ mod tests {
     fn preset_keys_and_group_serde_round_trip() {
         for preset in RuleTemplate::ALL {
             assert_eq!(RuleTemplate::from_key(preset.key()), Some(preset));
-            assert!(!preset.default_name(false).is_empty());
-            assert!(!preset.default_name(true).is_empty());
+            for info in &rosetun_i18n::LANGUAGES {
+                assert!(!preset.default_name(info.language).is_empty());
+            }
         }
         let matcher = RuleMatcher::Group {
             name: "Video".into(),

@@ -262,27 +262,34 @@ pub(crate) fn legacy_config() -> AppConfig {
                     rule(
                         "template-russian-sites",
                         true,
-                        RuleTemplate::RussianSites
-                            .to_group(RuleTemplate::RussianSites.default_name(true)),
+                        RuleTemplate::RussianSites.to_group(
+                            RuleTemplate::RussianSites
+                                .default_name(rosetun_i18n::Language::Russian),
+                        ),
                         RuleTarget::Direct,
                     ),
                     rule(
                         "template-messengers",
                         true,
-                        RuleTemplate::Messengers
-                            .to_group(RuleTemplate::Messengers.default_name(true)),
+                        RuleTemplate::Messengers.to_group(
+                            RuleTemplate::Messengers.default_name(rosetun_i18n::Language::Russian),
+                        ),
                         RuleTarget::Proxy,
                     ),
                     rule(
                         "template-youtube",
                         false,
-                        RuleTemplate::Youtube.to_group(RuleTemplate::Youtube.default_name(true)),
+                        RuleTemplate::Youtube.to_group(
+                            RuleTemplate::Youtube.default_name(rosetun_i18n::Language::Russian),
+                        ),
                         RuleTarget::Block,
                     ),
                     rule(
                         "template-torrents",
                         true,
-                        RuleTemplate::Torrents.to_group(RuleTemplate::Torrents.default_name(true)),
+                        RuleTemplate::Torrents.to_group(
+                            RuleTemplate::Torrents.default_name(rosetun_i18n::Language::Russian),
+                        ),
                         RuleTarget::Direct,
                     ),
                 ],

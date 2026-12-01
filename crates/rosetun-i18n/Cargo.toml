@@ -1,0 +1,18 @@
+[package]
+name = "rosetun-i18n"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+test-support = []
+
+[dependencies]
+fluent-bundle.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

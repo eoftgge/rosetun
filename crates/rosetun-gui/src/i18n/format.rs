@@ -99,29 +99,11 @@ pub(crate) fn update_offer(version: &str) -> String {
 }
 
 pub(crate) fn template_name(template: RuleTemplate) -> String {
-    match template {
-        RuleTemplate::RussianSites => tr!("russian-sites-name"),
-        RuleTemplate::Messengers => tr!("messengers-name"),
-        RuleTemplate::Youtube => tr!("youtube-name"),
-        RuleTemplate::Torrents => tr!("torrents-name"),
-        RuleTemplate::AiServices => tr!("ai-services-name"),
-        RuleTemplate::Social => tr!("social-name"),
-        RuleTemplate::Streaming => tr!("streaming-name"),
-        RuleTemplate::Gaming => tr!("gaming-name"),
-    }
+    template.default_name(super::language())
 }
 
 pub(crate) fn template_description(template: RuleTemplate) -> String {
-    match template {
-        RuleTemplate::RussianSites => tr!("russian-sites-description"),
-        RuleTemplate::Messengers => tr!("messengers-description"),
-        RuleTemplate::Youtube => tr!("youtube-description"),
-        RuleTemplate::Torrents => tr!("torrents-description"),
-        RuleTemplate::AiServices => tr!("ai-services-description"),
-        RuleTemplate::Social => tr!("social-description"),
-        RuleTemplate::Streaming => tr!("streaming-description"),
-        RuleTemplate::Gaming => tr!("gaming-description"),
-    }
+    rosetun_i18n::tr_plain(super::language(), template.description_key())
 }
 
 pub(crate) fn group_items_count(count: usize) -> String {

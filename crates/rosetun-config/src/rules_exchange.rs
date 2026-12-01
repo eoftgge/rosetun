@@ -389,7 +389,9 @@ fn normalize(
             }
             RuleMatcher::Process(value)
         }
-        Matcher::Template(value) => value.to_group(value.default_name(false)),
+        Matcher::Template(value) => {
+            value.to_group(value.default_name(rosetun_i18n::Language::English))
+        }
         Matcher::List { list, category } => RuleMatcher::List {
             list: lists.get(list)?.clone(),
             category,

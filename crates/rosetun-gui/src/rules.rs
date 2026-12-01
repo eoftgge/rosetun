@@ -502,7 +502,7 @@ mod tests {
             .map(|(index, template)| Rule {
                 id: RuleId::new(index.to_string()),
                 enabled: true,
-                matcher: template.to_group(template.default_name(true)),
+                matcher: template.to_group(template.default_name(crate::i18n::Language::Russian)),
                 target: template.default_target(),
                 exit: None,
             })

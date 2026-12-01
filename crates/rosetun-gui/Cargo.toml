@@ -20,6 +20,7 @@ image.workspace = true
 rosetun-adapters.workspace = true
 rosetun-config.workspace = true
 rosetun-core = { workspace = true, features = ["system-checks"] }
+rosetun-i18n.workspace = true
 rosetun-ipc.workspace = true
 rosetun-processes.workspace = true
 rosetun-shell.workspace = true
@@ -36,6 +37,7 @@ flate2.workspace = true
 [dev-dependencies]
 fluent-syntax.workspace = true
 rosetun-core = { workspace = true, features = ["system-checks", "test-support"] }
+rosetun-i18n = { workspace = true, features = ["test-support"] }
 qrcode.workspace = true
 serde_json.workspace = true
 

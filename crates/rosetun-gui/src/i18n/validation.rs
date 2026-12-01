@@ -142,7 +142,7 @@ fn catalog(source: &str) -> Catalog {
 fn catalogs() -> Vec<(&'static str, Catalog)> {
     super::LANGUAGES
         .iter()
-        .map(|info| (info.code, catalog(info.source)))
+        .map(|info| (info.code, catalog(info.source())))
         .collect()
 }
 
@@ -333,9 +333,19 @@ fn source_uses_only_existing_messages_and_no_messages_are_orphaned() {
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
         &mut used,
     );
-    // `country_name` builds these keys at run time.
+    // `country_name` and `RuleTemplate` build/provide these keys at run time.
     used.extend(
         rosetun_config::CountryCode::all().map(|code| format!("country-{}", code.as_str())),
+    );
+    used.extend(
+        rosetun_config::RuleTemplate::ALL
+            .into_iter()
+            .flat_map(|template| {
+                [
+                    template.name_key().to_owned(),
+                    template.description_key().to_owned(),
+                ]
+            }),
     );
     for key in &used {
         for (code, catalog) in &catalogs {
@@ -396,7 +406,7 @@ fn sample_args<'a>(variables: impl Iterator<Item = &'a String>) -> FluentArgs<'s
 #[test]
 fn every_message_formats_without_errors_or_isolation_marks() {
     for info in &super::LANGUAGES {
-        let (locale, source) = (info.code, info.source);
+        let (locale, source) = (info.code, info.source());
         let entries = catalog(source);
         let resource = FluentResource::try_new(source.to_owned()).unwrap();
         let mut bundle = FluentBundle::new_concurrent(vec![locale.parse().unwrap()]);
@@ -448,8 +458,8 @@ fn every_message_formats_without_errors_or_isolation_marks() {
 #[test]
 fn translation_files_use_plain_punctuation() {
     for info in &super::LANGUAGES {
-        assert!(!info.source.contains('—'), "{}", info.code);
-        assert!(!info.source.contains("..."), "{}", info.code);
+        assert!(!info.source().contains('—'), "{}", info.code);
+        assert!(!info.source().contains("..."), "{}", info.code);
     }
 }
 

@@ -1,3 +1,4 @@
+use super::table::{TargetChoice, table_cell};
 use super::*;
 
 pub(crate) fn name_dialog(ctx: &egui::Context, state: &mut State, actions: &mut Vec<Action>) {

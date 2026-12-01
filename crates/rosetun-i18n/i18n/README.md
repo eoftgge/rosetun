@@ -8,13 +8,13 @@ A message that a language lacks or cannot format shows its English text. Debug b
 
 ## Languages
 
-`LANGUAGES` in `src/i18n.rs` is the one list of interface languages: the code (`en`, `ru`, also the Fluent locale and the system language it is chosen for), the name in the language itself for the selector, the `.ftl` file, the writing direction and the stored setting. English comes first. The language selector, the system-language choice at first start (the Windows display language, or `LC_ALL`, `LC_MESSAGES`, `LANG` on Linux) and the validation tests are built from it.
+`LANGUAGES` in `crates/rosetun-i18n/src/lib.rs` is the one list of interface languages: the code (`en`, `ru`, also the Fluent locale and the system language it is chosen for), the serialized `LanguageSetting` key, the name in the language itself for the selector, the `.ftl` file and the writing direction. English comes first. The language selector, config migrations, the system-language choice at first start (the Windows display language, or `LC_ALL`, `LC_MESSAGES`, `LANG` on Linux) and the validation tests are built from it.
 
 To add a language:
 
 1. Add `xx.ftl` here with every message and term of `en.ftl`; the tests reject a missing key or variable.
-2. Add a row to `LANGUAGES` and its variant to `Language` in the same position.
-3. Add a variant to `LanguageSetting` in `rosetun-config`. It is stored in the settings, so it follows the repository's settings-versioning rules: an older release cannot read the new value.
+2. Add a row to `LANGUAGES` and its variant to `Language` in `rosetun-i18n` in the same position.
+3. Add a variant to `LanguageSetting` in `rosetun-config` (and update `LanguageSetting::language` / `from_language`). It is stored in the settings, so it follows the repository's settings-versioning rules: an older release cannot read the new value.
 
 Right-to-left languages (Arabic, Persian, Hebrew) are not supported as interface languages: egui lays text out left to right without shaping, so their letters would show reversed and unjoined. `Direction` has only `LeftToRight`, and a test keeps every language there. Names in these scripts, such as server names, are still shown with that limitation.
 

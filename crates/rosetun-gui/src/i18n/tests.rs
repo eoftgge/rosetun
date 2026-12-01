@@ -1,4 +1,5 @@
 use super::*;
+use fluent_bundle::concurrent::FluentBundle;
 use fluent_bundle::{FluentArgs, FluentResource};
 use rosetun_config::{
     ConnectStage, FailureKind, Node, NodeId, Outbound, RealityParams, StreamSettings, TlsMode,
@@ -173,7 +174,7 @@ fn interface_copy_uses_plain_punctuation_and_a_session_word() {
         "не начат"
     );
     for info in &LANGUAGES {
-        assert!(!info.source.contains('\u{2014}'), "{}", info.code);
+        assert!(!info.source().contains('\u{2014}'), "{}", info.code);
     }
 }
 

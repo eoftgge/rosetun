@@ -86,7 +86,9 @@ fn general(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) {
                     Some(200.0),
                     language_label(selected),
                     |ui| {
-                        let languages = i18n::LANGUAGES.iter().map(|info| info.setting);
+                        let languages = i18n::LANGUAGES
+                            .iter()
+                            .map(|info| LanguageSetting::from_language(info.language));
                         for language in std::iter::once(LanguageSetting::System).chain(languages) {
                             ui.selectable_value(&mut selected, language, language_label(language));
                         }
@@ -161,13 +163,10 @@ fn general(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) {
 }
 
 fn language_label(setting: LanguageSetting) -> String {
-    i18n::LANGUAGES
-        .iter()
-        .find(|info| info.setting == setting)
-        .map_or_else(
-            || tr!("language-system"),
-            |info| info.native_name.to_owned(),
-        )
+    setting.language().map_or_else(
+        || tr!("language-system"),
+        |language| language.info().native_name.to_owned(),
+    )
 }
 
 fn accent_label(accent: AccentPreset) -> String {
@@ -856,10 +855,7 @@ fn dns_form(ui: &mut egui::Ui, state: &mut State, actions: &mut Vec<Action>) {
             }
         });
     if let Err(error) = &parsed {
-        ui.colored_label(
-            theme::error(),
-            errors::dns_input(i18n::language(), error),
-        );
+        ui.colored_label(theme::error(), errors::dns_input(i18n::language(), error));
     }
     ui.add_space(theme::space::S);
     if widgets::button_fill(
@@ -2421,9 +2417,7 @@ mod pending_notice_tests {
     #[test]
     fn the_proxy_rows_close_as_a_section_does_and_at_once_with_reduced_motion() {
         let (size, _) = WINDOWS[0];
-        let texts = |texts: Texts| {
-            texts.into_iter().map(|(text, _)| text).collect::<Vec<_>>()
-        };
+        let texts = |texts: Texts| texts.into_iter().map(|(text, _)| text).collect::<Vec<_>>();
         let share = tr!("share-on-lan");
         for (reduce_motion, stays) in [(false, true), (true, false)] {
             let mut state = connected(ConnectionState::Disconnected);

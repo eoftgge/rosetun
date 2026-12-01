@@ -16,14 +16,15 @@ pub(super) fn preset_icon(template: RuleTemplate) -> Icon {
 
 /// Whether `set` already contains a group matching `template` (by localized/default name or items).
 pub(super) fn preset_in_set(set: &RuleSet, template: RuleTemplate) -> bool {
-    let ru = template.default_name(true).to_lowercase();
-    let en = template.default_name(false).to_lowercase();
-    let current = i18n::template_name(template).to_lowercase();
+    let names: Vec<String> = i18n::LANGUAGES
+        .iter()
+        .map(|info| template.default_name(info.language).to_lowercase())
+        .collect();
     let preset_items = template.matchers();
     set.rules.iter().any(|rule| match &rule.matcher {
         RuleMatcher::Group { name, items } => {
             let lower = name.trim().to_lowercase();
-            lower == ru || lower == en || lower == current || *items == preset_items
+            names.contains(&lower) || *items == preset_items
         }
         _ => false,
     })
@@ -383,11 +384,9 @@ pub(crate) fn catalog_dialog(ctx: &egui::Context, state: &mut State, actions: &m
                                         });
                                         ui.add(
                                             egui::Label::new(
-                                                RichText::new(i18n::template_description(
-                                                    template,
-                                                ))
-                                                .small()
-                                                .color(theme::palette().text_muted),
+                                                RichText::new(i18n::template_description(template))
+                                                    .small()
+                                                    .color(theme::palette().text_muted),
                                             )
                                             .wrap(),
                                         );
