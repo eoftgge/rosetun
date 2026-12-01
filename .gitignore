@@ -34,3 +34,6 @@ __pycache__
 
 # Signing keys; only the public key is committed
 *.key
+
+# Qodana
+qodana.yaml
