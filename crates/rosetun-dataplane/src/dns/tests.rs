@@ -703,7 +703,10 @@ fn cache_decrements_ttls_expires_with_clock_and_caches_negatives_only_when_allow
     let service = DnsService::with_roots_and_clock(
         &doh.settings(),
         Arc::new(DirectDialer::default()),
-        DnsOptions::default(),
+        DnsOptions {
+            stale_ttl: Duration::ZERO,
+            ..DnsOptions::default()
+        },
         vec![ca_cert()],
         clock,
     )
@@ -1201,4 +1204,90 @@ fn concurrent_identical_queries_coalesce_into_single_upstream_request() {
     assert_eq!(wire::rcode_of(&r1), Some(wire::RCODE_NOERROR));
     assert_eq!(wire::rcode_of(&r2), Some(wire::RCODE_NOERROR));
     assert_eq!(doh.request_count(), 1);
+}
+
+#[test]
+fn serve_stale_returns_immediately_and_refreshes_in_background() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let refreshed = Arc::new(Barrier::new(2));
+    let calls_h = Arc::clone(&calls);
+    let refreshed_h = Arc::clone(&refreshed);
+    let doh = MockDohServer::start(Arc::new(move |query| {
+        let n = calls_h.fetch_add(1, Ordering::SeqCst) + 1;
+        let ip = if n == 1 {
+            Ipv4Addr::new(198, 51, 100, 1)
+        } else {
+            Ipv4Addr::new(198, 51, 100, 2)
+        };
+        let reply = canned_a_response(query, ip, 120);
+        if n == 2 {
+            // Let the test observe the stale hit before finishing the refresh.
+            refreshed_h.wait();
+        }
+        (reply, false)
+    }));
+
+    let (clock_ctl, clock) = ManualClock::new();
+    let service = DnsService::with_roots_and_clock(
+        &doh.settings(),
+        Arc::new(DirectDialer::default()),
+        DnsOptions {
+            stale_ttl: Duration::from_secs(600),
+            ..DnsOptions::default()
+        },
+        vec![ca_cert()],
+        clock,
+    )
+    .unwrap();
+
+    // 1. Prime cache with IP 198.51.100.1 (TTL 120s).
+    let q1 = wire::build_query(0x1001, "stale.example.com", wire::TYPE_A).unwrap();
+    let r1 = service.exchange(&q1).unwrap();
+    let a1 = wire::parse_response(&r1, "stale.example.com").unwrap();
+    assert_eq!(
+        a1.addresses[0].0,
+        IpAddr::V4(Ipv4Addr::new(198, 51, 100, 1))
+    );
+    assert_eq!(doh.request_count(), 1);
+
+    // 2. Advance past TTL (120s) but inside stale_ttl (600s).
+    clock_ctl.advance(Duration::from_secs(125));
+    let q2 = wire::build_query(0x2002, "stale.example.com", wire::TYPE_A).unwrap();
+    let r2 = service.exchange(&q2).unwrap();
+    assert_eq!(wire::message_id(&r2), Some(0x2002));
+    let a2 = wire::parse_response(&r2, "stale.example.com").unwrap();
+    assert_eq!(
+        a2.addresses[0].0,
+        IpAddr::V4(Ipv4Addr::new(198, 51, 100, 1))
+    );
+    assert_eq!(a2.answer_ttl, Some(super::STALE_REPLY_TTL));
+
+    // A second stale hit while the refresh is still running must not spawn another DoH call.
+    let q3 = wire::build_query(0x3003, "stale.example.com", wire::TYPE_A).unwrap();
+    let r3 = service.exchange(&q3).unwrap();
+    assert_eq!(wire::message_id(&r3), Some(0x3003));
+    let a3 = wire::parse_response(&r3, "stale.example.com").unwrap();
+    assert_eq!(
+        a3.addresses[0].0,
+        IpAddr::V4(Ipv4Addr::new(198, 51, 100, 1))
+    );
+
+    // 3. Release the background prefetch and wait briefly for cache update.
+    refreshed.wait();
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        let q4 = wire::build_query(0x4004, "stale.example.com", wire::TYPE_A).unwrap();
+        let r4 = service.exchange(&q4).unwrap();
+        let a4 = wire::parse_response(&r4, "stale.example.com").unwrap();
+        if a4.addresses[0].0 == IpAddr::V4(Ipv4Addr::new(198, 51, 100, 2)) {
+            assert_eq!(a4.answer_ttl, Some(120));
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "background prefetch did not update cache"
+        );
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(doh.request_count(), 2);
 }

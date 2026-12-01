@@ -36,6 +36,7 @@ use std::io;
 use std::net::IpAddr;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use rosetun_config::DnsSettings;
@@ -43,8 +44,13 @@ use rustls::pki_types::CertificateDer;
 use thiserror::Error;
 use tracing::debug;
 
-use self::cache::{Clock, TtlCache, system_clock};
+use self::cache::{CacheLookup, Clock, TtlCache, system_clock};
 use crate::net::{Dialer, Resolve};
+
+/// Short TTL returned to clients on RFC 8767 Serve-Stale hits so the OS
+/// quickly picks up the freshly prefetched record.
+const STALE_REPLY_TTL: u32 = 30;
+const PREFETCH_STACK_BYTES: usize = 256 * 1024;
 
 pub use self::doh::DohClient;
 pub use self::server::DnsServer;
@@ -106,6 +112,8 @@ pub struct DnsOptions {
     pub min_ttl: Duration,
     pub max_ttl: Duration,
     pub negative_ttl: Duration,
+    /// RFC 8767 Serve-Stale window after TTL expiry; `Duration::ZERO` disables Serve-Stale.
+    pub stale_ttl: Duration,
     pub timeout: Duration,
     pub max_in_flight: usize,
 }
@@ -118,6 +126,7 @@ impl Default for DnsOptions {
             min_ttl: Duration::from_secs(30),
             max_ttl: Duration::from_secs(3600),
             negative_ttl: Duration::from_secs(30),
+            stale_ttl: Duration::from_secs(3600),
             timeout: Duration::from_secs(5),
             max_in_flight: 64,
         }
@@ -134,6 +143,7 @@ struct CacheKey {
 struct CachedResponse {
     wire: Vec<u8>,
     stored_at: Instant,
+    stale_eligible: bool,
 }
 
 struct ExchangeGuard;
@@ -373,7 +383,7 @@ impl DnsService {
 impl DnsResolver {
     /// Processes a single wire-format DNS query and returns the wire-format
     /// response carrying the same message ID.
-    fn exchange(&self, query: &[u8]) -> Result<Vec<u8>, DnsError> {
+    fn exchange(self: &Arc<Self>, query: &[u8]) -> Result<Vec<u8>, DnsError> {
         if IN_DOH_EXCHANGE.with(Cell::get) {
             return Err(DnsError::Loop);
         }
@@ -414,14 +424,21 @@ impl DnsResolver {
         };
         let now = (self.clock)();
 
-        if let Some(cached) = self.lookup_cache(&key, now) {
-            let mut reply = cached.wire;
-            let elapsed = u32::try_from(now.saturating_duration_since(cached.stored_at).as_secs())
-                .unwrap_or(u32::MAX);
-            wire::set_id(&mut reply, parsed.id);
-            wire::set_recursion_desired(&mut reply, parsed.recursion_desired);
-            let _ = wire::rewrite_ttls(&mut reply, |ttl| ttl.saturating_sub(elapsed).max(1));
-            return Ok(reply);
+        match self.lookup_cache(&key, now) {
+            CacheLookup::Fresh(cached) => {
+                return Ok(format_fresh_reply(
+                    cached,
+                    now,
+                    parsed.id,
+                    parsed.recursion_desired,
+                ));
+            }
+            CacheLookup::Stale(cached) if cached.stale_eligible => {
+                let reply = format_stale_reply(cached, parsed.id, parsed.recursion_desired);
+                self.spawn_refresh(key, query.to_vec(), parsed.question.name);
+                return Ok(reply);
+            }
+            CacheLookup::Stale(_) | CacheLookup::Miss => {}
         }
 
         let leader_guard = {
@@ -443,15 +460,13 @@ impl DnsResolver {
             }
             // Re-check the cache under the flights lock so a follower arriving
             // right as the previous leader finished still hits the cache.
-            if let Some(cached) = self.lookup_cache(&key, now) {
-                let mut reply = cached.wire;
-                let elapsed =
-                    u32::try_from(now.saturating_duration_since(cached.stored_at).as_secs())
-                        .unwrap_or(u32::MAX);
-                wire::set_id(&mut reply, parsed.id);
-                wire::set_recursion_desired(&mut reply, parsed.recursion_desired);
-                let _ = wire::rewrite_ttls(&mut reply, |ttl| ttl.saturating_sub(elapsed).max(1));
-                return Ok(reply);
+            if let CacheLookup::Fresh(cached) = self.lookup_cache(&key, now) {
+                return Ok(format_fresh_reply(
+                    cached,
+                    now,
+                    parsed.id,
+                    parsed.recursion_desired,
+                ));
             }
             let flight = Arc::new(SharedFlight::new());
             flights.insert(key.clone(), Arc::clone(&flight));
@@ -493,6 +508,68 @@ impl DnsResolver {
         Ok(response)
     }
 
+    /// Launches a single background DoH refresh for a stale cache key, sharing
+    /// the singleflight table and in-flight budget with foreground queries.
+    fn spawn_refresh(self: &Arc<Self>, key: CacheKey, query: Vec<u8>, question_name: String) {
+        let flight = {
+            let mut flights = self.flights.lock().unwrap_or_else(PoisonError::into_inner);
+            if flights.contains_key(&key) {
+                return;
+            }
+            if !self.try_increment_in_flight() {
+                debug!("dns in-flight limit reached; skipping background prefetch");
+                return;
+            }
+            let flight = Arc::new(SharedFlight::new());
+            flights.insert(key.clone(), Arc::clone(&flight));
+            flight
+        };
+
+        let resolver = Arc::clone(self);
+        let key_for_thread = key.clone();
+        let flight_for_thread = Arc::clone(&flight);
+        let spawned = thread::Builder::new()
+            .name("rosetun-dns-prefetch".into())
+            .stack_size(PREFETCH_STACK_BYTES)
+            .spawn(move || {
+                let _slot = InFlightGuard {
+                    counter: &resolver.in_flight,
+                };
+                let leader_guard = FlightLeaderGuard {
+                    flights: &resolver.flights,
+                    key: key_for_thread.clone(),
+                    flight: flight_for_thread,
+                };
+                let response =
+                    match ExchangeGuard::enter().and_then(|_guard| resolver.doh.exchange(&query)) {
+                        Ok(response) => response,
+                        Err(error) => {
+                            leader_guard
+                                .flight
+                                .finish(FlightOutcome::from_error(&error));
+                            return;
+                        }
+                    };
+                let Ok(answer) = wire::parse_response(&response, &question_name) else {
+                    leader_guard.flight.finish(FlightOutcome::BadResponse);
+                    return;
+                };
+                let finish = (resolver.clock)();
+                resolver.record_reverse(&question_name, &answer, finish);
+                resolver.store_cache(key_for_thread, &response, &answer, finish);
+                leader_guard.flight.finish(FlightOutcome::Wire(response));
+            });
+
+        if spawned.is_err() {
+            self.flights
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .remove(&key);
+            self.in_flight.fetch_sub(1, Ordering::AcqRel);
+            flight.finish(FlightOutcome::Io(io::ErrorKind::Other));
+        }
+    }
+
     /// Returns the lower-case domain name (without trailing dot) last seen
     /// answering an `A` or `AAAA` query with `ip`, if still unexpired.
     fn domain_for(&self, ip: IpAddr) -> Option<String> {
@@ -502,7 +579,7 @@ impl DnsResolver {
     }
 
     /// Resolves `name` to IPv4 and IPv6 addresses via [`Self::exchange`].
-    fn lookup(&self, name: &str) -> io::Result<Vec<IpAddr>> {
+    fn lookup(self: &Arc<Self>, name: &str) -> io::Result<Vec<IpAddr>> {
         if IN_DOH_EXCHANGE.with(Cell::get) {
             return Err(io::Error::other(DnsError::Loop));
         }
@@ -565,29 +642,46 @@ impl DnsResolver {
         }
     }
 
-    fn lookup_cache(&self, key: &CacheKey, now: Instant) -> Option<CachedResponse> {
-        let mut cache = self.cache.lock().ok()?;
-        cache.get(key, now).map(|entry| CachedResponse {
-            wire: entry.wire.clone(),
-            stored_at: entry.stored_at,
-        })
+    fn lookup_cache(&self, key: &CacheKey, now: Instant) -> CacheLookup<CachedResponse> {
+        let Ok(mut cache) = self.cache.lock() else {
+            return CacheLookup::Miss;
+        };
+        match cache.get_with_stale(key, now, self.options.stale_ttl) {
+            CacheLookup::Fresh(entry) => CacheLookup::Fresh(CachedResponse {
+                wire: entry.wire.clone(),
+                stored_at: entry.stored_at,
+                stale_eligible: entry.stale_eligible,
+            }),
+            CacheLookup::Stale(entry) => CacheLookup::Stale(CachedResponse {
+                wire: entry.wire.clone(),
+                stored_at: entry.stored_at,
+                stale_eligible: entry.stale_eligible,
+            }),
+            CacheLookup::Miss => CacheLookup::Miss,
+        }
     }
 
     fn store_cache(&self, key: CacheKey, response: &[u8], answer: &wire::Answer, now: Instant) {
         if answer.truncated {
             return;
         }
-        let ttl = match answer.rcode {
+        let (ttl, stale_eligible) = match answer.rcode {
             wire::RCODE_NOERROR if answer.answer_count > 0 => {
                 let raw = Duration::from_secs(u64::from(answer.answer_ttl.unwrap_or(0)));
-                clamp_ttl(raw, self.options.min_ttl, self.options.max_ttl)
+                (
+                    clamp_ttl(raw, self.options.min_ttl, self.options.max_ttl),
+                    true,
+                )
             }
-            wire::RCODE_NXDOMAIN | wire::RCODE_NOERROR => match answer.negative_ttl {
-                Some(soa_min) => {
-                    Duration::from_secs(u64::from(soa_min)).min(self.options.negative_ttl)
-                }
-                None => self.options.negative_ttl,
-            },
+            wire::RCODE_NXDOMAIN | wire::RCODE_NOERROR => {
+                let ttl = match answer.negative_ttl {
+                    Some(soa_min) => {
+                        Duration::from_secs(u64::from(soa_min)).min(self.options.negative_ttl)
+                    }
+                    None => self.options.negative_ttl,
+                };
+                (ttl, false)
+            }
             _ => return,
         };
         if ttl.is_zero() {
@@ -599,6 +693,7 @@ impl DnsResolver {
                 CachedResponse {
                     wire: response.to_vec(),
                     stored_at: now,
+                    stale_eligible,
                 },
                 now + ttl,
             );
@@ -624,12 +719,12 @@ impl DnsResolver {
         }
     }
 
-    fn try_acquire_in_flight(&self) -> Option<InFlightGuard<'_>> {
+    fn try_increment_in_flight(&self) -> bool {
         let max = self.options.max_in_flight;
         let mut current = self.in_flight.load(Ordering::Acquire);
         loop {
             if current >= max {
-                return None;
+                return false;
             }
             match self.in_flight.compare_exchange_weak(
                 current,
@@ -637,15 +732,40 @@ impl DnsResolver {
                 Ordering::AcqRel,
                 Ordering::Acquire,
             ) {
-                Ok(_) => {
-                    return Some(InFlightGuard {
-                        counter: &self.in_flight,
-                    });
-                }
+                Ok(_) => return true,
                 Err(actual) => current = actual,
             }
         }
     }
+
+    fn try_acquire_in_flight(&self) -> Option<InFlightGuard<'_>> {
+        self.try_increment_in_flight().then_some(InFlightGuard {
+            counter: &self.in_flight,
+        })
+    }
+}
+
+fn format_fresh_reply(
+    cached: CachedResponse,
+    now: Instant,
+    id: u16,
+    recursion_desired: bool,
+) -> Vec<u8> {
+    let mut reply = cached.wire;
+    let elapsed = u32::try_from(now.saturating_duration_since(cached.stored_at).as_secs())
+        .unwrap_or(u32::MAX);
+    wire::set_id(&mut reply, id);
+    wire::set_recursion_desired(&mut reply, recursion_desired);
+    let _ = wire::rewrite_ttls(&mut reply, |ttl| ttl.saturating_sub(elapsed).max(1));
+    reply
+}
+
+fn format_stale_reply(cached: CachedResponse, id: u16, recursion_desired: bool) -> Vec<u8> {
+    let mut reply = cached.wire;
+    wire::set_id(&mut reply, id);
+    wire::set_recursion_desired(&mut reply, recursion_desired);
+    let _ = wire::rewrite_ttls(&mut reply, |ttl| ttl.clamp(1, STALE_REPLY_TTL));
+    reply
 }
 
 impl Resolve for DnsService {

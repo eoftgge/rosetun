@@ -231,6 +231,26 @@ impl ConnectionTable {
         }
     }
 
+    /// Shuts down active connections for which `should_close` returns `true`,
+    /// returning the number of closed connections.
+    ///
+    /// Evaluates `should_close` outside the table lock so callers may consult
+    /// rules or caches without risking lock inversion.
+    pub fn close_matching(&self, mut should_close: impl FnMut(&ConnectionMeta) -> bool) -> usize {
+        let snapshot: Vec<(ConnectionMeta, Arc<Shared>)> = lock(&self.inner.active)
+            .values()
+            .map(|entry| (entry.meta.clone(), Arc::clone(&entry.shared)))
+            .collect();
+        let mut closed = 0;
+        for (meta, shared) in snapshot {
+            if should_close(&meta) {
+                shared.close();
+                closed += 1;
+            }
+        }
+        closed
+    }
+
     pub(crate) fn shutdown(&self) {
         self.inner.stopped.store(true, Ordering::Release);
         self.close_all();

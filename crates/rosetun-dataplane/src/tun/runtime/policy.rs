@@ -64,11 +64,15 @@ impl TunnelPolicy {
     /// Publishes rules and egresses together. The next UDP batch closes
     /// mappings from the previous policy, including their SOCKS associations.
     pub fn replace(&self, rules: RuleEngine, outbounds: Outbounds) {
+        self.replace_shared(Arc::new(rules), Arc::new(outbounds));
+    }
+
+    pub(crate) fn replace_shared(&self, rules: Arc<RuleEngine>, outbounds: Arc<Outbounds>) {
         let mut policy = self.policy.write().unwrap_or_else(PoisonError::into_inner);
         *policy = Policy {
             generation: policy.generation.wrapping_add(1),
-            rules: Arc::new(rules),
-            outbounds: Arc::new(outbounds),
+            rules,
+            outbounds,
         };
     }
 

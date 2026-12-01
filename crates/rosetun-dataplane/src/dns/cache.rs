@@ -5,7 +5,16 @@ use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::hash::Hash;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
+
+/// Outcome of a cache lookup that can return expired entries within a
+/// Serve-Stale window (RFC 8767).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CacheLookup<V> {
+    Fresh(V),
+    Stale(V),
+    Miss,
+}
 
 /// Where the service reads the time from.
 pub(crate) type Clock = Arc<dyn Fn() -> Instant + Send + Sync>;
@@ -62,16 +71,38 @@ impl<K: Hash + Eq + Clone, V> TtlCache<K, V> {
     }
 
     pub(crate) fn get(&mut self, key: &K, now: Instant) -> Option<&V> {
-        if self.entries.get(key)?.expires <= now {
+        match self.get_with_stale(key, now, Duration::ZERO) {
+            CacheLookup::Fresh(value) => Some(value),
+            CacheLookup::Stale(_) | CacheLookup::Miss => None,
+        }
+    }
+
+    pub(crate) fn get_with_stale(
+        &mut self,
+        key: &K,
+        now: Instant,
+        stale_window: Duration,
+    ) -> CacheLookup<&V> {
+        let Some(expires) = self.entries.get(key).map(|slot| slot.expires) else {
+            return CacheLookup::Miss;
+        };
+        let is_fresh = now < expires;
+        if !is_fresh && (stale_window.is_zero() || now >= expires + stale_window) {
             self.remove(key);
-            return None;
+            return CacheLookup::Miss;
         }
         let tick = self.next_tick();
-        let slot = self.entries.get_mut(key)?;
+        let Some(slot) = self.entries.get_mut(key) else {
+            return CacheLookup::Miss;
+        };
         self.order.remove(&slot.tick);
         slot.tick = tick;
         self.order.insert(tick, key.clone());
-        Some(&slot.value)
+        if is_fresh {
+            CacheLookup::Fresh(&slot.value)
+        } else {
+            CacheLookup::Stale(&slot.value)
+        }
     }
 
     pub(crate) fn insert(&mut self, key: K, value: V, expires: Instant) {
@@ -161,6 +192,32 @@ mod tests {
         cache.insert("a", 1, start + Duration::from_secs(60));
         cache.clear();
         assert_eq!(cache.get(&"a", start), None);
+        assert_eq!(cache.len(), 0);
+    }
+
+    #[test]
+    fn get_with_stale_returns_fresh_then_stale_then_miss() {
+        let start = Instant::now();
+        let mut cache = TtlCache::new(4);
+        let stale = Duration::from_secs(60);
+        cache.insert("a", 42, start + Duration::from_secs(30));
+
+        assert_eq!(
+            cache.get_with_stale(&"a", start + Duration::from_secs(29), stale),
+            CacheLookup::Fresh(&42)
+        );
+        assert_eq!(
+            cache.get_with_stale(&"a", start + Duration::from_secs(30), stale),
+            CacheLookup::Stale(&42)
+        );
+        assert_eq!(
+            cache.get_with_stale(&"a", start + Duration::from_secs(89), stale),
+            CacheLookup::Stale(&42)
+        );
+        assert_eq!(
+            cache.get_with_stale(&"a", start + Duration::from_secs(90), stale),
+            CacheLookup::Miss
+        );
         assert_eq!(cache.len(), 0);
     }
 }

@@ -16,7 +16,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use rosetun_config::ConnectionNetwork;
-use rosetun_engine::TrafficProbe;
+use rosetun_engine::{EngineRoute, TrafficProbe};
 
 #[cfg(target_os = "linux")]
 use active_tcp::ActiveTcpConnector;
@@ -280,6 +280,10 @@ impl TunnelRuntime {
 
     pub fn traffic_probe(&self) -> Box<dyn TrafficProbe> {
         Box::new(self.table.probe())
+    }
+
+    pub(crate) fn table(&self) -> &ConnectionTable {
+        &self.table
     }
 
     pub fn close_connection(&self, id: &str) -> bool {
@@ -559,15 +563,27 @@ fn tunnel_tcp(
     let Some(selected) = policy.select(&flow, ConnectionNetwork::Tcp, domain) else {
         return Ok(());
     };
+    let dial_target = outbound_target(flow.destination, &selected);
     let Ok(registration) = table.register(selected.meta) else {
         return Ok(());
     };
     registration.attach(&stream);
-    let upstream = selected
-        .dialer
-        .connect(&target(flow.destination), FLOW_TIMEOUT)?;
+    let upstream = selected.dialer.connect(&dial_target, FLOW_TIMEOUT)?;
     native_relay(stream, upstream, registration, sniffed.buffered);
     Ok(())
+}
+
+/// Sends the known domain name to proxy/exit outbounds so the remote server
+/// resolves CDN records near the exit; direct flows keep the original IP.
+fn outbound_target(destination: SocketAddr, selected: &policy::Selected) -> Target {
+    if selected.domain_known && selected.meta.route != EngineRoute::Direct {
+        Target {
+            host: Host::Domain(selected.meta.host.clone()),
+            port: destination.port(),
+        }
+    } else {
+        target(destination)
+    }
 }
 
 fn tcp_dns(client: &mut TcpStream, dns: &DnsService, stopped: &AtomicBool) -> io::Result<()> {

@@ -430,3 +430,65 @@ fn udp_flow_cache_reclassifies_when_later_datagram_carries_quic_sni() {
     stopped.store(true, Ordering::Release);
     udp.shutdown_readers();
 }
+
+#[test]
+fn outbound_target_passes_known_domain_for_proxy_and_exit_only() {
+    let destination: SocketAddr = "198.51.100.42:443".parse().unwrap();
+    let make_selected = |route, domain_known, host: &str| policy::Selected {
+        generation: 0,
+        dialer: Arc::new(DirectDialer::default()),
+        domain_known,
+        meta: crate::conntable::ConnectionMeta {
+            process: None,
+            host: host.to_owned(),
+            ip: Some(destination.ip()),
+            port: destination.port(),
+            network: ConnectionNetwork::Tcp,
+            route,
+        },
+    };
+
+    // Proxy with known domain -> passes Host::Domain for optimal remote CDN resolution.
+    let proxy_named = make_selected(EngineRoute::Proxy, true, "cdn.example.com");
+    assert_eq!(
+        outbound_target(destination, &proxy_named),
+        Target {
+            host: Host::Domain("cdn.example.com".to_owned()),
+            port: 443,
+        }
+    );
+
+    // Extra exit with known domain -> passes Host::Domain.
+    let exit_named = make_selected(
+        EngineRoute::Exit("exit-1".to_owned()),
+        true,
+        "cdn.example.com",
+    );
+    assert_eq!(
+        outbound_target(destination, &exit_named),
+        Target {
+            host: Host::Domain("cdn.example.com".to_owned()),
+            port: 443,
+        }
+    );
+
+    // Direct with known domain -> keeps Host::Ip (avoid redundant local re-resolution).
+    let direct_named = make_selected(EngineRoute::Direct, true, "cdn.example.com");
+    assert_eq!(
+        outbound_target(destination, &direct_named),
+        Target {
+            host: Host::Ip(destination.ip()),
+            port: 443,
+        }
+    );
+
+    // Proxy without known domain -> keeps Host::Ip.
+    let proxy_ip = make_selected(EngineRoute::Proxy, false, "198.51.100.42");
+    assert_eq!(
+        outbound_target(destination, &proxy_ip),
+        Target {
+            host: Host::Ip(destination.ip()),
+            port: 443,
+        }
+    );
+}

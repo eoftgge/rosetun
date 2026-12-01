@@ -239,7 +239,14 @@ impl Router {
             }
             return Ok(());
         };
-        let upstream = match dialer.connect(target, self.config.connect_timeout) {
+        let dial_target = match (&target.host, domain.as_deref()) {
+            (Host::Ip(_), Some(name)) if route != rosetun_engine::EngineRoute::Direct => Target {
+                host: Host::Domain(name.to_owned()),
+                port: target.port,
+            },
+            _ => target.clone(),
+        };
+        let upstream = match dialer.connect(&dial_target, self.config.connect_timeout) {
             Ok(stream) => stream,
             Err(error) => {
                 if !early {

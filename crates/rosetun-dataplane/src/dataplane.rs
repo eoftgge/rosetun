@@ -12,7 +12,7 @@ use std::net::{IpAddr, SocketAddr, TcpStream};
 use std::path::Path;
 use std::sync::Arc;
 
-use rosetun_config::{DnsSettings, ExitId, ListRef, UploadedListFormat};
+use rosetun_config::{ConnectionNetwork, DnsSettings, ExitId, ListRef, UploadedListFormat};
 use rosetun_engine::{DelayInbound, LocalProxyListen, SocksProxy, TrafficProbe};
 use rustls::pki_types::CertificateDer;
 
@@ -186,7 +186,7 @@ fn read_bounded_file(path: &Path, max_bytes: u64) -> Result<Vec<u8>, DataplaneEr
 }
 
 struct RulePolicy {
-    engine: RuleEngine,
+    engine: Arc<RuleEngine>,
     resolver: Arc<dyn Resolve>,
 }
 
@@ -361,7 +361,7 @@ impl Dataplane {
             }
             None => (
                 Arc::new(RulePolicy {
-                    engine,
+                    engine: Arc::new(engine),
                     resolver: Arc::clone(&dns) as Arc<dyn Resolve>,
                 }),
                 None,
@@ -473,7 +473,7 @@ impl Dataplane {
             native.policy.replace_rules(engine);
         } else {
             self.router.set_policy(Arc::new(RulePolicy {
-                engine,
+                engine: Arc::new(engine),
                 resolver: Arc::clone(&self.dns) as Arc<dyn Resolve>,
             }));
         }
@@ -519,16 +519,33 @@ impl Dataplane {
             .map(|exit| (exit.tag.clone(), exit.exit.clone()))
             .collect::<Vec<_>>();
         let binding = self.native.as_ref().map(|native| native.egress);
-        let outbounds = build_outbounds(&endpoints, Arc::clone(&self.direct_resolver), binding);
-        if let Some(native) = &self.native {
-            native.policy.replace(engine, outbounds.clone());
-            self.router.set_outbounds(Arc::new(outbounds));
+        let engine = Arc::new(engine);
+        let outbounds = Arc::new(build_outbounds(
+            &endpoints,
+            Arc::clone(&self.direct_resolver),
+            binding,
+        ));
+        let active_table = if let Some(native) = &self.native {
+            native
+                .policy
+                .replace_shared(Arc::clone(&engine), Arc::clone(&outbounds));
+            self.router.set_outbounds(Arc::clone(&outbounds));
+            native.runtime.table()
         } else {
             let policy = Arc::new(RulePolicy {
-                engine,
+                engine: Arc::clone(&engine),
                 resolver: Arc::clone(&self.dns) as Arc<dyn Resolve>,
             });
-            self.router.set_routing(policy, Arc::new(outbounds));
+            self.router.set_routing(policy, Arc::clone(&outbounds));
+            self.router.table()
+        };
+        let closed =
+            close_changed_tcp_connections(active_table, &engine, &outbounds, self.dns.as_ref());
+        if closed > 0 {
+            tracing::debug!(
+                closed,
+                "live apply closed active TCP connections with changed routes"
+            );
         }
         if let Some(entry) = &self.entry_server {
             entry.update_accounts(EntryAccount::from_delay_inbound(delay, &exit_tags));
@@ -593,12 +610,175 @@ fn build_outbounds(
     }
 }
 
+/// Re-evaluates active TCP connections against the newly published rule engine
+/// and closes only those whose route changed (`Proxy <-> Direct <-> Block <-> Exit`).
+fn close_changed_tcp_connections(
+    table: &ConnectionTable,
+    engine: &RuleEngine,
+    outbounds: &Outbounds,
+    resolver: &dyn Resolve,
+) -> usize {
+    table.close_matching(|meta| {
+        if meta.network != ConnectionNetwork::Tcp {
+            return false;
+        }
+        let (domain, ip) = match meta.host.parse::<IpAddr>() {
+            Ok(parsed_ip) => (None, meta.ip.or(Some(parsed_ip))),
+            Err(_) => (Some(meta.host.as_str()), meta.ip),
+        };
+        let decision = engine.decide(
+            &Flow {
+                domain,
+                ip,
+                process: meta.process.as_deref(),
+            },
+            resolver,
+        );
+        let verdict = match decision.route {
+            Route::Direct => Verdict::Direct,
+            Route::Proxy => Verdict::Proxy,
+            Route::Exit(exit) => Verdict::Exit(exit),
+            Route::Block => return true,
+        };
+        let Some((_, next_route)) = outbounds.select(&verdict) else {
+            return true;
+        };
+        next_route != meta.route
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use std::io::Write;
     use std::time::{SystemTime, UNIX_EPOCH};
 
+    use rosetun_config::{DomainMatch, Rule, RuleId, RuleMatcher, RuleSet, RuleSetId, RuleTarget};
+    use rosetun_engine::EngineRoute;
+
     use super::*;
+    use crate::conntable::ConnectionMeta;
+
+    struct NoResolve;
+
+    impl Resolve for NoResolve {
+        fn resolve(&self, _name: &str) -> io::Result<Vec<IpAddr>> {
+            Ok(Vec::new())
+        }
+    }
+
+    fn domain_rule(id: &str, domain: &str, target: RuleTarget, exit: Option<&str>) -> Rule {
+        Rule {
+            id: RuleId::new(id),
+            enabled: true,
+            matcher: RuleMatcher::Domain(DomainMatch::Suffix(domain.to_owned())),
+            target,
+            exit: exit.map(ExitId::new),
+        }
+    }
+
+    #[test]
+    fn live_apply_closes_only_tcp_connections_whose_route_changed() {
+        let table = ConnectionTable::new();
+        let meta = |host: &str, network, route| ConnectionMeta {
+            process: None,
+            host: host.to_owned(),
+            ip: None,
+            port: 443,
+            network,
+            route,
+        };
+
+        let stayed_proxy = table
+            .register(meta(
+                "keep.example.com",
+                ConnectionNetwork::Tcp,
+                EngineRoute::Proxy,
+            ))
+            .unwrap();
+        let proxy_to_direct = table
+            .register(meta(
+                "direct.example.com",
+                ConnectionNetwork::Tcp,
+                EngineRoute::Proxy,
+            ))
+            .unwrap();
+        let direct_to_block = table
+            .register(meta(
+                "blocked.example.com",
+                ConnectionNetwork::Tcp,
+                EngineRoute::Direct,
+            ))
+            .unwrap();
+        let proxy_to_exit = table
+            .register(meta(
+                "exit.example.com",
+                ConnectionNetwork::Tcp,
+                EngineRoute::Proxy,
+            ))
+            .unwrap();
+        let stayed_exit = table
+            .register(meta(
+                "same-exit.example.com",
+                ConnectionNetwork::Tcp,
+                EngineRoute::Exit("exit-a".to_owned()),
+            ))
+            .unwrap();
+        let udp_ignored = table
+            .register(meta(
+                "blocked.example.com",
+                ConnectionNetwork::Udp,
+                EngineRoute::Direct,
+            ))
+            .unwrap();
+
+        let engine = RuleEngine::compile(&RulePlan {
+            rules: RuleSet {
+                id: RuleSetId::new("set-1"),
+                name: "test".to_owned(),
+                default_target: RuleTarget::Proxy,
+                rules: vec![
+                    domain_rule("1", "direct.example.com", RuleTarget::Direct, None),
+                    domain_rule("2", "blocked.example.com", RuleTarget::Block, None),
+                    domain_rule("3", "exit.example.com", RuleTarget::Exit, Some("exit-a")),
+                    domain_rule(
+                        "4",
+                        "same-exit.example.com",
+                        RuleTarget::Exit,
+                        Some("exit-a"),
+                    ),
+                ],
+            },
+            temporary_count: 0,
+            allow_lan: false,
+            lan_segment: Vec::new(),
+            lan_servers: Vec::new(),
+            private_networks: false,
+            exits: vec![ExitId::new("exit-a")],
+            lists: Vec::new(),
+        })
+        .unwrap();
+
+        let direct: Arc<dyn Dialer> = Arc::new(DirectDialer::new(Arc::new(NoResolve)));
+        let mut exits = HashMap::new();
+        exits.insert(
+            ExitId::new("exit-a"),
+            ("exit-a".to_owned(), Arc::clone(&direct)),
+        );
+        let outbounds = Outbounds {
+            direct: Arc::clone(&direct),
+            proxy: Some(Arc::clone(&direct)),
+            exits,
+        };
+
+        let closed = close_changed_tcp_connections(&table, &engine, &outbounds, &NoResolve);
+        assert_eq!(closed, 3);
+        assert!(!stayed_proxy.is_closed());
+        assert!(proxy_to_direct.is_closed());
+        assert!(direct_to_block.is_closed());
+        assert!(proxy_to_exit.is_closed());
+        assert!(!stayed_exit.is_closed());
+        assert!(!udp_ignored.is_closed());
+    }
 
     #[test]
     fn read_bounded_file_reads_within_limit_and_rejects_oversized_files() {
