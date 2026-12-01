@@ -105,6 +105,7 @@ fn a_tunnel_udp_packet_uses_process_policy_and_replies_through_the_virtual_devic
         policy(true),
         ConnectionTable::new(),
         8,
+        Arc::new(UdpFastPath::default()),
         Arc::new(BufferPool::default()),
         Arc::clone(&stopped),
         1500,
@@ -178,6 +179,7 @@ fn repeated_udp_datagrams_reuse_cached_policy_until_policy_changes() {
         Arc::clone(&test_policy),
         ConnectionTable::new(),
         8,
+        Arc::new(UdpFastPath::default()),
         Arc::new(BufferPool::default()),
         Arc::clone(&stopped),
         1500,
@@ -258,16 +260,19 @@ fn a_slow_udp_association_does_not_hold_up_the_tcp_device_reader() {
     let (sender, receiver) = mpsc::sync_channel(UDP_QUEUE);
     let table = ConnectionTable::new();
     let udp_pool = Arc::new(BufferPool::default());
+    let udp_fast = Arc::new(UdpFastPath::default());
     let mut udp = UdpPump::new(
         device.clone(),
         Arc::clone(&policy),
         table.clone(),
         8,
+        Arc::clone(&udp_fast),
         Arc::clone(&udp_pool),
         Arc::clone(&stopped),
         1500,
     )
     .unwrap();
+    let (tcp_spawner, _tcp_spawn_rx) = mpsc::sync_channel(MAX_CLIENTS);
     let mut pump = Pump {
         device: device.clone(),
         policy,
@@ -281,7 +286,9 @@ fn a_slow_udp_association_does_not_hold_up_the_tcp_device_reader() {
             peer: "192.0.2.2".parse().unwrap(),
         }])
         .unwrap(),
+        tcp_spawner,
         udp: sender,
+        udp_fast,
         udp_pool,
         dns: Arc::new(DnsQueue::new(DNS_QUEUE_CAPACITY)),
         clients: Arc::new(Clients::default()),
@@ -389,6 +396,7 @@ fn udp_flow_cache_reclassifies_when_later_datagram_carries_quic_sni() {
         test_policy,
         table.clone(),
         UDP_MAPPINGS,
+        Arc::new(UdpFastPath::default()),
         Arc::new(BufferPool::default()),
         Arc::clone(&stopped),
         1500,
@@ -491,4 +499,58 @@ fn outbound_target_passes_known_domain_for_proxy_and_exit_only() {
             port: 443,
         }
     );
+}
+
+#[test]
+fn udp_fast_path_sends_steady_state_datagrams_directly() {
+    let upstream = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    upstream
+        .set_read_timeout(Some(Duration::from_secs(2)))
+        .unwrap();
+    let target = upstream.local_addr().unwrap();
+    let client: SocketAddr = "192.0.2.1:49200".parse().unwrap();
+    let flow = TcpFlow {
+        source: client,
+        destination: target,
+    };
+    let test_policy = policy(true);
+    let fast = Arc::new(UdpFastPath::default());
+    let stopped = Arc::new(AtomicBool::new(false));
+    let table = ConnectionTable::new();
+    let mut udp = UdpPump::new(
+        Arc::new(MockTun::default()),
+        Arc::clone(&test_policy),
+        table.clone(),
+        8,
+        Arc::clone(&fast),
+        Arc::new(BufferPool::default()),
+        Arc::clone(&stopped),
+        1500,
+    )
+    .unwrap();
+    let now = Instant::now();
+    let generation = test_policy.generation();
+    // Before reclassification budget is spent, fast path has not published the flow yet.
+    assert!(!fast.try_send(flow, b"early", generation));
+    let mut recv_buf = [0u8; 64];
+    for _ in 0..9 {
+        udp.send(
+            &Datagram {
+                flow,
+                payload: b"warm".to_vec(),
+            },
+            now,
+        );
+        let (len, _) = upstream.recv_from(&mut recv_buf).unwrap();
+        assert_eq!(&recv_buf[..len], b"warm");
+    }
+    // Now the steady-state flow is published and sends directly through `UdpFastPath`.
+    assert!(fast.try_send(flow, b"fast-tick", generation));
+    let (len, _) = upstream.recv_from(&mut recv_buf).unwrap();
+    assert_eq!(&recv_buf[..len], b"fast-tick");
+    assert_eq!(table.totals().direct_up, 9 * 4 + 9);
+    // Stale generation is rejected by fast path.
+    assert!(!fast.try_send(flow, b"stale", generation + 1));
+    stopped.store(true, Ordering::Release);
+    udp.shutdown_readers();
 }

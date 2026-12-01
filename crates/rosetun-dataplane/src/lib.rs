@@ -26,6 +26,14 @@ pub mod sniff;
     reason = "socket readiness without timing out Windows TCP I/O"
 )]
 mod socket_ready;
+#[cfg_attr(
+    windows,
+    expect(
+        unsafe_code,
+        reason = "raise dataplane thread priority on Windows to reduce packet jitter"
+    )
+)]
+mod thread_priority;
 pub mod tun;
 
 pub use dataplane::{

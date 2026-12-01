@@ -22,7 +22,7 @@ use rosetun_engine::{EngineRoute, TrafficProbe};
 use active_tcp::ActiveTcpConnector;
 use dns_queue::DnsQueue;
 pub use policy::{ProcessLookup, TunnelPolicy};
-use udp::{BufferPool, Datagram, UDP_MAPPINGS, UdpPump};
+use udp::{BufferPool, Datagram, UDP_MAPPINGS, UdpFastPath, UdpPump};
 
 use super::mixed::TcpAction;
 use super::packet::{MAX_TCP_RST_PACKET, tcp_rst_reply, udp_reply_into};
@@ -50,20 +50,30 @@ const DNS_WORKERS: usize = 4;
 const DNS_QUEUE_CAPACITY: usize = 128;
 const PACKET_BUDGET: usize = 64;
 
+struct PendingTcpWorker {
+    stream: TcpStream,
+    flow: TcpFlow,
+    client: crate::proxy::server::Client,
+    peer: SocketAddr,
+    closed: mpsc::Sender<SocketAddr>,
+}
+
 struct Pump {
     device: Arc<dyn PacketDevice>,
     policy: Arc<TunnelPolicy>,
-    table: ConnectionTable,
     listeners: Vec<TcpListener>,
     #[cfg(target_os = "linux")]
     active_tcp: Option<ActiveTcpConnector>,
     local_ips: Vec<IpAddr>,
     tcp: MixedTcp,
+    tcp_spawner: SyncSender<PendingTcpWorker>,
     udp: SyncSender<Datagram>,
+    udp_fast: Arc<UdpFastPath>,
     udp_pool: Arc<BufferPool>,
     dns: Arc<DnsQueue>,
     clients: Arc<Clients>,
     stopped: Arc<AtomicBool>,
+    table: ConnectionTable,
     mtu: usize,
     counters: PumpCounters,
 }
@@ -102,6 +112,7 @@ pub struct TunnelRuntime {
     table: ConnectionTable,
     stopped: Arc<AtomicBool>,
     thread: Option<JoinHandle<io::Result<()>>>,
+    tcp_spawn_thread: Option<JoinHandle<()>>,
     dns_queue: Arc<DnsQueue>,
     dns_threads: Vec<JoinHandle<()>>,
     udp_thread: Option<JoinHandle<()>>,
@@ -160,6 +171,7 @@ impl TunnelRuntime {
             table: ConnectionTable::new(),
             stopped: Arc::new(AtomicBool::new(false)),
             thread: None,
+            tcp_spawn_thread: None,
             dns_queue: Arc::new(DnsQueue::new(DNS_QUEUE_CAPACITY)),
             dns_threads: Vec::new(),
             udp_thread: None,
@@ -169,7 +181,21 @@ impl TunnelRuntime {
         let mtu = usize::from(settings.mtu);
         runtime.start_dns_workers(&policy.dns, mtu)?;
         let udp_pool = Arc::new(BufferPool::default());
-        let udp = runtime.start_udp_worker(&policy, Arc::clone(&udp_pool), mtu)?;
+        let udp_fast = Arc::new(UdpFastPath::default());
+        let udp =
+            runtime.start_udp_worker(&policy, Arc::clone(&udp_fast), Arc::clone(&udp_pool), mtu)?;
+        let (tcp_spawn_tx, tcp_spawn_rx) = mpsc::sync_channel(MAX_CLIENTS);
+        let spawn_policy = Arc::clone(&policy);
+        let spawn_table = runtime.table.clone();
+        let spawn_stopped = Arc::clone(&runtime.stopped);
+        runtime.tcp_spawn_thread = Some(
+            thread::Builder::new()
+                .name("rosetun-tun-tcp-spawn".into())
+                .stack_size(WORKER_STACK_BYTES)
+                .spawn(move || {
+                    run_tcp_spawner(tcp_spawn_rx, spawn_policy, spawn_table, spawn_stopped);
+                })?,
+        );
         let mut pump = Pump {
             device: Arc::clone(&runtime.device),
             policy,
@@ -185,7 +211,9 @@ impl TunnelRuntime {
             .flatten()
             .collect(),
             tcp,
+            tcp_spawner: tcp_spawn_tx,
             udp,
+            udp_fast,
             udp_pool,
             dns: Arc::clone(&runtime.dns_queue),
             clients: Arc::clone(&runtime.clients),
@@ -204,6 +232,7 @@ impl TunnelRuntime {
     fn start_udp_worker(
         &mut self,
         policy: &Arc<TunnelPolicy>,
+        fast: Arc<UdpFastPath>,
         pool: Arc<BufferPool>,
         mtu: usize,
     ) -> io::Result<SyncSender<Datagram>> {
@@ -213,6 +242,7 @@ impl TunnelRuntime {
             Arc::clone(policy),
             self.table.clone(),
             UDP_MAPPINGS,
+            fast,
             pool,
             Arc::clone(&self.stopped),
             mtu,
@@ -300,6 +330,9 @@ impl TunnelRuntime {
                 .join()
                 .unwrap_or_else(|_| Err(io::Error::other("tunnel packet worker panicked")))
         });
+        if let Some(worker) = self.tcp_spawn_thread.take() {
+            let _ = worker.join();
+        }
         if let Some(worker) = self.udp_thread.take() {
             let _ = worker.join();
         }
@@ -319,6 +352,7 @@ impl Drop for TunnelRuntime {
 
 impl Pump {
     fn run(&mut self) -> io::Result<()> {
+        crate::thread_priority::boost_dataplane_thread();
         let mut frame = vec![0; self.mtu + 1];
         let (closed_tx, closed_rx) = mpsc::channel();
         while !self.stopped.load(Ordering::Acquire) {
@@ -401,34 +435,14 @@ impl Pump {
             self.tcp.close(peer, now);
             return;
         };
-        let policy = Arc::clone(&self.policy);
-        let table = self.table.clone();
-        let stopped = Arc::clone(&self.stopped);
-        let closed = closed.clone();
-        if thread::Builder::new()
-            .name("rosetun-tun-tcp".into())
-            .stack_size(WORKER_STACK_BYTES)
-            .spawn(move || {
-                struct PeerCloseGuard {
-                    _client: crate::proxy::server::Client,
-                    closed: mpsc::Sender<SocketAddr>,
-                    peer: SocketAddr,
-                }
-                impl Drop for PeerCloseGuard {
-                    fn drop(&mut self) {
-                        let _ = self.closed.send(self.peer);
-                    }
-                }
-                let guard = PeerCloseGuard {
-                    _client: client,
-                    closed,
-                    peer,
-                };
-                with_handoff_guard(guard, || {
-                    if let Err(error) = tunnel_tcp(stream, flow, &policy, &table, &stopped) {
-                        tracing::debug!(kind = ?error.kind(), "native TCP worker ended with an error");
-                    }
-                });
+        if self
+            .tcp_spawner
+            .try_send(PendingTcpWorker {
+                stream,
+                flow,
+                client,
+                peer,
+                closed: closed.clone(),
             })
             .is_err()
         {
@@ -530,6 +544,14 @@ impl Pump {
             });
             return;
         }
+        // Steady-state UDP flows send directly from `Pump` without copying or
+        // waking `UdpPump`; cold-path flows fall through to the worker queue.
+        if self
+            .udp_fast
+            .try_send(flow, payload, self.policy.generation())
+        {
+            return;
+        }
         // Opening a SOCKS association, looking up processes, and resolving
         // rule addresses can block. The device reader only queues a datagram.
         let buffered = self.udp_pool.take(payload);
@@ -540,6 +562,54 @@ impl Pump {
             })
         {
             self.udp_pool.put(dropped.payload);
+        }
+    }
+}
+
+fn run_tcp_spawner(
+    receiver: mpsc::Receiver<PendingTcpWorker>,
+    policy: Arc<TunnelPolicy>,
+    table: ConnectionTable,
+    stopped: Arc<AtomicBool>,
+) {
+    while let Ok(job) = receiver.recv() {
+        if stopped.load(Ordering::Acquire) {
+            let _ = job.closed.send(job.peer);
+            continue;
+        }
+        let policy = Arc::clone(&policy);
+        let table = table.clone();
+        let stopped = Arc::clone(&stopped);
+        let closed = job.closed.clone();
+        let peer = job.peer;
+        let spawned = thread::Builder::new()
+            .name("rosetun-tun-tcp".into())
+            .stack_size(WORKER_STACK_BYTES)
+            .spawn(move || {
+                struct PeerCloseGuard {
+                    _client: crate::proxy::server::Client,
+                    closed: mpsc::Sender<SocketAddr>,
+                    peer: SocketAddr,
+                }
+                impl Drop for PeerCloseGuard {
+                    fn drop(&mut self) {
+                        let _ = self.closed.send(self.peer);
+                    }
+                }
+                let guard = PeerCloseGuard {
+                    _client: job.client,
+                    closed: job.closed,
+                    peer,
+                };
+                with_handoff_guard(guard, || {
+                    if let Err(error) = tunnel_tcp(job.stream, job.flow, &policy, &table, &stopped)
+                    {
+                        tracing::debug!(kind = ?error.kind(), "native TCP worker ended with an error");
+                    }
+                });
+            });
+        if spawned.is_err() {
+            let _ = closed.send(peer);
         }
     }
 }

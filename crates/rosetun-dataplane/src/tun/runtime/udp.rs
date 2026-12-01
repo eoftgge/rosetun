@@ -5,7 +5,7 @@ use std::net::SocketAddr;
 use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -43,6 +43,7 @@ struct UdpMapping {
     path: Arc<UdpPath>,
     peers: Arc<Mutex<HashMap<SocketAddr, Registration>>>,
     received: Arc<AtomicBool>,
+    sent: Arc<AtomicBool>,
     closed: Arc<AtomicBool>,
     reactor: UdpReactorHandle,
 }
@@ -172,16 +173,97 @@ impl BufferPool {
     }
 }
 
+struct FastUdpEntry {
+    generation: u64,
+    path: Arc<UdpPath>,
+    counters: crate::conntable::Counters,
+    closed: Arc<AtomicBool>,
+    sent: Arc<AtomicBool>,
+}
+
+/// Lock-free-on-hit table shared between `Pump` (single reader via `try_read`)
+/// and `UdpPump` (writer on cold-path flow setup / sweeps). Lets steady-state
+/// UDP flows (games, QUIC, voice) send directly from `Pump` without copying
+/// into the `BufferPool`, queuing on `mpsc`, or waking a second thread.
+#[derive(Default)]
+pub(super) struct UdpFastPath(RwLock<HashMap<TcpFlow, FastUdpEntry>>);
+
+impl UdpFastPath {
+    pub(super) fn try_send(&self, flow: TcpFlow, payload: &[u8], generation: u64) -> bool {
+        let Ok(guard) = self.0.try_read() else {
+            return false;
+        };
+        let Some(entry) = guard.get(&flow) else {
+            return false;
+        };
+        if entry.generation != generation
+            || entry.closed.load(Ordering::Acquire)
+            || entry.counters.is_closed()
+        {
+            return false;
+        }
+        let remote = target(flow.destination);
+        if entry.path.send_to(payload, &remote).is_ok() {
+            entry.counters.add_up(payload.len() as u64);
+            entry.sent.store(true, Ordering::Release);
+            true
+        } else {
+            false
+        }
+    }
+
+    fn insert(&self, flow: TcpFlow, entry: FastUdpEntry) {
+        let mut guard = self.0.write().unwrap_or_else(PoisonError::into_inner);
+        if guard.len() >= UDP_FLOW_CACHE_LIMIT {
+            guard.retain(|_, cached| {
+                cached.generation == entry.generation
+                    && !cached.closed.load(Ordering::Acquire)
+                    && !cached.counters.is_closed()
+            });
+        }
+        if guard.len() < UDP_FLOW_CACHE_LIMIT {
+            guard.insert(flow, entry);
+        }
+    }
+
+    fn remove(&self, flow: &TcpFlow) {
+        self.0
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(flow);
+    }
+
+    fn clear(&self) {
+        self.0
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
+    }
+
+    fn retain_generation(&self, generation: u64) {
+        self.0
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|_, cached| {
+                cached.generation == generation
+                    && !cached.closed.load(Ordering::Acquire)
+                    && !cached.counters.is_closed()
+            });
+    }
+}
+
 struct CachedUdpFlow {
     generation: u64,
     path: Arc<UdpPath>,
     peers: Arc<Mutex<HashMap<SocketAddr, Registration>>>,
     counters: crate::conntable::Counters,
+    sent: Arc<AtomicBool>,
     closed: Arc<AtomicBool>,
     mapping_key: MappingKey<UdpEgress>,
     last_touch: Instant,
     domain_known: bool,
     reclassify_budget: u8,
+    published: bool,
     route: EngineRoute,
     process: Option<String>,
     conn_id: String,
@@ -192,6 +274,7 @@ pub(super) struct UdpPump {
     pub(super) table: ConnectionTable,
     udp: FullConeNat<UdpEgress, UdpMapping>,
     flow_cache: HashMap<TcpFlow, CachedUdpFlow>,
+    fast: Arc<UdpFastPath>,
     pool: Arc<BufferPool>,
     stopped: Arc<AtomicBool>,
     reactor: UdpReactor,
@@ -201,11 +284,16 @@ pub(super) struct UdpPump {
 }
 
 impl UdpPump {
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "internal constructor wiring shared runtime handles"
+    )]
     pub(super) fn new(
         device: Arc<dyn PacketDevice>,
         policy: Arc<TunnelPolicy>,
         table: ConnectionTable,
         capacity: usize,
+        fast: Arc<UdpFastPath>,
         pool: Arc<BufferPool>,
         stopped: Arc<AtomicBool>,
         mtu: usize,
@@ -223,6 +311,7 @@ impl UdpPump {
             table,
             udp: FullConeNat::new(capacity, UDP_IDLE),
             flow_cache: HashMap::new(),
+            fast,
             pool,
             stopped,
             reactor,
@@ -235,6 +324,7 @@ impl UdpPump {
 
 impl UdpPump {
     pub(super) fn run(&mut self, receiver: &Receiver<Datagram>) {
+        crate::thread_priority::boost_dataplane_thread();
         while !self.stopped.load(Ordering::Acquire) {
             match receiver.recv_timeout(UDP_SWEEP_INTERVAL) {
                 Ok(datagram) if !self.stopped.load(Ordering::Acquire) => {
@@ -279,6 +369,7 @@ impl UdpPump {
         if generation != self.last_generation {
             self.last_generation = generation;
             self.flow_cache.clear();
+            self.fast.clear();
             self.udp
                 .retain(|key, _| key.egress.generation == generation);
         }
@@ -286,17 +377,20 @@ impl UdpPump {
             self.last_sweep = now;
             self.udp.receive(now, |_, mapping| {
                 mapping.received.swap(false, Ordering::AcqRel)
+                    | mapping.sent.swap(false, Ordering::AcqRel)
             });
             self.flow_cache.retain(|_, cached| {
                 cached.generation == generation
                     && !cached.closed.load(Ordering::Acquire)
                     && !cached.counters.is_closed()
             });
+            self.fast.retain_generation(generation);
         }
     }
 
     pub(super) fn shutdown_readers(&mut self) {
         self.flow_cache.clear();
+        self.fast.clear();
         for mapping in self.udp.drain() {
             drop(mapping);
         }
@@ -358,6 +452,19 @@ impl UdpPump {
                     }
                 }
                 if !switch_route {
+                    if !cached.published && cached.reclassify_budget == 0 {
+                        cached.published = true;
+                        self.fast.insert(
+                            flow,
+                            FastUdpEntry {
+                                generation: cached.generation,
+                                path: Arc::clone(&cached.path),
+                                counters: cached.counters.clone(),
+                                closed: Arc::clone(&cached.closed),
+                                sent: Arc::clone(&cached.sent),
+                            },
+                        );
+                    }
                     if cached.path.send_to(payload, &remote).is_ok() {
                         cached.counters.add_up(payload.len() as u64);
                     }
@@ -365,6 +472,7 @@ impl UdpPump {
                 }
             }
             self.flow_cache.remove(&flow);
+            self.fast.remove(&flow);
         }
         let selected = match preselected {
             Some(selected) => selected,
@@ -397,6 +505,7 @@ impl UdpPump {
             let path = Arc::new(path);
             let peers = Arc::new(Mutex::new(HashMap::new()));
             let received = Arc::new(AtomicBool::new(false));
+            let sent = Arc::new(AtomicBool::new(false));
             let closed = Arc::new(AtomicBool::new(false));
             reactor_handle.add(UdpSlot {
                 id: next_id,
@@ -411,6 +520,7 @@ impl UdpPump {
                 path,
                 peers,
                 received,
+                sent,
                 closed,
                 reactor: reactor_handle,
             })
@@ -435,10 +545,31 @@ impl UdpPump {
         };
         let path = Arc::clone(&mapping.path);
         let peers = Arc::clone(&mapping.peers);
+        let sent = Arc::clone(&mapping.sent);
         let closed = Arc::clone(&mapping.closed);
         if path.send_to(payload, &remote).is_ok() {
             registration.add_up(payload.len() as u64);
         }
+        let reclassify_budget = if domain_known {
+            0
+        } else {
+            UDP_RECLASSIFY_PACKETS
+        };
+        let published = if reclassify_budget == 0 {
+            self.fast.insert(
+                flow,
+                FastUdpEntry {
+                    generation: selected.generation,
+                    path: Arc::clone(&path),
+                    counters: registration.clone(),
+                    closed: Arc::clone(&closed),
+                    sent: Arc::clone(&sent),
+                },
+            );
+            true
+        } else {
+            false
+        };
         if self.flow_cache.len() >= UDP_FLOW_CACHE_LIMIT {
             self.flow_cache.retain(|_, cached| {
                 cached.generation == selected.generation
@@ -454,15 +585,13 @@ impl UdpPump {
                     path,
                     peers,
                     counters: registration,
+                    sent,
                     closed,
                     mapping_key: cache_key,
                     last_touch: now,
                     domain_known,
-                    reclassify_budget: if domain_known {
-                        0
-                    } else {
-                        UDP_RECLASSIFY_PACKETS
-                    },
+                    reclassify_budget,
+                    published,
                     route,
                     process,
                     conn_id,
@@ -482,6 +611,7 @@ struct UdpDelivery {
 struct ActiveUdpSlot {
     polled: PolledUdpPath,
     slot: UdpSlot,
+    last_peer: Option<(SocketAddr, crate::conntable::Counters)>,
 }
 
 fn run_udp_reactor(
@@ -493,6 +623,7 @@ fn run_udp_reactor(
     stopped: Arc<AtomicBool>,
     mtu: usize,
 ) {
+    crate::thread_priority::boost_dataplane_thread();
     let delivery = UdpDelivery {
         device,
         policy,
@@ -521,7 +652,7 @@ fn run_udp_reactor(
         for ev in events.iter() {
             let slot_id = ev.key / 2;
             let is_v6 = ev.key % 2 == 1;
-            let Some(active) = slots.get(&slot_id) else {
+            let Some(active) = slots.get_mut(&slot_id) else {
                 continue;
             };
             if active.slot.closed.load(Ordering::Acquire) {
@@ -538,6 +669,7 @@ fn run_udp_reactor(
                     Ok((length, Some(remote))) => {
                         deliver_udp_datagram(
                             &active.slot,
+                            &mut active.last_peer,
                             remote,
                             &response[..length],
                             &delivery,
@@ -601,7 +733,14 @@ fn apply_reactor_commands(
                 if let Ok(Some(polled)) =
                     PolledUdpPath::new(Arc::clone(poller), Arc::clone(&slot.path), key_v4, key_v6)
                 {
-                    slots.insert(slot_id, ActiveUdpSlot { polled, slot });
+                    slots.insert(
+                        slot_id,
+                        ActiveUdpSlot {
+                            polled,
+                            slot,
+                            last_peer: None,
+                        },
+                    );
                 }
             }
             ReactorCommand::Remove(id) => {
@@ -617,6 +756,7 @@ fn apply_reactor_commands(
 
 fn deliver_udp_datagram(
     slot: &UdpSlot,
+    last_peer: &mut Option<(SocketAddr, crate::conntable::Counters)>,
     remote: SocketAddr,
     payload: &[u8],
     delivery: &UdpDelivery,
@@ -628,40 +768,57 @@ fn deliver_udp_datagram(
     {
         return;
     }
-    let registration = {
-        let mut peers = slot.peers.lock().unwrap_or_else(PoisonError::into_inner);
-        match peers.get(&remote) {
-            Some(registration) if registration.is_closed() => {
-                peers.remove(&remote);
-                return;
-            }
-            Some(registration) => Some(registration.counters()),
-            None => None,
+    let cached = match last_peer.as_ref() {
+        Some((peer, counters)) if *peer == remote && !counters.is_closed() => {
+            Some(counters.clone())
         }
+        Some((peer, _)) if *peer == remote => {
+            *last_peer = None;
+            None
+        }
+        _ => None,
     };
-    let registration = match registration {
-        Some(counters) => counters,
-        None => {
-            let flow = TcpFlow {
-                source: slot.key.source,
-                destination: remote,
-            };
-            let Some(selected) = delivery.policy.select(&flow, ConnectionNetwork::Udp, None) else {
-                return;
-            };
-            if selected.generation != slot.key.egress.generation
-                || selected.meta.route != slot.key.egress.route
-            {
-                return;
-            }
+    let registration = if let Some(counters) = cached {
+        counters
+    } else {
+        let registration = {
             let mut peers = slot.peers.lock().unwrap_or_else(PoisonError::into_inner);
-            let Some(counters) =
-                udp_registration(&mut peers, remote, &delivery.table, selected.meta)
-            else {
-                return;
-            };
-            counters
-        }
+            match peers.get(&remote) {
+                Some(registration) if registration.is_closed() => {
+                    peers.remove(&remote);
+                    return;
+                }
+                Some(registration) => Some(registration.counters()),
+                None => None,
+            }
+        };
+        let counters = match registration {
+            Some(counters) => counters,
+            None => {
+                let flow = TcpFlow {
+                    source: slot.key.source,
+                    destination: remote,
+                };
+                let Some(selected) = delivery.policy.select(&flow, ConnectionNetwork::Udp, None)
+                else {
+                    return;
+                };
+                if selected.generation != slot.key.egress.generation
+                    || selected.meta.route != slot.key.egress.route
+                {
+                    return;
+                }
+                let mut peers = slot.peers.lock().unwrap_or_else(PoisonError::into_inner);
+                let Some(counters) =
+                    udp_registration(&mut peers, remote, &delivery.table, selected.meta)
+                else {
+                    return;
+                };
+                counters
+            }
+        };
+        *last_peer = Some((remote, counters.clone()));
+        counters
     };
     if write_reply_into(
         delivery.device.as_ref(),
