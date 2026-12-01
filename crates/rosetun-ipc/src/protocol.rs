@@ -380,11 +380,11 @@ impl ConnectRequest {
                     || rosetun_config::uses_xray(&extra.node, &self.settings)
                     || !matches!(
                         extra.node.outbound,
-                        rosetun_config::Outbound::Http(_) | rosetun_config::Outbound::Socks5(_)
+                        Outbound::Http(_) | Outbound::Socks5(_)
                     )
                     || matches!(
                         parent.node.outbound,
-                        rosetun_config::Outbound::Unknown { .. }
+                        Outbound::Unknown { .. }
                     )
                     || extra.node.server.parse::<std::net::IpAddr>().is_err()
                 {
@@ -658,7 +658,7 @@ impl HelperError {
 }
 
 impl std::fmt::Display for HelperError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         write!(f, "{:?}: {}", self.code, self.message)
     }
 }

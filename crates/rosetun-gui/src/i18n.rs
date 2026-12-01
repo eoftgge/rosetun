@@ -113,10 +113,10 @@ pub(crate) fn in_language<T>(language: Language, run: impl FnOnce() -> T) -> T {
     struct Restore(Option<Language>);
     impl Drop for Restore {
         fn drop(&mut self) {
-            TEST_LANGUAGE.with(|slot| slot.set(self.0));
+            TEST_LANGUAGE.set(self.0);
         }
     }
-    let previous = TEST_LANGUAGE.with(|slot| slot.replace(Some(language)));
+    let previous = TEST_LANGUAGE.replace(Some(language));
     let _restore = Restore(previous);
     run()
 }

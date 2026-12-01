@@ -45,10 +45,10 @@ impl WorkerDispatcher {
                 .and_then(|s| s.to_str())
                 .unwrap_or_default()
                 .to_owned();
-            let result = std::fs::metadata(&picked)
+            let result = fs::metadata(&picked)
                 .ok()
                 .filter(|meta| meta.len() <= LIMIT)
-                .and_then(|_| std::fs::read_to_string(&picked).ok())
+                .and_then(|_| fs::read_to_string(&picked).ok())
                 .map(|content| Some((file_name, content)))
                 .ok_or(RulesTransferError::Io);
             WorkerEvent::ConfigFilePicked(result)

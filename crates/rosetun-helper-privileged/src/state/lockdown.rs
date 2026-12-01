@@ -576,15 +576,15 @@ mod tests {
             }
         }
 
+        fn preflight(&self) -> Result<(), RoutingError> {
+            Ok(())
+        }
+
         fn unavailable_reason(&self) -> Option<String> {
             self.0
                 .unprotected
                 .load(Ordering::Acquire)
                 .then(|| "no cgroup of its own".to_owned())
-        }
-
-        fn preflight(&self) -> Result<(), RoutingError> {
-            Ok(())
         }
 
         fn begin_protection(
@@ -593,15 +593,6 @@ mod tests {
             _engine_binaries: &[&Path],
         ) -> Result<RoutingGuard, RoutingError> {
             Ok(RoutingGuard::noop())
-        }
-
-        fn keep_protection_on_stop(&self) {
-            self.0.kept_on_stop.fetch_add(1, Ordering::AcqRel);
-        }
-
-        fn release_on_stop(&self) -> Result<(), RoutingError> {
-            self.0.released_on_stop.fetch_add(1, Ordering::AcqRel);
-            Ok(())
         }
 
         fn lockdown_status(&self) -> Result<LockdownStatus, RoutingError> {
@@ -655,6 +646,15 @@ mod tests {
             if let Some(status) = self.0.installed.lock().unwrap().as_mut() {
                 status.upgrade_hold = false;
             }
+            Ok(())
+        }
+
+        fn keep_protection_on_stop(&self) {
+            self.0.kept_on_stop.fetch_add(1, Ordering::AcqRel);
+        }
+
+        fn release_on_stop(&self) -> Result<(), RoutingError> {
+            self.0.released_on_stop.fetch_add(1, Ordering::AcqRel);
             Ok(())
         }
     }

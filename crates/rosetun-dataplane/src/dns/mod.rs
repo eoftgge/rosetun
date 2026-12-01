@@ -153,7 +153,7 @@ impl ExchangeGuard {
 
 impl Drop for ExchangeGuard {
     fn drop(&mut self) {
-        IN_DOH_EXCHANGE.with(|flag| flag.set(false));
+        IN_DOH_EXCHANGE.set(false);
     }
 }
 
@@ -335,7 +335,7 @@ impl DnsService {
             &self
                 .resolver
                 .read()
-                .unwrap_or_else(std::sync::PoisonError::into_inner),
+                .unwrap_or_else(PoisonError::into_inner),
         )
     }
 
@@ -343,10 +343,10 @@ impl DnsService {
         *self
             .resolver
             .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = next
+            .unwrap_or_else(PoisonError::into_inner) = next
             .resolver
             .into_inner()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+            .unwrap_or_else(PoisonError::into_inner);
     }
 
     /// Swaps the outbound [`Dialer`] at runtime without clearing caches.

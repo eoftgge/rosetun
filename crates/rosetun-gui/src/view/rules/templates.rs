@@ -18,7 +18,7 @@ pub(super) fn preset_icon(template: RuleTemplate) -> Icon {
 pub(super) fn preset_in_set(set: &RuleSet, template: RuleTemplate) -> bool {
     let ru = template.default_name(true).to_lowercase();
     let en = template.default_name(false).to_lowercase();
-    let current = crate::i18n::template_name(template).to_lowercase();
+    let current = i18n::template_name(template).to_lowercase();
     let preset_items = template.matchers();
     set.rules.iter().any(|rule| match &rule.matcher {
         RuleMatcher::Group { name, items } => {
@@ -110,7 +110,7 @@ pub(super) fn starter_card(
                         );
                         ui.add(
                             egui::Label::new(
-                                RichText::new(state.text(&crate::i18n::template_name(template)))
+                                RichText::new(state.text(&i18n::template_name(template)))
                                     .font(font)
                                     .color(theme::palette().text),
                             )
@@ -119,11 +119,11 @@ pub(super) fn starter_card(
                         .on_hover_text(if redundant {
                             tr!("template-redundant")
                         } else {
-                            crate::i18n::template_name(template)
+                            i18n::template_name(template)
                         });
                     });
                     ui.add_space(theme::space::S);
-                    let description = state.text(&crate::i18n::template_description(template));
+                    let description = state.text(&i18n::template_description(template));
                     let height = 2.0 * ui.text_style_height(&egui::TextStyle::Small);
                     let mut job = egui::text::LayoutJob::simple(
                         description.clone(),
@@ -369,12 +369,12 @@ pub(crate) fn catalog_dialog(ctx: &egui::Context, state: &mut State, actions: &m
                                         ui.horizontal(|ui| {
                                             ui.spacing_mut().item_spacing.x = theme::space::S;
                                             ui.label(
-                                                RichText::new(crate::i18n::template_name(template))
+                                                RichText::new(i18n::template_name(template))
                                                     .font(title_font.clone())
                                                     .color(theme::palette().text),
                                             );
                                             ui.label(
-                                                RichText::new(crate::i18n::group_items_count(
+                                                RichText::new(i18n::group_items_count(
                                                     matchers.len(),
                                                 ))
                                                 .small()
@@ -383,7 +383,7 @@ pub(crate) fn catalog_dialog(ctx: &egui::Context, state: &mut State, actions: &m
                                         });
                                         ui.add(
                                             egui::Label::new(
-                                                RichText::new(crate::i18n::template_description(
+                                                RichText::new(i18n::template_description(
                                                     template,
                                                 ))
                                                 .small()

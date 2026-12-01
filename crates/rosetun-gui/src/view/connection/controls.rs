@@ -161,7 +161,7 @@ fn rules_card(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>, heigh
                     return;
                 }
                 ui.label(
-                    RichText::new(crate::i18n::temporary_count(
+                    RichText::new(i18n::temporary_count(
                         state.session.temporary_rules.len(),
                     ))
                     .small()
@@ -190,7 +190,7 @@ fn rules_card(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>, heigh
             let remaining = enabled.count();
             if remaining > 0 {
                 ui.label(
-                    RichText::new(crate::i18n::more_rules(remaining))
+                    RichText::new(i18n::more_rules(remaining))
                         .small()
                         .color(theme::palette().text_dim),
                 );

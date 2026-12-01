@@ -2994,12 +2994,9 @@ dependencies = [
  "rosetun-config",
  "rosetun-core",
  "rosetun-ipc",
- "rosetun-subscription",
  "serde_json",
- "thiserror 2.0.21",
  "tracing",
  "tracing-subscriber",
- "url",
 ]
 
 [[package]]
@@ -3140,7 +3137,6 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "tray-icon",
- "unic-langid",
  "url",
  "wgpu",
  "windows-sys 0.61.2",
@@ -3234,7 +3230,6 @@ dependencies = [
  "base64",
  "percent-encoding",
  "rosetun-config",
- "serde",
  "serde_json",
  "url",
 ]

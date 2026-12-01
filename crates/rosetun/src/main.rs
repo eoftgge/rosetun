@@ -232,7 +232,7 @@ fn send_connection(
     client: &mut HelperClient,
     request: PreparedCliRequest,
     operation: ListOperation,
-) -> Result<(), rosetun_ipc::ClientError> {
+) -> Result<(), ClientError> {
     match request {
         PreparedCliRequest::Raw(request) => match operation {
             ListOperation::Connect => client.connect_tunnel(request),

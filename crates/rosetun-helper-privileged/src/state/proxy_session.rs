@@ -496,7 +496,7 @@ impl Session {
             #[cfg(not(windows))]
             native.capture(&bypass, &servers, settings.tun.auto_route)?;
         }
-        let server = dataplane.dns_addr();
+        let addr = dataplane.dns_addr();
         let entry = DelayInbound {
             address: dataplane.delay_addr().unwrap_or(entry.address),
             ..entry
@@ -515,9 +515,9 @@ impl Session {
             native,
         });
         #[cfg(not(test))]
-        let server = Some(server);
+        let server = Some(addr);
         #[cfg(test)]
-        let server = test_dns.or_else(|| (!native_requested).then_some(server));
+        let server = test_dns.or_else(|| (!native_requested).then_some(addr));
         self.tunnel_dns = server;
         if server.is_some() {
             self.stage(ConnectStage::CheckingServer)?;

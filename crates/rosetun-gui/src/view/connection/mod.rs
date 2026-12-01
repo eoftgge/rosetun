@@ -216,7 +216,7 @@ fn service_banner(ui: &mut egui::Ui, state: &State) {
                 ui.add_space(theme::space::S);
                 ui.add(
                     egui::Label::new(
-                        RichText::new(state.text(&errors::client(crate::i18n::language(), error)))
+                        RichText::new(state.text(&errors::client(i18n::language(), error)))
                             .small()
                             .color(theme::palette().text_dim),
                     )

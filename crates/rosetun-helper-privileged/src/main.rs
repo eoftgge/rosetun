@@ -173,25 +173,52 @@ fn main() -> std::process::ExitCode {
         return std::process::ExitCode::from(2);
     }
 
-    match mode {
-        #[cfg(target_os = "linux")]
-        Mode::RestartForUpgrade => restart_linux::restart(),
-        #[cfg(windows)]
+    #[cfg(windows)]
+    return match mode {
+        Mode::Console => run_console(),
+        Mode::Service => run_service(),
+        Mode::InstallService => service_command(service::install()),
+        Mode::UninstallService => service_command(service::uninstall()),
+        Mode::ResetFirewall => {
+            // Only Lockdown's own warnings, such as a failed flush, on stderr.
+            tracing_subscriber::fmt()
+                .with_env_filter(tracing_subscriber::EnvFilter::new("warn"))
+                .with_writer(std::io::stderr)
+                .init();
+            service::reset_firewall()
+        }
+        Mode::HoldForUpgrade(path) => {
+            tracing_subscriber::fmt()
+                .with_env_filter(tracing_subscriber::EnvFilter::new("warn"))
+                .with_writer(std::io::stderr)
+                .init();
+            upgrade_hold::hold_for_upgrade(&path)
+        }
+        Mode::VerifyInstallDir(path) => {
+            install_command(&path, "safe", install_dir::verify(&path, true))
+        }
+        Mode::SecureInstallDir(path) => {
+            install_command(&path, "secured", install_dir::secure(&path))
+        }
+        Mode::FinalizeInstallDir(path) => {
+            install_command(&path, "finalized", install_dir::finalize(&path))
+        }
         Mode::RestartForUpgrade => {
             eprintln!("--restart-for-upgrade is Linux only");
             std::process::ExitCode::from(2)
         }
-        #[cfg(target_os = "linux")]
+        Mode::RestoreLockdown => {
+            eprintln!("--restore-lockdown is Linux only");
+            std::process::ExitCode::from(2)
+        }
+    };
+
+    #[cfg(target_os = "linux")]
+    return match mode {
         Mode::Console => run_linux(signals, false),
-        #[cfg(target_os = "linux")]
         Mode::Service => run_linux(signals, true),
-        #[cfg(target_os = "macos")]
-        Mode::Console => run_macos(signals, false),
-        #[cfg(target_os = "macos")]
-        Mode::Service => run_macos(signals, true),
-        #[cfg(target_os = "linux")]
+        Mode::RestartForUpgrade => restart_linux::restart(),
         Mode::ResetFirewall => lockdown_linux::reset_firewall(),
-        #[cfg(target_os = "linux")]
         Mode::RestoreLockdown => {
             // To the journal through stderr; the routing crate's warnings too.
             tracing_subscriber::fmt()
@@ -202,51 +229,15 @@ fn main() -> std::process::ExitCode {
                 .init();
             lockdown_linux::restore_at_boot()
         }
-        #[cfg(windows)]
-        Mode::RestoreLockdown => {
-            eprintln!("--restore-lockdown is Linux only");
-            std::process::ExitCode::from(2)
-        }
-        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-        Mode::Console => run_console(),
-        #[cfg(windows)]
-        Mode::Service => run_service(),
-        #[cfg(windows)]
-        Mode::InstallService => service_command(service::install()),
-        #[cfg(windows)]
-        Mode::UninstallService => service_command(service::uninstall()),
-        #[cfg(windows)]
-        Mode::ResetFirewall => {
-            // Only Lockdown's own warnings, such as a failed flush, on stderr.
-            tracing_subscriber::fmt()
-                .with_env_filter(tracing_subscriber::EnvFilter::new("warn"))
-                .with_writer(std::io::stderr)
-                .init();
-            service::reset_firewall()
-        }
-        #[cfg(windows)]
-        Mode::HoldForUpgrade(path) => {
-            tracing_subscriber::fmt()
-                .with_env_filter(tracing_subscriber::EnvFilter::new("warn"))
-                .with_writer(std::io::stderr)
-                .init();
-            upgrade_hold::hold_for_upgrade(&path)
-        }
-        #[cfg(windows)]
-        Mode::VerifyInstallDir(path) => {
-            install_command(&path, "safe", install_dir::verify(&path, true))
-        }
-        #[cfg(windows)]
-        Mode::SecureInstallDir(path) => {
-            install_command(&path, "secured", install_dir::secure(&path))
-        }
-        #[cfg(windows)]
-        Mode::FinalizeInstallDir(path) => {
-            install_command(&path, "finalized", install_dir::finalize(&path))
-        }
-        #[cfg(not(windows))]
         _ => unreachable!("unsupported modes were rejected above"),
-    }
+    };
+
+    #[cfg(target_os = "macos")]
+    return match mode {
+        Mode::Console => run_macos(signals, false),
+        Mode::Service => run_macos(signals, true),
+        _ => unreachable!("unsupported modes were rejected above"),
+    };
 }
 
 #[cfg(windows)]

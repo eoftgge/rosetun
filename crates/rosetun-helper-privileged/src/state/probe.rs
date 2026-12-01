@@ -608,7 +608,7 @@ impl Helper {
                     &PROBE_URLS,
                     PROBE_TIMEOUT,
                 ),
-                DelayMode::Repeated => super::repeated::repeated_delay_any(
+                DelayMode::Repeated => repeated_delay_any(
                     entry.address,
                     account,
                     &PROBE_URLS,

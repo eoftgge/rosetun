@@ -160,10 +160,10 @@ impl App {
             });
         i18n::set_language(i18n::resolve_language(setting, system_language));
         let applied_scale = initial_scale(&store);
-        let (tx, events) = std::sync::mpsc::channel();
+        let (tx, events) = mpsc::channel();
         let mut state = State::default();
         state.settings.screen.config_folder =
-            store.path().parent().map(std::borrow::ToOwned::to_owned);
+            store.path().parent().map(ToOwned::to_owned);
         state.settings.screen.licenses_folder = std::env::current_exe()
             .ok()
             .and_then(|exe| find_licenses_folder(&exe));
@@ -686,10 +686,6 @@ fn next_scale(applied: Option<u16>, configured: u16) -> Option<u16> {
 }
 
 impl eframe::App for App {
-    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
-        theme::palette().bg.to_normalized_gamma_f32()
-    }
-
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.tick(ctx);
     }
@@ -734,6 +730,10 @@ impl eframe::App for App {
         ) {
             ui.ctx().request_repaint_after(delay);
         }
+    }
+
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        theme::palette().bg.to_normalized_gamma_f32()
     }
 }
 
@@ -934,7 +934,7 @@ impl App {
                     ShellEvent::OpenUpdate => {
                         if let Some(release) = self.state.available_update() {
                             #[cfg(windows)]
-                            crate::display::open_web_link(ctx, &release.url);
+                            display::open_web_link(ctx, &release.url);
                             #[cfg(target_os = "linux")]
                             {
                                 let url = release.url.clone();

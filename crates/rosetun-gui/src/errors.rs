@@ -26,7 +26,7 @@ fn arguments<'a>(values: &[(&'a str, &'a str)]) -> FluentArgs<'a> {
     args
 }
 
-fn skipped_arguments<'a>(count: usize, reason: &'a str) -> FluentArgs<'a> {
+fn skipped_arguments(count: usize, reason: &str) -> FluentArgs<'_> {
     let mut args = FluentArgs::new();
     args.set("count", count.to_string());
     args.set("reason", reason);

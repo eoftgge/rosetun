@@ -118,7 +118,7 @@ fn subscription_body(
                         RichText::new(form_error(
                             config,
                             dialog,
-                            &errors::subscription_url(crate::i18n::language(), error),
+                            &errors::subscription_url(i18n::language(), error),
                         ))
                         .color(theme::error()),
                     )
@@ -177,7 +177,7 @@ fn subscription_body(
                 RichText::new(form_error(
                     config,
                     dialog,
-                    &errors::add_subscription(crate::i18n::language(), error),
+                    &errors::add_subscription(i18n::language(), error),
                 ))
                 .color(theme::error()),
             )
@@ -292,7 +292,7 @@ fn config_body(
         ui.add_space(theme::space::M);
         ui.add(
             egui::Label::new(
-                RichText::new(errors::add_subscription(crate::i18n::language(), error))
+                RichText::new(errors::add_subscription(i18n::language(), error))
                     .color(theme::error()),
             )
             .wrap(),
@@ -388,7 +388,7 @@ fn proxy_body(ui: &mut egui::Ui, dialog: &mut AddDialog, actions: &mut Vec<Actio
         ui.add_space(theme::space::S);
         ui.add(
             egui::Label::new(
-                RichText::new(errors::add_subscription(crate::i18n::language(), error))
+                RichText::new(errors::add_subscription(i18n::language(), error))
                     .color(theme::error()),
             )
             .wrap(),
@@ -635,7 +635,7 @@ fn qr_status(ui: &mut egui::Ui, dialog: &AddDialog, actions: &mut Vec<Action>) {
     if let Some(error) = dialog.qr.error {
         ui.add(
             egui::Label::new(
-                RichText::new(errors::qr(crate::i18n::language(), error)).color(theme::error()),
+                RichText::new(errors::qr(i18n::language(), error)).color(theme::error()),
             )
             .wrap(),
         );

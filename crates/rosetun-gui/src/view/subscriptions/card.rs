@@ -33,7 +33,7 @@ pub(super) fn subscription_card(
     let now = display::now_unix();
     let updated = subscription.updated_at_unix.map_or_else(
         || tr!("never-updated").to_owned(),
-        |timestamp| crate::i18n::last_updated(&crate::i18n::updated_ago(timestamp, now)),
+        |timestamp| i18n::last_updated(&i18n::updated_ago(timestamp, now)),
     );
     let mut frame = widgets::card_frame()
         .inner_margin(theme::margin::same(theme::space::M))
@@ -208,7 +208,7 @@ pub(super) fn subscription_card(
                             };
                             let mut summary = egui::text::LayoutJob::default();
                             summary.append(
-                                &crate::i18n::servers(subscription.nodes.len()),
+                                &i18n::servers(subscription.nodes.len()),
                                 0.0,
                                 muted.clone(),
                             );
@@ -216,7 +216,7 @@ pub(super) fn subscription_card(
                                 subscription.info.as_ref().and_then(|info| info.expire_unix)
                             {
                                 summary.append(" • ", 0.0, muted.clone());
-                                let (term, _) = crate::i18n::term_left(expire, now);
+                                let (term, _) = i18n::term_left(expire, now);
                                 summary.append(
                                     &term,
                                     0.0,
@@ -246,7 +246,7 @@ pub(super) fn subscription_card(
                     state.subscriptions.outcomes.get(&subscription.id)
                     && widgets::dismissible_error(
                         ui,
-                        &state.text(&errors::update_subscription(crate::i18n::language(), error)),
+                        &state.text(&errors::update_subscription(i18n::language(), error)),
                     )
                 {
                     actions.push(Action::DismissOutcome(subscription.id.clone()));
@@ -303,14 +303,14 @@ fn details(
 ) {
     ui.add_space(theme::space::XS);
     if let Some(info) = &subscription.info {
-        let used = crate::i18n::bytes(info.upload.saturating_add(info.download));
+        let used = i18n::bytes(info.upload.saturating_add(info.download));
         let traffic = info.total.map_or_else(
             || tr!("quota-used", used = &used),
             |total| {
                 tr!(
                     "quota-used-of",
                     used = &used,
-                    total = crate::i18n::bytes(total)
+                    total = i18n::bytes(total)
                 )
             },
         );
@@ -328,7 +328,7 @@ fn details(
             },
             |ui| {
                 if let Some(expire) = info.expire_unix {
-                    let (term, _) = crate::i18n::term_left(expire, now);
+                    let (term, _) = i18n::term_left(expire, now);
                     ui.label(RichText::new(term).small().color(expiry_color(expire, now)));
                 }
             },
@@ -407,7 +407,7 @@ fn details(
     {
         ui.add(
             egui::Label::new(
-                RichText::new(crate::i18n::updated(
+                RichText::new(i18n::updated(
                     report.added,
                     report.removed,
                     report.retained,
@@ -423,7 +423,7 @@ fn details(
             );
         }
         for line in errors::skipped_lines(
-            crate::i18n::language(),
+            i18n::language(),
             &report.skipped,
             &report.unsupported_protocols,
         ) {

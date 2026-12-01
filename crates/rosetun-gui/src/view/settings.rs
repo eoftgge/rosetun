@@ -858,7 +858,7 @@ fn dns_form(ui: &mut egui::Ui, state: &mut State, actions: &mut Vec<Action>) {
     if let Err(error) = &parsed {
         ui.colored_label(
             theme::error(),
-            errors::dns_input(crate::i18n::language(), error),
+            errors::dns_input(i18n::language(), error),
         );
     }
     ui.add_space(theme::space::S);
@@ -970,7 +970,7 @@ fn fragment_form(ui: &mut egui::Ui, state: &mut State, editable: bool, actions: 
     if let Err(error) = &parsed {
         ui.colored_label(
             theme::error(),
-            errors::fragment_input(crate::i18n::language(), error),
+            errors::fragment_input(i18n::language(), error),
         );
     }
     ui.add_space(theme::space::S);
@@ -1039,7 +1039,7 @@ fn xray(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) {
                 if count > 0 {
                     ui.add(
                         egui::Label::new(
-                            RichText::new(crate::i18n::xray_off_warning(count))
+                            RichText::new(i18n::xray_off_warning(count))
                                 .small()
                                 .color(theme::error()),
                         )
@@ -1100,7 +1100,7 @@ fn service(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) {
     let mut detail = tr!("service-detail").to_owned();
     if running && let Some(version) = &state.helper_version {
         detail.push('\n');
-        detail.push_str(&crate::i18n::helper_version(&state.text(version)));
+        detail.push_str(&i18n::helper_version(&state.text(version)));
     }
     widgets::settings_card(ui, |card| {
         card.row_with_title(
@@ -1241,7 +1241,7 @@ fn service(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) {
                 .unwrap_or(now)
                 .saturating_sub(now)
                 .div_ceil(3600);
-            crate::i18n::verbose_log_on_detail(hours)
+            i18n::verbose_log_on_detail(hours)
         } else {
             tr!("verbose-log-off-detail").to_owned()
         };
@@ -1332,7 +1332,7 @@ fn about(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) {
                             ))
                             .color(theme::palette().text),
                     );
-                    let version = crate::i18n::about_version(
+                    let version = i18n::about_version(
                         env!("CARGO_PKG_VERSION"),
                         state
                             .helper_available
@@ -1414,7 +1414,7 @@ fn about(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) {
                             }
                             ui.vertical(|ui| {
                                 ui.label(
-                                    RichText::new(crate::i18n::update_available(&release.version))
+                                    RichText::new(i18n::update_available(&release.version))
                                         .font(theme::font::title())
                                         .color(theme::palette().text),
                                 );
@@ -1469,7 +1469,7 @@ fn about(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) {
                     });
             }
         });
-        let (status, detail) = update_status(state, now_unix(), crate::i18n::language());
+        let (status, detail) = update_status(state, now_unix(), i18n::language());
         card.row(&status, Some(&detail), |ui| {
             let response =
                 widgets::outline_button(ui, tr!("check-updates-now"), state.can_check_updates());
@@ -1543,14 +1543,14 @@ fn status_argument<'a>(name: &'static str, value: &'a str) -> fluent_bundle::Flu
     args
 }
 
-fn update_status(state: &State, now: u64, language: crate::i18n::Language) -> (String, String) {
+fn update_status(state: &State, now: u64, language: i18n::Language) -> (String, String) {
     use crate::i18n::tr_in;
     let empty = fluent_bundle::FluentArgs::new();
     let age = state
         .config
         .interface
         .last_update_check
-        .map(|timestamp| crate::i18n::updated_ago_in(language, timestamp, now));
+        .map(|timestamp| i18n::updated_ago_in(language, timestamp, now));
     if state.updates.update_check_pending {
         return (
             tr_in(language, "update-checking", &empty),

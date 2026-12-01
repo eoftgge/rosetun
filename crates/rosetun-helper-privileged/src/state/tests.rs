@@ -148,15 +148,15 @@ fn tunnel_creation_alone_never_completes_readiness_and_can_be_cancelled() {
             Ok(false)
         }
 
+        fn stop(&mut self) -> Result<(), EngineError> {
+            Ok(())
+        }
+
         fn startup_hints(&self) -> rosetun_engine::StartupHints {
             rosetun_engine::StartupHints {
                 tunnel_created: true,
                 ..Default::default()
             }
-        }
-
-        fn stop(&mut self) -> Result<(), EngineError> {
-            Ok(())
         }
     }
 
@@ -477,15 +477,15 @@ impl EngineBackend for StubEngine {
         }
     }
 
-    fn locate_binary(&self) -> Result<PathBuf, EngineError> {
-        Ok(PathBuf::from("sing-box"))
-    }
-
     fn tunnel_dns_server(
         &self,
         _tun: &rosetun_config::TunSettings,
     ) -> Option<std::net::SocketAddr> {
         None
+    }
+
+    fn locate_binary(&self) -> Result<PathBuf, EngineError> {
+        Ok(PathBuf::from("sing-box"))
     }
 
     fn render(&self, _request: &RenderRequest<'_>) -> Result<RenderedConfig, EngineError> {
@@ -804,17 +804,6 @@ impl EngineBackend for ControlledEngine {
         })
     }
 
-    fn spawn_with_log_gate(
-        &self,
-        binary: &Path,
-        config: &RenderedConfig,
-        _verbose_until_unix: Arc<AtomicU64>,
-        rights: EngineRights,
-    ) -> Result<Box<dyn EngineProcess>, EngineError> {
-        self.controls.rights.lock().unwrap().push(rights);
-        self.spawn(binary, config)
-    }
-
     fn spawn(
         &self,
         _binary: &Path,
@@ -842,6 +831,17 @@ impl EngineBackend for ControlledEngine {
             .pop_front()
             .unwrap_or(true);
         Ok(Box::new(ControlledProcess { running, ready }))
+    }
+
+    fn spawn_with_log_gate(
+        &self,
+        binary: &Path,
+        config: &RenderedConfig,
+        _verbose_until_unix: Arc<AtomicU64>,
+        rights: EngineRights,
+    ) -> Result<Box<dyn EngineProcess>, EngineError> {
+        self.controls.rights.lock().unwrap().push(rights);
+        self.spawn(binary, config)
     }
 }
 
@@ -5427,14 +5427,14 @@ impl EngineBackend for CancellableEngine {
     fn capabilities(&self) -> EngineCapabilities {
         StubEngine.capabilities()
     }
+    fn tunnel_dns_server(&self, _: &rosetun_config::TunSettings) -> Option<SocketAddr> {
+        self.dns
+    }
     fn locate_binary(&self) -> Result<PathBuf, EngineError> {
         StubEngine.locate_binary()
     }
     fn render(&self, request: &RenderRequest<'_>) -> Result<RenderedConfig, EngineError> {
         StubEngine.render(request)
-    }
-    fn tunnel_dns_server(&self, _: &rosetun_config::TunSettings) -> Option<SocketAddr> {
-        self.dns
     }
     fn spawn(&self, _: &Path, _: &RenderedConfig) -> Result<Box<dyn EngineProcess>, EngineError> {
         Ok(Box::new(CancellableProcess {
@@ -8005,20 +8005,20 @@ impl RoutingBackend for CheckedRouting {
         Ok(())
     }
 
-    fn begin_protection(
-        &mut self,
-        _plan: &RoutingPlan,
-        _engine_binaries: &[&Path],
-    ) -> Result<RoutingGuard, RoutingError> {
-        Ok(RoutingGuard::noop())
-    }
-
     fn verify_protection(&self) -> Result<rosetun_routing::ProtectionCheck, RoutingError> {
         self.checks.fetch_add(1, Ordering::SeqCst);
         match self.answers.lock().unwrap().pop_front().flatten() {
             Some(answer) => Ok(answer),
             None => Err(RoutingError::Unavailable("no nft".to_owned())),
         }
+    }
+
+    fn begin_protection(
+        &mut self,
+        _plan: &RoutingPlan,
+        _engine_binaries: &[&Path],
+    ) -> Result<RoutingGuard, RoutingError> {
+        Ok(RoutingGuard::noop())
     }
 }
 

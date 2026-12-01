@@ -400,10 +400,6 @@ impl EngineProcess for XrayProcess {
         }
     }
 
-    fn outbound_failures(&self) -> OutboundFailures {
-        self.failures.snapshot()
-    }
-
     fn stop(&mut self) -> Result<(), EngineError> {
         if self.child.try_wait()?.is_some() {
             return Ok(());
@@ -430,6 +426,10 @@ impl EngineProcess for XrayProcess {
         }
         self.child.wait()?;
         Ok(())
+    }
+
+    fn outbound_failures(&self) -> OutboundFailures {
+        self.failures.snapshot()
     }
 }
 

@@ -157,7 +157,7 @@ pub(crate) fn paint(painter: &egui::Painter, center: egui::Pos2, icon: Icon, col
         }
         Icon::Refresh => {
             let start = -2.4;
-            let end = start + std::f32::consts::FRAC_PI_2 * 3.0;
+            let end = start + FRAC_PI_2 * 3.0;
             let points = (0..=16)
                 .map(|step| {
                     let angle = start + (end - start) * step as f32 / 16.0;

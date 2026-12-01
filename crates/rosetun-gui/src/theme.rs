@@ -74,7 +74,7 @@ static FONTS: LazyLock<egui::FontDefinitions> = LazyLock::new(|| {
         ))),
     );
     fonts.families.insert(
-        egui::FontFamily::Name(BRAND_FONT.into()),
+        FontFamily::Name(BRAND_FONT.into()),
         vec!["cormorant-garamond-semibold".to_owned()],
     );
     fonts

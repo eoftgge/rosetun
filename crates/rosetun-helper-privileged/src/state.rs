@@ -314,6 +314,22 @@ trait XrayRunner: Send + Sync + std::fmt::Debug {
 }
 
 impl XrayRunner for XrayHelper {
+    fn binary_path(&self) -> Result<PathBuf, EngineError> {
+        XrayHelper::binary_path(self)
+    }
+
+    fn locate_binary(&self) -> Result<PathBuf, EngineError> {
+        XrayHelper::locate_binary(self)
+    }
+
+    fn locate_outbound_worker(&self) -> Result<PathBuf, EngineError> {
+        XrayHelper::locate_outbound_worker(self)
+    }
+
+    fn probe_config_path(&self) -> PathBuf {
+        XrayHelper::probe_config_path(self)
+    }
+
     fn spawn_outbound_worker(
         &self,
         binary: &Path,
@@ -322,22 +338,6 @@ impl XrayRunner for XrayHelper {
         verbose_until_unix: Arc<AtomicU64>,
     ) -> Result<Box<dyn EngineProcess>, EngineError> {
         XrayHelper::spawn_outbound_worker(self, binary, config, endpoints, verbose_until_unix)
-    }
-
-    fn binary_path(&self) -> Result<PathBuf, EngineError> {
-        XrayHelper::binary_path(self)
-    }
-
-    fn locate_outbound_worker(&self) -> Result<PathBuf, EngineError> {
-        XrayHelper::locate_outbound_worker(self)
-    }
-
-    fn locate_binary(&self) -> Result<PathBuf, EngineError> {
-        XrayHelper::locate_binary(self)
-    }
-
-    fn probe_config_path(&self) -> PathBuf {
-        XrayHelper::probe_config_path(self)
     }
 
     fn spawn(
@@ -2940,7 +2940,7 @@ pub(super) fn node_with_endpoints(node: &Node, endpoints: &ResolvedNodeEndpoints
 }
 
 fn now_unix() -> u64 {
-    std::time::SystemTime::now()
+    SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|value| value.as_secs())
         .unwrap_or_default()

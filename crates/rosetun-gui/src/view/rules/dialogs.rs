@@ -823,7 +823,7 @@ pub(crate) fn group_editor_dialog(
                                     row.rect,
                                     egui::CornerRadius::same(theme::RADIUS),
                                     accent.gamma_multiply(tint),
-                                    egui::Stroke::new(
+                                    Stroke::new(
                                         theme::stroke::HAIRLINE,
                                         accent.gamma_multiply(highlight),
                                     ),
@@ -861,7 +861,7 @@ pub(crate) fn group_editor_dialog(
                                             egui::pos2(row.rect.left(), y),
                                             egui::pos2(row.rect.right(), y),
                                         ],
-                                        egui::Stroke::new(
+                                        Stroke::new(
                                             theme::stroke::MARK,
                                             theme::palette().accent_base,
                                         ),

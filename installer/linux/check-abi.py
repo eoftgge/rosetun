@@ -44,9 +44,9 @@ def main():
             result = subprocess.run(['objdump', '-T', str(binary)], check=True,
                                     capture_output=True, text=True)
             maximum = requirements(result.stdout, BASELINES[args.baseline])
+            print(f'{binary.name}: ' + ', '.join(f'{name}={value}' for name, value in maximum.items()))
         except (OSError, subprocess.CalledProcessError, ValueError) as error:
             parser.exit(1, f'check-abi: {binary}: {error}\n')
-        print(f'{binary.name}: ' + ', '.join(f'{name}={value}' for name, value in maximum.items()))
 
 
 if __name__ == '__main__':

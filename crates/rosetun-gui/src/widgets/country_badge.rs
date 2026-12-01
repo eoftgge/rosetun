@@ -74,7 +74,7 @@ pub(crate) fn country_badge(
         (palette.border_strong, palette.text_muted)
     };
     let tile = |fill| {
-        egui::epaint::RectShape::new(
+        epaint::RectShape::new(
             rect,
             theme::RADIUS_INNER,
             fill,
@@ -105,12 +105,12 @@ pub(crate) fn country_badge(
 }
 
 /// Text with room for a country marker in a button, list row or drop-down.
-pub(crate) fn country_label<'a>(
+pub(crate) fn country_label(
     label: impl Into<egui::WidgetText>,
-    code: Option<&'a str>,
+    code: Option<&str>,
     show_flag: bool,
     align_with_badges: bool,
-) -> egui::Atoms<'a> {
+) -> egui::Atoms<'_> {
     let mut label = egui::Atoms::new(label.into());
     let size = theme::country_badge::ROW_SIZE;
     if let Some(code) = code {

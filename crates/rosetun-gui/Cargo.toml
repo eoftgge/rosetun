@@ -17,7 +17,6 @@ epaint.workspace = true
 flate2.workspace = true
 fluent-bundle.workspace = true
 image.workspace = true
-unic-langid.workspace = true
 rosetun-adapters.workspace = true
 rosetun-config.workspace = true
 rosetun-core = { workspace = true, features = ["system-checks"] }

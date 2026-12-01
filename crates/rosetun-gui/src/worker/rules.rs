@@ -264,7 +264,7 @@ fn write_rules_document(
         else {
             return Ok(RulesExportOutcome::Cancelled);
         };
-        return std::fs::write(path, text)
+        return fs::write(path, text)
             .map(|()| RulesExportOutcome::Saved)
             .map_err(|_| RulesTransferError::Io);
     }
@@ -288,7 +288,7 @@ fn read_rules_document(file: bool) -> Result<Option<String>, RulesTransferError>
         else {
             return Ok(None);
         };
-        let input = std::fs::File::open(path).map_err(|_| RulesTransferError::Io)?;
+        let input = fs::File::open(path).map_err(|_| RulesTransferError::Io)?;
         let mut text = String::new();
         input
             .take((rosetun_config::rules_exchange::MAX_DOCUMENT_BYTES + 1) as u64)

@@ -51,7 +51,7 @@ fn fresh_label() -> String {
 
 fn local_address(server: SocketAddr) -> SocketAddr {
     if server.is_ipv4() {
-        (std::net::Ipv4Addr::UNSPECIFIED, 0).into()
+        (Ipv4Addr::UNSPECIFIED, 0).into()
     } else {
         (std::net::Ipv6Addr::UNSPECIFIED, 0).into()
     }

@@ -574,14 +574,14 @@ mod platform {
                 service.0,
                 SC_STATUS_PROCESS_INFO,
                 (&raw mut status).cast(),
-                std::mem::size_of::<SERVICE_STATUS_PROCESS>() as u32,
+                size_of::<SERVICE_STATUS_PROCESS>() as u32,
                 &mut returned,
             )
         } == 0
         {
             return Err(last_error());
         }
-        if (returned as usize) < std::mem::size_of::<SERVICE_STATUS_PROCESS>() {
+        if (returned as usize) < size_of::<SERVICE_STATUS_PROCESS>() {
             return Err(io::Error::other("incomplete Rosetun service status"));
         }
         if status.dwCurrentState == SERVICE_STOPPED {
@@ -597,7 +597,7 @@ mod platform {
         if unsafe { GetNamedPipeServerProcessId(handle.as_raw_handle() as HANDLE, &mut pid) } == 0 {
             return Err(last_error());
         }
-        super::server_trusted(service_process_id()?, pid, || verify_server_token(pid))
+        server_trusted(service_process_id()?, pid, || verify_server_token(pid))
     }
 
     fn verify_server_token(pid: u32) -> io::Result<()> {
@@ -676,11 +676,11 @@ mod platform {
                 &mut length,
             )
         };
-        if (length as usize) < std::mem::size_of::<TOKEN_USER>() {
+        if (length as usize) < size_of::<TOKEN_USER>() {
             return Err(io::Error::other("invalid token user"));
         }
         // usize provides pointer alignment for TOKEN_USER and its borrowed SID.
-        let mut user = vec![0usize; (length as usize).div_ceil(std::mem::size_of::<usize>())];
+        let mut user = vec![0usize; (length as usize).div_ceil(size_of::<usize>())];
         // SAFETY: The aligned buffer has at least length bytes; TOKEN_USER and its
         // SID remain live while the buffer is in scope.
         if unsafe {
@@ -727,7 +727,7 @@ mod platform {
                 token.as_raw_handle() as HANDLE,
                 TokenElevation,
                 (&raw mut elevation).cast(),
-                std::mem::size_of::<TOKEN_ELEVATION>() as u32,
+                size_of::<TOKEN_ELEVATION>() as u32,
                 &mut length,
             )
         } == 0
@@ -769,7 +769,7 @@ mod platform {
     }
 
     fn security_descriptor() -> io::Result<SecurityDescriptor> {
-        let sddl = wide_string(super::SECURITY_DESCRIPTOR_SDDL);
+        let sddl = wide_string(SECURITY_DESCRIPTOR_SDDL);
         let mut descriptor = std::ptr::null_mut();
 
         // SAFETY: The SDDL string and output pointer are valid for the call.
@@ -800,7 +800,7 @@ mod platform {
             None
         };
         let attributes = descriptor.as_ref().map(|descriptor| SECURITY_ATTRIBUTES {
-            nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+            nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
             lpSecurityDescriptor: descriptor.0,
             bInheritHandle: 0,
         });
@@ -987,7 +987,7 @@ mod platform {
 
         /// Cancel synchronous accept until the stopped worker has exited.
         /// Repetition covers shutdown racing entry into ConnectNamedPipe.
-        pub fn interrupt_accept(&self, thread: &std::thread::JoinHandle<()>) -> io::Result<()> {
+        pub fn interrupt_accept(&self, thread: &JoinHandle<()>) -> io::Result<()> {
             // A std thread handle remains owned by JoinHandle until join. This
             // listener does not close it or transfer it to another owner.
             while !thread.is_finished() {
@@ -999,7 +999,7 @@ mod platform {
                         return Err(error);
                     }
                 }
-                std::thread::sleep(Duration::from_millis(1));
+                thread::sleep(Duration::from_millis(1));
             }
             Ok(())
         }

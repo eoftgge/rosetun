@@ -248,14 +248,11 @@ mod tests {
                 .iter()
                 .any(|(text, _)| text == &tr!("connection-exits"))
         );
-        assert!(
-            texts
-                .iter()
-                .filter(|(text, color)| text == &tr!("ping-pending")
-                    && *color == theme::palette().text_dim)
-                .count()
-                == 3
-        );
+        assert_eq!(texts
+                       .iter()
+                       .filter(|(text, color)| text == &tr!("ping-pending")
+                           && *color == theme::palette().text_dim)
+                       .count(), 3);
     }
 
     #[test]

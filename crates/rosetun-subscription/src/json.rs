@@ -718,7 +718,7 @@ fn xray_wireguard(config: &Value, outbound: &Value) -> Record {
         );
     }
 
-    let result = (|| -> Result<rosetun_config::Node, SkipReason> {
+    let result = (|| -> Result<Node, SkipReason> {
         let endpoint = peer
             .get("endpoint")
             .and_then(Value::as_str)
@@ -823,7 +823,7 @@ fn sing_box_endpoint(endpoint: &Value) -> Record {
         );
     }
 
-    let result = (|| -> Result<rosetun_config::Node, SkipReason> {
+    let result = (|| -> Result<Node, SkipReason> {
         let server = wireguard::normalize_host(
             peer.get("address")
                 .and_then(Value::as_str)
@@ -922,7 +922,7 @@ fn sing_box_wireguard_outbound(outbound: &Value) -> Record {
         None
     };
 
-    let result = (|| -> Result<rosetun_config::Node, SkipReason> {
+    let result = (|| -> Result<Node, SkipReason> {
         let server = wireguard::normalize_host(
             peer.and_then(|peer| peer.get("server").or_else(|| peer.get("address")))
                 .or_else(|| outbound.get("server"))

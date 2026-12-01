@@ -285,7 +285,7 @@ pub(crate) fn bytes(value: u64) -> String {
     } else {
         format!("{amount:.2}")
     };
-    let number = if super::language() == super::Language::Russian {
+    let number = if super::language() == Language::Russian {
         number.replace('.', ",")
     } else {
         number

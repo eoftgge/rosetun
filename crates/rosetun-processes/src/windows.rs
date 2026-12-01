@@ -216,7 +216,7 @@ fn query<'a>(block: &'a [u32], sub_block: &str, unit_bytes: usize) -> Option<&'a
     }
     let start = value as usize;
     let block_start = block.as_ptr() as usize;
-    let block_end = block_start + std::mem::size_of_val(block);
+    let block_end = block_start + size_of_val(block);
     if start < block_start || start >= block_end || !start.is_multiple_of(2) {
         return None;
     }

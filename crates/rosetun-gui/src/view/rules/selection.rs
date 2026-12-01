@@ -85,7 +85,7 @@ fn selection_toolbar(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>
     let can_move = can_edit && !state.rules.screen.filter.is_active();
     let count = state.rules.screen.selected_rules.len();
     ui.label(
-        RichText::new(crate::i18n::selected_rule_count(count)).color(theme::palette().text_muted),
+        RichText::new(i18n::selected_rule_count(count)).color(theme::palette().text_muted),
     );
     if widgets::outline_button_compact(ui, &tr!("group-selected"), can_edit).clicked() {
         actions.push(Action::OpenGroupSelection);

@@ -93,7 +93,7 @@ impl SavedWindow {
 fn current_placement(hwnd: HWND) -> io::Result<WINDOWPLACEMENT> {
     // SAFETY: WINDOWPLACEMENT has no pointers or owned resources and is valid when zeroed.
     let mut placement: WINDOWPLACEMENT = unsafe { std::mem::zeroed() };
-    placement.length = std::mem::size_of::<WINDOWPLACEMENT>() as u32;
+    placement.length = size_of::<WINDOWPLACEMENT>() as u32;
     // SAFETY: hwnd is passed to the Windows ABI, and placement points to writable storage
     // with the required length for this call.
     if unsafe { GetWindowPlacement(hwnd, &mut placement) } == 0 {
@@ -172,7 +172,7 @@ pub fn place_window(hwnd: isize, saved: Option<SavedWindow>) -> io::Result<()> {
     }
     // SAFETY: MONITORINFO has no pointers or owned resources and is valid when zeroed.
     let mut info: MONITORINFO = unsafe { std::mem::zeroed() };
-    info.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+    info.cbSize = size_of::<MONITORINFO>() as u32;
     // SAFETY: monitor is a borrowed Windows handle and info points to a writable,
     // correctly sized structure for this ABI call.
     if unsafe { GetMonitorInfoW(monitor, &mut info) } == 0 {
@@ -274,7 +274,7 @@ fn apply_cloak(hwnd: HWND, cloaked: bool) -> bool {
             hwnd,
             DWMWA_CLOAK as u32,
             (&raw const value).cast(),
-            std::mem::size_of_val(&value) as u32,
+            size_of_val(&value) as u32,
         )
     };
     result >= 0
@@ -572,7 +572,7 @@ pub fn stop_raw_mouse_input() -> io::Result<()> {
     // SAFETY: one initialized RAWINPUTDEVICE on this stack frame with its exact size; the call
     // reads it and keeps no pointer. Removing a registration only changes this process's input.
     let removed =
-        unsafe { RegisterRawInputDevices(&mouse, 1, std::mem::size_of::<RAWINPUTDEVICE>() as u32) };
+        unsafe { RegisterRawInputDevices(&mouse, 1, size_of::<RAWINPUTDEVICE>() as u32) };
     if removed == 0 {
         return Err(io::Error::last_os_error());
     }

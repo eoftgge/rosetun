@@ -77,7 +77,7 @@ impl WorkerDispatcher {
     pub(crate) fn load_temporary_rules(&self, request: u64) {
         self.spawn_helper(
             "rosetun-load-temporary-rules",
-            rosetun_ipc::HelperClient::temporary_rules,
+            HelperClient::temporary_rules,
             move |publisher, result| {
                 emit(
                     &publisher.tx,
@@ -91,7 +91,7 @@ impl WorkerDispatcher {
     pub(crate) fn disconnect(&self) {
         self.spawn_task("rosetun-disconnect", move |publisher| {
             tracing::info!("disconnect command started");
-            let result = with_helper(rosetun_ipc::HelperClient::disconnect_tunnel);
+            let result = with_helper(HelperClient::disconnect_tunnel);
             match &result {
                 Ok(()) => tracing::info!("disconnect command succeeded"),
                 Err(error) => tracing::warn!(%error, "disconnect command failed"),
@@ -108,7 +108,7 @@ impl WorkerDispatcher {
     pub(crate) fn reconnect(&self) {
         self.spawn_task("rosetun-reconnect", move |publisher| {
             tracing::info!("reconnect command started");
-            let result = with_helper(rosetun_ipc::HelperClient::reconnect_tunnel);
+            let result = with_helper(HelperClient::reconnect_tunnel);
             match &result {
                 Ok(()) => tracing::info!("reconnect command succeeded"),
                 Err(error) => tracing::warn!(%error, "reconnect command failed"),
@@ -134,7 +134,7 @@ impl WorkerDispatcher {
 
     pub(crate) fn open_network(&self) {
         self.spawn_task("rosetun-open-network", move |publisher| {
-            let result = with_helper(rosetun_ipc::HelperClient::open_network);
+            let result = with_helper(HelperClient::open_network);
             match &result {
                 Ok(()) => tracing::info!("network opened after the upgrade"),
                 Err(error) => tracing::warn!(%error, "could not open the network"),

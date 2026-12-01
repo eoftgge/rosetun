@@ -333,7 +333,7 @@ pub trait EngineBackend: Send + Sync + std::fmt::Debug {
     fn tunnel_dns_server(
         &self,
         _tun: &rosetun_config::TunSettings,
-    ) -> Option<std::net::SocketAddr> {
+    ) -> Option<SocketAddr> {
         None
     }
     fn locate_binary(&self) -> Result<PathBuf, EngineError>;
@@ -410,7 +410,7 @@ pub enum EngineRights {
 impl EngineRights {
     /// A rule set whose enabled rules look at programs needs them read. Whatever
     /// such a rule does with the connection, an exit included, it asks the same.
-    pub fn for_rules(rules: &rosetun_config::RuleSet) -> Self {
+    pub fn for_rules(rules: &RuleSet) -> Self {
         if rules
             .enabled()
             .any(|rule| matches!(rule.matcher, rosetun_config::RuleMatcher::Process(_)))
@@ -472,10 +472,10 @@ impl std::fmt::Debug for ExtraOutbound<'_> {
 pub struct LocalProxyListen {
     /// HTTP and SOCKS5 on one port, on each of these. Anything but loopback only
     /// with sharing on.
-    pub addresses: Vec<std::net::SocketAddr>,
+    pub addresses: Vec<SocketAddr>,
     /// Loopback DNS answered by the engine: with no adapter, it is how the
     /// service checks a session, and how it looks names up behind a kill switch.
-    pub dns: std::net::SocketAddr,
+    pub dns: SocketAddr,
 }
 
 #[derive(Clone, Copy)]
@@ -717,7 +717,7 @@ impl EngineRegistry {
         self.backends
             .iter()
             .find(|backend| backend.kind() == kind)
-            .map(std::convert::AsRef::as_ref)
+            .map(AsRef::as_ref)
     }
 
     pub fn get_shared(&self, kind: EngineKind) -> Option<Arc<dyn EngineBackend>> {

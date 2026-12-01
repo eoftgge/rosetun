@@ -149,29 +149,30 @@ impl RuleTemplate {
                     "yastatic.net",
                 ],
             ),
-            Self::Messengers => (
-                #[cfg(windows)]
-                &[
-                    "Telegram.exe",
-                    "Discord.exe",
-                    "DiscordPTB.exe",
-                    "DiscordCanary.exe",
-                    // Current WhatsApp for Windows uses WhatsApp.Root.exe; older releases use
-                    // WhatsApp.exe. Its shared msedgewebview2.exe processes cannot be listed:
-                    // doing so would route every WebView2 app through the VPN. The domains
-                    // below catch the traffic those processes carry instead.
-                    "WhatsApp.exe",
-                    "WhatsApp.Root.exe",
-                ],
-                #[cfg(not(windows))]
-                &[
-                    "Telegram",
-                    "telegram-desktop",
-                    "Discord",
-                    "DiscordPTB",
-                    "DiscordCanary",
-                ],
-                &[
+            Self::Messengers => {
+                let processes: &[&str] = if cfg!(windows) {
+                    &[
+                        "Telegram.exe",
+                        "Discord.exe",
+                        "DiscordPTB.exe",
+                        "DiscordCanary.exe",
+                        // Current WhatsApp for Windows uses WhatsApp.Root.exe; older releases use
+                        // WhatsApp.exe. Its shared msedgewebview2.exe processes cannot be listed:
+                        // doing so would route every WebView2 app through the VPN. The domains
+                        // below catch the traffic those processes carry instead.
+                        "WhatsApp.exe",
+                        "WhatsApp.Root.exe",
+                    ]
+                } else {
+                    &[
+                        "Telegram",
+                        "telegram-desktop",
+                        "Discord",
+                        "DiscordPTB",
+                        "DiscordCanary",
+                    ]
+                };
+                (processes, &[
                     "telegram.org",
                     "t.me",
                     "telegram.me",
@@ -186,8 +187,8 @@ impl RuleTemplate {
                     "whatsapp.com",
                     "whatsapp.net",
                     "wa.me",
-                ],
-            ),
+                ])
+            }
             Self::Youtube => (
                 &[],
                 &[
@@ -200,31 +201,32 @@ impl RuleTemplate {
                     "youtubei.googleapis.com",
                 ],
             ),
-            Self::Torrents => (
-                #[cfg(windows)]
-                &[
-                    "qbittorrent.exe",
-                    "utorrent.exe",
-                    "bittorrent.exe",
-                    "transmission-qt.exe",
-                    "tixati.exe",
-                    "deluge.exe",
-                    "biglybt.exe",
-                ],
-                #[cfg(not(windows))]
-                &[
-                    "qbittorrent",
-                    "qbittorrent-nox",
-                    "transmission-gtk",
-                    "transmission-qt",
-                    "transmission-daemon",
-                    "deluge",
-                    "deluged",
-                    "ktorrent",
-                    "rtorrent",
-                ],
-                &[],
-            ),
+            Self::Torrents => {
+                let processes: &[&str] = if cfg!(windows) {
+                    &[
+                        "qbittorrent.exe",
+                        "utorrent.exe",
+                        "bittorrent.exe",
+                        "transmission-qt.exe",
+                        "tixati.exe",
+                        "deluge.exe",
+                        "biglybt.exe",
+                    ]
+                } else {
+                    &[
+                        "qbittorrent",
+                        "qbittorrent-nox",
+                        "transmission-gtk",
+                        "transmission-qt",
+                        "transmission-daemon",
+                        "deluge",
+                        "deluged",
+                        "ktorrent",
+                        "rtorrent",
+                    ]
+                };
+                (processes, &[])
+            },
             Self::AiServices => (
                 &[],
                 &[
@@ -271,20 +273,24 @@ impl RuleTemplate {
                     "soundcloud.com",
                 ],
             ),
-            Self::Gaming => (
-                #[cfg(windows)]
-                &[
-                    "steam.exe",
-                    "EpicGamesLauncher.exe",
-                    "Battle.net.exe",
-                    "RiotClientServices.exe",
-                    "EADesktop.exe",
-                    "upc.exe",
-                ],
-                #[cfg(not(windows))]
-                &["steam", "heroic", "lutris", "bottles"],
-                &[],
-            ),
+            Self::Gaming => {
+                let processes: &[&str] = if cfg!(windows) {
+                    &[
+                        "steam.exe",
+                        "EpicGamesLauncher.exe",
+                        "Battle.net.exe",
+                        "RiotClientServices.exe",
+                        "EADesktop.exe",
+                        "upc.exe",
+                    ]
+                } else {
+                    &["steam", "heroic", "lutris", "bottles"]
+                };
+                (
+                    processes,
+                    &[],
+                )
+            },
         };
         processes
             .iter()

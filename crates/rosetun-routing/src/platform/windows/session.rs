@@ -392,34 +392,6 @@ impl ProtectionSession for WfpProtectionSession {
         Ok(())
     }
 
-    fn permit_probe_binary(&mut self, binary: &Path) -> Result<(), RoutingError> {
-        if self.probe_binary.as_deref() == Some(binary)
-            || self
-                .bootstrap_policy
-                .rules
-                .iter()
-                .any(|rule| rule.conditions == policy::engine_permit(binary))
-        {
-            return Ok(());
-        }
-        if self.probe_binary.is_some() {
-            return Err(RoutingError::Route(
-                "another probe application is authorized".into(),
-            ));
-        }
-        let placement = Placement::session(self.lockdown);
-        let session = self.active_session()?;
-        let transaction = session.transaction()?;
-        let mut ids = Vec::with_capacity(2);
-        for rule in policy::probe_authorization(binary) {
-            ids.push(filters::add_rule(session, &rule, &placement)?);
-        }
-        transaction.commit()?;
-        self.probe_filter_ids = ids;
-        self.probe_binary = Some(binary.to_owned());
-        Ok(())
-    }
-
     fn authorize_native_listeners(
         &mut self,
         application: &Path,
@@ -459,6 +431,34 @@ impl ProtectionSession for WfpProtectionSession {
         transaction.commit()?;
         self.tunnel_filter_ids.extend(ids);
         self.native_rules = rules;
+        Ok(())
+    }
+
+    fn permit_probe_binary(&mut self, binary: &Path) -> Result<(), RoutingError> {
+        if self.probe_binary.as_deref() == Some(binary)
+            || self
+                .bootstrap_policy
+                .rules
+                .iter()
+                .any(|rule| rule.conditions == policy::engine_permit(binary))
+        {
+            return Ok(());
+        }
+        if self.probe_binary.is_some() {
+            return Err(RoutingError::Route(
+                "another probe application is authorized".into(),
+            ));
+        }
+        let placement = Placement::session(self.lockdown);
+        let session = self.active_session()?;
+        let transaction = session.transaction()?;
+        let mut ids = Vec::with_capacity(2);
+        for rule in policy::probe_authorization(binary) {
+            ids.push(filters::add_rule(session, &rule, &placement)?);
+        }
+        transaction.commit()?;
+        self.probe_filter_ids = ids;
+        self.probe_binary = Some(binary.to_owned());
         Ok(())
     }
 

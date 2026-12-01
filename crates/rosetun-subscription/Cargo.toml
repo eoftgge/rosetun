@@ -9,7 +9,6 @@ publish.workspace = true
 
 [dependencies]
 rosetun-config.workspace = true
-serde.workspace = true
 serde_json.workspace = true
 base64.workspace = true
 url.workspace = true

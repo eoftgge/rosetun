@@ -235,7 +235,7 @@ impl AddDialog {
         }
         if tab == ImportTab::Proxy && self.proxy.is_none() {
             self.set_proxy(rosetun_config::Node {
-                id: rosetun_config::NodeId::new("pending"),
+                id: NodeId::new("pending"),
                 name: String::new(),
                 server: String::new(),
                 port: 8080,
@@ -503,7 +503,7 @@ impl State {
     fn update_result(
         &mut self,
         id: SubscriptionId,
-        result: Result<(rosetun_config::Subscription, UpdateReport), UpdateSubscriptionError>,
+        result: Result<(Subscription, UpdateReport), UpdateSubscriptionError>,
     ) {
         let outcome = match result {
             Ok((subscription, report)) => {

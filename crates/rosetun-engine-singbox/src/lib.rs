@@ -129,7 +129,7 @@ impl EngineBackend for SingBoxBackend {
     }
 
     fn render(&self, request: &RenderRequest<'_>) -> Result<RenderedConfig, EngineError> {
-        render::render(request)
+        render(request)
     }
 
     fn render_probe(
@@ -530,9 +530,6 @@ impl SingBoxProcess {
 }
 
 impl EngineProcess for SingBoxProcess {
-    fn outbound_failures(&self) -> rosetun_engine::OutboundFailures {
-        self.failures.snapshot()
-    }
     fn is_running(&mut self) -> Result<bool, EngineError> {
         match self.child.try_wait()? {
             Some(status) => {
@@ -544,7 +541,6 @@ impl EngineProcess for SingBoxProcess {
             None => Ok(true),
         }
     }
-
     fn is_ready(&mut self) -> Result<bool, EngineError> {
         self.readiness.poll().map_err(EngineError::from)
     }
@@ -552,6 +548,10 @@ impl EngineProcess for SingBoxProcess {
     fn stop(&mut self) -> Result<(), EngineError> {
         stop::stop(&mut stop::ChildStop(&mut self.child), stop::STOP_GRACE)?.log(self.probe);
         Ok(())
+    }
+
+    fn outbound_failures(&self) -> rosetun_engine::OutboundFailures {
+        self.failures.snapshot()
     }
 }
 
@@ -926,9 +926,9 @@ mod tests {
         use std::io::Write;
         use std::net::TcpListener;
 
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0")?;
         let control = ControlEndpoint {
-            address: listener.local_addr().unwrap(),
+            address: listener.local_addr()?,
             secret: "test-secret".to_owned(),
             delay: None,
         };

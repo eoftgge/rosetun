@@ -536,7 +536,7 @@ pub(super) fn hero_card(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Acti
                                 ui.vertical(|ui| {
                                     ui.spacing_mut().item_spacing.y = theme::space::M;
                                     if let Some(kind) = failure_kind {
-                                        let (title, hint) = crate::i18n::connection_failure(
+                                        let (title, hint) = i18n::connection_failure(
                                             *kind,
                                             state.config.active_node().map(|(_, node)| node),
                                             status.xray_use.unwrap_or(state.config.settings.xray),
@@ -569,7 +569,7 @@ pub(super) fn hero_card(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Acti
                                         if let Some(conflicts) = &state.failure_interference {
                                             if !conflicts.other_vpns.is_empty() {
                                                 ui.add(
-                                                    egui::Label::new(crate::i18n::other_vpn(
+                                                    egui::Label::new(i18n::other_vpn(
                                                         &conflict_names(
                                                             state,
                                                             &conflicts.other_vpns,
@@ -580,7 +580,7 @@ pub(super) fn hero_card(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Acti
                                             }
                                             if !conflicts.traffic_tools.is_empty() {
                                                 ui.add(
-                                                    egui::Label::new(crate::i18n::traffic_tool(
+                                                    egui::Label::new(i18n::traffic_tool(
                                                         &conflict_names(
                                                             state,
                                                             &conflicts.traffic_tools,
@@ -641,11 +641,11 @@ pub(super) fn hero_card(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Acti
                                         &state.text(name),
                                     );
                                     let message = if applying {
-                                        crate::i18n::switching_to(&name)
+                                        i18n::switching_to(&name)
                                     } else if can_apply {
-                                        crate::i18n::selected_not_applied(&name)
+                                        i18n::selected_not_applied(&name)
                                     } else {
-                                        crate::i18n::selected_pending(&name)
+                                        i18n::selected_pending(&name)
                                     };
                                     (message, country)
                                 },
@@ -797,9 +797,9 @@ pub(super) fn hero_card(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Acti
                                 )
                             }) {
                                 detail_row(ui, tr!("traffic"), |ui| {
-                                    let rates = crate::i18n::traffic_rates(
-                                        &crate::i18n::rate(status.traffic.down_bps),
-                                        &crate::i18n::rate(status.traffic.up_bps),
+                                    let rates = i18n::traffic_rates(
+                                        &i18n::rate(status.traffic.down_bps),
+                                        &i18n::rate(status.traffic.up_bps),
                                     );
                                     if ui
                                         .add(
@@ -838,7 +838,7 @@ pub(super) fn hero_card(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Acti
                                 } else {
                                     ui.vertical(|ui| {
                                         ui.add(egui::Label::new(engine.as_str()).truncate())
-                                            .on_hover_text(crate::i18n::engine_detail(
+                                            .on_hover_text(i18n::engine_detail(
                                                 engine.as_str(),
                                             ));
                                         if let Some(status) = visible_status {

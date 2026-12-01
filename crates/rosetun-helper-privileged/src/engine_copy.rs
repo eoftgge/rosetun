@@ -43,13 +43,10 @@ fn refresh(
     let wanted = fingerprint(source)
         .map_err(|error| context(error, "cannot read the installed engine"))?
         .ok_or_else(|| io::Error::other("the installed engine is missing"))?;
-    let current = match fingerprint_if_len(&target, Some(wanted.len)) {
-        Ok(current) => current,
-        Err(error) => {
-            tracing::warn!(%error, "cannot read the engine copy; replacing it");
-            None
-        }
-    };
+    let current = fingerprint_if_len(&target, Some(wanted.len)).unwrap_or_else(|error| {
+        tracing::warn!(%error, "cannot read the engine copy; replacing it");
+        None
+    });
     if !needs_copy(&wanted, current.as_ref()) {
         // The installer resets data ACLs on upgrade; protect the copy again.
         if let Err(error) = secure(&target) {

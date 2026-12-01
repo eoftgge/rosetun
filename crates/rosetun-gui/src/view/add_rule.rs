@@ -1220,7 +1220,7 @@ fn process_row(ui: &mut egui::Ui, row: ProcessRow<'_>, enabled: bool) -> egui::R
             egui::Align2::CENTER_CENTER,
             row.tile.letter,
             theme::font::semibold(theme::font::CAPTION),
-            egui::Color32::WHITE,
+            Color32::WHITE,
         );
     }
     let text_left = tile_rect.right() + PROCESS_ROW_INSET;

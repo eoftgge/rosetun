@@ -284,7 +284,7 @@ fn bad_offset_and_hash_remove_partial_files() {
         .is_err()
     );
     assert!(store.uploads.is_empty());
-    assert!(store.status(&[digest], now).unwrap().len() == 1);
+    assert_eq!(store.status(&[digest], now).unwrap().len(), 1);
 }
 
 #[test]

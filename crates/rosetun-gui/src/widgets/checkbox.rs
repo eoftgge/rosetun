@@ -149,7 +149,6 @@ mod tests {
         };
         screen.click_text("Temporary", &mut show);
         screen.click_text("Temporary", &mut show);
-        drop(show);
         assert_eq!(changes, 2);
         assert!(!checked);
     }

@@ -776,7 +776,7 @@ fn rule_row_menu(
             .collect()
     };
     let has_target_groups = !target_groups.is_empty();
-    let delete_group = crate::i18n::delete_selected_rules(state.rules.screen.selected_rules.len());
+    let delete_group = i18n::delete_selected_rules(state.rules.screen.selected_rules.len());
     let add_to_group_label = tr!("group-add-to");
     let mut labels = if multi {
         vec![
@@ -1214,7 +1214,7 @@ fn rule_value(
             .map(|ascii| {
                 format!(
                     "{full_value}\n{}",
-                    crate::i18n::stored_as(&state.text(&ascii))
+                    i18n::stored_as(&state.text(&ascii))
                 )
             })
             .unwrap_or(full_value)

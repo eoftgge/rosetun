@@ -163,7 +163,7 @@ fn run_exchange(command: Command) -> Result<(), String> {
             );
             for rule in &preview.rules {
                 let label = match &rule.matcher {
-                    rosetun_config::RuleMatcher::List { list, category } => preview
+                    RuleMatcher::List { list, category } => preview
                         .lists
                         .iter()
                         .chain(&config.lists)
@@ -191,7 +191,7 @@ fn run_exchange(command: Command) -> Result<(), String> {
                                 )
                             },
                         ),
-                    matcher => rosetun_core::rule_value_text(matcher),
+                    matcher => rule_value_text(matcher),
                 };
                 let target = rule
                     .exit
