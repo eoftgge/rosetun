@@ -1,6 +1,7 @@
 use std::fmt;
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::sync::Arc;
 use std::time::Duration;
 
 use rosetun_config::TunSettings;
@@ -113,6 +114,12 @@ pub trait PacketDevice: Send + Sync {
     fn send(&self, packet: &[u8]) -> io::Result<()>;
 
     fn interrupt(&self) -> io::Result<()>;
+
+    /// Opens an additional independent TUN queue on platforms that support
+    /// `IFF_MULTI_QUEUE` (Linux). Returns `Ok(None)` when single-queue.
+    fn try_clone_queue(&self) -> io::Result<Option<Arc<dyn PacketDevice>>> {
+        Ok(None)
+    }
 }
 
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
@@ -120,6 +127,8 @@ mod platform {
     use std::fmt;
     use std::io;
     use std::net::IpAddr;
+    #[cfg(target_os = "linux")]
+    use std::sync::Arc;
     #[cfg(windows)]
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::Duration;
@@ -137,6 +146,8 @@ mod platform {
     pub struct NativeDevice {
         device: SyncDevice,
         cancellation: InterruptEvent,
+        #[cfg(target_os = "linux")]
+        multi_queue: bool,
         #[cfg(windows)]
         send_stats: Option<WintunSendStats>,
         #[cfg(windows)]
@@ -187,12 +198,39 @@ mod platform {
             })
         }
 
-        #[cfg(not(windows))]
+        #[cfg(target_os = "linux")]
+        pub fn open(settings: &DeviceSettings) -> io::Result<Self> {
+            let (device, multi_queue) = match builder(settings)?
+                .packet_information(false)
+                .name(&settings.name)
+                .multi_queue(true)
+                .build_sync()
+            {
+                Ok(device) => (device, true),
+                Err(error) => {
+                    tracing::debug!(
+                        %error,
+                        "IFF_MULTI_QUEUE unavailable; falling back to single-queue TUN"
+                    );
+                    let fallback = builder(settings)?
+                        .packet_information(false)
+                        .name(&settings.name)
+                        .build_sync()?;
+                    (fallback, false)
+                }
+            };
+            device.set_nonblocking(true)?;
+            let cancellation = InterruptEvent::new()?;
+            Ok(Self {
+                device,
+                cancellation,
+                multi_queue,
+            })
+        }
+
+        #[cfg(target_os = "macos")]
         pub fn open(settings: &DeviceSettings) -> io::Result<Self> {
             let builder = builder(settings)?.packet_information(false);
-            #[cfg(target_os = "linux")]
-            let builder = builder.name(&settings.name);
-            #[cfg(target_os = "macos")]
             let builder = {
                 let builder = builder.associate_route(false);
                 match settings.name.strip_prefix("utun") {
@@ -267,6 +305,21 @@ mod platform {
 
         fn interrupt(&self) -> io::Result<()> {
             self.cancellation.trigger()
+        }
+
+        #[cfg(target_os = "linux")]
+        fn try_clone_queue(&self) -> io::Result<Option<Arc<dyn PacketDevice>>> {
+            if !self.multi_queue {
+                return Ok(None);
+            }
+            let device = self.device.try_clone()?;
+            device.set_nonblocking(true)?;
+            let cancellation = InterruptEvent::new()?;
+            Ok(Some(Arc::new(Self {
+                device,
+                cancellation,
+                multi_queue: true,
+            })))
         }
     }
 

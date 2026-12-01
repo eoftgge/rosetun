@@ -9,9 +9,9 @@ mod udp;
 use std::fmt;
 use std::io::{self, Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, SyncSender};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -49,13 +49,39 @@ const MAX_CLIENTS: usize = 512;
 const DNS_WORKERS: usize = 4;
 const DNS_QUEUE_CAPACITY: usize = 128;
 const PACKET_BUDGET: usize = 64;
+const MAX_PUMP_QUEUES: usize = 4;
+
+fn target_queue_count() -> usize {
+    thread::available_parallelism()
+        .map_or(1, usize::from)
+        .clamp(1, MAX_PUMP_QUEUES)
+}
+
+fn open_queues(device: &Arc<dyn PacketDevice>, desired: usize) -> Vec<Arc<dyn PacketDevice>> {
+    let mut queues = vec![Arc::clone(device)];
+    while queues.len() < desired {
+        match device.try_clone_queue() {
+            Ok(Some(extra)) => queues.push(extra),
+            Ok(None) => break,
+            Err(error) => {
+                tracing::debug!(
+                    %error,
+                    queues = queues.len(),
+                    "stopped adding TUN queues; continuing with opened queues"
+                );
+                break;
+            }
+        }
+    }
+    queues
+}
 
 struct PendingTcpWorker {
     stream: TcpStream,
     flow: TcpFlow,
     client: crate::proxy::server::Client,
     peer: SocketAddr,
-    closed: mpsc::Sender<SocketAddr>,
+    tcp: Arc<Mutex<MixedTcp>>,
 }
 
 struct Pump {
@@ -65,7 +91,7 @@ struct Pump {
     #[cfg(target_os = "linux")]
     active_tcp: Option<ActiveTcpConnector>,
     local_ips: Vec<IpAddr>,
-    tcp: MixedTcp,
+    tcp: Arc<Mutex<MixedTcp>>,
     tcp_spawner: SyncSender<PendingTcpWorker>,
     udp: SyncSender<Datagram>,
     udp_fast: Arc<UdpFastPath>,
@@ -109,9 +135,10 @@ impl Drop for Pump {
 /// platform firewall and stops this pump before reverting them.
 pub struct TunnelRuntime {
     device: Arc<dyn PacketDevice>,
+    queues: Vec<Arc<dyn PacketDevice>>,
     table: ConnectionTable,
     stopped: Arc<AtomicBool>,
-    thread: Option<JoinHandle<io::Result<()>>>,
+    threads: Vec<JoinHandle<io::Result<()>>>,
     tcp_spawn_thread: Option<JoinHandle<()>>,
     dns_queue: Arc<DnsQueue>,
     dns_threads: Vec<JoinHandle<()>>,
@@ -135,7 +162,7 @@ impl TunnelRuntime {
         policy: Arc<TunnelPolicy>,
     ) -> io::Result<Self> {
         #[cfg(target_os = "linux")]
-        let (listeners, redirects, tcp, active_tcp) = {
+        let (listeners, redirects, tcp) = {
             let tcp = MixedTcp::new_active(
                 [Some(settings.ipv4), settings.ipv6]
                     .into_iter()
@@ -143,12 +170,7 @@ impl TunnelRuntime {
                     .map(|address| (address.local, address.peer)),
             )
             .map_err(io::Error::other)?;
-            (
-                Vec::new(),
-                Vec::new(),
-                tcp,
-                Some(ActiveTcpConnector::new()?),
-            )
+            (Vec::new(), Vec::new(), tcp)
         };
         #[cfg(not(target_os = "linux"))]
         let (listeners, redirects, tcp) = {
@@ -166,11 +188,16 @@ impl TunnelRuntime {
             let tcp = MixedTcp::new(redirects.iter().copied()).map_err(io::Error::other)?;
             (listeners, redirects, tcp)
         };
+        let queues = open_queues(&device, target_queue_count());
+        if queues.len() > 1 {
+            tracing::info!(queues = queues.len(), "native multi-queue TUN active");
+        }
         let mut runtime = Self {
             device,
+            queues: queues.clone(),
             table: ConnectionTable::new(),
             stopped: Arc::new(AtomicBool::new(false)),
-            thread: None,
+            threads: Vec::with_capacity(queues.len()),
             tcp_spawn_thread: None,
             dns_queue: Arc::new(DnsQueue::new(DNS_QUEUE_CAPACITY)),
             dns_threads: Vec::new(),
@@ -182,8 +209,14 @@ impl TunnelRuntime {
         runtime.start_dns_workers(&policy.dns, mtu)?;
         let udp_pool = Arc::new(BufferPool::default());
         let udp_fast = Arc::new(UdpFastPath::default());
-        let udp =
-            runtime.start_udp_worker(&policy, Arc::clone(&udp_fast), Arc::clone(&udp_pool), mtu)?;
+        let udp_reply_device = Arc::clone(&queues[queues.len() - 1]);
+        let udp = runtime.start_udp_worker(
+            udp_reply_device,
+            &policy,
+            Arc::clone(&udp_fast),
+            Arc::clone(&udp_pool),
+            mtu,
+        )?;
         let (tcp_spawn_tx, tcp_spawn_rx) = mpsc::sync_channel(MAX_CLIENTS);
         let spawn_policy = Arc::clone(&policy);
         let spawn_table = runtime.table.clone();
@@ -196,41 +229,55 @@ impl TunnelRuntime {
                     run_tcp_spawner(tcp_spawn_rx, spawn_policy, spawn_table, spawn_stopped);
                 })?,
         );
-        let mut pump = Pump {
-            device: Arc::clone(&runtime.device),
-            policy,
-            table: runtime.table.clone(),
-            listeners,
+        let shared_tcp = Arc::new(Mutex::new(tcp));
+        let local_ips: Vec<IpAddr> = [
+            Some(settings.ipv4.local),
+            settings.ipv6.map(|address| address.local),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        let queue_count = queues.len();
+        let mut listeners = Some(listeners);
+        for (index, queue_device) in queues.into_iter().enumerate() {
             #[cfg(target_os = "linux")]
-            active_tcp,
-            local_ips: [
-                Some(settings.ipv4.local),
-                settings.ipv6.map(|address| address.local),
-            ]
-            .into_iter()
-            .flatten()
-            .collect(),
-            tcp,
-            tcp_spawner: tcp_spawn_tx,
-            udp,
-            udp_fast,
-            udp_pool,
-            dns: Arc::clone(&runtime.dns_queue),
-            clients: Arc::clone(&runtime.clients),
-            stopped: Arc::clone(&runtime.stopped),
-            mtu,
-            counters: PumpCounters::default(),
-        };
-        runtime.thread = Some(
-            thread::Builder::new()
-                .name("rosetun-tun".into())
-                .spawn(move || pump.run())?,
-        );
+            let active_tcp = Some(ActiveTcpConnector::new()?);
+            let mut pump = Pump {
+                device: queue_device,
+                policy: Arc::clone(&policy),
+                table: runtime.table.clone(),
+                listeners: listeners.take().unwrap_or_default(),
+                #[cfg(target_os = "linux")]
+                active_tcp,
+                local_ips: local_ips.clone(),
+                tcp: Arc::clone(&shared_tcp),
+                tcp_spawner: tcp_spawn_tx.clone(),
+                udp: udp.clone(),
+                udp_fast: Arc::clone(&udp_fast),
+                udp_pool: Arc::clone(&udp_pool),
+                dns: Arc::clone(&runtime.dns_queue),
+                clients: Arc::clone(&runtime.clients),
+                stopped: Arc::clone(&runtime.stopped),
+                mtu,
+                counters: PumpCounters::default(),
+            };
+            let name = if queue_count == 1 {
+                "rosetun-tun".to_owned()
+            } else {
+                format!("rosetun-tun-{index}")
+            };
+            runtime.threads.push(
+                thread::Builder::new()
+                    .name(name)
+                    .spawn(move || pump.run())?,
+            );
+        }
         Ok(runtime)
     }
 
     fn start_udp_worker(
         &mut self,
+        device: Arc<dyn PacketDevice>,
         policy: &Arc<TunnelPolicy>,
         fast: Arc<UdpFastPath>,
         pool: Arc<BufferPool>,
@@ -238,7 +285,7 @@ impl TunnelRuntime {
     ) -> io::Result<SyncSender<Datagram>> {
         let (sender, receiver) = mpsc::sync_channel(UDP_QUEUE);
         let mut pump = UdpPump::new(
-            Arc::clone(&self.device),
+            device,
             Arc::clone(policy),
             self.table.clone(),
             UDP_MAPPINGS,
@@ -295,9 +342,8 @@ impl TunnelRuntime {
     }
 
     pub fn running(&self) -> bool {
-        self.thread
-            .as_ref()
-            .is_some_and(|worker| !worker.is_finished())
+        !self.threads.is_empty()
+            && self.threads.iter().all(|worker| !worker.is_finished())
             && self
                 .udp_thread
                 .as_ref()
@@ -323,13 +369,24 @@ impl TunnelRuntime {
     pub fn shutdown(&mut self) -> io::Result<()> {
         self.stopped.store(true, Ordering::Release);
         self.dns_queue.shutdown();
-        let interrupted = self.device.interrupt();
+        let mut interrupted = Ok(());
+        for queue in &self.queues {
+            if let Err(error) = queue.interrupt()
+                && interrupted.is_ok()
+            {
+                interrupted = Err(error);
+            }
+        }
         self.table.shutdown();
-        let result = self.thread.take().map_or(Ok(()), |worker| {
-            worker
+        let mut result = Ok(());
+        for worker in self.threads.drain(..) {
+            let joined = worker
                 .join()
-                .unwrap_or_else(|_| Err(io::Error::other("tunnel packet worker panicked")))
-        });
+                .unwrap_or_else(|_| Err(io::Error::other("tunnel packet worker panicked")));
+            if joined.is_err() && result.is_ok() {
+                result = joined;
+            }
+        }
         if let Some(worker) = self.tcp_spawn_thread.take() {
             let _ = worker.join();
         }
@@ -354,13 +411,9 @@ impl Pump {
     fn run(&mut self) -> io::Result<()> {
         crate::thread_priority::boost_dataplane_thread();
         let mut frame = vec![0; self.mtu + 1];
-        let (closed_tx, closed_rx) = mpsc::channel();
         while !self.stopped.load(Ordering::Acquire) {
             let now = Instant::now();
-            for peer in closed_rx.try_iter() {
-                self.tcp.close(peer, now);
-            }
-            self.accept(&closed_tx, now);
+            self.accept(now);
             for index in 0..PACKET_BUDGET {
                 let wait = if index == 0 {
                     PUMP_INTERVAL
@@ -393,17 +446,20 @@ impl Pump {
         Ok(())
     }
 
-    fn accept(&mut self, closed: &mpsc::Sender<SocketAddr>, now: Instant) {
+    fn accept(&mut self, now: Instant) {
         #[cfg(target_os = "linux")]
         if let Some(active) = self.active_tcp.as_mut() {
             let mut ready = Vec::new();
             let mut failed = Vec::new();
             active.drain_ready(now, &mut ready, &mut failed);
-            for peer in failed {
-                self.tcp.close(peer, now);
+            if !failed.is_empty() {
+                let mut tcp = self.tcp.lock().unwrap_or_else(PoisonError::into_inner);
+                for peer in failed {
+                    tcp.close(peer, now);
+                }
             }
             for (stream, peer) in ready {
-                self.spawn_tcp_worker(stream, peer, closed, now);
+                self.spawn_tcp_worker(stream, peer, now);
             }
         }
         let mut accepted = Vec::new();
@@ -416,23 +472,25 @@ impl Pump {
             }
         }
         for (stream, peer) in accepted {
-            self.spawn_tcp_worker(stream, peer, closed, now);
+            self.spawn_tcp_worker(stream, peer, now);
         }
     }
 
-    fn spawn_tcp_worker(
-        &mut self,
-        stream: TcpStream,
-        peer: SocketAddr,
-        closed: &mpsc::Sender<SocketAddr>,
-        now: Instant,
-    ) {
-        let Some(flow) = self.tcp.accept(peer) else {
+    fn spawn_tcp_worker(&mut self, stream: TcpStream, peer: SocketAddr, now: Instant) {
+        let Some(flow) = self
+            .tcp
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .accept(peer)
+        else {
             return;
         };
         self.counters.accepted += 1;
         let Some(client) = self.clients.track(&stream, MAX_CLIENTS) else {
-            self.tcp.close(peer, now);
+            self.tcp
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .close(peer, now);
             return;
         };
         if self
@@ -442,11 +500,14 @@ impl Pump {
                 flow,
                 client,
                 peer,
-                closed: closed.clone(),
+                tcp: Arc::clone(&self.tcp),
             })
             .is_err()
         {
-            self.tcp.close(peer, now);
+            self.tcp
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .close(peer, now);
         }
     }
 
@@ -470,35 +531,42 @@ impl Pump {
             let starts_connection = parsed.tcp_starts_connection();
             let is_rst = parsed.tcp_is_rst();
             #[cfg(target_os = "linux")]
-            let redirected = if let Some(active) = self.active_tcp.as_mut() {
-                self.tcp.redirect_in_place_with(
-                    &mut frame[..length],
-                    offset,
-                    flow,
-                    starts_connection,
-                    is_rst,
-                    now,
-                    |local_ip, peer| active.connect(local_ip, peer, now),
-                )
-            } else {
-                self.tcp.redirect_in_place(
-                    &mut frame[..length],
-                    offset,
-                    flow,
-                    starts_connection,
-                    is_rst,
-                    now,
-                )
+            let redirected = {
+                let mut tcp = self.tcp.lock().unwrap_or_else(PoisonError::into_inner);
+                if let Some(active) = self.active_tcp.as_mut() {
+                    tcp.redirect_in_place_with(
+                        &mut frame[..length],
+                        offset,
+                        flow,
+                        starts_connection,
+                        is_rst,
+                        now,
+                        |local_ip, peer| active.connect(local_ip, peer, now),
+                    )
+                } else {
+                    tcp.redirect_in_place(
+                        &mut frame[..length],
+                        offset,
+                        flow,
+                        starts_connection,
+                        is_rst,
+                        now,
+                    )
+                }
             };
             #[cfg(not(target_os = "linux"))]
-            let redirected = self.tcp.redirect_in_place(
-                &mut frame[..length],
-                offset,
-                flow,
-                starts_connection,
-                is_rst,
-                now,
-            );
+            let redirected = self
+                .tcp
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .redirect_in_place(
+                    &mut frame[..length],
+                    offset,
+                    flow,
+                    starts_connection,
+                    is_rst,
+                    now,
+                );
             match redirected {
                 Ok(TcpAction::Forward) => {
                     if self.device.send(&frame[..length]).is_ok() {
@@ -574,13 +642,16 @@ fn run_tcp_spawner(
 ) {
     while let Ok(job) = receiver.recv() {
         if stopped.load(Ordering::Acquire) {
-            let _ = job.closed.send(job.peer);
+            job.tcp
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .close(job.peer, Instant::now());
             continue;
         }
         let policy = Arc::clone(&policy);
         let table = table.clone();
         let stopped = Arc::clone(&stopped);
-        let closed = job.closed.clone();
+        let tcp_fallback = Arc::clone(&job.tcp);
         let peer = job.peer;
         let spawned = thread::Builder::new()
             .name("rosetun-tun-tcp".into())
@@ -588,17 +659,20 @@ fn run_tcp_spawner(
             .spawn(move || {
                 struct PeerCloseGuard {
                     _client: crate::proxy::server::Client,
-                    closed: mpsc::Sender<SocketAddr>,
+                    tcp: Arc<Mutex<MixedTcp>>,
                     peer: SocketAddr,
                 }
                 impl Drop for PeerCloseGuard {
                     fn drop(&mut self) {
-                        let _ = self.closed.send(self.peer);
+                        self.tcp
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .close(self.peer, Instant::now());
                     }
                 }
                 let guard = PeerCloseGuard {
                     _client: job.client,
-                    closed: job.closed,
+                    tcp: job.tcp,
                     peer,
                 };
                 with_handoff_guard(guard, || {
@@ -609,7 +683,10 @@ fn run_tcp_spawner(
                 });
             });
         if spawned.is_err() {
-            let _ = closed.send(peer);
+            tcp_fallback
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .close(peer, Instant::now());
         }
     }
 }

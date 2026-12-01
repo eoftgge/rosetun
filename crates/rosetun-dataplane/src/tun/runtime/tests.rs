@@ -281,11 +281,13 @@ fn a_slow_udp_association_does_not_hold_up_the_tcp_device_reader() {
         #[cfg(target_os = "linux")]
         active_tcp: None,
         local_ips: vec![client.ip()],
-        tcp: MixedTcp::new([TcpRedirect {
-            listener: "192.0.2.1:45000".parse().unwrap(),
-            peer: "192.0.2.2".parse().unwrap(),
-        }])
-        .unwrap(),
+        tcp: Arc::new(Mutex::new(
+            MixedTcp::new([TcpRedirect {
+                listener: "192.0.2.1:45000".parse().unwrap(),
+                peer: "192.0.2.2".parse().unwrap(),
+            }])
+            .unwrap(),
+        )),
         tcp_spawner,
         udp: sender,
         udp_fast,
@@ -553,4 +555,110 @@ fn udp_fast_path_sends_steady_state_datagrams_directly() {
     assert!(!fast.try_send(flow, b"stale", generation + 1));
     stopped.store(true, Ordering::Release);
     udp.shutdown_readers();
+}
+
+#[test]
+fn multi_queue_runtime_spawns_and_interrupts_every_queue_on_shutdown() {
+    use std::sync::atomic::AtomicUsize;
+
+    struct MultiQueueMock {
+        remaining_clones: Arc<AtomicUsize>,
+        interrupts: Arc<AtomicUsize>,
+    }
+
+    impl PacketDevice for MultiQueueMock {
+        fn receive(&self, _packet: &mut [u8], wait: Duration) -> io::Result<usize> {
+            if !wait.is_zero() {
+                thread::sleep(Duration::from_millis(1));
+            }
+            Err(io::Error::from(io::ErrorKind::WouldBlock))
+        }
+
+        fn send(&self, _packet: &[u8]) -> io::Result<()> {
+            Ok(())
+        }
+
+        fn interrupt(&self) -> io::Result<()> {
+            self.interrupts.fetch_add(1, Ordering::AcqRel);
+            Ok(())
+        }
+
+        fn try_clone_queue(&self) -> io::Result<Option<Arc<dyn PacketDevice>>> {
+            let mut current = self.remaining_clones.load(Ordering::Acquire);
+            while current > 0 {
+                match self.remaining_clones.compare_exchange(
+                    current,
+                    current - 1,
+                    Ordering::AcqRel,
+                    Ordering::Acquire,
+                ) {
+                    Ok(_) => {
+                        return Ok(Some(Arc::new(Self {
+                            remaining_clones: Arc::clone(&self.remaining_clones),
+                            interrupts: Arc::clone(&self.interrupts),
+                        })));
+                    }
+                    Err(next) => current = next,
+                }
+            }
+            Ok(None)
+        }
+    }
+
+    let interrupts = Arc::new(AtomicUsize::new(0));
+    let mock: Arc<dyn PacketDevice> = Arc::new(MultiQueueMock {
+        remaining_clones: Arc::new(AtomicUsize::new(2)),
+        interrupts: Arc::clone(&interrupts),
+    });
+    let queues = open_queues(&mock, 4);
+    assert_eq!(queues.len(), 3);
+
+    let stopped = Arc::new(AtomicBool::new(false));
+    let test_policy = policy(true);
+    let table = ConnectionTable::new();
+    let shared_tcp = Arc::new(Mutex::new(
+        MixedTcp::new([TcpRedirect {
+            listener: "192.0.2.1:45000".parse().unwrap(),
+            peer: "192.0.2.2".parse().unwrap(),
+        }])
+        .unwrap(),
+    ));
+    let (udp_tx, _udp_rx) = mpsc::sync_channel(UDP_QUEUE);
+    let (tcp_spawner, _tcp_spawn_rx) = mpsc::sync_channel(MAX_CLIENTS);
+    let udp_fast = Arc::new(UdpFastPath::default());
+    let udp_pool = Arc::new(BufferPool::default());
+    let dns = Arc::new(DnsQueue::new(DNS_QUEUE_CAPACITY));
+    let clients = Arc::new(Clients::default());
+
+    let mut threads = Vec::with_capacity(queues.len());
+    for queue in &queues {
+        let mut pump = Pump {
+            device: Arc::clone(queue),
+            policy: Arc::clone(&test_policy),
+            table: table.clone(),
+            listeners: Vec::new(),
+            #[cfg(target_os = "linux")]
+            active_tcp: None,
+            local_ips: vec!["192.0.2.1".parse().unwrap()],
+            tcp: Arc::clone(&shared_tcp),
+            tcp_spawner: tcp_spawner.clone(),
+            udp: udp_tx.clone(),
+            udp_fast: Arc::clone(&udp_fast),
+            udp_pool: Arc::clone(&udp_pool),
+            dns: Arc::clone(&dns),
+            clients: Arc::clone(&clients),
+            stopped: Arc::clone(&stopped),
+            mtu: 1500,
+            counters: PumpCounters::default(),
+        };
+        threads.push(thread::spawn(move || pump.run()));
+    }
+    stopped.store(true, Ordering::Release);
+    for queue in &queues {
+        queue.interrupt().unwrap();
+    }
+    for worker in threads {
+        worker.join().unwrap().unwrap();
+    }
+    assert_eq!(interrupts.load(Ordering::Acquire), 3);
 }
