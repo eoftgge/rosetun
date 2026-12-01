@@ -107,16 +107,29 @@ pub(crate) struct SettingsState {
     now_ms: u64,
 }
 
+#[derive(PartialEq, Eq)]
+enum QueueSlot {
+    Settings(Discriminant<crate::state::SettingsAction>),
+    Updates(Discriminant<crate::state::UpdatesAction>),
+    Session(Discriminant<crate::state::SessionAction>),
+    Other(Discriminant<Action>),
+}
+
 /// Changes that replace each other's pending value share a slot.
-fn queue_slot(action: &Action) -> Discriminant<Action> {
+fn queue_slot(action: &Action) -> QueueSlot {
     match action {
         Action::Settings(crate::state::SettingsAction::SetDnsPreset(_)) => {
-            discriminant(&Action::Settings(crate::state::SettingsAction::SaveDns))
+            QueueSlot::Settings(discriminant(&crate::state::SettingsAction::SaveDns))
         }
-        Action::Settings(crate::state::SettingsAction::EnableXrayAutoAndConnect) => discriminant(
-            &Action::Settings(crate::state::SettingsAction::SetXray(XrayUse::Auto)),
-        ),
-        action => discriminant(action),
+        Action::Settings(crate::state::SettingsAction::EnableXrayAutoAndConnect) => {
+            QueueSlot::Settings(discriminant(&crate::state::SettingsAction::SetXray(
+                XrayUse::Auto,
+            )))
+        }
+        Action::Settings(inner) => QueueSlot::Settings(discriminant(inner)),
+        Action::Updates(inner) => QueueSlot::Updates(discriminant(inner)),
+        Action::Session(inner) => QueueSlot::Session(discriminant(inner)),
+        other => QueueSlot::Other(discriminant(other)),
     }
 }
 
