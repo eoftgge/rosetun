@@ -687,6 +687,7 @@ connection-mode-proxy = System proxy
 connection-mode-tun-detail = All of this computer's traffic goes through the VPN.
 connection-mode-proxy-detail = Programs that use the system proxy go through the VPN. The rest go direct.
 connection-mode-proxy-strict-detail = Programs that use the system proxy go through the VPN. The rest have no network.
+connection-mode-proxy-rules-hint = Unavailable while rules by program are enabled.
 local-proxy-port = Port
 local-proxy-port-invalid = Enter a port from 1024 to 65535.
 share-on-lan = Access from the local network

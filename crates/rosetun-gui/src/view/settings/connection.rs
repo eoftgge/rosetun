@@ -38,13 +38,32 @@ pub(super) fn connection_mode(ui: &mut egui::Ui, state: &mut State, actions: &mu
             },
             None,
             |ui| {
+                let tun_label = tr!("connection-mode-tun");
+                let proxy_label = tr!("connection-mode-proxy");
+                let proxy_blocked = state.system_proxy_blocked_by_rules();
+                let proxy_hint = tr!("connection-mode-proxy-rules-hint");
                 let options = [
-                    (ConnectionMode::Tun, tr!("connection-mode-tun")),
-                    (ConnectionMode::SystemProxy, tr!("connection-mode-proxy")),
+                    widgets::SegmentOption {
+                        value: ConnectionMode::Tun,
+                        label: &tun_label,
+                        enabled: true,
+                        hint: None,
+                    },
+                    widgets::SegmentOption {
+                        value: ConnectionMode::SystemProxy,
+                        label: &proxy_label,
+                        enabled: !proxy_blocked,
+                        hint: proxy_blocked.then_some(proxy_hint.as_str()),
+                    },
                 ];
-                if let Some(chosen) =
-                    widgets::segmented(ui, "connection_mode", mode, &options, false, editable)
-                {
+                if let Some(chosen) = widgets::segmented_options(
+                    ui,
+                    "connection_mode",
+                    mode,
+                    &options,
+                    false,
+                    editable,
+                ) {
                     actions.push(Action::SetConnectionMode(chosen));
                 }
             },
@@ -434,7 +453,6 @@ pub(super) fn dns(ui: &mut egui::Ui, state: &mut State, actions: &mut Vec<Action
                     .small()
                     .color(theme::palette().text_dim),
             );
-            apply_note(ui, state, SessionPart::Dns, actions);
         });
     });
 }

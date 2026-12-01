@@ -137,23 +137,31 @@ fn undo_notice(ctx: &egui::Context, state: &State, actions: &mut Vec<Action>) ->
         UndoNotice::Reverted => tr!("rules-reverted"),
     };
     let undo = tr!("undo");
-    let apply = tr!("apply");
+    let apply_now = tr!("apply-now");
     let apply_hint = tr!("apply-hint-live");
-    let mut choices = vec![widgets::NoticeAction {
+    let apply = (state.can_apply() && state.pending_reconnect(SessionPart::Rules)).then_some(
+        widgets::NoticeAction {
+            label: &apply_now,
+            hint: Some(&apply_hint),
+            enabled: true,
+        },
+    );
+    let secondary = Some(widgets::NoticeAction {
         label: &undo,
         hint: None,
         enabled: state.can_undo_rules(),
-    }];
-    if state.can_apply() && state.pending_reconnect(SessionPart::Rules) {
-        choices.push(widgets::NoticeAction {
-            label: &apply,
-            hint: Some(&apply_hint),
-            enabled: true,
-        });
-    }
-    match widgets::action_notice(ctx, "rules_undo_notice", &text, &choices) {
-        Some(0) => actions.push(Action::UndoRules),
-        Some(_) => actions.push(Action::Apply),
+    });
+    match widgets::pending_notice(
+        ctx,
+        "rules_undo_notice",
+        widgets::PendingNotice {
+            text: &text,
+            apply,
+            secondary,
+        },
+    ) {
+        Some(widgets::PendingNoticeClick::Apply) => actions.push(Action::Apply),
+        Some(widgets::PendingNoticeClick::Secondary) => actions.push(Action::UndoRules),
         None => {}
     }
     true
@@ -196,31 +204,28 @@ fn show_apply_notice(
     let apply_now = tr!("apply-now");
     let revert = tr!("revert-rules");
     let revert_hint = tr!("revert-rules-hint");
-    let mut choices = Vec::new();
-    let mut apply_index = None;
-    let mut revert_index = None;
-    if can_revert {
-        revert_index = Some(choices.len());
-        choices.push(widgets::NoticeAction {
-            label: &revert,
-            hint: Some(&revert_hint),
-            enabled: true,
-        });
-    }
-    if can_apply {
-        apply_index = Some(choices.len());
-        choices.push(widgets::NoticeAction {
-            label: &apply_now,
-            hint: Some(apply_hint),
-            enabled: true,
-        });
-    }
-    if let Some(clicked) = widgets::action_notice(ctx, "rules_apply_notice", &text, &choices) {
-        if apply_index == Some(clicked) {
-            actions.push(Action::Apply);
-        } else if revert_index == Some(clicked) {
-            actions.push(Action::RevertRules);
-        }
+    let apply = can_apply.then_some(widgets::NoticeAction {
+        label: &apply_now,
+        hint: Some(apply_hint),
+        enabled: true,
+    });
+    let secondary = can_revert.then_some(widgets::NoticeAction {
+        label: &revert,
+        hint: Some(&revert_hint),
+        enabled: true,
+    });
+    match widgets::pending_notice(
+        ctx,
+        "rules_apply_notice",
+        widgets::PendingNotice {
+            text: &text,
+            apply,
+            secondary,
+        },
+    ) {
+        Some(widgets::PendingNoticeClick::Apply) => actions.push(Action::Apply),
+        Some(widgets::PendingNoticeClick::Secondary) => actions.push(Action::RevertRules),
+        None => {}
     }
 }
 

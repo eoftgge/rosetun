@@ -37,6 +37,13 @@ pub(crate) fn segmented_width<T, L: AsRef<str>>(ui: &egui::Ui, options: &[(T, L)
         + 8.0
 }
 
+pub(crate) struct SegmentOption<'a, T> {
+    pub(crate) value: T,
+    pub(crate) label: &'a str,
+    pub(crate) enabled: bool,
+    pub(crate) hint: Option<&'a str>,
+}
+
 /// Options side by side on one track. Returns the option the user clicked
 /// when it differs from `selected`.
 pub(crate) fn segmented<T: Copy + PartialEq, L: AsRef<str>>(
@@ -47,20 +54,37 @@ pub(crate) fn segmented<T: Copy + PartialEq, L: AsRef<str>>(
     fill_width: bool,
     enabled: bool,
 ) -> Option<T> {
+    let items: Vec<_> = options
+        .iter()
+        .map(|(value, label)| SegmentOption {
+            value: *value,
+            label: label.as_ref(),
+            enabled: true,
+            hint: None,
+        })
+        .collect();
+    segmented_options(ui, id_salt, selected, &items, fill_width, enabled)
+}
+
+/// Options side by side on one track, with per-option availability and hover hints.
+pub(crate) fn segmented_options<T: Copy + PartialEq>(
+    ui: &mut egui::Ui,
+    id_salt: impl std::hash::Hash + std::fmt::Debug,
+    selected: T,
+    options: &[SegmentOption<'_, T>],
+    fill_width: bool,
+    enabled: bool,
+) -> Option<T> {
     if options.is_empty() {
         return None;
     }
-    let enabled = enabled && ui.is_enabled();
+    let track_enabled = enabled && ui.is_enabled();
     let font = TextStyle::Button.resolve(ui.style());
     let natural: Vec<_> = options
         .iter()
-        .map(|(_, label)| {
+        .map(|option| {
             ui.painter()
-                .layout_no_wrap(
-                    label.as_ref().to_owned(),
-                    font.clone(),
-                    theme::palette().text,
-                )
+                .layout_no_wrap(option.label.to_owned(), font.clone(), theme::palette().text)
                 .size()
                 .x
                 + 28.0
@@ -73,8 +97,8 @@ pub(crate) fn segmented<T: Copy + PartialEq, L: AsRef<str>>(
     );
     let width = widths.iter().sum::<f32>() + 2.0 * (options.len() - 1) as f32 + 8.0;
     let (track, _) = ui.allocate_exact_size(egui::vec2(width, 38.0), egui::Sense::hover());
-    let faded = |color: Color32| {
-        if enabled {
+    let fade = |color: Color32, is_enabled: bool| {
+        if is_enabled {
             color
         } else {
             theme::alpha::fade(color, theme::alpha::DISABLED_ALPHA)
@@ -83,66 +107,84 @@ pub(crate) fn segmented<T: Copy + PartialEq, L: AsRef<str>>(
     ui.painter().rect(
         track,
         CornerRadius::same(RADIUS),
-        faded(theme::palette().bg),
-        Stroke::new(theme::stroke::HAIRLINE, faded(theme::palette().border)),
+        fade(theme::palette().bg, track_enabled),
+        Stroke::new(
+            theme::stroke::HAIRLINE,
+            fade(theme::palette().border, track_enabled),
+        ),
         egui::StrokeKind::Inside,
     );
     let mut x = track.left() + 4.0;
     let id = ui.make_persistent_id(id_salt);
     let mut clicked = None;
-    for (index, ((value, label), width)) in options.iter().zip(widths).enumerate() {
+    for (index, (option, width)) in options.iter().zip(widths).enumerate() {
+        let option_enabled = track_enabled && option.enabled;
         let rect =
             egui::Rect::from_min_size(egui::pos2(x, track.top() + 4.0), egui::vec2(width, 30.0));
         let response = ui.interact(
             rect,
             id.with(index),
-            if enabled {
+            if option_enabled {
                 egui::Sense::click()
             } else {
                 egui::Sense::hover()
             },
         );
-        let active = *value == selected;
+        let active = option.value == selected;
         response.widget_info(|| {
-            egui::WidgetInfo::selected(egui::Role::Button, enabled, active, label.as_ref())
+            egui::WidgetInfo::selected(egui::Role::Button, option_enabled, active, option.label)
         });
-        if enabled && response.clicked() && !active {
-            clicked = Some(*value);
+        if option_enabled && response.clicked() && !active {
+            clicked = Some(option.value);
         }
-        let hovered = enabled && response.hovered();
+        let hovered = option_enabled && response.hovered();
         if active || hovered {
             ui.painter().rect_filled(
                 rect,
                 CornerRadius::same(RADIUS_INNER),
-                faded(if active {
-                    theme::palette().accent_base
-                } else {
-                    theme::palette().border
-                }),
+                fade(
+                    if active {
+                        theme::palette().accent_base
+                    } else {
+                        theme::palette().border
+                    },
+                    option_enabled || active && track_enabled,
+                ),
             );
         }
         if response.has_focus() {
             ui.painter().rect_stroke(
                 rect,
                 CornerRadius::same(RADIUS_INNER),
-                Stroke::new(theme::stroke::HAIRLINE, faded(theme::palette().text)),
+                Stroke::new(
+                    theme::stroke::HAIRLINE,
+                    fade(theme::palette().text, option_enabled),
+                ),
                 egui::StrokeKind::Inside,
             );
         }
-        let color = faded(if active {
-            theme::palette().on_accent
-        } else if hovered {
-            theme::palette().text
-        } else {
-            theme::palette().text_muted
-        });
+        let color = fade(
+            if active {
+                theme::palette().on_accent
+            } else if hovered {
+                theme::palette().text
+            } else {
+                theme::palette().text_muted
+            },
+            option_enabled || active && track_enabled,
+        );
         let galley = ui
             .painter()
-            .layout_no_wrap(label.as_ref().to_owned(), font.clone(), color);
+            .layout_no_wrap(option.label.to_owned(), font.clone(), color);
         ui.painter()
             .galley(rect.center() - galley.size() / 2.0, galley, color);
-        if enabled {
-            response.on_hover_cursor(egui::CursorIcon::PointingHand);
+        let response = if option_enabled {
+            response.on_hover_cursor(egui::CursorIcon::PointingHand)
+        } else {
+            response
+        };
+        if let Some(hint) = option.hint {
+            response.on_hover_text(hint);
         }
         x += width + 2.0;
     }

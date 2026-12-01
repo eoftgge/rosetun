@@ -648,13 +648,20 @@ fn ctrl_z_undoes_and_ctrl_shift_z_or_ctrl_y_redo() {
 }
 
 #[test]
-fn pending_apply_notice_shows_apply_and_revert_in_bottom_pill() {
+fn pending_apply_notice_shows_apply_before_revert_in_bottom_pill() {
     let mut screen = crate::test_ui::TestScreen::new(egui::vec2(960.0, 640.0));
     let mut actions = Vec::new();
     let shown = screen.settle(|ui| show_apply_notice(ui.ctx(), true, true, "hint", &mut actions));
-    assert!(shown.iter().any(|(text, _)| *text == tr!("apply-on-leave")));
-    assert!(shown.iter().any(|(text, _)| *text == tr!("apply-now")));
-    assert!(shown.iter().any(|(text, _)| *text == tr!("revert-rules")));
+    let left = |label: String| {
+        shown
+            .iter()
+            .find(|(text, _)| *text == label)
+            .unwrap_or_else(|| panic!("missing {label:?} in {shown:?}"))
+            .1
+            .left()
+    };
+    assert!(left(tr!("apply-on-leave")) < left(tr!("apply-now")));
+    assert!(left(tr!("apply-now")) < left(tr!("revert-rules")));
 
     screen.click_text(&tr!("apply-now"), |ui| {
         show_apply_notice(ui.ctx(), true, true, "hint", &mut actions);

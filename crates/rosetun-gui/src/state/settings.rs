@@ -211,6 +211,13 @@ impl State {
         self.differs_from_session(|running, saved| running.connection_mode != saved.connection_mode)
     }
 
+    pub(crate) fn settings_have_live_apply(&self) -> bool {
+        self.session_up()
+            && self.can_apply()
+            && (self.pending_reconnect(SessionPart::Dns)
+                || self.pending_reconnect(SessionPart::Fragment))
+    }
+
     pub(crate) fn settings_need_reconnect(&self) -> bool {
         self.connection_mode_next_connect()
             || self.allow_lan_next_connect()
@@ -641,7 +648,11 @@ impl State {
                 }
             }
             Action::SetConnectionMode(mode) => {
-                if self.can_edit_settings() && self.config.settings.connection_mode != mode {
+                if self.can_edit_settings()
+                    && self.config.settings.connection_mode != mode
+                    && !(mode == rosetun_config::ConnectionMode::SystemProxy
+                        && self.system_proxy_blocked_by_rules())
+                {
                     return self.start_settings(Job::Setting(SettingChange::ConnectionMode(mode)));
                 }
             }

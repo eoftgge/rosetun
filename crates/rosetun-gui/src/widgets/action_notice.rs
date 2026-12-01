@@ -9,6 +9,38 @@ pub(crate) struct NoticeAction<'a> {
     pub(crate) enabled: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PendingNoticeClick {
+    Apply,
+    Secondary,
+}
+
+/// Standardized bottom notice for pending changes. Actions always appear in a
+/// fixed order: primary apply first, then the secondary undo/revert action.
+pub(crate) struct PendingNotice<'a> {
+    pub(crate) text: &'a str,
+    pub(crate) apply: Option<NoticeAction<'a>>,
+    pub(crate) secondary: Option<NoticeAction<'a>>,
+}
+
+pub(crate) fn pending_notice(
+    ctx: &egui::Context,
+    id: &str,
+    notice: PendingNotice<'_>,
+) -> Option<PendingNoticeClick> {
+    let mut actions = Vec::with_capacity(2);
+    let mut slots = Vec::with_capacity(2);
+    if let Some(apply) = notice.apply {
+        actions.push(apply);
+        slots.push(PendingNoticeClick::Apply);
+    }
+    if let Some(secondary) = notice.secondary {
+        actions.push(secondary);
+        slots.push(PendingNoticeClick::Secondary);
+    }
+    action_notice(ctx, id, notice.text, &actions).map(|index| slots[index])
+}
+
 /// A short notice at the bottom of the window with actions after it, as
 /// "Rule deleted · Undo · Apply". Returns the index of the clicked action.
 pub(crate) fn action_notice(

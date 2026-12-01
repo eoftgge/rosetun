@@ -702,6 +702,7 @@ connection-mode-proxy = Системный прокси
 connection-mode-tun-detail = Через VPN идёт весь трафик компьютера.
 connection-mode-proxy-detail = Через VPN идут программы, которые используют системный прокси. Остальные напрямую.
 connection-mode-proxy-strict-detail = Через VPN идут программы, которые используют системный прокси. Остальные без сети.
+connection-mode-proxy-rules-hint = Недоступно, пока включены правила для программ.
 local-proxy-port = Порт
 local-proxy-port-invalid = Введите порт от 1024 до 65535.
 share-on-lan = Доступ из локальной сети

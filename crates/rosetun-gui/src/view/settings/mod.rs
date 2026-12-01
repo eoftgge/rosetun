@@ -16,7 +16,7 @@ use rosetun_core::{CheckKind, CheckStatus, DnsPreset};
 use crate::brand;
 use crate::errors;
 use crate::icons::{self, Icon};
-use crate::state::{AboutFolder, Action, SessionPart, SettingsSection, State, now_unix};
+use crate::state::{AboutFolder, Action, SettingsSection, State, now_unix};
 use crate::{constants, i18n, theme, widgets};
 
 use about::about;
@@ -58,15 +58,45 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &mut State, actions: &mut Vec<Actio
         SettingsSection::Service => service(ui, state, actions),
         SettingsSection::About => about(ui, state, actions),
     });
-    settings_reconnect_notice(ui.ctx(), state);
+    settings_pending_notice(ui.ctx(), state, actions);
 }
 
-fn settings_reconnect_notice(ctx: &egui::Context, state: &State) {
+fn settings_pending_notice(ctx: &egui::Context, state: &State, actions: &mut Vec<Action>) {
+    if state.settings_have_live_apply() {
+        let text = tr!("apply-on-leave");
+        let apply_now = tr!("apply-now");
+        let apply_hint = tr!("apply-hint-live");
+        if widgets::pending_notice(
+            ctx,
+            "settings_apply_notice",
+            widgets::PendingNotice {
+                text: &text,
+                apply: Some(widgets::NoticeAction {
+                    label: &apply_now,
+                    hint: Some(&apply_hint),
+                    enabled: true,
+                }),
+                secondary: None,
+            },
+        ) == Some(widgets::PendingNoticeClick::Apply)
+        {
+            actions.push(Action::Apply);
+        }
+        return;
+    }
     if !state.settings_need_reconnect() {
         return;
     }
     let text = tr!("next-connect");
-    widgets::action_notice(ctx, "settings_reconnect_notice", &text, &[]);
+    widgets::pending_notice(
+        ctx,
+        "settings_reconnect_notice",
+        widgets::PendingNotice {
+            text: &text,
+            apply: None,
+            secondary: None,
+        },
+    );
 }
 
 fn general(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) {
@@ -288,25 +318,3 @@ fn desktop(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) {
 
 /// Wide enough for five digits.
 const LOCAL_PROXY_PORT_WIDTH: f32 = 96.0;
-
-/// TUN or the system proxy, and in the proxy mode its port and who may use it.
-/// The proxy's rows open and close as other sections do, and the caption fades
-/// "Not applied · Apply" under a setting that a running session can pick up right away.
-fn apply_note(ui: &mut egui::Ui, state: &State, part: SessionPart, actions: &mut Vec<Action>) {
-    if !state.session_up() || !state.pending_reconnect(part) || !state.can_apply() {
-        return;
-    }
-    let muted = theme::palette().text_muted;
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 0.0;
-        ui.label(RichText::new(tr!("apply-on-leave")).small().color(muted));
-        ui.label(RichText::new(tr!("apply-separator")).small().color(muted));
-        let hint = tr!("apply-hint-live");
-        if widgets::link(ui, &tr!("apply-now"), true)
-            .on_hover_text(hint)
-            .clicked()
-        {
-            actions.push(Action::Apply);
-        }
-    });
-}

@@ -26,7 +26,6 @@ pub(super) fn fragment(ui: &mut egui::Ui, state: &mut State, actions: &mut Vec<A
         if enabled {
             card.body(|ui| {
                 fragment_form(ui, state, editable, actions);
-                apply_note(ui, state, SessionPart::Fragment, actions);
             });
         }
     });

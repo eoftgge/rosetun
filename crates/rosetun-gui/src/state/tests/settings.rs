@@ -1401,6 +1401,49 @@ fn a_change_of_mode_waits_until_an_explicit_protected_apply() {
 }
 
 #[test]
+fn system_proxy_mode_is_blocked_while_program_rules_are_enabled() {
+    use rosetun_config::{ProcessMatch, Rule, RuleId, RuleMatcher, RuleTarget};
+
+    let mut state = connected_state_for_apply();
+    assert!(!state.system_proxy_blocked_by_rules());
+
+    state.config.rule_sets[0].rules.push(Rule {
+        id: RuleId::new("disabled-app"),
+        enabled: false,
+        matcher: RuleMatcher::Process(ProcessMatch::Name("app.exe".into())),
+        target: RuleTarget::Direct,
+        exit: None,
+    });
+    assert!(!state.system_proxy_blocked_by_rules());
+
+    state.config.rule_sets[0].rules.push(Rule {
+        id: RuleId::new("grouped-app"),
+        enabled: true,
+        matcher: RuleMatcher::Group {
+            name: "Apps".into(),
+            items: vec![RuleMatcher::Process(ProcessMatch::Name("game.exe".into()))],
+        },
+        target: RuleTarget::Direct,
+        exit: None,
+    });
+    assert!(state.system_proxy_blocked_by_rules());
+    assert!(
+        state
+            .act(Action::SetConnectionMode(ConnectionMode::SystemProxy))
+            .is_none()
+    );
+
+    // Switching back to TUN remains allowed even if already in proxy mode.
+    state.config.settings.connection_mode = ConnectionMode::SystemProxy;
+    assert!(matches!(
+        state.act(Action::SetConnectionMode(ConnectionMode::Tun)),
+        Some(Job::Setting(SettingChange::ConnectionMode(
+            ConnectionMode::Tun
+        )))
+    ));
+}
+
+#[test]
 fn a_change_of_mode_without_a_session_waits_for_the_next_connect() {
     let mut state = State {
         config_ready: true,

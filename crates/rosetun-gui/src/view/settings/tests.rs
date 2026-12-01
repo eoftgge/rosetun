@@ -884,20 +884,23 @@ mod pending_notice_tests {
     }
 
     #[test]
-    fn settings_reconnect_notice_appears_without_reconnect_action() {
+    fn settings_pending_notice_shows_live_apply_or_next_connect() {
         let (size, _) = WINDOWS[0];
         let mut clean = connected(ConnectionState::Connected);
+        let mut actions = Vec::new();
         let none = TestScreen::new(size).settle(|ui| {
-            settings_reconnect_notice(ui.ctx(), &clean);
+            settings_pending_notice(ui.ctx(), &clean, &mut actions);
         });
         assert!(!none.iter().any(|(text, _)| *text == tr!("next-connect")));
+        assert!(!none.iter().any(|(text, _)| *text == tr!("apply-on-leave")));
 
         clean.config.settings.allow_lan = false;
         assert!(clean.settings_need_reconnect());
         let shown = TestScreen::new(size).settle(|ui| {
-            settings_reconnect_notice(ui.ctx(), &clean);
+            settings_pending_notice(ui.ctx(), &clean, &mut actions);
         });
         assert!(shown.iter().any(|(text, _)| *text == tr!("next-connect")));
+        assert!(!shown.iter().any(|(text, _)| *text == tr!("apply-now")));
     }
 
     #[test]
