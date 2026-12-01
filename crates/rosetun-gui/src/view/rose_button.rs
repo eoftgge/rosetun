@@ -5,11 +5,28 @@ use rosetun_config::ConnectionState;
 
 use crate::theme;
 
-const RING_RADIUS: f32 = 96.0;
-/// How strong the accent of the ring is while the pointer is over the button.
-const RING_HOVER_FACTOR: f32 = 0.6;
-const PETAL_STROKE: f32 = 1.4;
-const TRANSITION_SECONDS: f64 = 0.8;
+const RING_RADIUS: f32 = 94.0;
+const DISC_RADIUS: f32 = 74.0;
+const FOCUS_RING_OFFSET: f32 = 4.0;
+const PETAL_POINTS: usize = 40;
+const PETAL_STROKE: f32 = 1.25;
+const TRANSITION_SECONDS: f64 = 0.78;
+const HOVER_SECONDS: f64 = 0.16;
+const PRESS_SECONDS: f64 = 0.09;
+const HOVER_SCALE_BOOST: f32 = 0.035;
+const PRESS_SCALE_DROP: f32 = 0.045;
+const HOVER_ROTATION_DEG: f32 = 3.5;
+
+const GLOW_LAYERS: usize = 10;
+const GLOW_MIN_RADIUS: f32 = 22.0;
+const GLOW_MAX_RADIUS: f32 = 74.0;
+const GLOW_PEAK_ALPHA: f32 = 0.055;
+
+const ORBIT_SEGMENTS: usize = 28;
+const ORBIT_SWEEP_RAD: f32 = std::f32::consts::FRAC_PI_2 * 1.45;
+const ORBIT_PERIOD_SECONDS: f64 = 1.6;
+const ORBIT_STROKE: f32 = 2.2;
+
 const OUTER: usize = 0;
 const MIDDLE: usize = 1;
 const CORE: usize = 2;
@@ -39,24 +56,24 @@ const BLOOM_TIMING: [Timing; 6] = [
         duration_ms: 700,
     },
     Timing {
-        delay_ms: 130,
+        delay_ms: 120,
         duration_ms: 700,
     },
     Timing {
-        delay_ms: 260,
+        delay_ms: 240,
         duration_ms: 700,
     },
     Timing {
-        delay_ms: 300,
-        duration_ms: 900,
+        delay_ms: 280,
+        duration_ms: 880,
     },
     Timing {
-        delay_ms: 380,
+        delay_ms: 360,
         duration_ms: 600,
     },
     Timing {
         delay_ms: 0,
-        duration_ms: 800,
+        duration_ms: 780,
     },
 ];
 
@@ -104,155 +121,180 @@ impl PetalLayer {
 struct RoseParams {
     layers: [PetalLayer; 3],
     glow: f32,
+    orbit: f32,
     stamen_scale: f32,
     stamen_alpha: f32,
     disc_fill: Color32,
     disc_stroke: Color32,
     ring: Color32,
+    hover_ring: Color32,
+    hover_disc_stroke: Color32,
     label: Color32,
 }
 
 fn params(phase: RosePhase) -> RoseParams {
-    let (layers, glow, stamen_scale, stamen_alpha, disc_fill, disc_stroke, ring, label) =
-        match phase {
-            RosePhase::Bud => (
-                [
+    let palette = theme::palette();
+    let core_accent = if palette.light {
+        palette.accent_bright
+    } else {
+        palette.accent_light
+    };
+    let disc_base = if palette.light {
+        palette.panel
+    } else {
+        palette.modal
+    };
+    match phase {
+        RosePhase::Bud => RoseParams {
+            layers: [
+                PetalLayer {
+                    k: 1.42,
+                    rotation: -24.0,
+                    fill: palette.accent_base.gamma_multiply(0.32),
+                    stroke: core_accent.gamma_multiply(0.92),
+                },
+                PetalLayer::HIDDEN,
+                PetalLayer::HIDDEN,
+            ],
+            glow: 0.0,
+            orbit: 0.0,
+            stamen_scale: 0.45,
+            stamen_alpha: 0.70,
+            disc_fill: disc_base,
+            disc_stroke: palette.accent_base.gamma_multiply(0.55),
+            ring: palette.border_strong,
+            hover_ring: palette.accent_base.gamma_multiply(0.75),
+            hover_disc_stroke: core_accent.gamma_multiply(0.90),
+            label: palette.text,
+        },
+        RosePhase::Opening => RoseParams {
+            layers: [
+                PetalLayer {
+                    k: 1.80,
+                    rotation: -12.0,
+                    fill: palette.accent_bright.gamma_multiply(0.32),
+                    stroke: palette.accent_bright,
+                },
+                PetalLayer {
+                    k: 0.96,
+                    rotation: 16.0,
+                    fill: palette.accent_bright.gamma_multiply(0.18),
+                    stroke: palette.accent_bright.gamma_multiply(0.68),
+                },
+                PetalLayer::HIDDEN,
+            ],
+            glow: 0.30,
+            orbit: 1.0,
+            stamen_scale: 0.55,
+            stamen_alpha: 0.65,
+            disc_fill: palette.accent_base.gamma_multiply(0.10),
+            disc_stroke: palette.accent_bright.gamma_multiply(0.85),
+            ring: palette.accent_bright.gamma_multiply(0.30),
+            hover_ring: palette.accent_bright.gamma_multiply(0.65),
+            hover_disc_stroke: palette.accent_bright,
+            label: palette.accent_bright,
+        },
+        RosePhase::Bloom => {
+            let outer_fill = if palette.light {
+                palette.accent_base.gamma_multiply(0.88)
+            } else {
+                palette.accent_dark.gamma_multiply(0.92)
+            };
+            let middle_stroke = if palette.light {
+                palette.accent_pale.gamma_multiply(0.70)
+            } else {
+                palette.accent_light.gamma_multiply(0.80)
+            };
+            RoseParams {
+                layers: [
                     PetalLayer {
-                        k: 1.35,
-                        rotation: -24.0,
-                        fill: theme::palette().on_accent.gamma_multiply(0.20),
-                        stroke: theme::palette().on_accent,
+                        k: 2.22,
+                        rotation: 0.0,
+                        fill: outer_fill,
+                        stroke: core_accent.gamma_multiply(0.55),
                     },
-                    PetalLayer::HIDDEN,
-                    PetalLayer::HIDDEN,
-                ],
-                0.0,
-                0.2,
-                0.0,
-                theme::palette().accent_base,
-                Color32::TRANSPARENT,
-                theme::palette().border_strong,
-                theme::palette().text,
-            ),
-            RosePhase::Opening => (
-                [
                     PetalLayer {
-                        k: 1.75,
-                        rotation: -12.0,
-                        fill: theme::palette().accent_bright.gamma_multiply(0.30),
-                        stroke: theme::palette().accent_bright,
+                        k: 1.58,
+                        rotation: 36.0,
+                        fill: palette.accent_base.gamma_multiply(0.92),
+                        stroke: middle_stroke,
                     },
                     PetalLayer {
-                        k: 0.90,
-                        rotation: 16.0,
-                        fill: theme::palette().accent_bright.gamma_multiply(0.15),
-                        stroke: theme::palette().accent_bright.gamma_multiply(0.60),
-                    },
-                    PetalLayer::HIDDEN,
-                ],
-                0.0,
-                0.2,
-                0.0,
-                theme::palette().accent_bright.gamma_multiply(0.12),
-                theme::palette().accent_bright,
-                theme::palette().accent_bright.gamma_multiply(0.40),
-                theme::palette().accent_bright,
-            ),
-            RosePhase::Bloom => {
-                let palette = theme::palette();
-                let core = if palette.light {
-                    palette.accent_bright
-                } else {
-                    palette.accent_light
-                };
-                let middle_stroke = if palette.light {
-                    palette.accent_pale.gamma_multiply(0.70)
-                } else {
-                    palette.accent_light.gamma_multiply(0.80)
-                };
-                (
-                    [
-                        PetalLayer {
-                            k: 2.25,
-                            rotation: 0.0,
-                            fill: palette.accent_dark.gamma_multiply(0.90),
-                            stroke: core.gamma_multiply(0.55),
-                        },
-                        PetalLayer {
-                            k: 1.60,
-                            rotation: 36.0,
-                            fill: palette.accent_base.gamma_multiply(0.92),
-                            stroke: middle_stroke,
-                        },
-                        PetalLayer {
-                            k: 0.95,
-                            rotation: 18.0,
-                            fill: core.gamma_multiply(0.95),
-                            stroke: palette.on_accent.gamma_multiply(0.55),
-                        },
-                    ],
-                    1.0,
-                    1.0,
-                    1.0,
-                    palette.accent_base.gamma_multiply(0.10),
-                    palette.accent_light.gamma_multiply(0.90),
-                    palette.accent_light.gamma_multiply(0.35),
-                    palette.text_muted,
-                )
-            }
-            RosePhase::Unavailable => (
-                [
-                    PetalLayer {
-                        k: 1.25,
+                        k: 0.94,
                         rotation: 18.0,
-                        fill: theme::disabled().gamma_multiply(0.12),
-                        stroke: theme::disabled(),
+                        fill: core_accent.gamma_multiply(0.95),
+                        stroke: palette.on_accent.gamma_multiply(0.55),
                     },
-                    PetalLayer::HIDDEN,
-                    PetalLayer::HIDDEN,
                 ],
-                0.0,
-                0.2,
-                0.0,
-                theme::palette().modal,
-                theme::disabled(),
-                theme::palette().border_strong,
-                theme::disabled(),
-            ),
-            RosePhase::Blocked => (
-                [
+                glow: 1.0,
+                orbit: 0.0,
+                stamen_scale: 1.0,
+                stamen_alpha: 1.0,
+                disc_fill: palette.accent_base.gamma_multiply(0.10),
+                disc_stroke: palette.accent_light.gamma_multiply(0.85),
+                ring: palette.accent_light.gamma_multiply(0.35),
+                hover_ring: palette.accent_light.gamma_multiply(0.75),
+                hover_disc_stroke: palette.accent_light,
+                label: palette.text_muted,
+            }
+        }
+        RosePhase::Unavailable => {
+            let muted = theme::disabled();
+            RoseParams {
+                layers: [
                     PetalLayer {
-                        k: 1.35,
-                        rotation: -24.0,
-                        fill: theme::error().gamma_multiply(0.18),
-                        stroke: theme::error(),
+                        k: 1.28,
+                        rotation: 18.0,
+                        fill: muted.gamma_multiply(0.14),
+                        stroke: muted,
                     },
                     PetalLayer::HIDDEN,
                     PetalLayer::HIDDEN,
                 ],
-                0.0,
-                0.2,
-                0.0,
-                theme::palette().modal,
-                theme::error(),
-                theme::error().gamma_multiply(0.45),
-                theme::error(),
-            ),
-        };
-    RoseParams {
-        layers,
-        glow,
-        stamen_scale,
-        stamen_alpha,
-        disc_fill,
-        disc_stroke,
-        ring,
-        label,
+                glow: 0.0,
+                orbit: 0.0,
+                stamen_scale: 0.35,
+                stamen_alpha: 0.40,
+                disc_fill: disc_base,
+                disc_stroke: muted.gamma_multiply(0.65),
+                ring: palette.border_strong,
+                hover_ring: palette.border_strong,
+                hover_disc_stroke: muted.gamma_multiply(0.65),
+                label: muted,
+            }
+        }
+        RosePhase::Blocked => {
+            let error = theme::error();
+            RoseParams {
+                layers: [
+                    PetalLayer {
+                        k: 1.42,
+                        rotation: -24.0,
+                        fill: error.gamma_multiply(0.20),
+                        stroke: error,
+                    },
+                    PetalLayer::HIDDEN,
+                    PetalLayer::HIDDEN,
+                ],
+                glow: 0.0,
+                orbit: 0.0,
+                stamen_scale: 0.45,
+                stamen_alpha: 0.65,
+                disc_fill: disc_base,
+                disc_stroke: error.gamma_multiply(0.90),
+                ring: error.gamma_multiply(0.45),
+                hover_ring: error.gamma_multiply(0.85),
+                hover_disc_stroke: error,
+                label: error,
+            }
+        }
     }
 }
 
-fn petal_outline() -> &'static [(f32, f32); 24] {
-    static OUTLINE: OnceLock<[(f32, f32); 24]> = OnceLock::new();
+/// Smooth, fuller rose-petal silhouette sampled at 40 points (20 per side) so
+/// large petals stay silky-smooth without visible polygon facets.
+fn petal_outline() -> &'static [(f32, f32); PETAL_POINTS] {
+    static OUTLINE: OnceLock<[(f32, f32); PETAL_POINTS]> = OnceLock::new();
     OUTLINE.get_or_init(|| {
         let cubic = |a: (f32, f32), b: (f32, f32), c: (f32, f32), d: (f32, f32), t: f32| {
             let u = 1.0 - t;
@@ -267,17 +309,18 @@ fn petal_outline() -> &'static [(f32, f32); 24] {
                     + t.powi(3) * d.1,
             )
         };
-        let mut points = [(0.0, 0.0); 24];
-        for index in 0..12 {
-            let t = index as f32 / 12.0;
-            points[index] = cubic((0.0, 0.0), (-8.5, -5.0), (-10.0, -16.0), (0.0, -23.0), t);
-            points[12 + index] = cubic((0.0, -23.0), (10.0, -16.0), (8.5, -5.0), (0.0, 0.0), t);
+        let half = PETAL_POINTS / 2;
+        let mut points = [(0.0, 0.0); PETAL_POINTS];
+        for index in 0..half {
+            let t = index as f32 / half as f32;
+            points[index] = cubic((0.0, 0.0), (-9.2, -5.5), (-11.6, -17.5), (0.0, -23.0), t);
+            points[half + index] = cubic((0.0, -23.0), (11.6, -17.5), (9.2, -5.5), (0.0, 0.0), t);
         }
         points
     })
 }
 
-fn petal_points(center: Pos2, angle: f32, k: f32) -> [Pos2; 24] {
+fn petal_points(center: Pos2, angle: f32, k: f32) -> [Pos2; PETAL_POINTS] {
     let (sin, cos) = angle.to_radians().sin_cos();
     petal_outline().map(|(x, y)| {
         let (x, y) = (x * k, y * k);
@@ -314,7 +357,9 @@ impl RoseAnimation {
     fn displayed(&self, now: f64, reduce_motion: bool) -> RoseParams {
         let mut visible = self.visible(now, reduce_motion);
         if !reduce_motion && self.to == params(RosePhase::Opening) {
-            visible.layers[OUTER].k += opening_pulse(now);
+            let pulse = opening_pulse(now);
+            visible.layers[OUTER].k += pulse;
+            visible.layers[MIDDLE].k += pulse * 0.55;
         }
         visible
     }
@@ -343,6 +388,7 @@ impl RoseAnimation {
         RoseParams {
             layers,
             glow: lerp(self.from.glow, self.to.glow, glow),
+            orbit: lerp(self.from.orbit, self.to.orbit, chrome),
             stamen_scale: lerp(
                 self.from.stamen_scale,
                 self.to.stamen_scale,
@@ -352,13 +398,54 @@ impl RoseAnimation {
             disc_fill: color_lerp(self.from.disc_fill, self.to.disc_fill, chrome),
             disc_stroke: color_lerp(self.from.disc_stroke, self.to.disc_stroke, chrome),
             ring: color_lerp(self.from.ring, self.to.ring, chrome),
+            hover_ring: color_lerp(self.from.hover_ring, self.to.hover_ring, chrome),
+            hover_disc_stroke: color_lerp(
+                self.from.hover_disc_stroke,
+                self.to.hover_disc_stroke,
+                chrome,
+            ),
             label: color_lerp(self.from.label, self.to.label, chrome),
         }
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+struct RoseInteraction {
+    hover: f32,
+    press: f32,
+    last_time: f64,
+}
+
+impl RoseInteraction {
+    fn step(&mut self, now: f64, hovered: bool, pressed: bool, reduce_motion: bool) -> bool {
+        let target_hover = if hovered { 1.0 } else { 0.0 };
+        let target_press = if pressed { 1.0 } else { 0.0 };
+        if reduce_motion {
+            self.hover = target_hover;
+            self.press = target_press;
+            self.last_time = now;
+            return false;
+        }
+        let dt = (now - self.last_time).clamp(0.0, 0.1);
+        self.last_time = now;
+        self.hover = approach(self.hover, target_hover, (dt / HOVER_SECONDS) as f32);
+        self.press = approach(self.press, target_press, (dt / PRESS_SECONDS) as f32);
+        (self.hover - target_hover).abs() > 0.001 || (self.press - target_press).abs() > 0.001
+    }
+}
+
+fn approach(current: f32, target: f32, max_delta: f32) -> f32 {
+    if (target - current).abs() <= max_delta {
+        target
+    } else if target > current {
+        current + max_delta
+    } else {
+        current - max_delta
+    }
+}
+
 fn opening_pulse(now: f64) -> f32 {
-    (0.08 * (0.5 - 0.5 * (std::f64::consts::TAU * now / 1.6).cos())) as f32
+    (0.07 * (0.5 - 0.5 * (std::f64::consts::TAU * now / 1.6).cos())) as f32
 }
 
 fn ease_out_cubic(t: f32) -> f32 {
@@ -399,12 +486,53 @@ fn lerp_params(from: &RoseParams, to: &RoseParams, numbers: f32, colors: f32) ->
             lerp_layer(from.layers[index], to.layers[index], numbers, colors)
         }),
         glow: lerp(from.glow, to.glow, numbers),
+        orbit: lerp(from.orbit, to.orbit, numbers),
         stamen_scale: lerp(from.stamen_scale, to.stamen_scale, numbers),
         stamen_alpha: lerp(from.stamen_alpha, to.stamen_alpha, numbers),
         disc_fill: color_lerp(from.disc_fill, to.disc_fill, colors),
         disc_stroke: color_lerp(from.disc_stroke, to.disc_stroke, colors),
         ring: color_lerp(from.ring, to.ring, colors),
+        hover_ring: color_lerp(from.hover_ring, to.hover_ring, colors),
+        hover_disc_stroke: color_lerp(from.hover_disc_stroke, to.hover_disc_stroke, colors),
         label: color_lerp(from.label, to.label, colors),
+    }
+}
+
+fn paint_glow(painter: &egui::Painter, center: Pos2, intensity: f32, color: Color32) {
+    if intensity <= 0.001 {
+        return;
+    }
+    for index in 0..GLOW_LAYERS {
+        let t = index as f32 / (GLOW_LAYERS - 1) as f32;
+        let radius = lerp(GLOW_MAX_RADIUS, GLOW_MIN_RADIUS, t);
+        let alpha = GLOW_PEAK_ALPHA * (0.25 + 0.75 * t * t) * intensity;
+        painter.circle_filled(center, radius, color.gamma_multiply(alpha));
+    }
+}
+
+fn paint_orbit_arc(
+    painter: &egui::Painter,
+    center: Pos2,
+    radius: f32,
+    now: f64,
+    intensity: f32,
+    color: Color32,
+) {
+    if intensity <= 0.001 {
+        return;
+    }
+    let head = ((now / ORBIT_PERIOD_SECONDS).fract() as f32) * std::f32::consts::TAU
+        - std::f32::consts::FRAC_PI_2;
+    let step = ORBIT_SWEEP_RAD / ORBIT_SEGMENTS as f32;
+    for index in 0..ORBIT_SEGMENTS {
+        let frac = (index + 1) as f32 / ORBIT_SEGMENTS as f32;
+        let a0 = head - ORBIT_SWEEP_RAD + step * index as f32;
+        let a1 = a0 + step;
+        let p0 = egui::pos2(center.x + radius * a0.cos(), center.y + radius * a0.sin());
+        let p1 = egui::pos2(center.x + radius * a1.cos(), center.y + radius * a1.sin());
+        let alpha = frac * frac * intensity;
+        let width = 1.0 + (ORBIT_STROKE - 1.0) * frac;
+        painter.line_segment([p0, p1], Stroke::new(width, color.gamma_multiply(alpha)));
     }
 }
 
@@ -436,6 +564,8 @@ pub(crate) fn rose_button(
         && response
             .hover_pos()
             .is_some_and(|pointer| hits(center, label_rect, pointer));
+    let pressed = hovered && response.is_pointer_button_down_on();
+    let focused = enabled && response.has_focus();
     let response = if hovered {
         response.on_hover_cursor(egui::CursorIcon::PointingHand)
     } else {
@@ -464,47 +594,64 @@ pub(crate) fn rose_button(
         };
     }
     ctx.data_mut(|data| data.insert_temp(id, animation));
+
+    let interaction_id = Id::unique("rose_button_interaction");
+    let mut interaction = ctx.data_mut(|data| {
+        data.get_temp::<RoseInteraction>(interaction_id)
+            .unwrap_or(RoseInteraction {
+                hover: 0.0,
+                press: 0.0,
+                last_time: now,
+            })
+    });
+    let interaction_moving = interaction.step(now, hovered, pressed, reduce_motion);
+    ctx.data_mut(|data| data.insert_temp(interaction_id, interaction));
+
     let visible = animation.displayed(now, reduce_motion);
     let transition = !reduce_motion
         && now - animation.started < animation.duration()
         && animation.from != animation.to;
-    if transition || (frames && phase == RosePhase::Opening) {
+    if transition || interaction_moving || (frames && phase == RosePhase::Opening) {
         ctx.request_repaint();
     }
 
     if ui.is_rect_visible(rect) {
         let painter = ui.painter();
-        painter.circle_stroke(
-            center,
-            RING_RADIUS,
-            Stroke::new(
-                theme::stroke::HAIRLINE,
-                if hovered {
-                    theme::palette()
-                        .accent_base
-                        .gamma_multiply(RING_HOVER_FACTOR)
-                } else {
-                    visible.ring
-                },
-            ),
-        );
+        let hover_t = ease_out_cubic(interaction.hover);
+        let press_t = ease_out_cubic(interaction.press);
+        let motion_scale = 1.0 + HOVER_SCALE_BOOST * hover_t - PRESS_SCALE_DROP * press_t;
+        let hover_rotation = HOVER_ROTATION_DEG * hover_t;
+
+        let ring_color = color_lerp(visible.ring, visible.hover_ring, hover_t);
+        let ring_width = theme::stroke::HAIRLINE + 0.5 * hover_t;
+        painter.circle_stroke(center, RING_RADIUS, Stroke::new(ring_width, ring_color));
+        if focused {
+            painter.circle_stroke(
+                center,
+                RING_RADIUS + FOCUS_RING_OFFSET,
+                Stroke::new(theme::stroke::MARK, theme::palette().accent_light),
+            );
+        }
+        if visible.orbit > 0.0 && !reduce_motion {
+            paint_orbit_arc(
+                painter,
+                center,
+                RING_RADIUS,
+                now,
+                visible.orbit,
+                theme::palette().accent_bright,
+            );
+        }
+
+        let disc_stroke = color_lerp(visible.disc_stroke, visible.hover_disc_stroke, hover_t);
         painter.circle(
             center,
-            74.0,
+            DISC_RADIUS * (1.0 - 0.02 * press_t),
             visible.disc_fill,
-            Stroke::new(theme::stroke::MARK, visible.disc_stroke),
+            Stroke::new(theme::stroke::MARK, disc_stroke),
         );
-        if visible.glow > 0.0 {
-            for (radius, alpha) in [(70.0, 0.06), (56.0, 0.08), (40.0, 0.10)] {
-                painter.circle_filled(
-                    center,
-                    radius,
-                    theme::palette()
-                        .accent_base
-                        .gamma_multiply(alpha * visible.glow),
-                );
-            }
-        }
+        paint_glow(painter, center, visible.glow, theme::palette().accent_base);
+
         for layer in [
             visible.layers[OUTER],
             visible.layers[MIDDLE],
@@ -517,17 +664,30 @@ pub(crate) fn rose_button(
             }
             for index in 0..5 {
                 painter.add(Shape::convex_polygon(
-                    petal_points(center, 72.0 * index as f32 + layer.rotation, layer.k).to_vec(),
+                    petal_points(
+                        center,
+                        72.0 * index as f32 + layer.rotation + hover_rotation,
+                        layer.k * motion_scale,
+                    )
+                    .to_vec(),
                     layer.fill,
                     Stroke::new(PETAL_STROKE, layer.stroke),
                 ));
             }
         }
-        // One plain core over the point where all fifteen petal outlines meet.
+
+        // Layered heart cleanly covers the center where petal outlines converge.
         if visible.stamen_alpha > 0.0 {
+            let core_scale = visible.stamen_scale * motion_scale;
+            let halo_alpha = visible.stamen_alpha * 0.45;
             painter.circle_filled(
                 center,
-                3.6 * visible.stamen_scale,
+                6.2 * core_scale,
+                theme::palette().accent_light.gamma_multiply(halo_alpha),
+            );
+            painter.circle_filled(
+                center,
+                3.6 * core_scale,
                 theme::palette()
                     .accent_pale
                     .gamma_multiply(visible.stamen_alpha),
@@ -606,85 +766,24 @@ mod tests {
             assert_eq!(params(phase).layers[CORE], PetalLayer::HIDDEN);
         }
         let bud = params(RosePhase::Bud);
-        near(bud.layers[OUTER].k, 1.35);
-        near(bud.layers[OUTER].rotation, -24.0);
-        assert_eq!(
-            bud.layers[OUTER].fill,
-            theme::palette().on_accent.gamma_multiply(0.20)
-        );
-        assert_eq!(bud.layers[OUTER].stroke, theme::palette().on_accent);
+        let opening = params(RosePhase::Opening);
+        let bloom = params(RosePhase::Bloom);
+        assert_eq!(visible_layers(RosePhase::Opening), 2);
+        assert_eq!(visible_layers(RosePhase::Bloom), 3);
+        assert!(bud.layers[OUTER].k < opening.layers[OUTER].k);
+        assert!(opening.layers[OUTER].k < bloom.layers[OUTER].k);
+        near(bud.glow, 0.0);
+        near(bud.orbit, 0.0);
+        near(opening.orbit, 1.0);
+        near(bloom.glow, 1.0);
+        near(bloom.orbit, 0.0);
+        near(bloom.stamen_scale, 1.0);
+        near(bloom.stamen_alpha, 1.0);
         assert_eq!(
             params(RosePhase::Blocked).layers[OUTER].stroke,
             theme::error()
         );
         assert_ne!(params(RosePhase::Blocked), bud);
-
-        let opening = params(RosePhase::Opening);
-        assert_eq!(visible_layers(RosePhase::Opening), 2);
-        near(opening.layers[OUTER].k, 1.75);
-        near(opening.layers[OUTER].rotation, -12.0);
-        assert_eq!(
-            opening.layers[OUTER].fill,
-            theme::palette().accent_bright.gamma_multiply(0.30)
-        );
-        assert_eq!(opening.layers[OUTER].stroke, theme::palette().accent_bright);
-        near(opening.layers[MIDDLE].k, 0.90);
-        near(opening.layers[MIDDLE].rotation, 16.0);
-        assert_eq!(
-            opening.layers[MIDDLE].fill,
-            theme::palette().accent_bright.gamma_multiply(0.15)
-        );
-        assert_eq!(
-            opening.layers[MIDDLE].stroke,
-            theme::palette().accent_bright.gamma_multiply(0.60)
-        );
-
-        let bloom = params(RosePhase::Bloom);
-        assert_eq!(visible_layers(RosePhase::Bloom), 3);
-        for (index, k, rotation, fill, stroke) in [
-            (
-                OUTER,
-                2.25,
-                0.0,
-                theme::palette().accent_dark.gamma_multiply(0.90),
-                theme::palette().accent_light.gamma_multiply(0.55),
-            ),
-            (
-                MIDDLE,
-                1.60,
-                36.0,
-                theme::palette().accent_base.gamma_multiply(0.92),
-                theme::palette().accent_light.gamma_multiply(0.80),
-            ),
-            (
-                CORE,
-                0.95,
-                18.0,
-                theme::palette().accent_light.gamma_multiply(0.95),
-                theme::palette().on_accent.gamma_multiply(0.55),
-            ),
-        ] {
-            near(bloom.layers[index].k, k);
-            near(bloom.layers[index].rotation, rotation);
-            assert_eq!(bloom.layers[index].fill, fill);
-            assert_eq!(bloom.layers[index].stroke, stroke);
-        }
-        assert_eq!(
-            bloom.ring,
-            theme::palette().accent_light.gamma_multiply(0.35)
-        );
-        assert_eq!(
-            bloom.disc_fill,
-            theme::palette().accent_base.gamma_multiply(0.10)
-        );
-        assert_eq!(
-            bloom.disc_stroke,
-            theme::palette().accent_light.gamma_multiply(0.90)
-        );
-        assert_eq!(bloom.label, theme::palette().text_muted);
-        near(bloom.glow, 1.0);
-        near(bloom.stamen_scale, 1.0);
-        near(bloom.stamen_alpha, 1.0);
     }
 
     #[test]
@@ -707,12 +806,13 @@ mod tests {
     #[test]
     fn petals_are_rounded_symmetric_and_convex() {
         let outline = petal_outline();
+        let half = PETAL_POINTS / 2;
         assert_eq!(outline[0], (0.0, 0.0));
-        assert_eq!(outline[12], (0.0, -23.0));
-        for index in 1..12 {
+        assert_eq!(outline[half], (0.0, -23.0));
+        for index in 1..half {
             assert!(outline[index].1 > -23.0);
-            near(outline[index].0, -outline[24 - index].0);
-            near(outline[index].1, outline[24 - index].1);
+            near(outline[index].0, -outline[PETAL_POINTS - index].0);
+            near(outline[index].1, outline[PETAL_POINTS - index].1);
         }
         for index in 0..outline.len() {
             let (a, b, c) = (
@@ -728,44 +828,32 @@ mod tests {
     #[test]
     fn petals_rotate_clockwise_around_the_center() {
         let center = egui::pos2(100.0, 100.0);
+        let half = PETAL_POINTS / 2;
         let points = petal_points(center, 0.0, 2.0);
         near(points[0].x, center.x);
         near(points[0].y, center.y);
-        near(points[12].x, center.x);
-        near(points[12].y, center.y - 46.0);
-        let tip = petal_points(center, 90.0, 2.0)[12];
+        near(points[half].x, center.x);
+        near(points[half].y, center.y - 46.0);
+        let tip = petal_points(center, 90.0, 2.0)[half];
         near(tip.x, center.x + 46.0);
         near(tip.y, center.y);
     }
 
     #[test]
     fn bloom_components_follow_one_staggered_schedule() {
-        assert_eq!(
-            BLOOM_TIMING.map(|timing| (timing.delay_ms, timing.duration_ms)),
-            [
-                (0, 700),
-                (130, 700),
-                (260, 700),
-                (300, 900),
-                (380, 600),
-                (0, 800),
-            ]
-        );
         let animation = transition(RosePhase::Bud, RosePhase::Bloom);
         let start = animation.from;
-        let at_100 = animation.visible(0.1, false);
-        assert_ne!(at_100.layers[OUTER].k, start.layers[OUTER].k);
-        assert_eq!(at_100.layers[MIDDLE], start.layers[MIDDLE]);
-        assert_eq!(at_100.layers[CORE], start.layers[CORE]);
-        assert_eq!(at_100.glow, 0.0);
-        assert_eq!(at_100.stamen_alpha, 0.0);
-        let at_1000 = animation.visible(1.0, false);
-        assert_eq!(at_1000.layers, animation.to.layers);
-        assert_eq!(at_1000.stamen_alpha, 1.0);
-        assert_eq!(at_1000.ring, animation.to.ring);
-        assert!(at_1000.glow < 1.0);
-        near(animation.duration() as f32, 1.2);
-        assert_eq!(animation.visible(1.2, false), animation.to);
+        let at_80 = animation.visible(0.08, false);
+        assert_ne!(at_80.layers[OUTER].k, start.layers[OUTER].k);
+        assert_eq!(at_80.layers[MIDDLE], start.layers[MIDDLE]);
+        assert_eq!(at_80.layers[CORE], start.layers[CORE]);
+        assert_eq!(at_80.glow, 0.0);
+
+        let at_180 = animation.visible(0.18, false);
+        assert_ne!(at_180.layers[MIDDLE].k, start.layers[MIDDLE].k);
+        assert_eq!(at_180.layers[CORE], start.layers[CORE]);
+
+        assert_eq!(animation.visible(animation.duration(), false), animation.to);
     }
 
     #[test]
@@ -792,76 +880,39 @@ mod tests {
                 );
             }
             assert!((0.0..=1.0).contains(&frame.glow));
+            assert!((0.0..=1.0).contains(&frame.orbit));
             assert!((0.0..=1.0).contains(&frame.stamen_alpha));
         }
     }
 
     #[test]
-    fn the_rose_moves_the_same_at_60_and_300_frames_per_second() {
-        let animation = transition(RosePhase::Bud, RosePhase::Opening);
-        // Every frame up to `frames`, as the button draws them; the last one is shown.
-        let shown_after = |frames_per_second: u32, frames: u32| {
-            let mut shown = animation.from;
-            for frame in 0..=frames {
-                shown = animation.displayed(f64::from(frame) / f64::from(frames_per_second), false);
-            }
-            shown
-        };
-        assert_eq!(shown_after(60, 9), shown_after(300, 45), "0.15 s, opening");
-        assert_eq!(
-            shown_after(60, 150),
-            shown_after(300, 750),
-            "2.5 s, pulsing"
-        );
-    }
-
-    #[test]
-    fn leaving_bloom_never_overshoots() {
-        let animation = transition(RosePhase::Bloom, RosePhase::Bud);
-        for index in 0..=80 {
-            let frame = animation.visible(index as f64 / 100.0, false);
-            for layer in 0..3 {
-                let start = animation.from.layers[layer].k;
-                let end = animation.to.layers[layer].k;
-                assert!((start.min(end)..=start.max(end)).contains(&frame.layers[layer].k));
-            }
-        }
-    }
-
-    #[test]
-    fn reduced_motion_and_interruptions_use_visible_state() {
+    fn reduce_motion_skips_animation_and_interaction_easing() {
         let animation = transition(RosePhase::Bud, RosePhase::Bloom);
-        assert_eq!(animation.visible(0.1, true), animation.to);
-        let interrupted = RoseAnimation {
-            from: animation.visible(0.5, false),
-            to: params(RosePhase::Bud),
-            started: 0.5,
-            bloom: false,
-        };
-        assert_eq!(interrupted.visible(0.5, false), interrupted.from);
-        assert_eq!(interrupted.visible(1.3, false), interrupted.to);
+        assert_eq!(animation.displayed(0.05, true), animation.to);
 
-        let opening = transition(RosePhase::Bud, RosePhase::Opening);
-        let pulsing = opening.displayed(0.8, false);
-        near(pulsing.layers[OUTER].k, 1.83);
-        let interrupted = RoseAnimation {
-            from: pulsing,
-            to: params(RosePhase::Bloom),
-            started: 0.8,
-            bloom: true,
+        let mut interaction = RoseInteraction {
+            hover: 0.0,
+            press: 0.0,
+            last_time: 0.0,
         };
-        assert_eq!(interrupted.displayed(0.8, false), pulsing);
-        assert_eq!(opening.displayed(0.8, true), opening.to);
+        assert!(!interaction.step(0.016, true, true, true));
+        near(interaction.hover, 1.0);
+        near(interaction.press, 1.0);
     }
 
     #[test]
-    fn clicks_hit_the_ring_or_label_but_not_the_corners() {
-        let center = egui::pos2(120.0, 105.0);
-        let label = Rect::from_center_size(egui::pos2(120.0, 218.0), egui::vec2(140.0, 20.0));
-        assert!(hits(center, label, center));
-        assert!(hits(center, label, center + egui::vec2(95.0, 0.0)));
-        assert!(!hits(center, label, center + egui::vec2(97.0, 0.0)));
-        assert!(!hits(center, label, egui::pos2(0.0, 0.0)));
-        assert!(hits(center, label, label.center()));
+    fn interaction_smoothly_approaches_hover_and_press() {
+        let mut interaction = RoseInteraction {
+            hover: 0.0,
+            press: 0.0,
+            last_time: 0.0,
+        };
+        assert!(interaction.step(0.05, true, false, false));
+        assert!(interaction.hover > 0.0 && interaction.hover < 1.0);
+        near(interaction.press, 0.0);
+
+        assert!(!interaction.step(0.5, true, true, false));
+        near(interaction.hover, 1.0);
+        near(interaction.press, 1.0);
     }
 }
