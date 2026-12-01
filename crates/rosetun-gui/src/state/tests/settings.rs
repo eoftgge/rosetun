@@ -468,7 +468,7 @@ fn local_network_setting_applies_on_the_next_connection() {
     state.reduce(WorkerEvent::Setting(SettingChange::AllowLan(true), Ok(())));
     state.config.settings.allow_lan = true;
     assert!(
-        rosetun_ipc::ConnectRequest::from_config(&state.config)
+        ConnectRequest::from_config(&state.config)
             .unwrap()
             .settings
             .allow_lan
@@ -508,7 +508,7 @@ fn local_network_hint_requires_a_known_active_request_with_a_different_value() {
     state.session.session_request = None;
     assert!(!state.allow_lan_next_connect());
     state.session.session_request =
-        Some(rosetun_ipc::ConnectRequest::from_config(&state.config).unwrap());
+        Some(ConnectRequest::from_config(&state.config).unwrap());
     state.config.settings.allow_lan = !state.config.settings.allow_lan;
     assert!(state.allow_lan_next_connect());
     state.status.state = ConnectionState::Disconnected;
@@ -1037,14 +1037,14 @@ fn a_short_save_leaves_the_settings_looking_available() {
     assert!(state.can_edit_settings());
     assert_eq!(
         state.settings_busy_wake(),
-        Some(std::time::Duration::from_millis(400))
+        Some(Duration::from_millis(400))
     );
 
     state.set_frame_time(10_250);
     assert!(state.can_edit_settings());
     assert_eq!(
         state.settings_busy_wake(),
-        Some(std::time::Duration::from_millis(150))
+        Some(Duration::from_millis(150))
     );
 
     state.set_frame_time(10_400);
@@ -1334,7 +1334,7 @@ fn unsaved_fragment_input_survives_a_config_reload_until_it_is_saved() {
 
 fn proxy_config(state: &mut State, generation: u64) {
     let mut config = state.config.clone();
-    config.settings.connection_mode = rosetun_config::ConnectionMode::SystemProxy;
+    config.settings.connection_mode = ConnectionMode::SystemProxy;
     state.reduce(WorkerEvent::Config { generation, config });
 }
 
@@ -1379,11 +1379,11 @@ fn a_change_of_mode_waits_until_an_explicit_protected_apply() {
     let mut state = connected_state_for_apply();
     assert!(state.take_local_proxy_apply().is_none());
     let job = state.act(Action::SetConnectionMode(
-        rosetun_config::ConnectionMode::SystemProxy,
+        ConnectionMode::SystemProxy,
     ));
     assert!(matches!(
         job,
-        Some(Job::Setting(rosetun_core::SettingChange::ConnectionMode(_)))
+        Some(Job::Setting(SettingChange::ConnectionMode(_)))
     ));
     // Still saving: the new mode is not in the config yet.
     assert!(state.take_local_proxy_apply().is_none());
@@ -1395,14 +1395,14 @@ fn a_change_of_mode_waits_until_an_explicit_protected_apply() {
     assert!(state.apply_on_leave().is_none());
     assert_eq!(
         state.apply_request().unwrap().settings.connection_mode,
-        rosetun_config::ConnectionMode::Tun
+        ConnectionMode::Tun
     );
     let Some(Job::Apply(request)) = state.act(Action::ApplyConnectionMode) else {
         panic!("explicit reconnect uses the protected apply path");
     };
     assert_eq!(
         request.settings.connection_mode,
-        rosetun_config::ConnectionMode::SystemProxy
+        ConnectionMode::SystemProxy
     );
     state.reduce(WorkerEvent::Apply(Ok(*request)));
     assert!(!state.connection_mode_next_connect());
@@ -1423,7 +1423,7 @@ fn a_change_of_mode_without_a_session_waits_for_the_next_connect() {
 #[test]
 fn the_protection_caption_uses_the_running_mode_after_a_saved_mode_change() {
     let mut state = connected_state_for_apply();
-    state.status.protection.connection_mode = Some(rosetun_config::ConnectionMode::Tun);
+    state.status.protection.connection_mode = Some(ConnectionMode::Tun);
     proxy_config(&mut state, 100);
     assert_eq!(
         state.session_kill_switch_detail(),
@@ -1447,7 +1447,7 @@ fn a_port_below_the_allowed_range_is_not_saved() {
     assert!(state.act(Action::SetLocalProxyPort(80)).is_none());
     assert!(matches!(
         state.act(Action::SetLocalProxyPort(20808)),
-        Some(Job::Setting(rosetun_core::SettingChange::LocalProxyPort(
+        Some(Job::Setting(SettingChange::LocalProxyPort(
             20808
         )))
     ));
@@ -1462,7 +1462,7 @@ fn the_captions_say_what_each_mode_does_with_the_rest() {
     );
     assert_eq!(state.kill_switch_detail(), tr!("kill-switch-detail"));
 
-    state.config.settings.connection_mode = rosetun_config::ConnectionMode::SystemProxy;
+    state.config.settings.connection_mode = ConnectionMode::SystemProxy;
     assert_eq!(
         state.connection_mode_detail(),
         tr!("connection-mode-proxy-detail")
@@ -1480,7 +1480,7 @@ fn the_captions_say_what_each_mode_does_with_the_rest() {
 fn the_address_for_other_devices_is_read_only_while_it_shows() {
     let mut state = State::default();
     assert!(state.take_lan_address().is_none());
-    state.config.settings.connection_mode = rosetun_config::ConnectionMode::SystemProxy;
+    state.config.settings.connection_mode = ConnectionMode::SystemProxy;
     assert!(state.take_lan_address().is_none());
     state.config.settings.local_proxy.share_on_lan = true;
     assert!(matches!(

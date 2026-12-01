@@ -632,10 +632,10 @@ mod conflict_names_tests {
     #[test]
     fn a_bypass_warning_does_not_claim_a_saved_kill_switch_is_already_installed() {
         for language in [
-            crate::i18n::Language::English,
-            crate::i18n::Language::Russian,
+            i18n::Language::English,
+            i18n::Language::Russian,
         ] {
-            crate::i18n::in_language(language, || {
+            i18n::in_language(language, || {
                 let mut state = State::default();
                 state.config_ready = true;
                 state.helper_available = true;
@@ -768,10 +768,10 @@ mod update_strip_tests {
     #[test]
     fn the_longest_offer_fits_the_smallest_window_in_both_languages() {
         for language in [
-            crate::i18n::Language::English,
-            crate::i18n::Language::Russian,
+            i18n::Language::English,
+            i18n::Language::Russian,
         ] {
-            crate::i18n::in_language(language, || {
+            i18n::in_language(language, || {
                 let state = offering(ready());
                 let mut screen = crate::test_ui::TestScreen::new(egui::vec2(960.0, 640.0));
                 let texts = screen.settle(|ui| update_strip(ui, &state, &mut Vec::new()));
@@ -808,10 +808,10 @@ mod update_strip_tests {
             ),
         };
         for language in [
-            crate::i18n::Language::English,
-            crate::i18n::Language::Russian,
+            i18n::Language::English,
+            i18n::Language::Russian,
         ] {
-            crate::i18n::in_language(language, || {
+            i18n::in_language(language, || {
                 for (download, required_labels) in [
                     (
                         UpdateDownload::Idle,
@@ -890,10 +890,10 @@ mod update_strip_tests {
     #[test]
     fn install_confirmation_dialog_fits_both_languages() {
         for language in [
-            crate::i18n::Language::English,
-            crate::i18n::Language::Russian,
+            i18n::Language::English,
+            i18n::Language::Russian,
         ] {
-            crate::i18n::in_language(language, || {
+            i18n::in_language(language, || {
                 let mut actions = Vec::new();
                 let mut screen = crate::test_ui::TestScreen::new(egui::vec2(960.0, 640.0));
                 let texts = screen.settle(|ui| {
@@ -921,10 +921,10 @@ mod update_strip_tests {
     #[test]
     fn connection_screen_warns_when_kill_switch_and_lockdown_are_unavailable() {
         for language in [
-            crate::i18n::Language::English,
-            crate::i18n::Language::Russian,
+            i18n::Language::English,
+            i18n::Language::Russian,
         ] {
-            crate::i18n::in_language(language, || {
+            i18n::in_language(language, || {
                 let mut state = State::default();
                 state.config_ready = true;
                 state.helper_available = true;
@@ -962,10 +962,10 @@ mod update_strip_tests {
     #[test]
     fn service_banner_warning_badge_is_centred_on_text() {
         for language in [
-            crate::i18n::Language::English,
-            crate::i18n::Language::Russian,
+            i18n::Language::English,
+            i18n::Language::Russian,
         ] {
-            crate::i18n::in_language(language, || {
+            i18n::in_language(language, || {
                 let state = State::default();
                 let mut screen = crate::test_ui::TestScreen::new(egui::vec2(960.0, 640.0));
                 let (texts, circles) = screen.settle_with_circles(|ui| {

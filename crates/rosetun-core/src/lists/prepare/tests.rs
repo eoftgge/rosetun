@@ -138,7 +138,7 @@ fn enabled_rules_deduplicate_refs_and_payloads_including_temporary_rules() {
     assert_eq!(reference.tag, list_tag(&list.id, None));
     assert_eq!(
         reference.sha256,
-        rosetun_config::digest_hex(&Sha256::digest(&prepared.payloads[0].bytes))
+        digest_hex(&Sha256::digest(&prepared.payloads[0].bytes))
     );
     assert_eq!(reference.format, UploadedListFormat::Source);
     assert!(!format!("{prepared:?}").contains("example.com"));
@@ -258,8 +258,8 @@ fn updating_a_dat_can_remove_a_used_category_without_breaking_connect() {
     store
         .modify(|config| {
             config.lists[0].size = Some(corrupted.len() as u64);
-            config.lists[0].sha256 = Some(rosetun_config::digest_hex(&Sha256::digest(corrupted)));
-            Ok::<_, crate::StoreError>(())
+            config.lists[0].sha256 = Some(digest_hex(&Sha256::digest(corrupted)));
+            Ok::<_, StoreError>(())
         })
         .unwrap();
     let mut matching_checksum = self::request();
@@ -407,7 +407,7 @@ fn last_good_copy_is_pruned_when_no_rule_references_its_tag() {
     store
         .modify(|config| {
             config.rule_sets[0].rules.clear();
-            Ok::<_, crate::StoreError>(())
+            Ok::<_, StoreError>(())
         })
         .unwrap();
     prepare_lists(&store, request()).unwrap();
@@ -448,11 +448,11 @@ fn damaged_last_good_copy_is_removed_and_only_its_rule_is_skipped() {
     assert!(!cache_path.exists());
     assert_eq!(
         prepared.missing_categories,
-        [rosetun_config::RuleId::new("cached")]
+        [RuleId::new("cached")]
     );
     assert_eq!(
         prepared.skipped_categories,
-        [rosetun_config::RuleId::new("cached")]
+        [RuleId::new("cached")]
     );
     assert!(!prepared.request.rule_set.rules[0].enabled);
     assert!(prepared.request.rule_set.rules[1].enabled);
@@ -485,7 +485,7 @@ fn conflicting_last_good_formats_are_removed_and_the_category_is_skipped() {
     let prepared = prepare_lists(&store, request).unwrap();
     assert_eq!(
         prepared.skipped_categories,
-        [rosetun_config::RuleId::new("cached")]
+        [RuleId::new("cached")]
     );
     assert!(!binary.exists() && !source.exists());
 }
@@ -581,7 +581,7 @@ impl ListClient for MockClient {
 #[test]
 fn upload_uses_one_client_and_retries_only_one_list_missing() {
     let bytes = vec![b'x'; 10 * 1024 * 1024 + 1];
-    let digest = rosetun_config::digest_hex(&Sha256::digest(&bytes));
+    let digest = digest_hex(&Sha256::digest(&bytes));
     let payload = PreparedListPayload {
         sha256: digest.clone(),
         format: UploadedListFormat::Source,

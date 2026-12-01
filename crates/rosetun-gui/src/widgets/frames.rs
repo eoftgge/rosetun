@@ -149,7 +149,7 @@ mod tests {
     #[test]
     fn card_chrome_is_the_height_the_frame_adds_around_its_content() {
         let ctx = egui::Context::default();
-        crate::theme::apply(&ctx);
+        theme::apply(&ctx);
         let mut height = 0.0;
         let mut output = ctx.run_ui(egui::RawInput::default(), |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
@@ -171,7 +171,7 @@ mod tests {
         for scale in [1.0, 1.25, 1.5] {
             let width = 960.0 / scale;
             let ctx = egui::Context::default();
-            crate::theme::apply(&ctx);
+            theme::apply(&ctx);
             let mut output = ctx.run_ui(
                 egui::RawInput {
                     screen_rect: Some(egui::Rect::from_min_size(
@@ -223,7 +223,7 @@ mod tests {
     #[test]
     fn russian_error_banner_action_does_not_wrap() {
         let ctx = egui::Context::default();
-        crate::theme::apply(&ctx);
+        theme::apply(&ctx);
         let action = "Вернуть мои правки";
         let mut output = ctx.run_ui(
             egui::RawInput {
@@ -258,7 +258,7 @@ mod tests {
     #[test]
     fn single_line_error_banner_centers_text_with_dismiss_button() {
         let ctx = egui::Context::default();
-        crate::theme::apply(&ctx);
+        theme::apply(&ctx);
         let message = "Изменения не применены: служба закрыла соединение";
         let dismiss = tr!("dismiss");
         let mut output = ctx.run_ui(

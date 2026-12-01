@@ -87,7 +87,7 @@ mod tests {
                 data: "A".repeat(4 * crate::MAX_LIST_CHUNK_BYTES.div_ceil(3)),
             },
         };
-        assert!((serde_json::to_vec(&frame).unwrap().len() as u64) < super::MAX_FRAME_BYTES);
+        assert!((serde_json::to_vec(&frame).unwrap().len() as u64) < MAX_FRAME_BYTES);
         assert_eq!(roundtrip(&frame), frame);
     }
 

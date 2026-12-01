@@ -266,14 +266,14 @@ fn previous_adapter_lookup_errors_do_not_block_startup() {
     .unwrap();
 }
 
-fn reserve_apply_worker() -> super::probe::ApplyDnsWorkerSlot {
+fn reserve_apply_worker() -> probe::ApplyDnsWorkerSlot {
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
-        if let Some(slot) = super::probe::ApplyDnsWorkerSlot::acquire() {
+        if let Some(slot) = probe::ApplyDnsWorkerSlot::acquire() {
             return slot;
         }
         assert!(Instant::now() < deadline, "apply DNS worker remained busy");
-        std::thread::sleep(Duration::from_millis(25));
+        thread::sleep(Duration::from_millis(25));
     }
 }
 
@@ -436,7 +436,7 @@ impl EngineBackend for UnsupportedRuleEngine {
     fn tunnel_dns_server(
         &self,
         _tun: &rosetun_config::TunSettings,
-    ) -> Option<std::net::SocketAddr> {
+    ) -> Option<SocketAddr> {
         None
     }
 
@@ -480,7 +480,7 @@ impl EngineBackend for StubEngine {
     fn tunnel_dns_server(
         &self,
         _tun: &rosetun_config::TunSettings,
-    ) -> Option<std::net::SocketAddr> {
+    ) -> Option<SocketAddr> {
         None
     }
 
@@ -542,7 +542,7 @@ impl EngineBackend for SpawnSignalingEngine {
     fn tunnel_dns_server(
         &self,
         _tun: &rosetun_config::TunSettings,
-    ) -> Option<std::net::SocketAddr> {
+    ) -> Option<SocketAddr> {
         None
     }
 
@@ -605,7 +605,7 @@ impl EngineBackend for ExitedEngine {
     fn tunnel_dns_server(
         &self,
         _tun: &rosetun_config::TunSettings,
-    ) -> Option<std::net::SocketAddr> {
+    ) -> Option<SocketAddr> {
         None
     }
 
@@ -669,7 +669,7 @@ impl EngineBackend for RunningThenExitedEngine {
     fn tunnel_dns_server(
         &self,
         _tun: &rosetun_config::TunSettings,
-    ) -> Option<std::net::SocketAddr> {
+    ) -> Option<SocketAddr> {
         None
     }
 
@@ -765,7 +765,7 @@ impl EngineBackend for ControlledEngine {
     fn tunnel_dns_server(
         &self,
         _tun: &rosetun_config::TunSettings,
-    ) -> Option<std::net::SocketAddr> {
+    ) -> Option<SocketAddr> {
         self.dns_server
     }
 
@@ -1064,7 +1064,7 @@ impl RoutingBackend for FailingRouting {
 
 #[derive(Debug)]
 struct DnsEngine {
-    server: Option<std::net::SocketAddr>,
+    server: Option<SocketAddr>,
     stopped: Arc<AtomicUsize>,
 }
 
@@ -1086,7 +1086,7 @@ impl EngineBackend for DnsEngine {
     fn tunnel_dns_server(
         &self,
         _tun: &rosetun_config::TunSettings,
-    ) -> Option<std::net::SocketAddr> {
+    ) -> Option<SocketAddr> {
         self.server
     }
 
@@ -1160,7 +1160,7 @@ impl EngineBackend for TrafficEngine {
     fn tunnel_dns_server(
         &self,
         _tun: &rosetun_config::TunSettings,
-    ) -> Option<std::net::SocketAddr> {
+    ) -> Option<SocketAddr> {
         None
     }
 
@@ -1309,7 +1309,7 @@ fn wait_for_polls(polls: &Polls, count: usize) -> Vec<(Instant, bool)> {
             return seen;
         }
         assert!(Instant::now() < deadline, "the engine was not polled");
-        std::thread::sleep(Duration::from_millis(10));
+        thread::sleep(Duration::from_millis(10));
     }
 }
 
@@ -1329,7 +1329,7 @@ fn a_connection_seen_in_one_poll_is_closed_by_the_next_while_the_list_is_read() 
             Instant::now() < deadline,
             "the short connection never closed"
         );
-        std::thread::sleep(Duration::from_millis(10));
+        thread::sleep(Duration::from_millis(10));
     };
     let seen = polls.lock().expect("test polls mutex").clone();
     monitor.stop();
@@ -1831,7 +1831,7 @@ fn status_answers_while_connect_holds_the_session() {
 
     let worker = {
         let helper = Arc::clone(&helper);
-        std::thread::spawn(move || helper.connect(&request))
+        thread::spawn(move || helper.connect(&request))
     };
 
     entered_rx.recv().expect("connect reached routing apply");
@@ -1876,7 +1876,7 @@ fn disconnect_cancels_while_a_second_connect_reports_busy() {
 
     let worker = {
         let helper = Arc::clone(&helper);
-        std::thread::spawn(move || helper.connect(&request))
+        thread::spawn(move || helper.connect(&request))
     };
 
     entered_rx.recv().expect("connect reached routing apply");
@@ -2042,7 +2042,7 @@ fn another_account_cannot_cancel_a_connect_holding_the_session() {
         let helper = Arc::clone(&helper);
         let caller = Caller::fake(b"owner", false);
         let request = request.clone();
-        std::thread::spawn(move || helper.connect_as(&caller, &request))
+        thread::spawn(move || helper.connect_as(&caller, &request))
     };
     entered_rx.recv().expect("connect holds the session");
 
@@ -4086,13 +4086,13 @@ fn apply_rejects_each_protection_change_without_a_restart() {
     changes.push(allow_lan);
 
     for changed in changes {
-        assert!(super::apply::needs_reconnect(&request, &changed));
+        assert!(apply::needs_reconnect(&request, &changed));
         let error = helper.apply(&changed).expect_err("reconnect required");
         assert_eq!(error.code, ErrorCode::InvalidState);
         assert_eq!(error.message, "reconnect to change protection settings");
         assert_eq!(helper.session().unwrap().request.as_ref(), Some(&request));
     }
-    assert!(!super::apply::needs_reconnect(&request, &request));
+    assert!(!apply::needs_reconnect(&request, &request));
     assert_eq!(controls.spawns(), 1);
     assert_eq!(prepared.load(Ordering::Acquire), 0);
     assert_eq!(reverted.load(Ordering::Acquire), 0);
@@ -4340,16 +4340,16 @@ fn apply_waits_for_a_busy_resolver_slot() {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let (ready_tx, ready_rx) = channel();
-    let holder = std::thread::spawn(move || {
+    let holder = thread::spawn(move || {
         let _slot = reserve_apply_worker();
         ready_tx.send(()).unwrap();
-        std::thread::sleep(Duration::from_millis(100));
+        thread::sleep(Duration::from_millis(100));
     });
     ready_rx.recv().unwrap();
 
     let mut node = connect_request().node;
     node.server = "localhost".to_owned();
-    let address = super::probe::resolve_for_apply(&node, super::NameLookup::System);
+    let address = probe::resolve_for_apply(&node, NameLookup::System);
     holder.join().unwrap();
     assert!(address.is_some());
 }
@@ -4361,7 +4361,7 @@ fn apply_resolver_slot_wait_respects_the_deadline() {
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let (ready_tx, ready_rx) = channel();
     let (release_tx, release_rx) = channel();
-    let holder = std::thread::spawn(move || {
+    let holder = thread::spawn(move || {
         let _slot = reserve_apply_worker();
         ready_tx.send(()).unwrap();
         release_rx.recv().unwrap();
@@ -4373,7 +4373,7 @@ fn apply_resolver_slot_wait_respects_the_deadline() {
     let timeout = Duration::from_millis(250);
     let started = Instant::now();
     let address =
-        super::probe::resolve_for_apply_with_timeout(&node, super::NameLookup::System, timeout);
+        probe::resolve_for_apply_with_timeout(&node, NameLookup::System, timeout);
     let elapsed = started.elapsed();
     release_tx.send(()).unwrap();
     holder.join().unwrap();
@@ -4577,7 +4577,7 @@ fn invalid_extra_nodes_are_rejected_before_connect_and_apply() {
     missing.extra_nodes.push(extra);
     assert!(validate_request(&missing).is_ok());
     let effective = missing.effective_rule_set();
-    let unresolved = super::exits::ExtraNodes::new(&missing.extra_nodes, &[None], &effective);
+    let unresolved = exits::ExtraNodes::new(&missing.extra_nodes, &[None], &effective);
     let safe = unresolved.rules(&effective);
     assert_eq!(unresolved.blocked_rules(), 1);
     assert_eq!(safe.rules[0].target, RuleTarget::Block);
@@ -4718,7 +4718,7 @@ struct ProbeEngine {
     ready: bool,
     fail_spawn: bool,
     panic_url: bool,
-    outcomes: std::collections::HashMap<String, Option<u32>>,
+    outcomes: HashMap<String, Option<u32>>,
     blocked: Mutex<Option<(Sender<()>, Receiver<()>)>>,
 }
 
@@ -5080,15 +5080,15 @@ fn probe_workers_advance_past_a_blocked_url_test() {
             node
         })
         .collect();
-    let worker = std::thread::spawn(move || helper.probe_nodes(&request));
+    let worker = thread::spawn(move || helper.probe_nodes(&request));
     entered_rx.recv_timeout(Duration::from_secs(5)).unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);
     while completed.load(Ordering::Acquire) < 39 && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(10));
+        thread::sleep(Duration::from_millis(10));
     }
     let completed_while_blocked = completed.load(Ordering::Acquire);
     while !worker.is_finished() && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(10));
+        thread::sleep(Duration::from_millis(10));
     }
     assert!(
         worker.is_finished(),
@@ -5103,7 +5103,7 @@ fn probe_workers_advance_past_a_blocked_url_test() {
         ProbeOutcome::Works { .. } | ProbeOutcome::Fails
     )));
     while completed.load(Ordering::Acquire) < 40 && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(10));
+        thread::sleep(Duration::from_millis(10));
     }
     assert_eq!(completed.load(Ordering::Acquire), 40);
     assert_eq!(stopped.load(Ordering::Acquire), 1);
@@ -5160,7 +5160,7 @@ fn slow_losing_url_test_does_not_hold_probe_or_tunnel_operations() {
     let worker = {
         let helper = Arc::clone(&helper);
         let request = request.clone();
-        std::thread::spawn(move || helper.probe_nodes(&request))
+        thread::spawn(move || helper.probe_nodes(&request))
     };
     entered_rx.recv_timeout(Duration::from_secs(3)).unwrap();
     let deadline = Instant::now() + Duration::from_secs(3);
@@ -5261,7 +5261,7 @@ fn a_repeated_delay_asks_the_entry_with_the_account_of_each_outbound() {
     let (helper, dir, entry) = session_with_one_exit(Arc::clone(&completed));
     // The entry takes the right accounts and then closes, so no check has a time.
     let fake =
-        super::repeated::fake::FakeEntry::start(None, accounts_of(&entry), Vec::new(), false);
+        repeated::fake::FakeEntry::start(None, accounts_of(&entry), Vec::new(), false);
     helper
         .session()
         .unwrap()
@@ -5317,7 +5317,7 @@ fn a_repeated_delay_without_an_answering_entry_does_not_fall_back_to_the_full_ch
 fn a_full_delay_uses_the_authenticated_entry() {
     let (helper, dir, entry) = session_with_one_exit(Arc::new(AtomicUsize::new(0)));
     let fake =
-        super::repeated::fake::FakeEntry::start(None, accounts_of(&entry), Vec::new(), false);
+        repeated::fake::FakeEntry::start(None, accounts_of(&entry), Vec::new(), false);
     helper
         .session()
         .unwrap()
@@ -5625,14 +5625,14 @@ impl ListSessionDirectory {
         Self(directory)
     }
 
-    fn reference(&self, id: &rosetun_config::ListId, domain: &str) -> rosetun_config::ListRef {
+    fn reference(&self, id: &rosetun_config::ListId, domain: &str) -> ListRef {
         use sha2::Digest;
         let source = format!(r#"{{"version":3,"rules":[{{"domain":["{domain}"]}}]}}"#);
         let bytes = rosetun_config::normalize_source(source.as_bytes()).unwrap();
         let hash = rosetun_config::digest_hex(&sha2::Sha256::digest(&bytes));
         std::fs::write(self.0.join("lists").join(format!("{hash}.json")), bytes).unwrap();
-        rosetun_config::ListRef {
-            tag: rosetun_config::list_tag(id, None),
+        ListRef {
+            tag: list_tag(id, None),
             sha256: hash,
             format: rosetun_config::UploadedListFormat::Source,
         }
@@ -5654,7 +5654,7 @@ impl Drop for ListSessionDirectory {
 fn with_list_rule(
     mut request: ConnectRequest,
     list: rosetun_config::ListId,
-    reference: rosetun_config::ListRef,
+    reference: ListRef,
 ) -> ConnectRequest {
     request.rule_set.rules.push(Rule {
         id: RuleId::new("list-rule"),
@@ -5678,8 +5678,8 @@ fn missing_list_is_rejected_before_engine_spawn() {
     let request = with_list_rule(
         connect_request(),
         id.clone(),
-        rosetun_config::ListRef {
-            tag: rosetun_config::list_tag(&id, None),
+        ListRef {
+            tag: list_tag(&id, None),
             sha256: "0".repeat(64),
             format: rosetun_config::UploadedListFormat::Source,
         },
@@ -5727,7 +5727,7 @@ fn missing_rule_reference_retries_but_extra_references_are_invalid() {
         ErrorCode::InvalidState
     );
     request.lists = vec![reference];
-    request.lists[0].tag = rosetun_config::list_tag(&rosetun_config::ListId::new("other"), None);
+    request.lists[0].tag = list_tag(&rosetun_config::ListId::new("other"), None);
     assert_eq!(
         helper.connect(&request).unwrap_err().code,
         ErrorCode::InvalidState
@@ -6761,13 +6761,13 @@ fn hold_session_elsewhere(
     helper: &Arc<Helper>,
     holder: SessionHolder,
     hold: Duration,
-) -> std::thread::JoinHandle<()> {
+) -> JoinHandle<()> {
     let (held_tx, held_rx) = channel();
     let helper = Arc::clone(helper);
-    let worker = std::thread::spawn(move || {
+    let worker = thread::spawn(move || {
         let _session = helper.try_session(holder).expect("session is free");
         held_tx.send(()).expect("test waits for the hold");
-        std::thread::sleep(hold);
+        thread::sleep(hold);
     });
     held_rx.recv().expect("session is held");
     worker
@@ -6834,9 +6834,9 @@ fn status_answers_at_once_while_an_apply_waits_for_the_session() {
         .expect("session is free");
     let waiting = {
         let helper = Arc::clone(&helper);
-        std::thread::spawn(move || helper.apply(&changed))
+        thread::spawn(move || helper.apply(&changed))
     };
-    std::thread::sleep(Duration::from_millis(50));
+    thread::sleep(Duration::from_millis(50));
 
     let started = Instant::now();
     let status = helper.status();
@@ -6885,7 +6885,7 @@ fn a_disconnect_during_a_connect_sets_the_cancel_flag_without_waiting() {
     request.settings.kill_switch = true;
     let worker = {
         let helper = Arc::clone(&helper);
-        std::thread::spawn(move || helper.connect(&request))
+        thread::spawn(move || helper.connect(&request))
     };
     entered_rx.recv().expect("connect reached routing apply");
 
@@ -7253,7 +7253,7 @@ fn local_proxy_request(kill_switch: bool) -> ConnectRequest {
     let mut request = connect_request();
     request.settings.kill_switch = kill_switch;
     request.settings.auto_reconnect = false;
-    request.settings.connection_mode = rosetun_config::ConnectionMode::SystemProxy;
+    request.settings.connection_mode = ConnectionMode::SystemProxy;
     request.settings.local_proxy.port = free_local_port();
     request.settings.xray = rosetun_config::XrayUse::Off;
     request
@@ -7396,7 +7396,7 @@ fn native_tun_accepts_configs_with_manually_managed_routes() {
 #[test]
 fn native_tun_without_kill_switch_uses_dns_lock_scope_for_listener_permits() {
     let scope = protection::protection_scope(StartMode::Fresh, false, true, false, false, false);
-    assert_eq!(scope, Some(rosetun_routing::ProtectionScope::DnsOnly));
+    assert_eq!(scope, Some(ProtectionScope::DnsOnly));
 }
 
 #[test]
@@ -7415,7 +7415,7 @@ fn proxy_auto_falls_back_to_singbox_for_optional_xray_nodes_when_xray_is_missing
     helper.disconnect().unwrap();
 
     let mut reality = reality_request();
-    reality.settings.connection_mode = rosetun_config::ConnectionMode::SystemProxy;
+    reality.settings.connection_mode = ConnectionMode::SystemProxy;
     reality.settings.local_proxy.port = free_local_port();
     reality.settings.kill_switch = false;
     reality.settings.auto_reconnect = false;
@@ -7471,7 +7471,7 @@ fn changing_the_mode_keeps_the_kill_switch_standing() {
     helper.connect(&request).unwrap();
     controls.events.lock().unwrap().clear();
 
-    request.settings.connection_mode = rosetun_config::ConnectionMode::SystemProxy;
+    request.settings.connection_mode = ConnectionMode::SystemProxy;
     request.settings.local_proxy.port = free_local_port();
     request.settings.xray = rosetun_config::XrayUse::Off;
     helper.apply(&request).expect("TUN to the proxy");
@@ -7481,7 +7481,7 @@ fn changing_the_mode_keeps_the_kill_switch_standing() {
         Some(request.settings.local_proxy.port)
     );
 
-    request.settings.connection_mode = rosetun_config::ConnectionMode::Tun;
+    request.settings.connection_mode = ConnectionMode::Tun;
     helper.apply(&request).expect("the proxy back to TUN");
     assert_eq!(helper.status().running_local_proxy(), None);
 
@@ -7514,7 +7514,7 @@ fn changing_to_the_proxy_without_a_kill_switch_drops_the_dns_lock() {
     helper.connect(&request).unwrap();
     assert_eq!(reverted.load(Ordering::SeqCst), 0);
 
-    request.settings.connection_mode = rosetun_config::ConnectionMode::SystemProxy;
+    request.settings.connection_mode = ConnectionMode::SystemProxy;
     request.settings.local_proxy.port = free_local_port();
     request.settings.xray = rosetun_config::XrayUse::Off;
     helper.apply(&request).expect("TUN to the proxy");
@@ -7523,7 +7523,7 @@ fn changing_to_the_proxy_without_a_kill_switch_drops_the_dns_lock() {
     assert_eq!(reverted.load(Ordering::SeqCst), 1);
     assert!(!helper.session().unwrap().protection.is_active());
 
-    request.settings.connection_mode = rosetun_config::ConnectionMode::Tun;
+    request.settings.connection_mode = ConnectionMode::Tun;
     helper.apply(&request).expect("the proxy back to TUN");
     assert!(
         helper.session().unwrap().protection.is_active(),
@@ -7545,7 +7545,7 @@ fn a_failed_change_to_the_proxy_brings_the_session_back() {
     helper.connect(&request).unwrap();
 
     let mut next = request.clone();
-    next.settings.connection_mode = rosetun_config::ConnectionMode::SystemProxy;
+    next.settings.connection_mode = ConnectionMode::SystemProxy;
     next.settings.local_proxy.port = holder.local_addr().unwrap().port();
     let error = helper.apply(&next).expect_err("the port is taken");
 
@@ -7565,7 +7565,7 @@ fn a_new_server_name_in_the_proxy_mode_is_asked_of_the_engine() {
     helper.connect(&local_proxy_request(true)).unwrap();
     assert_eq!(
         helper.session().unwrap().engine_lookup(),
-        super::NameLookup::Engine(dns.address())
+        NameLookup::Engine(dns.address())
     );
     helper.disconnect().unwrap();
 
@@ -7573,7 +7573,7 @@ fn a_new_server_name_in_the_proxy_mode_is_asked_of_the_engine() {
     helper.connect(&killswitch_request(false)).unwrap();
     assert_eq!(
         helper.session().unwrap().engine_lookup(),
-        super::NameLookup::System
+        NameLookup::System
     );
 }
 
@@ -7614,10 +7614,10 @@ fn a_shared_proxy_reads_the_networks_without_local_network_and_follows_them() {
 fn a_shared_proxy_follows_the_addresses_it_listens_on() {
     use super::dns::test_support::{Behavior, Server};
 
-    fn first() -> Vec<std::net::IpAddr> {
+    fn first() -> Vec<IpAddr> {
         vec!["127.0.0.2".parse().unwrap()]
     }
-    fn second() -> Vec<std::net::IpAddr> {
+    fn second() -> Vec<IpAddr> {
         vec!["127.0.0.3".parse().unwrap()]
     }
 
@@ -7650,7 +7650,7 @@ fn the_scope_of_the_proxy_mode_follows_the_kill_switch_and_sharing() {
 
     let scope = |kill_switch, lockdown, shared| {
         protection_scope(
-            super::StartMode::ProtectedReconnect,
+            StartMode::ProtectedReconnect,
             kill_switch,
             true,
             lockdown,
@@ -7677,8 +7677,8 @@ fn sharing_under_lockdown_needs_its_local_network() {
     use super::local_proxy::{shared_port, sharing_allowed};
     use super::lockdown::LockdownState;
 
-    let mut settings = rosetun_config::Settings {
-        connection_mode: rosetun_config::ConnectionMode::SystemProxy,
+    let mut settings = Settings {
+        connection_mode: ConnectionMode::SystemProxy,
         ..Default::default()
     };
     settings.local_proxy.port = 20808;
@@ -7700,7 +7700,7 @@ fn sharing_under_lockdown_needs_its_local_network() {
     settings.local_proxy.share_on_lan = false;
     assert_eq!(shared_port(&settings, &off), None);
     settings.local_proxy.share_on_lan = true;
-    settings.connection_mode = rosetun_config::ConnectionMode::Tun;
+    settings.connection_mode = ConnectionMode::Tun;
     assert_eq!(shared_port(&settings, &off), None);
 }
 
@@ -7712,7 +7712,7 @@ fn dns_lock_request() -> ConnectRequest {
 
 fn dns_engine_helper(
     routing: Box<dyn RoutingBackend>,
-    server: &super::dns::test_support::Server,
+    server: &dns::test_support::Server,
 ) -> Helper {
     let mut engines = EngineRegistry::new();
     engines.register(Box::new(DnsEngine {
@@ -8352,7 +8352,7 @@ fn forged_dependencies_are_invalid_and_valid_chains_are_unsupported() {
 
 fn native_exit_chain_request() -> ConnectRequest {
     let mut request = exit_request("child", "198.51.100.2");
-    request.extra_nodes[0].node.outbound = rosetun_config::Outbound::Socks5(Default::default());
+    request.extra_nodes[0].node.outbound = Outbound::Socks5(Default::default());
     request.extra_nodes[0].node.stream = Default::default();
     request.extra_nodes[0].via = Some(ExitId::new("parent"));
     request.extra_nodes.push(extra_node("parent", "192.0.2.1"));
@@ -8387,7 +8387,7 @@ fn chain_validation_precedes_spawn_and_protection_changes() {
         match mode {
             0 => request.extra_nodes[0].node.server = "b.invalid".into(),
             1 => request.settings.tls_fragment.enabled = true,
-            _ => request.settings.engine = rosetun_config::EngineKind::Xray,
+            _ => request.settings.engine = EngineKind::Xray,
         }
         assert!(helper.connect(&request).is_err());
         assert_eq!(controls.spawns(), 0);
@@ -8401,7 +8401,7 @@ fn a_first_hop_through_xray_connects_and_b_gets_no_direct_path() {
     let mut request = native_exit_chain_request();
     request.extra_nodes[1].node.stream.tls = reality_request().node.stream.tls;
     request.extra_nodes[1].node.outbound =
-        rosetun_config::Outbound::Vless(rosetun_config::VlessParams {
+        Outbound::Vless(VlessParams {
             uuid: "00000000-0000-0000-0000-000000000000".into(),
             flow: None,
         });

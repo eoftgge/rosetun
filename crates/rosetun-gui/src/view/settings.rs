@@ -1836,7 +1836,7 @@ mod lockdown_switch_tests {
     fn a_system_without_protection_shows_both_switches_as_unavailable_and_inert() {
         let none = Some(rosetun_config::ProtectionCapabilities::default());
         for language in [Language::English, Language::Russian] {
-            crate::i18n::in_language(language, || {
+            i18n::in_language(language, || {
                 let state = with_protection(none);
                 let shown = texts(&state);
                 assert!(
@@ -2421,7 +2421,7 @@ mod pending_notice_tests {
     #[test]
     fn the_proxy_rows_close_as_a_section_does_and_at_once_with_reduced_motion() {
         let (size, _) = WINDOWS[0];
-        let texts = |texts: crate::test_ui::Texts| {
+        let texts = |texts: Texts| {
             texts.into_iter().map(|(text, _)| text).collect::<Vec<_>>()
         };
         let share = tr!("share-on-lan");

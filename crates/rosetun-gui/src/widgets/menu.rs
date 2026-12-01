@@ -381,7 +381,7 @@ mod tests {
     fn menu_popup_applies_compact_rectangular_item_style() {
         for width in [150.0, 180.0, 240.0] {
             let ctx = egui::Context::default();
-            crate::theme::apply(&ctx);
+            theme::apply(&ctx);
             let mut output = ctx.run_ui(egui::RawInput::default(), |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| {
                     let trigger = ui.button("Menu");
@@ -446,7 +446,7 @@ mod tests {
     #[test]
     fn context_menu_uses_the_same_item_style() {
         let ctx = egui::Context::default();
-        crate::theme::apply(&ctx);
+        theme::apply(&ctx);
         let mut output = ctx.run_ui(egui::RawInput::default(), |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
                 let row = ui.button("Server");
@@ -482,7 +482,7 @@ mod tests {
     #[test]
     fn popup_wraps_long_subscription_urls_to_its_width() {
         let ctx = egui::Context::default();
-        crate::theme::apply(&ctx);
+        theme::apply(&ctx);
         let mut output = ctx.run_ui(egui::RawInput::default(), |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
                 let trigger = ui.button("Menu");

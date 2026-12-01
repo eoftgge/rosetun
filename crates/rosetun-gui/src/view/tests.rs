@@ -118,7 +118,7 @@ fn cases() -> Vec<Case> {
             title: None,
             show: |ctx, state| {
                 state.config_ready = true;
-                state.act(crate::state::Action::OpenNewExit);
+                state.act(Action::OpenNewExit);
                 exits::exit_dialog(ctx, state, &mut Vec::new());
             },
         },

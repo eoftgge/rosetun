@@ -832,7 +832,7 @@ mod tests {
                     let window = egui::vec2(960.0, 640.0);
                     let before = themed(&plain, window, column);
                     let after = themed(&temporary, window, column);
-                    let count = crate::i18n::temporary_count(2);
+                    let count = i18n::temporary_count(2);
                     assert!(!before.has(&count), "{place}");
                     // The sizing passes draw the cards too; the last text is the visible one.
                     let last = |text: &str| {

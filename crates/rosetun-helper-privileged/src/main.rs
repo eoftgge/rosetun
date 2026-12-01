@@ -811,14 +811,14 @@ mod tests {
             tracing::debug!(target: rosetun_engine::ENGINE_OUTPUT_TARGET, "debug {round}");
         }
 
-        let gate = super::VerboseGate::default();
+        let gate = VerboseGate::default();
         let captured = Captured::default();
         let writer = captured.clone();
         let subscriber = tracing_subscriber::fmt()
-            .with_env_filter(super::log_filter())
+            .with_env_filter(log_filter())
             .with_writer(move || writer.clone())
             .finish()
-            .with(super::log_gate_layer(&gate));
+            .with(log_gate_layer(&gate));
         tracing::subscriber::with_default(subscriber, || {
             line("closed-first");
             gate.open_until(u64::MAX);

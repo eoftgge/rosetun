@@ -215,7 +215,7 @@ fn manual_update_check_is_blocked_in_transitional_states() {
     assert!(state.can_check_updates());
 }
 
-fn restarted_with(config: &rosetun_config::AppConfig) -> State {
+fn restarted_with(config: &AppConfig) -> State {
     let mut state = State::default();
     state.reduce(WorkerEvent::Config {
         generation: 1,
@@ -252,7 +252,7 @@ fn a_found_release_survives_a_restart_without_the_network() {
 
 #[test]
 fn a_remembered_release_not_newer_than_this_build_is_not_offered() {
-    let mut config = rosetun_config::AppConfig::default();
+    let mut config = AppConfig::default();
     config.interface.newest_release = Some("0.0.1".into());
     let restarted = restarted_with(&config);
     assert!(restarted.updates.newest_release.is_none());
@@ -261,7 +261,7 @@ fn a_remembered_release_not_newer_than_this_build_is_not_offered() {
 
 #[test]
 fn a_successful_check_without_a_newer_release_clears_the_record() {
-    let mut config = rosetun_config::AppConfig::default();
+    let mut config = AppConfig::default();
     config.interface.newest_release = Some("999.0.0".into());
     let mut state = restarted_with(&config);
     assert!(state.available_update().is_some());
@@ -277,7 +277,7 @@ fn a_successful_check_without_a_newer_release_clears_the_record() {
 
 #[test]
 fn a_skipped_remembered_release_is_not_offered() {
-    let mut config = rosetun_config::AppConfig::default();
+    let mut config = AppConfig::default();
     config.interface.newest_release = Some("999.0.0".into());
     config.interface.skipped_version = Some("999.0.0".into());
     let restarted = restarted_with(&config);
@@ -312,7 +312,7 @@ fn offering(version: &str) -> State {
     State {
         config_ready: true,
         updates: UpdatesState {
-            newest_release: Some(rosetun_core::Release {
+            newest_release: Some(Release {
                 version: version.into(),
                 url: "https://example.com/release".into(),
                 prerelease: false,
@@ -328,7 +328,7 @@ fn downloaded(state: &mut State, version: &str) {
         version: version.into(),
         result: Ok(rosetun_core::DownloadedUpdate::for_tests(
             version,
-            std::path::PathBuf::from("rosetun-setup.exe"),
+            PathBuf::from("rosetun-setup.exe"),
         )),
     });
 }
@@ -430,7 +430,7 @@ fn a_newer_offer_hides_the_download_of_an_older_one() {
     let mut state = offering("999.0.0");
     state.act(Action::DownloadUpdate);
     downloaded(&mut state, "999.0.0");
-    state.updates.newest_release = Some(rosetun_core::Release {
+    state.updates.newest_release = Some(Release {
         version: "999.1.0".into(),
         url: "https://example.com/release".into(),
         prerelease: false,

@@ -15,7 +15,7 @@ fn drag_set() -> RuleSet {
         .map(|index| Rule {
             id: RuleId::new(index.to_string()),
             enabled: true,
-            matcher: RuleMatcher::Domain(rosetun_config::DomainMatch::Exact(format!(
+            matcher: RuleMatcher::Domain(DomainMatch::Exact(format!(
                 "{index}.example"
             ))),
             target: RuleTarget::Proxy,
@@ -51,9 +51,9 @@ fn render_toolbar(
     set: &RuleSet,
     width: f32,
     scale: f32,
-    language: crate::i18n::Language,
+    language: i18n::Language,
 ) -> (ToolbarRects, f32) {
-    crate::i18n::in_language(language, || {
+    i18n::in_language(language, || {
         let ctx = egui::Context::default();
         theme::apply(&ctx);
         let mut filter = RuleFilter::default();
@@ -100,8 +100,8 @@ fn toolbar_controls_do_not_overlap_at_minimum_window_scales() {
         exit: None,
     });
     for language in [
-        crate::i18n::Language::English,
-        crate::i18n::Language::Russian,
+        i18n::Language::English,
+        i18n::Language::Russian,
     ] {
         for (width, scale) in [(960.0, 1.0), (960.0, 1.25), (960.0, 1.5), (1920.0, 1.0)] {
             let (rects, field_height) = render_toolbar(&set, width, scale, language);
@@ -711,7 +711,7 @@ fn starter_cards_keep_a_row_of_equal_sized_non_overlapping_cards() {
                 .map(|(index, template)| Rule {
                     id: RuleId::new(index.to_string()),
                     enabled: true,
-                    matcher: template.to_group(crate::i18n::template_name(template)),
+                    matcher: template.to_group(i18n::template_name(template)),
                     target: template.default_target(),
                     exit: None,
                 })
@@ -906,7 +906,7 @@ fn exit_rules_read_through_their_exit_in_their_own_colour() {
     let rule = Rule {
         id: RuleId::new("1"),
         enabled: true,
-        matcher: RuleMatcher::Domain(rosetun_config::DomainMatch::Exact("example.com".into())),
+        matcher: RuleMatcher::Domain(DomainMatch::Exact("example.com".into())),
         target: RuleTarget::Exit,
         exit: Some(exit.id.clone()),
     };
@@ -1242,7 +1242,7 @@ fn group_editor_dialog_renders_all_item_kinds_in_both_languages() {
                             ..Default::default()
                         },
                         |ctx| {
-                            dialogs::group_editor_dialog(ctx, &mut state, &mut actions);
+                            group_editor_dialog(ctx, &mut state, &mut actions);
                         },
                     );
                     output.textures_delta.clear();
@@ -1353,7 +1353,7 @@ fn right_clicking_selected_rules_opens_context_menu_with_group_and_delete() {
                 "{language:?}: right-clicking an already selected row must not alter selection"
             );
             let group_label = tr!("group-selected");
-            let delete_label = crate::i18n::delete_selected_rules(2);
+            let delete_label = i18n::delete_selected_rules(2);
             assert!(
                 menu_texts.iter().any(|(t, _)| t == &group_label),
                 "{language:?}: expected {group_label:?} in {menu_texts:?}"
@@ -1598,7 +1598,7 @@ fn group_editor_dialog_reorders_items_and_renders_reorder_controls() {
             let mut screen = crate::test_ui::TestScreen::new(egui::vec2(760.0, 680.0));
             let mut actions = Vec::new();
             let texts = screen.settle(|ui| {
-                dialogs::group_editor_dialog(ui.ctx(), &mut state, &mut actions);
+                group_editor_dialog(ui.ctx(), &mut state, &mut actions);
             });
             let first_y = texts
                 .iter()
@@ -1639,7 +1639,7 @@ fn group_editor_dialog_reorders_items_and_renders_reorder_controls() {
                         ..Default::default()
                     },
                     |ctx| {
-                        dialogs::group_editor_dialog(ctx, &mut state, &mut frame_actions);
+                        group_editor_dialog(ctx, &mut state, &mut frame_actions);
                     },
                 );
                 output.textures_delta.clear();
@@ -1679,7 +1679,7 @@ fn group_editor_dialog_reorders_items_and_renders_reorder_controls() {
                 .unwrap()
                 .move_item(2, 0);
             let texts_after = screen.settle(|ui| {
-                dialogs::group_editor_dialog(ui.ctx(), &mut state, &mut actions);
+                group_editor_dialog(ui.ctx(), &mut state, &mut actions);
             });
             let first_y = texts_after
                 .iter()

@@ -126,7 +126,7 @@ pub(crate) fn group_selection_dialog(
             if let Some(target) = table::target_field(
                 ui,
                 "group_selection_target",
-                &table::TargetChoice::of(dialog.target.clone(), &exits),
+                &TargetChoice::of(dialog.target.clone(), &exits),
                 &target_choices,
                 !busy,
             ) {
@@ -233,7 +233,7 @@ pub(crate) fn group_editor_dialog(
             if let Some(target) = table::target_field(
                 ui,
                 "group_editor_target",
-                &table::TargetChoice::of(dialog.target.clone(), &exits),
+                &TargetChoice::of(dialog.target.clone(), &exits),
                 &target_choices,
                 !busy,
             ) {
@@ -719,7 +719,7 @@ pub(crate) fn group_editor_dialog(
                                                         ui.set_min_height(24.0);
                                                         ui.spacing_mut().item_spacing.x =
                                                             theme::space::S;
-                                                        table::table_cell(ui, 20.0, 24.0, |ui| {
+                                                        table_cell(ui, 20.0, 24.0, |ui| {
                                                             if can_reorder {
                                                                 ui.dnd_drag_source(
                                                                     ui.scope_id()

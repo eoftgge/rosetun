@@ -1408,7 +1408,7 @@ mod tests {
     #[test]
     fn process_names_match_complete_paths_without_case_sensitivity() {
         let mut rule = Rule {
-            id: rosetun_config::RuleId::new("process"),
+            id: RuleId::new("process"),
             enabled: true,
             matcher: RuleMatcher::Process(ProcessMatch::Name("Telegram.exe".into())),
             target: RuleTarget::Direct,
@@ -2652,7 +2652,7 @@ mod tests {
         rosetun_engine::ControlEndpoint {
             address: "127.0.0.1:9090".parse().unwrap(),
             secret: "fixture-secret".into(),
-            delay: Some(rosetun_engine::DelayInbound {
+            delay: Some(DelayInbound {
                 address: "127.0.0.1:9091".parse().unwrap(),
                 accounts,
             }),

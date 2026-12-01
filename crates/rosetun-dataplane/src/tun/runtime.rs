@@ -1959,7 +1959,7 @@ mod tests {
 
     #[test]
     fn udp_flow_cache_reclassifies_when_later_datagram_carries_quic_sni() {
-        let server = std::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let server = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         server
             .set_read_timeout(Some(Duration::from_millis(200)))
             .unwrap();

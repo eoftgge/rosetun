@@ -727,10 +727,10 @@ mod tests {
                     publisher
                         .store
                         .modify::<_, StoreError>(|config| {
-                            config.rule_sets.push(rosetun_config::RuleSet::new(
+                            config.rule_sets.push(RuleSet::new(
                                 RuleSetId::new(config.rule_sets.len().to_string()),
                                 "Test",
-                                rosetun_config::RuleTarget::Proxy,
+                                RuleTarget::Proxy,
                             ));
                             Ok(())
                         })

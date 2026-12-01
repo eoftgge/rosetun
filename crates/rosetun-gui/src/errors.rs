@@ -1405,17 +1405,17 @@ mod tests {
     #[test]
     fn unsupported_protocol_counts_are_named_in_both_languages() {
         let skipped = vec![
-            rosetun_core::Skipped {
+            Skipped {
                 index: 1,
                 scheme: Some("tuic".to_owned()),
                 reason: SkipReason::UnsupportedProtocol,
             },
-            rosetun_core::Skipped {
+            Skipped {
                 index: 2,
                 scheme: Some("tuic".to_owned()),
                 reason: SkipReason::UnsupportedProtocol,
             },
-            rosetun_core::Skipped {
+            Skipped {
                 index: 3,
                 scheme: Some("wireguard".to_owned()),
                 reason: SkipReason::UnsupportedProtocol,
@@ -1433,12 +1433,12 @@ mod tests {
         );
 
         let mixed = vec![
-            rosetun_core::Skipped {
+            Skipped {
                 index: 1,
                 scheme: Some("wireguard".to_owned()),
                 reason: SkipReason::UnsupportedProtocol,
             },
-            rosetun_core::Skipped {
+            Skipped {
                 index: 2,
                 scheme: None,
                 reason: SkipReason::UnsupportedProtocol,
@@ -1455,7 +1455,7 @@ mod tests {
             vec!["Unsupported: WireGuard 1, other 1"]
         );
 
-        let unknown_only = vec![rosetun_core::Skipped {
+        let unknown_only = vec![Skipped {
             index: 1,
             scheme: None,
             reason: SkipReason::UnsupportedProtocol,

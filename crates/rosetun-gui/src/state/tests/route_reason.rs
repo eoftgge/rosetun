@@ -225,7 +225,7 @@ fn lists_are_read_once_for_the_session_and_forgotten_on_disconnect() {
     state.config.lists.push(rosetun_config::List {
         id: ListId::new("list"),
         name: "My list".into(),
-        source: rosetun_config::ListSource::File {
+        source: ListSource::File {
             original_name: "list.dat".into(),
         },
         format: rosetun_config::ListFormat::GeoSite,

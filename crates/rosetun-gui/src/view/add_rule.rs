@@ -1909,7 +1909,7 @@ mod tests {
     fn a_click_on_a_program_row_ticks_it_and_clear_selection_unticks_all() {
         use crate::test_ui::TestScreen;
 
-        i18n::in_language(i18n::Language::English, || {
+        i18n::in_language(Language::English, || {
             let mut dialog = AddRuleDialog::new(RuleSetId::new("set"));
             dialog.processes = processes(4);
             dialog.processes_loaded = true;
@@ -2337,7 +2337,7 @@ mod tests {
         });
         let tick = output.shapes.iter().any(|shape| matches!(
             &shape.shape,
-            egui::Shape::Path(path) if path.stroke.color == egui::epaint::ColorMode::Solid(Color32::WHITE)
+            egui::Shape::Path(path) if path.stroke.color == epaint::ColorMode::Solid(Color32::WHITE)
         ));
         output.textures_delta.clear();
         assert!(unchecked_box);
@@ -2394,7 +2394,7 @@ mod tests {
         use crate::rules::ProcessGroup;
         use rosetun_config::{ProcessMatch, RuleSetId};
 
-        let mut dialog = crate::state::AddRuleDialog::new(RuleSetId::new("set"));
+        let mut dialog = AddRuleDialog::new(RuleSetId::new("set"));
         dialog.process_filter = "tele".into();
         dialog.processes.push(ProcessGroup {
             name: "Tele\u{202e}gram.exe".into(),
@@ -2413,7 +2413,7 @@ mod tests {
     }
 
     /// The opacity of the first painted text equal to `text`, 0 to 255.
-    fn text_alpha(shapes: &[egui::epaint::ClippedShape], text: &str) -> Option<u8> {
+    fn text_alpha(shapes: &[epaint::ClippedShape], text: &str) -> Option<u8> {
         fn find(shape: &egui::Shape, text: &str) -> Option<u8> {
             match shape {
                 egui::Shape::Vec(shapes) => shapes.iter().find_map(|shape| find(shape, text)),
@@ -2460,7 +2460,7 @@ mod tests {
 
     #[test]
     fn the_content_fades_in_when_another_kind_is_chosen() {
-        i18n::in_language(i18n::Language::English, || {
+        i18n::in_language(Language::English, || {
             let hint = tr!("address-hint");
             let ctx = egui::Context::default();
             theme::apply(&ctx);
@@ -2523,8 +2523,8 @@ mod tests {
 
     /// The colour of the last painted text equal to `text`: a recent site stands below the
     /// chip of the same name.
-    fn text_color(shapes: &[egui::epaint::ClippedShape], text: &str) -> Option<egui::Color32> {
-        fn find(shape: &egui::Shape, text: &str) -> Option<egui::Color32> {
+    fn text_color(shapes: &[epaint::ClippedShape], text: &str) -> Option<Color32> {
+        fn find(shape: &egui::Shape, text: &str) -> Option<Color32> {
             match shape {
                 egui::Shape::Vec(shapes) => shapes.iter().rev().find_map(|shape| find(shape, text)),
                 egui::Shape::Text(shape) if shape.galley.text() == text => shape
@@ -2555,7 +2555,7 @@ mod tests {
     fn address_shown(
         dialog: &mut AddRuleDialog,
         recent: &[RecentSite],
-    ) -> (egui::Rect, Vec<String>, Vec<egui::epaint::ClippedShape>) {
+    ) -> (egui::Rect, Vec<String>, Vec<epaint::ClippedShape>) {
         let ctx = egui::Context::default();
         theme::apply(&ctx);
         let mut shapes = Vec::new();
@@ -2593,7 +2593,7 @@ mod tests {
 
     #[test]
     fn the_hint_shows_only_in_an_empty_field_and_the_field_keeps_its_height() {
-        i18n::in_language(i18n::Language::English, || {
+        i18n::in_language(Language::English, || {
             let hint = tr!("address-hint");
             assert_eq!(hint.lines().count(), 2, "the hint takes two lines");
             let mut dialog = AddRuleDialog::new(RuleSetId::new("set"));
@@ -2614,7 +2614,7 @@ mod tests {
 
     #[test]
     fn recent_sites_show_under_the_field_only_when_there_are_some() {
-        i18n::in_language(i18n::Language::English, || {
+        i18n::in_language(Language::English, || {
             let title = tr!("recent-sites");
             let mut dialog = AddRuleDialog::new(RuleSetId::new("set"));
             dialog.kind = RuleInputKind::Address;
@@ -2668,7 +2668,7 @@ mod tests {
     fn a_click_on_a_recent_site_adds_its_chip_and_another_removes_it() {
         use crate::test_ui::TestScreen;
 
-        i18n::in_language(i18n::Language::English, || {
+        i18n::in_language(Language::English, || {
             let mut dialog = AddRuleDialog::new(RuleSetId::new("set"));
             dialog.kind = RuleInputKind::Address;
             let sites = recent_sites_of(&[("example.com", false), ("example.org", true)]);
@@ -2727,7 +2727,7 @@ mod tests {
     fn under_the_address_field_stand_subdomains_then_the_recent_sites_without_overlap() {
         use crate::test_ui::TestScreen;
 
-        for language in [i18n::Language::English, i18n::Language::Russian] {
+        for language in [Language::English, Language::Russian] {
             i18n::in_language(language, || {
                 let mut dialog = AddRuleDialog::new(RuleSetId::new("set"));
                 dialog.kind = RuleInputKind::Address;

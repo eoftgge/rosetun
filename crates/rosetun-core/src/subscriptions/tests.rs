@@ -38,7 +38,7 @@ fn manual_proxy_edit_preserves_selection_and_never_fetches_a_subscription() {
     assert_eq!(calls, 0);
     assert!(results.is_empty());
     assert!(
-        crate::prepare_subscription(
+        prepare_subscription(
             &store,
             "https://example.com/subscription",
             AddOptions::default()
@@ -179,10 +179,10 @@ impl Drop for TestDirectory {
     }
 }
 
-fn save_config(path: &std::path::Path, config: &AppConfig) -> Result<(), crate::StoreError> {
-    crate::Store::at(path).modify(|current| {
+fn save_config(path: &std::path::Path, config: &AppConfig) -> Result<(), StoreError> {
+    Store::at(path).modify(|current| {
         *current = config.clone();
-        Ok::<_, crate::StoreError>(())
+        Ok::<_, StoreError>(())
     })
 }
 
@@ -364,7 +364,7 @@ fn updating_subscription_settings_validates_and_saves_user_agent() {
     assert_eq!(store.load().unwrap().subscriptions[0].user_agent, None);
 }
 
-fn successful_update() -> rosetun_subscription::Parsed {
+fn successful_update() -> Parsed {
     rosetun_subscription::parse(
         b"trojan://new-secret@new.example.com:443#New",
         &|name| match name {

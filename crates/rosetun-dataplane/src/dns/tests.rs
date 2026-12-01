@@ -1146,8 +1146,8 @@ fn redacted_debug_and_errors_never_leak_names_or_addresses() {
 
 #[test]
 fn concurrent_identical_queries_coalesce_into_single_upstream_request() {
-    let entered = Arc::new(std::sync::Barrier::new(2));
-    let release = Arc::new(std::sync::Barrier::new(2));
+    let entered = Arc::new(Barrier::new(2));
+    let release = Arc::new(Barrier::new(2));
     let entered_h = Arc::clone(&entered);
     let release_h = Arc::clone(&release);
 

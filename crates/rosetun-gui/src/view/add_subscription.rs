@@ -718,7 +718,7 @@ mod tests {
         for _ in 0..3 {
             assert!(dialog.select_proxy_tab(true));
             dialog.proxy.as_mut().unwrap().stream.tls =
-                rosetun_config::TlsMode::Tls(Default::default());
+                TlsMode::Tls(Default::default());
             height(&mut dialog);
             assert!(dialog.select_proxy_tab(false));
             let restored = height(&mut dialog);
@@ -776,7 +776,7 @@ mod tests {
     fn settled_frame(
         dialog: &mut AddDialog,
         size: egui::Vec2,
-    ) -> (egui::Context, Vec<egui::epaint::ClippedShape>) {
+    ) -> (egui::Context, Vec<epaint::ClippedShape>) {
         let ctx = egui::Context::default();
         theme::apply(&ctx);
         let config = AppConfig::default();
@@ -806,7 +806,7 @@ mod tests {
         }
     }
 
-    fn painted(shapes: &[egui::epaint::ClippedShape]) -> Vec<egui::Shape> {
+    fn painted(shapes: &[epaint::ClippedShape]) -> Vec<egui::Shape> {
         let mut out = Vec::new();
         for clipped in shapes {
             flatten(&clipped.shape, &mut out);

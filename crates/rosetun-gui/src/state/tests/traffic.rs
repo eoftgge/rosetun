@@ -8,7 +8,7 @@ fn arrived(
             Vec<rosetun_config::LiveConnection>,
             Vec<rosetun_config::LiveConnection>,
         ),
-        crate::worker::HelperCommandError,
+        HelperCommandError,
     >,
 ) -> WorkerEvent {
     WorkerEvent::Connections {
@@ -281,9 +281,9 @@ fn connection_routes_name_the_exit() {
     let mut state = connected_on_traffic();
     state.config.exits.push(rosetun_config::Exit {
         via: None,
-        id: rosetun_config::ExitId::new("work"),
+        id: ExitId::new("work"),
         name: "Work".to_owned(),
-        target: rosetun_config::ExitTarget::Country(
+        target: ExitTarget::Country(
             rosetun_config::CountryCode::parse("NL").unwrap(),
         ),
     });
@@ -291,7 +291,7 @@ fn connection_routes_name_the_exit() {
 
     assert_eq!(
         label(rosetun_config::ConnectionRoute::Exit(
-            rosetun_config::ExitId::new("work")
+            ExitId::new("work")
         )),
         "Work"
     );
@@ -302,7 +302,7 @@ fn connection_routes_name_the_exit() {
     );
     assert_eq!(
         label(rosetun_config::ConnectionRoute::Exit(
-            rosetun_config::ExitId::new("gone")
+            ExitId::new("gone")
         )),
         tr!("target-exit-any")
     );
@@ -941,20 +941,20 @@ fn selection_follows_the_id_stays_when_closed_and_clears_when_gone() {
 fn rule_conditions_for_a_site_an_address_and_a_program() {
     use rosetun_config::{DomainMatch, ProcessMatch};
     assert_eq!(
-        crate::state::site_rule("www.example.com"),
+        site_rule("www.example.com"),
         RuleMatcher::Domain(DomainMatch::Suffix("www.example.com".into()))
     );
     assert_eq!(
-        crate::state::site_rule("192.0.2.10"),
+        site_rule("192.0.2.10"),
         RuleMatcher::IpCidr("192.0.2.10/32".into())
     );
     assert_eq!(
-        crate::state::site_rule("2001:db8::1"),
+        site_rule("2001:db8::1"),
         RuleMatcher::IpCidr("2001:db8::1/128".into())
     );
     let path = r"C:\Program Files\Example\browser.exe";
     assert_eq!(
-        crate::state::program_rule(path),
+        program_rule(path),
         RuleMatcher::Process(ProcessMatch::Path(path.into()))
     );
 }
@@ -975,21 +975,21 @@ fn creating_a_rule_from_a_connection_opens_the_filled_dialog() {
         (state, job)
     };
 
-    let (state, job) = open(crate::state::site_rule("www.example.com"));
+    let (state, job) = open(site_rule("www.example.com"));
     assert!(job.is_none());
     let dialog = state.rules.screen.add.as_ref().unwrap();
     assert_eq!(dialog.kind, RuleInputKind::Address);
     assert_eq!(dialog.address_text(), "www.example.com");
     assert!(dialog.subdomains);
     assert_eq!(dialog.editing, None);
-    assert_eq!(dialog.target, rosetun_core::RuleDestination::Proxy);
+    assert_eq!(dialog.target, RuleDestination::Proxy);
 
-    let (state, _) = open(crate::state::site_rule("192.0.2.10"));
+    let (state, _) = open(site_rule("192.0.2.10"));
     let dialog = state.rules.screen.add.as_ref().unwrap();
     assert_eq!(dialog.kind, RuleInputKind::Address);
     assert_eq!(dialog.address_text(), "192.0.2.10/32");
 
-    let (state, job) = open(crate::state::program_rule(path));
+    let (state, job) = open(program_rule(path));
     assert!(matches!(job, Some(Job::LoadProcesses(_))));
     let dialog = state.rules.screen.add.as_ref().unwrap();
     assert_eq!(dialog.kind, RuleInputKind::Process);

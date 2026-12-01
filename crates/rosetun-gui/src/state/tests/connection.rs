@@ -1106,14 +1106,14 @@ fn reconnect_runs_once_and_only_while_connected() {
 #[test]
 fn a_refused_reconnect_shows_why_and_a_failed_engine_leaves_it_to_the_status() {
     let refused = |code, message: &str| {
-        crate::worker::HelperCommandError::Client(rosetun_ipc::ClientError::Helper(
-            rosetun_ipc::HelperError::new(code, message),
+        HelperCommandError::Client(ClientError::Helper(
+            HelperError::new(code, message),
         ))
     };
     let mut state = connected_state_for_apply();
     assert!(state.act(Action::Reconnect).is_some());
     state.reduce(WorkerEvent::Reconnect(Err(refused(
-        rosetun_ipc::ErrorCode::AccessDenied,
+        ErrorCode::AccessDenied,
         "denied",
     ))));
     assert!(!state.operations.helper);
@@ -1122,7 +1122,7 @@ fn a_refused_reconnect_shows_why_and_a_failed_engine_leaves_it_to_the_status() {
     assert!(state.act(Action::Reconnect).is_some());
     assert!(state.operation_error.is_none());
     state.reduce(WorkerEvent::Reconnect(Err(refused(
-        rosetun_ipc::ErrorCode::EngineFailed,
+        ErrorCode::EngineFailed,
         "stopped",
     ))));
     assert!(!state.operations.helper);

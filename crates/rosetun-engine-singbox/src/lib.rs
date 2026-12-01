@@ -566,10 +566,10 @@ impl Drop for SingBoxProcess {
 mod tests {
     #[test]
     fn proxy_credentials_are_hidden_with_detailed_logging_on_or_off() {
-        let deadline = std::sync::atomic::AtomicU64::new(100);
+        let deadline = AtomicU64::new(100);
         let line = "WARN username=fixture-user password=fixture-password https://fixture-user:fixture-password@proxy.example.com:443";
         for now in [99, 100] {
-            let safe = super::safe_output_line(line, &deadline, now).unwrap();
+            let safe = safe_output_line(line, &deadline, now).unwrap();
             assert!(!safe.contains("fixture-user"));
             assert!(!safe.contains("fixture-password"));
         }
@@ -610,15 +610,15 @@ mod tests {
     #[test]
     fn engine_output_masks_destinations_after_verbose_log_expires() {
         let line = "ERROR connection: connection download closed: close tcp 172.19.0.1:54626->198.51.100.7:443: endpoint not connected";
-        let deadline = std::sync::atomic::AtomicU64::new(100);
-        assert_eq!(super::safe_output_line(line, &deadline, 99).unwrap(), line);
+        let deadline = AtomicU64::new(100);
+        assert_eq!(safe_output_line(line, &deadline, 99).unwrap(), line);
         assert!(
-            !super::safe_output_line(line, &deadline, 100)
+            !safe_output_line(line, &deadline, 100)
                 .unwrap()
                 .contains("198.51.100.7")
         );
-        deadline.store(0, std::sync::atomic::Ordering::Release);
-        let hidden = super::safe_output_line(line, &deadline, 99).unwrap();
+        deadline.store(0, Ordering::Release);
+        let hidden = safe_output_line(line, &deadline, 99).unwrap();
         assert!(!hidden.contains("198.51.100.7"));
         assert!(hidden.contains("172.19.0.1:54626->[hidden]:443: endpoint not connected"));
     }
@@ -628,31 +628,31 @@ mod tests {
         let closed = "+0300 2026-10-21 20:05:11 ERROR [3021546114 2.62s] connection: connection download closed: close tcp 172.19.0.1:50112->198.51.100.7:25565: endpoint not connected";
         let timeout = "+0300 2026-10-21 20:05:12 ERROR [2202218134 5.01s] connection: open connection to 198.51.100.20:5222 using outbound/vless[proxy]: dial tcp 203.0.113.10:443: i/o timeout";
         let started = "+0300 2026-10-21 20:05:10 INFO sing-box started (0.62s)";
-        let failures = super::output::FailureCounters::default();
+        let failures = output::FailureCounters::default();
         for line in [closed, timeout, started] {
             failures.observe(line);
         }
         assert_eq!(failures.snapshot().unreachable, 1);
 
-        let deadline = std::sync::atomic::AtomicU64::new(100);
-        assert_eq!(super::safe_output_line(closed, &deadline, 100), None);
-        assert_eq!(super::safe_output_line(timeout, &deadline, 100), None);
+        let deadline = AtomicU64::new(100);
+        assert_eq!(safe_output_line(closed, &deadline, 100), None);
+        assert_eq!(safe_output_line(timeout, &deadline, 100), None);
         assert_eq!(
-            super::safe_output_line(started, &deadline, 100).unwrap(),
+            safe_output_line(started, &deadline, 100).unwrap(),
             started
         );
         for line in [closed, timeout, started] {
-            assert_eq!(super::safe_output_line(line, &deadline, 99).unwrap(), line);
+            assert_eq!(safe_output_line(line, &deadline, 99).unwrap(), line);
         }
     }
 
     #[test]
     fn outbound_failure_is_counted_before_its_destination_is_hidden() {
         let line = "ERROR connection: open connection to 198.51.100.20:443 using outbound/vless[proxy]: dial tcp 203.0.113.10:443: i/o timeout";
-        let failures = super::output::FailureCounters::default();
+        let failures = output::FailureCounters::default();
         failures.observe(line);
-        let deadline = std::sync::atomic::AtomicU64::new(0);
-        let safe = super::safe_output_line(line, &deadline, 100).unwrap();
+        let deadline = AtomicU64::new(0);
+        let safe = safe_output_line(line, &deadline, 100).unwrap();
         assert_eq!(failures.snapshot().unreachable, 1);
         assert!(!safe.contains("198.51.100.20"));
         assert!(!safe.contains("203.0.113.10"));
@@ -682,7 +682,7 @@ mod tests {
             verbose_log: false,
             local_proxy: None,
         };
-        let config = render::render(&request).unwrap();
+        let config = render(&request).unwrap();
         let nodes = vec![("probe-0".to_owned(), node.clone())];
         let probe = ProbeRenderRequest {
             nodes: &nodes,
@@ -763,7 +763,7 @@ mod tests {
             verbose_log: false,
             local_proxy: None,
         };
-        let config = render::render(&request).expect("config built");
+        let config = render(&request).expect("config built");
         serde_json::from_slice(&config.body).expect("config is valid json")
     }
 
@@ -774,7 +774,7 @@ mod tests {
             dns,
             ..Settings::default()
         };
-        let config = render::render(&RenderRequest {
+        let config = render(&RenderRequest {
             extra: &[],
             node: &node,
             socks: None,
@@ -804,7 +804,7 @@ mod tests {
             (true, LogLevel::Trace, "trace"),
         ] {
             settings.log_level = log_level;
-            let config = render::render(&RenderRequest {
+            let config = render(&RenderRequest {
                 extra: &[],
                 node: &node,
                 socks: None,
@@ -835,7 +835,7 @@ mod tests {
             secret: "private-secret".to_owned(),
             delay: None,
         };
-        let config = render::render(&RenderRequest {
+        let config = render(&RenderRequest {
             extra: &[],
             node: &node,
             socks: None,
@@ -1507,7 +1507,7 @@ mod tests {
                 app_regex.as_str(),
             ),
             (
-                RuleMatcher::Process(ProcessMatch::Path(std::path::PathBuf::from("app.exe"))),
+                RuleMatcher::Process(ProcessMatch::Path(PathBuf::from("app.exe"))),
                 "process_path",
                 "app.exe",
             ),
@@ -1540,7 +1540,7 @@ mod tests {
             private_networks: true,
             ..Settings::default()
         };
-        let config = render::render(&RenderRequest {
+        let config = render(&RenderRequest {
             extra: &[],
             node: &node,
             socks: None,
@@ -1717,7 +1717,7 @@ mod tests {
             private_networks: true,
             ..Settings::default()
         };
-        let rendered = render::render(&RenderRequest {
+        let rendered = render(&RenderRequest {
             extra: &[],
             node: &node,
             socks: None,
@@ -1817,7 +1817,7 @@ mod tests {
             local_proxy: None,
         };
         assert!(matches!(
-            render::render(&request),
+            render(&request),
             Err(EngineError::Unsupported(_))
         ));
     }
@@ -1833,7 +1833,7 @@ mod tests {
         let mut rule_set = rules();
         rule_set.default_target = RuleTarget::Block;
 
-        let rendered = render::render(&RenderRequest {
+        let rendered = render(&RenderRequest {
             extra: &[],
             node: &node,
             socks: None,
@@ -1908,7 +1908,7 @@ mod tests {
             };
             let node = node();
             let rules = rules();
-            let rendered = render::render(&RenderRequest {
+            let rendered = render(&RenderRequest {
                 extra: &[],
                 node: &node,
                 socks: None,
@@ -1953,7 +1953,7 @@ mod tests {
                 private_networks,
                 ..Settings::default()
             };
-            let rendered = render::render(&RenderRequest {
+            let rendered = render(&RenderRequest {
                 extra: &[],
                 node: &node,
                 socks: None,
@@ -1989,7 +1989,7 @@ mod tests {
             allow_lan: true,
             ..Settings::default()
         };
-        let rendered = render::render(&RenderRequest {
+        let rendered = render(&RenderRequest {
             extra: &[],
             node: &node,
             socks: None,
@@ -2017,7 +2017,7 @@ mod tests {
             ..Settings::default()
         };
         let route = |lan_servers: &[std::net::IpAddr]| {
-            let rendered = render::render(&RenderRequest {
+            let rendered = render(&RenderRequest {
                 extra: &[],
                 node: &node,
                 socks: None,
@@ -2084,7 +2084,7 @@ mod tests {
                 private_networks: true,
                 ..Settings::default()
             };
-            let rendered = render::render(&RenderRequest {
+            let rendered = render(&RenderRequest {
                 extra: &[],
                 node: &node,
                 socks: None,

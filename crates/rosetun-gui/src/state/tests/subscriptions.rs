@@ -152,7 +152,7 @@ fn list_update_due_uses_default_interval_retries_failures_and_skips_files() {
     let mut list = rosetun_config::List {
         id: ListId::new("1"),
         name: "Example".into(),
-        source: rosetun_config::ListSource::Url("https://example.com/list".into()),
+        source: ListSource::Url("https://example.com/list".into()),
         format: rosetun_config::ListFormat::Text,
         auto_update: true,
         updated_at: None,
@@ -170,7 +170,7 @@ fn list_update_due_uses_default_interval_retries_failures_and_skips_files() {
     assert!(list_update_due(&list, now, None));
     assert!(!list_update_due(&list, now, Some(now - 10 * 60)));
     assert!(list_update_due(&list, now, Some(now - 2 * 60 * 60)));
-    list.source = rosetun_config::ListSource::File {
+    list.source = ListSource::File {
         original_name: "list.txt".into(),
     };
     assert!(!list_update_due(&list, now, None));
@@ -182,7 +182,7 @@ fn automatic_list_update_runs_only_after_subscriptions_and_once_per_check() {
     state.config.lists = vec![rosetun_config::List {
         id: ListId::new("1"),
         name: "Example".into(),
-        source: rosetun_config::ListSource::Url("https://example.com/list".into()),
+        source: ListSource::Url("https://example.com/list".into()),
         format: rosetun_config::ListFormat::Text,
         auto_update: true,
         updated_at: None,
@@ -294,7 +294,7 @@ fn renaming_subscription_validates_and_tracks_the_result() {
     state.config.subscriptions[0].user_agent = Some("OldClient/1".to_owned());
     state.act(Action::RequestRename(id.clone()));
     let draft = &state.subscriptions.rename.as_ref().unwrap().user_agent;
-    assert_eq!(draft.choice, crate::state::UserAgentChoice::Custom);
+    assert_eq!(draft.choice, UserAgentChoice::Custom);
     assert_eq!(draft.custom, "OldClient/1");
 
     state
@@ -322,7 +322,7 @@ fn renaming_subscription_validates_and_tracks_the_result() {
         .as_mut()
         .unwrap()
         .user_agent
-        .choice = crate::state::UserAgentChoice::Happ;
+        .choice = UserAgentChoice::Happ;
     assert!(matches!(
         state.act(Action::SubmitRename),
         Some(Job::RenameSubscription(job_id, name, Some(ua)))
@@ -342,7 +342,7 @@ fn renaming_subscription_validates_and_tracks_the_result() {
             .unwrap()
             .user_agent
             .choice,
-        crate::state::UserAgentChoice::Happ
+        UserAgentChoice::Happ
     );
     state
         .subscriptions
@@ -350,7 +350,7 @@ fn renaming_subscription_validates_and_tracks_the_result() {
         .as_mut()
         .unwrap()
         .user_agent
-        .choice = crate::state::UserAgentChoice::Rosetun;
+        .choice = UserAgentChoice::Rosetun;
     assert!(matches!(
         state.act(Action::SubmitRename),
         Some(Job::RenameSubscription(job_id, name, None))
@@ -501,7 +501,7 @@ fn ping_results_finish_missing_answers_and_prune_removed_nodes() {
     state.config.subscriptions[0].nodes.push(second.clone());
     let mut udp = second;
     udp.id = NodeId::new("udp");
-    udp.outbound = rosetun_config::Outbound::Hysteria2(rosetun_config::Hysteria2Params {
+    udp.outbound = Outbound::Hysteria2(rosetun_config::Hysteria2Params {
         password: "test-secret".into(),
         obfs_password: None,
         port_ranges: Vec::new(),
@@ -563,7 +563,7 @@ fn ping_waits_for_the_first_status_and_drops_answers_once_connecting() {
     assert!(!state.can_ping());
     state.helper_available = false;
     assert!(!state.can_ping());
-    state.helper_error = Some(rosetun_ipc::ClientError::Closed);
+    state.helper_error = Some(ClientError::Closed);
     assert!(state.can_ping());
 
     let mut state = state_for_ping();
@@ -996,13 +996,13 @@ fn add_dialog_validates_and_forwards_user_agent() {
     state.act(Action::OpenAdd);
     let dialog = state.subscriptions.add.as_mut().unwrap();
     dialog.url = "https://example.com/sub".into();
-    dialog.user_agent.choice = crate::state::UserAgentChoice::Custom;
+    dialog.user_agent.choice = UserAgentChoice::Custom;
     dialog.user_agent.custom = "НеASCII/1".into();
     assert!(state.act(Action::SubmitAdd).is_none());
     assert!(matches!(
         state.subscriptions.add.as_ref().unwrap().error,
         Some(AddFromUrlError::Fetch {
-            source: rosetun_core::FetchError::InvalidUserAgent,
+            source: FetchError::InvalidUserAgent,
             ..
         })
     ));
@@ -1017,7 +1017,7 @@ fn add_dialog_validates_and_forwards_user_agent() {
     state.act(Action::OpenAdd);
     let dialog = state.subscriptions.add.as_mut().unwrap();
     dialog.url = "https://example.com/sub".into();
-    dialog.user_agent.choice = crate::state::UserAgentChoice::Happ;
+    dialog.user_agent.choice = UserAgentChoice::Happ;
     assert!(matches!(
         state.act(Action::SubmitAdd),
         Some(Job::Add { options, .. })

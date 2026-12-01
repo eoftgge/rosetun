@@ -580,7 +580,7 @@ fn keep_failure_leaves_temporary_rule_in_place() {
         Some(Job::AddRules(_, _, _))
     ));
     state.reduce(WorkerEvent::AddRules(Err(
-        rosetun_core::RuleSetError::DuplicateRule,
+        RuleSetError::DuplicateRule,
     )));
     assert!(state.take_keep_apply().is_none());
     assert_eq!(state.session.temporary_rules, vec![rule]);
@@ -1275,7 +1275,7 @@ fn failed_disk_rollback_does_not_claim_the_rules_were_restored() {
     ))));
     assert!(matches!(state.take_restore(), Some(Job::RestoreApplied(_))));
     state.reduce(WorkerEvent::RestoreApplied(Err(
-        rosetun_core::RuleSetError::Store(StoreError::NoConfigDir),
+        RuleSetError::Store(StoreError::NoConfigDir),
     )));
     assert!(state.session.apply_failure().is_none());
     assert!(state.session.failed_edits().is_none());
@@ -1463,9 +1463,9 @@ fn temporary_rule_through_a_new_exit_saves_the_exit_then_applies() {
 
     let exit = rosetun_config::Exit {
         via: None,
-        id: rosetun_config::ExitId::new("1"),
+        id: ExitId::new("1"),
         name: "Netherlands".into(),
-        target: rosetun_config::ExitTarget::Country(code),
+        target: ExitTarget::Country(code),
     };
     state.config.exits.push(exit.clone());
     state.reduce(WorkerEvent::CreateExit(Ok(exit.clone())));

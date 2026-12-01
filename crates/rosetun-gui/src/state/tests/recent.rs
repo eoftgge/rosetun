@@ -109,8 +109,8 @@ fn a_failed_answer_is_asked_for_again_until_one_comes() {
     let mut state = address_dialog();
     assert!(state.take_connections(100).is_some());
     state.reduce(WorkerEvent::Connections {
-        result: Err(crate::worker::HelperCommandError::Client(
-            rosetun_ipc::ClientError::Closed,
+        result: Err(HelperCommandError::Client(
+            ClientError::Closed,
         )),
         received_ms: 0,
     });

@@ -1237,7 +1237,7 @@ mod tests {
         );
     }
 
-    fn balanced_node_with_mask(observatory: Option<rosetun_config::XrayObservatory>) -> Node {
+    fn balanced_node_with_mask(observatory: Option<XrayObservatory>) -> Node {
         use rosetun_config::{
             BalancerMember, BalancerStrategy, FinalMask, HeaderCustomItem, HeaderCustomPacket,
             HeaderCustomPacketType, HeaderCustomTcp, LeastLoadSettings, TcpFinalMask, XrayBalancer,

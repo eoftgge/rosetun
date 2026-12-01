@@ -420,7 +420,7 @@ mod tests {
 
     /// Runs one frame of a field with `chips` and `input`, after `events`, with the input focused
     /// when `focus`. Returns what the field reported and every rectangle it painted.
-    fn collect(shape: &egui::Shape, out: &mut Vec<egui::epaint::RectShape>) {
+    fn collect(shape: &egui::Shape, out: &mut Vec<epaint::RectShape>) {
         match shape {
             egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| collect(shape, out)),
             egui::Shape::Rect(rect) => out.push(rect.clone()),
@@ -433,7 +433,7 @@ mod tests {
     struct Frame {
         output: ChipsOutput,
         rect: egui::Rect,
-        painted: Vec<egui::epaint::RectShape>,
+        painted: Vec<epaint::RectShape>,
     }
 
     fn frame(

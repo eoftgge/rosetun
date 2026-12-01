@@ -332,8 +332,8 @@ fn a_browsed_file_is_ticked_with_its_path_whatever_the_folder_setting_says() {
         assert_eq!(
             dialog.process_rules(),
             Some(vec![
-                RuleMatcher::Process(rosetun_config::ProcessMatch::Name("Other.exe".into())),
-                RuleMatcher::Process(rosetun_config::ProcessMatch::Path(path)),
+                RuleMatcher::Process(ProcessMatch::Name("Other.exe".into())),
+                RuleMatcher::Process(ProcessMatch::Path(path)),
             ])
         );
         assert!(dialog.focus_input);
@@ -747,7 +747,7 @@ fn process_input_and_missing_set_guard_submission() {
         state.act(Action::SubmitAddRule),
         Some(Job::AddRule(
             _,
-            RuleMatcher::Process(rosetun_config::ProcessMatch::Path(_)),
+            RuleMatcher::Process(ProcessMatch::Path(_)),
             _
         ))
     ));
@@ -884,8 +884,8 @@ fn group_editor_creates_new_group_and_updates_existing_group() {
             if set == RuleSetId::new("2")
                 && name == "Custom"
                 && items == vec![
-                    RuleMatcher::Domain(rosetun_config::DomainMatch::Suffix("example.com".into())),
-                    RuleMatcher::Process(rosetun_config::ProcessMatch::Name("tool.exe".into())),
+                    RuleMatcher::Domain(DomainMatch::Suffix("example.com".into())),
+                    RuleMatcher::Process(ProcessMatch::Name("tool.exe".into())),
                 ]
     ));
     state.reduce(WorkerEvent::AddRule(Ok(rule_set("2").rules[0].clone())));
@@ -907,9 +907,9 @@ fn group_editor_parses_address_suffixes_exact_domains_and_batches() {
     assert_eq!(
         dialog.items,
         vec![
-            RuleMatcher::Domain(rosetun_config::DomainMatch::Suffix("example.com".into())),
-            RuleMatcher::Domain(rosetun_config::DomainMatch::Suffix("ru".into())),
-            RuleMatcher::Domain(rosetun_config::DomainMatch::Suffix("su".into())),
+            RuleMatcher::Domain(DomainMatch::Suffix("example.com".into())),
+            RuleMatcher::Domain(DomainMatch::Suffix("ru".into())),
+            RuleMatcher::Domain(DomainMatch::Suffix("su".into())),
             RuleMatcher::IpCidr("192.0.2.0/24".into()),
         ]
     );
@@ -922,10 +922,10 @@ fn group_editor_parses_address_suffixes_exact_domains_and_batches() {
     assert_eq!(
         &dialog.items[4..],
         &[
-            RuleMatcher::Domain(rosetun_config::DomainMatch::Exact(
+            RuleMatcher::Domain(DomainMatch::Exact(
                 "exact.example.org".into()
             )),
-            RuleMatcher::Domain(rosetun_config::DomainMatch::Suffix("xn--p1ai".into())),
+            RuleMatcher::Domain(DomainMatch::Suffix("xn--p1ai".into())),
         ]
     );
 
@@ -956,11 +956,11 @@ fn group_editor_process_mode_handles_dotted_linux_binaries_and_paths() {
     assert_eq!(
         dialog.items,
         vec![
-            RuleMatcher::Process(rosetun_config::ProcessMatch::Name("python3.12".into())),
-            RuleMatcher::Process(rosetun_config::ProcessMatch::Name("game.x86_64".into())),
-            RuleMatcher::Process(rosetun_config::ProcessMatch::Name("app.AppImage".into())),
-            RuleMatcher::Process(rosetun_config::ProcessMatch::Path(
-                std::path::PathBuf::from("/usr/bin/python3.12")
+            RuleMatcher::Process(ProcessMatch::Name("python3.12".into())),
+            RuleMatcher::Process(ProcessMatch::Name("game.x86_64".into())),
+            RuleMatcher::Process(ProcessMatch::Name("app.AppImage".into())),
+            RuleMatcher::Process(ProcessMatch::Path(
+                PathBuf::from("/usr/bin/python3.12")
             )),
         ]
     );
@@ -970,10 +970,10 @@ fn group_editor_process_mode_handles_dotted_linux_binaries_and_paths() {
 fn group_editor_list_mode_validates_and_toggles_categories() {
     let mut state = state_with_rules();
     let geosite = rosetun_config::List {
-        id: rosetun_config::ListId::new("geosite"),
+        id: ListId::new("geosite"),
         name: "GeoSite".into(),
         format: rosetun_config::ListFormat::GeoSite,
-        source: rosetun_config::ListSource::File {
+        source: ListSource::File {
             original_name: "geosite.dat".into(),
         },
         categories: vec!["youtube".into(), "ru".into()],
@@ -983,10 +983,10 @@ fn group_editor_list_mode_validates_and_toggles_categories() {
         sha256: Some("abc".into()),
     };
     let plain = rosetun_config::List {
-        id: rosetun_config::ListId::new("plain"),
+        id: ListId::new("plain"),
         name: "Custom SRS".into(),
         format: rosetun_config::ListFormat::SingBoxBinary,
-        source: rosetun_config::ListSource::File {
+        source: ListSource::File {
             original_name: "custom.srs".into(),
         },
         categories: Vec::new(),
@@ -1106,10 +1106,10 @@ fn group_editor_reorders_items_and_saves_updated_order() {
 fn group_editor_submit_ignores_category_search_query() {
     let mut state = state_with_rules();
     let geosite = rosetun_config::List {
-        id: rosetun_config::ListId::new("dlc"),
+        id: ListId::new("dlc"),
         name: "DLC".into(),
         format: rosetun_config::ListFormat::GeoSite,
-        source: rosetun_config::ListSource::File {
+        source: ListSource::File {
             original_name: "dlc.dat".into(),
         },
         categories: vec!["dailymail".into(), "dailymotion".into(), "dazn".into()],
@@ -1382,12 +1382,12 @@ fn rule_actions_reject_concurrent_changes_and_filtered_reordering() {
 #[test]
 fn editing_an_exit_rule_keeps_its_exit() {
     let mut state = state_with_rules();
-    let exit = rosetun_config::ExitId::new("1");
+    let exit = ExitId::new("1");
     state.config.exits.push(rosetun_config::Exit {
         via: None,
         id: exit.clone(),
         name: "Netherlands".into(),
-        target: rosetun_config::ExitTarget::Country(
+        target: ExitTarget::Country(
             rosetun_config::CountryCode::parse("NL").unwrap(),
         ),
     });
@@ -1756,7 +1756,7 @@ fn editing_a_program_rule_keeps_one_ticked_and_ticking_another_replaces_it() {
         exit: None,
     };
     let mut dialog = AddRuleDialog::for_rule(set, &rule).unwrap();
-    dialog.processes = crate::rules::group_processes(vec![
+    dialog.processes = group_processes(vec![
         running("Tool.exe", path, true),
         running("Tool.exe", other, true),
     ]);

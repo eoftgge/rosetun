@@ -876,7 +876,7 @@ mod tests {
             GetRegisteredRawInputDevices(
                 devices.as_mut_ptr(),
                 &mut count,
-                std::mem::size_of::<RAWINPUTDEVICE>() as u32,
+                size_of::<RAWINPUTDEVICE>() as u32,
             )
         };
         assert_ne!(listed, u32::MAX, "could not list raw input devices");
@@ -897,7 +897,7 @@ mod tests {
         };
         // SAFETY: one initialized device of the given size; the window is this thread's.
         let registered = unsafe {
-            RegisterRawInputDevices(&mouse, 1, std::mem::size_of::<RAWINPUTDEVICE>() as u32)
+            RegisterRawInputDevices(&mouse, 1, size_of::<RAWINPUTDEVICE>() as u32)
         };
         assert_ne!(registered, 0, "could not register raw mouse input");
         assert!(registered_mouse_input());

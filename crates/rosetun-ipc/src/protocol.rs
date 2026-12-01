@@ -707,7 +707,7 @@ mod tests {
     fn chain_support_is_checked_from_endpoints_and_settings() {
         let mut config = selected_config();
         config.subscriptions[0].nodes[0].outbound =
-            rosetun_config::Outbound::Http(Default::default());
+            Outbound::Http(Default::default());
         config.subscriptions[0].nodes[0].server = "192.0.2.1".into();
         let mut request = ConnectRequest::from_config(&config).unwrap();
         let node = request.node.clone();
@@ -744,12 +744,12 @@ mod tests {
     fn a_first_hop_through_xray_is_accepted_only_where_sing_box_reaches_it() {
         let mut config = selected_config();
         config.subscriptions[0].nodes[0].outbound =
-            rosetun_config::Outbound::Http(Default::default());
+            Outbound::Http(Default::default());
         config.subscriptions[0].nodes[0].server = "198.51.100.2".into();
         let mut request = ConnectRequest::from_config(&config).unwrap();
         let mut first = request.node.clone();
         first.server = "192.0.2.1".into();
-        first.outbound = rosetun_config::Outbound::Vless(rosetun_config::VlessParams {
+        first.outbound = Outbound::Vless(rosetun_config::VlessParams {
             uuid: "00000000-0000-0000-0000-000000000000".into(),
             flow: None,
         });
@@ -778,7 +778,7 @@ mod tests {
         assert!(request.validate_exit_chains().is_ok());
 
         let mut xray_engine = request.clone();
-        xray_engine.settings.engine = rosetun_config::EngineKind::Xray;
+        xray_engine.settings.engine = EngineKind::Xray;
         let mut fragmented = request.clone();
         fragmented.settings.tls_fragment.enabled = true;
         let mut domain_b = request.clone();
@@ -840,14 +840,14 @@ mod tests {
         );
         assert_eq!(super::PROTOCOL_VERSION, 28);
         assert_eq!(
-            serde_json::to_string(&super::Request::OpenNetwork).unwrap(),
+            serde_json::to_string(&Request::OpenNetwork).unwrap(),
             "\"open_network\""
         );
         assert_eq!(
             serde_json::to_string(&super::ErrorCode::ProtectionUnavailable).unwrap(),
             "\"protection_unavailable\""
         );
-        let lockdown = super::Request::SetLockdown {
+        let lockdown = Request::SetLockdown {
             enabled: true,
             allow_lan: false,
             private_networks: false,
@@ -859,14 +859,14 @@ mod tests {
         );
         // An older client's request still reads.
         assert_eq!(
-            serde_json::from_str::<super::Request>(
+            serde_json::from_str::<Request>(
                 r#"{"set_lockdown":{"enabled":true,"allow_lan":false}}"#
             )
             .unwrap(),
             lockdown
         );
         assert_eq!(
-            serde_json::from_str::<super::Request>(&encoded).unwrap(),
+            serde_json::from_str::<Request>(&encoded).unwrap(),
             lockdown
         );
     }
@@ -1065,7 +1065,7 @@ mod tests {
     fn chained_exit_collects_its_parent_even_on_the_primary_node() {
         let mut config = selected_config();
         config.subscriptions[0].nodes[0].outbound =
-            rosetun_config::Outbound::Socks5(Default::default());
+            Outbound::Socks5(Default::default());
         config.subscriptions[0].nodes[0].server = "192.0.2.1".into();
         let selection = config.active.clone().unwrap();
         let parent = ExitId::new("parent");
@@ -1637,7 +1637,7 @@ mod tests {
     }
     #[test]
     fn close_connection_debug_has_no_id() {
-        let request = super::Request::CloseConnection {
+        let request = Request::CloseConnection {
             id: "0d5c1f2e-7a3b-4c9d-8e1f-2a3b4c5d6e7f".to_owned(),
         };
         assert_eq!(format!("{request:?}"), "CloseConnection");
@@ -1695,7 +1695,7 @@ mod tests {
         };
 
         let config = selected_config();
-        let base_request = super::ConnectRequest::from_config(&config).unwrap();
+        let base_request = ConnectRequest::from_config(&config).unwrap();
         let selection = config.active.clone().unwrap();
 
         let make_node = |id: &str, outbound: Outbound, tls: TlsMode| Node {

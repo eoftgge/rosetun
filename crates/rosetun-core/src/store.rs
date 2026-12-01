@@ -555,7 +555,7 @@ mod tests {
 
                 match fs::create_dir(&path) {
                     Ok(()) => return Self { path },
-                    Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+                    Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
                     Err(error) => panic!("could not create test directory: {error}"),
                 }
             }
@@ -654,7 +654,7 @@ mod tests {
     }
 
     fn parsed_from_template(
-        subscription: &rosetun_config::Subscription,
+        subscription: &Subscription,
     ) -> rosetun_subscription::Parsed {
         rosetun_subscription::Parsed {
             format: rosetun_subscription::Format::Links { base64: false },

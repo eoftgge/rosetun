@@ -29,7 +29,7 @@ impl Saved {
         store
             .modify(|current| {
                 *current = config;
-                Ok::<_, rosetun_core::StoreError>(())
+                Ok::<_, StoreError>(())
             })
             .unwrap();
         Self {
@@ -787,7 +787,7 @@ fn undoing_an_import_preserves_lists_added_after_it() {
     let unrelated = rosetun_config::List {
         id: ListId::new("987654321"),
         name: "Independent".into(),
-        source: rosetun_config::ListSource::File {
+        source: ListSource::File {
             original_name: "independent.txt".into(),
         },
         format: rosetun_config::ListFormat::Text,
@@ -799,7 +799,7 @@ fn undoing_an_import_preserves_lists_added_after_it() {
     };
     saved
         .store
-        .modify::<_, rosetun_core::StoreError>(|config| {
+        .modify::<_, StoreError>(|config| {
             config.lists.push(unrelated.clone());
             Ok(())
         })
@@ -895,7 +895,7 @@ fn cancelling_a_new_set_import_does_not_create_a_set() {
 fn changing_import_destination_recalculates_duplicates_without_activating_it() {
     let mut state = rules_state();
     let other = RuleSetId::new("99");
-    state.config.rule_sets.push(rosetun_config::RuleSet::new(
+    state.config.rule_sets.push(RuleSet::new(
         other.clone(),
         "Other",
         RuleTarget::Proxy,

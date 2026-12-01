@@ -347,7 +347,7 @@ fn exit_limit_refuses_a_new_exit_and_its_rule() {
     let set = RuleSetId::new("first");
     store
         .modify(|config| {
-            config.exits = (0..rosetun_ipc::MAX_EXTRA_NODES)
+            config.exits = (0..MAX_EXTRA_NODES)
                 .map(|index| exit(&format!("e{index}"), ExitTarget::Country(country("DE"))))
                 .collect();
             Ok::<_, ExitError>(())
@@ -371,7 +371,7 @@ fn exit_limit_refuses_a_new_exit_and_its_rule() {
         Err(ExitError::TooMany)
     ));
     let config = store.load().unwrap();
-    assert_eq!(config.exits.len(), rosetun_ipc::MAX_EXTRA_NODES);
+    assert_eq!(config.exits.len(), MAX_EXTRA_NODES);
     assert!(config.rule_sets[0].rules.is_empty());
 
     let existing = crate::add_rule(

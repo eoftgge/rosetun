@@ -168,7 +168,7 @@ fn dat_categories_are_stored_once_and_rendered_only_when_selected() {
     let store = directory.store();
     let bytes = example_site_dat();
     let list = add_list_from_bytes(&store, "Example", "download.txt", &bytes).unwrap();
-    assert_eq!(list.format, rosetun_config::ListFormat::GeoSite);
+    assert_eq!(list.format, ListFormat::GeoSite);
     assert_eq!(list.categories, ["example"]);
     assert_eq!(
         list.source,
@@ -226,7 +226,7 @@ fn reverse_match_geoip_is_loaded_but_refused_when_selected() {
     let directory = TestDirectory::new();
     let store = directory.store();
     let list = add_list_from_bytes(&store, "Example", "geoip.dat", &example_ip_dat(true)).unwrap();
-    assert_eq!(list.format, rosetun_config::ListFormat::GeoIp);
+    assert_eq!(list.format, ListFormat::GeoIp);
     assert_eq!(list.categories, ["example"]);
     assert!(matches!(
         list_payload(&store, &list.id, Some("example")),
@@ -697,7 +697,7 @@ fn stale_download_cannot_replace_a_changed_list_source() {
                 id: ListId::new("1"),
                 name: "Example".to_owned(),
                 source: ListSource::Url("https://lists.example.com/one.txt".to_owned()),
-                format: rosetun_config::ListFormat::Text,
+                format: ListFormat::Text,
                 updated_at: None,
                 size: Some(bytes.len() as u64),
                 sha256: Some(checksum(bytes)),
@@ -837,7 +837,7 @@ fn refresh_keeps_a_name_changed_during_download() {
                 id: ListId::new("1"),
                 name: "Old".to_owned(),
                 source: ListSource::Url("https://lists.example.com/one.txt".to_owned()),
-                format: rosetun_config::ListFormat::Text,
+                format: ListFormat::Text,
                 updated_at: None,
                 size: Some(bytes.len() as u64),
                 sha256: Some(checksum(bytes)),
@@ -882,7 +882,7 @@ fn updating_all_skips_files_and_continues_after_a_url_failure() {
                     id: ListId::new(id),
                     name: format!("Remote {id}"),
                     source: ListSource::Url(format!("https://lists.example.com/{id}.txt")),
-                    format: rosetun_config::ListFormat::Text,
+                    format: ListFormat::Text,
                     updated_at: None,
                     size: Some(original.len() as u64),
                     sha256: Some(checksum(original)),

@@ -258,7 +258,7 @@ fn deleted_exit_closes_its_dialogs_on_reload() {
 fn chain_state() -> State {
     let mut state = state_with_exits();
     for node in &mut state.config.subscriptions[0].nodes {
-        node.outbound = rosetun_config::Outbound::Socks5(Default::default());
+        node.outbound = Outbound::Socks5(Default::default());
         node.server = "192.0.2.20".into();
     }
     state.config.exits[1].via = Some(ExitId::new("1"));

@@ -132,7 +132,7 @@ fn an_unresolved_server_name_gets_no_system_check_hint() {
     let unresolved = Status {
         state: ConnectionState::Failed {
             reason: "failed to resolve the VPN server name".into(),
-            failure_kind: Some(rosetun_config::FailureKind::ServerNameUnresolved),
+            failure_kind: Some(FailureKind::ServerNameUnresolved),
         },
         ..Status::default()
     };
@@ -258,24 +258,24 @@ fn a_skipped_dns_check_keeps_the_last_verdict_and_gives_no_failure_hint() {
 
 #[test]
 fn name_lookup_failures_get_the_dns_hint_only_after_substitution_was_found() {
-    let id = rosetun_config::SubscriptionId::new("test-subscription");
+    let id = SubscriptionId::new("test-subscription");
     let unresolved = |protected| Status {
         state: if protected {
             ConnectionState::FailedProtected {
                 reason: "failed to resolve the VPN server name".into(),
-                failure_kind: Some(rosetun_config::FailureKind::ServerNameUnresolved),
+                failure_kind: Some(FailureKind::ServerNameUnresolved),
             }
         } else {
             ConnectionState::Failed {
                 reason: "failed to resolve the VPN server name".into(),
-                failure_kind: Some(rosetun_config::FailureKind::ServerNameUnresolved),
+                failure_kind: Some(FailureKind::ServerNameUnresolved),
             }
         },
         ..Status::default()
     };
     let host_not_found = || {
-        UpdateOutcome::Error(rosetun_core::UpdateSubscriptionError::Fetch {
-            source: rosetun_core::FetchError::HostNotFound,
+        UpdateOutcome::Error(UpdateSubscriptionError::Fetch {
+            source: FetchError::HostNotFound,
             message: "subscription server name could not be resolved".into(),
         })
     };
@@ -309,8 +309,8 @@ fn name_lookup_failures_get_the_dns_hint_only_after_substitution_was_found() {
     assert!(!state.dns_hint_for_failure());
     state.subscriptions.outcomes.insert(
         id.clone(),
-        UpdateOutcome::Error(rosetun_core::UpdateSubscriptionError::Fetch {
-            source: rosetun_core::FetchError::Timeout,
+        UpdateOutcome::Error(UpdateSubscriptionError::Fetch {
+            source: FetchError::Timeout,
             message: "timed out".into(),
         }),
     );

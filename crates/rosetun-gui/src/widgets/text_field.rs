@@ -267,12 +267,12 @@ mod tests {
     #[derive(Debug, PartialEq)]
     struct Frame {
         fill: egui::Color32,
-        stroke: egui::epaint::Stroke,
+        stroke: Stroke,
         corner_radius: CornerRadius,
     }
 
-    fn painted_frames(shapes: &[egui::epaint::ClippedShape], rects: &[egui::Rect]) -> Vec<Frame> {
-        fn collect(shape: &egui::Shape, out: &mut Vec<egui::epaint::RectShape>) {
+    fn painted_frames(shapes: &[epaint::ClippedShape], rects: &[egui::Rect]) -> Vec<Frame> {
+        fn collect(shape: &egui::Shape, out: &mut Vec<epaint::RectShape>) {
             match shape {
                 egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| collect(shape, out)),
                 egui::Shape::Rect(rect) => out.push(rect.clone()),
@@ -305,7 +305,7 @@ mod tests {
 
     fn laid_out(
         add: impl FnOnce(&mut egui::Ui) -> Vec<egui::Rect>,
-    ) -> (Vec<egui::Rect>, Vec<egui::epaint::ClippedShape>) {
+    ) -> (Vec<egui::Rect>, Vec<epaint::ClippedShape>) {
         let ctx = egui::Context::default();
         theme::apply(&ctx);
         let mut rects = Vec::new();
@@ -324,9 +324,9 @@ mod tests {
     /// The colour selected letters and the selection behind them end up with, as the
     /// tessellator paints the text shapes of a frame.
     fn selection_colours(
-        shapes: &[egui::epaint::ClippedShape],
+        shapes: &[epaint::ClippedShape],
     ) -> Vec<(egui::Color32, egui::Color32)> {
-        fn collect(shape: &egui::Shape, out: &mut Vec<egui::epaint::TextShape>) {
+        fn collect(shape: &egui::Shape, out: &mut Vec<epaint::TextShape>) {
             match shape {
                 egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| collect(shape, out)),
                 egui::Shape::Text(text) => out.push(text.clone()),
@@ -428,14 +428,14 @@ mod tests {
             let frame = &painted_frames(&shapes, &[rect])[0];
             assert_eq!(
                 frame.stroke,
-                egui::epaint::Stroke::new(theme::stroke::HAIRLINE, focused)
+                Stroke::new(theme::stroke::HAIRLINE, focused)
             );
         }
     }
 
     #[test]
     fn a_field_at_rest_keeps_the_look_and_text_place_of_an_egui_framed_input() {
-        let text_pos = |shapes: &[egui::epaint::ClippedShape]| {
+        let text_pos = |shapes: &[epaint::ClippedShape]| {
             shapes
                 .iter()
                 .find_map(|clipped| match &clipped.shape {
