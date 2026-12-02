@@ -8,16 +8,16 @@ page_template = "doc.html"
 toc_labels = { "history" = "History" }
 +++
 
-## New in 0.8 {#new-in-08}
+## New in 0.9 {#new-in-09}
 
-- Native Rust data plane and TUN (`sing-tun` removed). The service owns TUN (Wintun, `/dev/net/tun`, `utun`), routes, the built-in DoH resolver, sniffer (TLS/HTTP/QUIC), rules and connection tracking directly. Xray and sing-box run as unprivileged outbound workers. [How it works](../docs/how-it-works/)
-- Switching servers, rules or DNS applies live without dropping TUN. On Linux, TUN works with `ufw` and `firewalld` without manual firewall rules, and system DNS handles `systemd-resolved` and NetworkManager transactionally with crash recovery.
-- "Add server" has a "Config" tab (file picker or paste) alongside `rosetun sub import` in the CLI for Xray JSON (including balancers and `burstObservatory`), sing-box JSON, WireGuard `.conf` and link lists. In "Automatically (Xray + sing-box)" mode, all Xray-supported protocols go straight to Xray. [Subscriptions and servers](../docs/subscriptions/)
-- Signed (`minisign` + SHA-256) in-app updates work on Windows (`.exe`), Linux (`.deb`) and macOS (`.pkg`). [Install and update](../docs/install/)
-- Lockdown is now a standard feature on Windows and Linux. Experimental macOS packages are available for Apple Silicon and Intel. Kill switch and Lockdown are unavailable on macOS. [macOS support](../docs/macos/)
+- **Soft Native TUN reconnect and main-screen action:** a **Reconnect** action is now right inside the server bar. In Native TUN mode it restarts only the proxy workers, applies protection updates (including Kill switch) live and closes only proxied flows, leaving `Direct` connections (such as games and local apps) alive. [Connection and protection](../docs/protection/)
+- **Selective TCP reset on Live Apply and faster DNS:** updating rules live now closes only active TCP connections whose route changed, while orphaned flows after a TUN restart receive a synthetic `TCP RST`. The built-in DoH resolver adds RFC 8767 Serve-Stale with background prefetch and forwards known domain names to proxy exits for optimal CDN routing.
+- **Data-plane performance and traffic accounting:** separate **VPN** and **Direct** traffic counters with even 1-second sampling; zero-copy `UdpFastPath` and Linux `IFF_MULTI_QUEUE` TUN support; preserved Native TUN permits when toggling Lockdown.
+- **10 colour themes and refreshed UI:** 10 WCAG-verified themes (8 dark and 2 light, including **Rose Garden**, **Rosé Pine / Dawn**, **Catppuccin Mocha**, **Tokyo Night**, **Kanagawa**, **Everforest**, **Pure Black** and **One Light**), a refined rose connect button and luminous horizon header, configurable list auto-update interval (6 h – 7 d) and a unified pending-apply bar. [Everyday use](../docs/everyday/)
 
 ## Documentation history {#history}
 
+- [0.8.0 release notes](https://github.com/eoftgge/rosetun/releases/tag/v0.8.0)
 - [0.7.0 release notes](https://github.com/eoftgge/rosetun/releases/tag/v0.7.0)
 - [0.6.0 release notes](https://github.com/eoftgge/rosetun/releases/tag/v0.6.0)
 - [0.5.1 release notes](https://github.com/eoftgge/rosetun/releases/tag/v0.5.1)

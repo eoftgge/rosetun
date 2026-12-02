@@ -26,16 +26,16 @@ Rosetun is maintained by one developer with help from coding agents. Problems ca
 
 ## Features
 
-- Native TUN and System proxy modes. Server, rule and DNS changes apply live without dropping the connection or recreating the tunnel interface.
-- Kill Switch, built-in DNS-over-HTTPS and Lockdown, which keeps the network closed across service crashes and restarts.
-- Traffic splitting by application, domain, IP, lists (`v2fly`, `Runetfreedom`) and groups, with templates, separate exits and route checking in the search field.
+- Native TUN and System proxy modes. Server, rule and DNS changes apply live without recreating the tunnel interface, and soft reconnect refreshes the proxy tunnel (including Kill Switch changes) without dropping `Direct` connections.
+- Kill Switch, built-in DNS-over-HTTPS (with Serve-Stale) and Lockdown, which keeps the network closed across service crashes and restarts.
+- Traffic splitting by application, domain, IP, lists (`v2fly`, `Runetfreedom`) and groups, with templates, separate exits, route checking in the search field and separate VPN / Direct traffic counters.
 - Import of provider subscriptions, QR codes, `rosetun://` links, manual proxies and local configs (Xray JSON with balancers, sing-box JSON, WireGuard `.conf`, link lists) in the app and CLI.
-- Local network access, automatic reconnect after sleep or drops, system tray, notifications, CLI, English and Russian interfaces.
+- Local network access, automatic reconnect after sleep or drops, system tray, notifications, CLI, 10 colour themes (dark and light), English and Russian interfaces.
 
 ## Install
 
-- Windows 11 x64: download the `-setup.exe` installer from the release linked above. [Windows installation](https://eoftgge.github.io/rosetun/en/docs/install/#windows)
-- Debian 13 amd64: install the `.deb` package, add your account to the `rosetun` group and restart the computer. The guide lists requirements for Ubuntu and Linux Mint. [Debian installation](https://eoftgge.github.io/rosetun/en/docs/install/#debian-13)
+- Windows 11 (x64 / ARM64): download the `-setup.exe` installer from the release linked above. [Windows installation](https://eoftgge.github.io/rosetun/en/docs/install/#windows)
+- Debian 13 (amd64 / arm64): install the `.deb` package, add your account to the `rosetun` group and restart the computer. The guide lists requirements for Ubuntu and Linux Mint. [Debian installation](https://eoftgge.github.io/rosetun/en/docs/install/#debian-13)
 - Arch Linux: build `rosetun-bin` with the recipe in this repository. [Arch installation](https://eoftgge.github.io/rosetun/en/docs/install/#arch-linux)
 - macOS, experimental builds: choose the Apple Silicon (`arm64`) or Intel (`x86_64`) `.pkg` for macOS 14 or later. Kill switch and Lockdown are unavailable on macOS. Traffic may go direct if the tunnel drops. [macOS installation](https://eoftgge.github.io/rosetun/en/docs/install/#macos) · [macOS support](https://eoftgge.github.io/rosetun/en/docs/macos/)
 

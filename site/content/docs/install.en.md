@@ -145,20 +145,18 @@ sudo /usr/local/libexec/rosetun/uninstall.sh
 
 The script stops the `launchd` service, removes `Rosetun.app`, the CLI, helper, engines, runtime socket, `/private/var/log/rosetun-helper.log` and the `pkgutil` receipt. User settings in `~/.config/rosetun` stay. Pass `--purge` to also remove helper state and lists in `/Library/Application Support/Rosetun`.
 
-## Updating from 0.7 to 0.8 {#update}
+## Updating from 0.8 to 0.9 {#update}
 
 Before updating, copy your settings folder. The default path is `%APPDATA%\Rosetun` on Windows and `~/.config/rosetun` on Linux and macOS. The backup contains your subscription URLs. Keep it private.
 
-Follow the update steps for your platform above. The first settings save in 0.8 converts format 13 to **format 14** and keeps the old file beside it as `config.v13.json`. Rosetun 0.7 cannot open format 14 settings.
+Follow the update steps for your platform above. The first settings save in 0.9 converts format 14 to **format 15** and keeps the old file beside it as `config.v14.json`. Rosetun 0.8 cannot open format 15 settings.
 
-## Going back to 0.7 {#rollback}
+## Going back to 0.8 {#rollback}
 
-On macOS, rollback is available on Apple Silicon Macs.
-
-1. Disconnect in 0.8 to restore your system proxy settings.
-2. Uninstall 0.8 and keep your settings. On Debian, use `apt remove` to retain data that `apt purge` would remove.
-3. If 0.8 has already saved your settings, restore your pre-update `config.json`. You can copy `config.v13.json` to `config.json` if that backup exists. Keep a copy of the format 14 file if you want to retain your 0.8 changes.
-4. Install 0.7.
+1. Disconnect in 0.9 to restore your system proxy settings.
+2. Uninstall 0.9 and keep your settings. On Debian, use `apt remove` to retain data that `apt purge` would remove.
+3. If 0.9 has already saved your settings, restore your pre-update `config.json`. You can copy `config.v14.json` to `config.json` if that backup exists. Keep a copy of the format 15 file if you want to retain your 0.9 changes.
+4. Install 0.8.
 5. Re-enable autostart and Lockdown if you used them.
 
 ## Verify the download {#verify-the-download}

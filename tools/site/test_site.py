@@ -269,7 +269,7 @@ class SiteBuild(unittest.TestCase):
                         self.assertNotIn('rosetun-0.7.0-macos-x86_64-experimental.pkg', install)
                     else:
                         self.assertIn('Apple Silicon, Intel', install)
-                        self.assertIn('config.v13.json', install)
+                        self.assertIn('config.v14.json', install)
 
     def test_rendered_site_passes_and_gate_rejects_bad_links_and_resources(self):
         output = self.built()
