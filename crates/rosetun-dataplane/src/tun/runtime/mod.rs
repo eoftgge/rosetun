@@ -112,6 +112,8 @@ struct PumpCounters {
     written: u64,
     write_errors: u64,
     accepted: u64,
+    foreign_tcp_dropped: u64,
+    foreign_udp_dropped: u64,
 }
 
 impl Drop for Pump {
@@ -124,6 +126,8 @@ impl Drop for Pump {
             written = self.counters.written,
             write_errors = self.counters.write_errors,
             accepted = self.counters.accepted,
+            foreign_tcp_dropped = self.counters.foreign_tcp_dropped,
+            foreign_udp_dropped = self.counters.foreign_udp_dropped,
             relay_up = totals.up,
             relay_down = totals.down,
             "native packet pump counters"
@@ -594,9 +598,12 @@ impl Pump {
                     }
                 }
                 Ok(TcpAction::Drop) => {
-                    #[cfg(windows)]
-                    if !cfg!(test) && !is_rst && !self.local_ips.contains(&flow.source.ip()) {
-                        reset_foreign_tcp_flow(flow);
+                    if !is_rst && !self.local_ips.contains(&flow.source.ip()) {
+                        self.counters.foreign_tcp_dropped += 1;
+                        #[cfg(windows)]
+                        if !cfg!(test) {
+                            reset_foreign_tcp_flow(flow);
+                        }
                     }
                 }
                 Err(_) => {}
@@ -604,6 +611,15 @@ impl Pump {
             return;
         }
         if !self.local_ips.contains(&parsed.source().ip()) {
+            self.counters.foreign_udp_dropped += 1;
+            let count = self.counters.foreign_udp_dropped;
+            if count <= 16 || count.is_power_of_two() {
+                tracing::debug!(
+                    dst_port = parsed.destination().port(),
+                    count,
+                    "dropped non-TUN UDP datagram"
+                );
+            }
             return;
         }
         let Some(payload) = parsed.udp_payload() else {
@@ -713,17 +729,44 @@ fn tunnel_tcp(
     if flow.destination.port() == 53 {
         return tcp_dns(&mut stream, policy.dns.as_ref(), stopped);
     }
-    let sniffed = native_sniff(&mut stream, &SniffLimits::default())?;
+    let sniffed = native_sniff(&mut stream, &SniffLimits::default()).inspect_err(|error| {
+        tracing::debug!(
+            stage = "sniff",
+            dst_port = flow.destination.port(),
+            kind = ?error.kind(),
+            os_error = error.raw_os_error(),
+            "native TCP sniff failed"
+        );
+    })?;
     let domain = sniffed.sniffed.and_then(|sniffed| sniffed.domain);
     let Some(selected) = policy.select(&flow, ConnectionNetwork::Tcp, domain) else {
         return Ok(());
     };
+    let route = selected.meta.route.clone();
     let dial_target = outbound_target(flow.destination, &selected);
     let Ok(registration) = table.register(selected.meta) else {
         return Ok(());
     };
     registration.attach(&stream);
-    let upstream = selected.dialer.connect(&dial_target, FLOW_TIMEOUT)?;
+    let upstream = selected
+        .dialer
+        .connect(&dial_target, FLOW_TIMEOUT)
+        .inspect_err(|error| {
+            tracing::debug!(
+                stage = "connect",
+                ?route,
+                dst_port = flow.destination.port(),
+                kind = ?error.kind(),
+                os_error = error.raw_os_error(),
+                "native TCP upstream connect failed"
+            );
+        })?;
+    if route == EngineRoute::Direct {
+        tracing::debug!(
+            dst_port = flow.destination.port(),
+            "native direct TCP connected"
+        );
+    }
     native_relay(stream, upstream, registration, sniffed.buffered);
     Ok(())
 }
@@ -787,6 +830,10 @@ fn reset_foreign_tcp_flow(flow: TcpFlow) {
 
     let (SocketAddr::V4(source), SocketAddr::V4(destination)) = (flow.source, flow.destination)
     else {
+        tracing::debug!(
+            dst_port = flow.destination.port(),
+            "dropped non-TUN IPv6 TCP packet without SetTcpEntry"
+        );
         return;
     };
     let src_ip = *source.ip();
@@ -814,6 +861,15 @@ fn reset_foreign_tcp_flow(flow: TcpFlow) {
     // SAFETY: `row` is a valid initialized `MIB_TCPROW_LH` passed synchronously.
     let status = unsafe { SetTcpEntry(&row) };
     if status == NO_ERROR {
-        tracing::debug!("reset orphaned non-TUN TCP socket via SetTcpEntry");
+        tracing::debug!(
+            dst_port = destination.port(),
+            "reset orphaned non-TUN TCP socket via SetTcpEntry"
+        );
+    } else {
+        tracing::debug!(
+            status,
+            dst_port = destination.port(),
+            "SetTcpEntry did not reset non-TUN TCP socket"
+        );
     }
 }

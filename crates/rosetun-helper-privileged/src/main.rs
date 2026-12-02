@@ -111,7 +111,7 @@ fn runs_on_macos(mode: &Mode) -> bool {
 fn log_filter() -> tracing_subscriber::EnvFilter {
     tracing_subscriber::EnvFilter::try_from_env("ROSETUN_LOG").unwrap_or_else(|_| {
         tracing_subscriber::EnvFilter::new(format!(
-            "info,{}=trace",
+            "info,rosetun_dataplane=debug,{}=trace",
             rosetun_engine::ENGINE_OUTPUT_TARGET
         ))
     })
