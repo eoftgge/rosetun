@@ -126,16 +126,8 @@ fn show_with_rects(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) 
             .observe(connected, time)
     });
     let drift_time = if reduce_motion { 0.0 } else { 0.8 };
-    let seed = ui.ctx().data_mut(|data| {
-        *data.get_temp_mut_or_insert_with(Id::unique("header_drift_seed"), || {
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |since| since.as_nanos() as u64)
-        })
-    });
     let drift = brand::Drift {
         time,
-        seed,
         weight: ui.ctx().animate_bool_with_time(
             Id::unique("header_drift"),
             drift_target(reduce_motion, transitional, remaining),
@@ -160,7 +152,6 @@ fn show_with_rects(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) 
         ui.ctx().request_repaint_after(remaining);
     }
 
-    brand::paint_petals(ui.painter(), rect, bloom, intro, drift);
     ui.painter().line_segment(
         [
             egui::pos2(rect.left(), rect.bottom() - 0.5),
@@ -168,6 +159,7 @@ fn show_with_rects(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) 
         ],
         Stroke::new(theme::stroke::HAIRLINE, theme::palette().border),
     );
+    brand::paint_petals(ui.painter(), rect, bloom, intro, drift);
 
     let tabs = [
         (

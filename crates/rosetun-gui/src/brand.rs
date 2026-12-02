@@ -1,188 +1,231 @@
-use eframe::egui::{self, Pos2, Rect, Shape, Stroke, Vec2};
+use eframe::egui::{self, Color32, Pos2, Rect, Shape};
 use rosetun_config::AccentPreset;
 
 use crate::rose_icon::{self, RoseIcon};
 use crate::theme::{self, Palette};
 
-const PETAL: [(f32, f32); 4] = [(0.0, -20.0), (12.0, 0.0), (0.0, 22.0), (-12.0, 0.0)];
-/// Keeps the header petals behind the navigation instead of competing with it.
-const HEADER_PETAL_FADE: f32 = 0.65;
-/// Where a petal may wander: shift in points (x, y) and turn in degrees.
-const DRIFT_LOW: [f32; 3] = [-5.0, -6.0, -8.0];
-const DRIFT_HIGH: [f32; 3] = [7.0, 5.0, 10.0];
-
-#[derive(Clone, Copy)]
-pub(crate) struct Petal {
-    x: f32,
-    y: f32,
-    rotation: f32,
-    scale: f32,
-    alpha: f32,
-    outline: bool,
-}
-
-const PETALS: [Petal; 13] = [
-    Petal {
-        x: 196.0,
-        y: 18.0,
-        rotation: 24.0,
-        scale: 1.25,
-        alpha: 0.10,
-        outline: false,
-    },
-    Petal {
-        x: 252.0,
-        y: 56.0,
-        rotation: -38.0,
-        scale: 0.9,
-        alpha: 0.07,
-        outline: false,
-    },
-    Petal {
-        x: 424.0,
-        y: 46.0,
-        rotation: -14.0,
-        scale: 1.35,
-        alpha: 0.08,
-        outline: false,
-    },
-    Petal {
-        x: 508.0,
-        y: 20.0,
-        rotation: 128.0,
-        scale: 0.85,
-        alpha: 0.06,
-        outline: false,
-    },
-    Petal {
-        x: 676.0,
-        y: 14.0,
-        rotation: -62.0,
-        scale: 1.15,
-        alpha: 0.09,
-        outline: false,
-    },
-    Petal {
-        x: 764.0,
-        y: 52.0,
-        rotation: 96.0,
-        scale: 0.95,
-        alpha: 0.06,
-        outline: false,
-    },
-    Petal {
-        x: 934.0,
-        y: 58.0,
-        rotation: 58.0,
-        scale: 0.9,
-        alpha: 0.08,
-        outline: false,
-    },
-    Petal {
-        x: 1016.0,
-        y: 16.0,
-        rotation: 150.0,
-        scale: 1.05,
-        alpha: 0.06,
-        outline: false,
-    },
-    Petal {
-        x: 1104.0,
-        y: 54.0,
-        rotation: -46.0,
-        scale: 1.2,
-        alpha: 0.07,
-        outline: false,
-    },
-    Petal {
-        x: 334.0,
-        y: 12.0,
-        rotation: 72.0,
-        scale: 1.1,
-        alpha: 0.16,
-        outline: true,
-    },
-    Petal {
-        x: 592.0,
-        y: 60.0,
-        rotation: 40.0,
-        scale: 1.0,
-        alpha: 0.14,
-        outline: true,
-    },
-    Petal {
-        x: 850.0,
-        y: 18.0,
-        rotation: -24.0,
-        scale: 1.3,
-        alpha: 0.13,
-        outline: true,
-    },
-    Petal {
-        x: 1168.0,
-        y: 24.0,
-        rotation: 34.0,
-        scale: 0.9,
-        alpha: 0.15,
-        outline: true,
-    },
-];
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Speed {
-    /// Connected: a new random aim every few seconds.
-    Calm,
-    /// Connecting: faster, under the bloom pulse.
-    Quick,
-}
-
-impl Speed {
-    fn knot_spacing(self) -> f64 {
-        match self {
-            Self::Calm => 2.6,
-            Self::Quick => 0.8,
-        }
-    }
-}
-
-/// How far the header petals have drifted from their places.
+/// Motion state for the header's luminous horizon backdrop.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Drift {
     pub(crate) time: f64,
-    /// Picks the random paths; a new one each launch.
-    pub(crate) seed: u64,
-    /// 0 keeps every petal in place, 1 is the full drift.
+    /// 0 keeps the light field settled; 1 allows subtle breathing and beam sweep.
     pub(crate) weight: f32,
-    /// Blends the calm drift (0) into the quick one (1), so a change of
-    /// speed moves the petals instead of jumping them to another phase.
+    /// 1 while connecting/reconnecting (sweeps a soft light beam across the horizon).
     pub(crate) quick: f32,
 }
 
-impl Drift {
-    fn offset(self, index: usize) -> (Vec2, f32) {
-        if self.weight <= 0.0 {
-            return (Vec2::ZERO, 0.0);
+/// Smooth band-free GPU radial glow using a two-ring vertex-shaded mesh.
+fn paint_radial_glow(
+    painter: &egui::Painter,
+    center: Pos2,
+    radius_x: f32,
+    radius_y: f32,
+    color: Color32,
+    peak_alpha: f32,
+) {
+    const SPOKES: usize = 32;
+    if peak_alpha <= 0.001 || radius_x <= 1.0 || radius_y <= 1.0 {
+        return;
+    }
+    let c_center = color.gamma_multiply(peak_alpha.clamp(0.0, 1.0));
+    let c_mid = color.gamma_multiply((peak_alpha * 0.34).clamp(0.0, 1.0));
+    let c_outer = Color32::TRANSPARENT;
+
+    let mut mesh = egui::Mesh::default();
+    mesh.colored_vertex(center, c_center);
+    for i in 0..SPOKES {
+        let a = i as f32 * std::f32::consts::TAU / SPOKES as f32;
+        let (s, c) = a.sin_cos();
+        mesh.colored_vertex(
+            egui::pos2(
+                center.x + radius_x * 0.44 * c,
+                center.y + radius_y * 0.44 * s,
+            ),
+            c_mid,
+        );
+    }
+    for i in 0..SPOKES {
+        let a = i as f32 * std::f32::consts::TAU / SPOKES as f32;
+        let (s, c) = a.sin_cos();
+        mesh.colored_vertex(
+            egui::pos2(center.x + radius_x * c, center.y + radius_y * s),
+            c_outer,
+        );
+    }
+
+    let n = SPOKES as u32;
+    for i in 0..n {
+        let next = (i + 1) % n;
+        mesh.indices.extend_from_slice(&[0, 1 + i, 1 + next]);
+        let mid_i = 1 + i;
+        let mid_next = 1 + next;
+        let out_i = 1 + n + i;
+        let out_next = 1 + n + next;
+        mesh.indices
+            .extend_from_slice(&[mid_i, out_i, out_next, mid_i, out_next, mid_next]);
+    }
+    painter.add(Shape::mesh(mesh));
+}
+
+/// Subtle vertical top-edge atmospheric wash across the header.
+fn paint_top_wash(painter: &egui::Painter, rect: Rect, color: Color32, peak_alpha: f32) {
+    if peak_alpha <= 0.001 {
+        return;
+    }
+    let top_color = color.gamma_multiply(peak_alpha.clamp(0.0, 1.0));
+    let bottom_y = rect.top() + rect.height() * 0.62;
+    let mut mesh = egui::Mesh::default();
+    mesh.colored_vertex(egui::pos2(rect.left(), rect.top()), top_color);
+    mesh.colored_vertex(egui::pos2(rect.right(), rect.top()), top_color);
+    mesh.colored_vertex(egui::pos2(rect.right(), bottom_y), Color32::TRANSPARENT);
+    mesh.colored_vertex(egui::pos2(rect.left(), bottom_y), Color32::TRANSPARENT);
+    mesh.indices.extend_from_slice(&[0, 1, 2, 0, 2, 3]);
+    painter.add(Shape::mesh(mesh));
+}
+
+struct HorizonLights<'a> {
+    rect: Rect,
+    logo_x: f32,
+    status_x: f32,
+    beam_x: Option<f32>,
+    palette: &'a Palette,
+    bloom: f32,
+    intro: f32,
+}
+
+/// Micro dot-grid texture that softly fades near edges and catches light from
+/// the emblem, status pill, and travelling connection beam.
+fn paint_dot_grid(painter: &egui::Painter, lights: &HorizonLights<'_>) {
+    const STEP: f32 = 16.0;
+    const DOT_RADIUS: f32 = 0.85;
+    let rect = lights.rect;
+    let width = rect.width();
+    let height = rect.height();
+    if width <= STEP || height <= STEP || lights.intro <= 0.001 {
+        return;
+    }
+
+    let dot_color = if lights.palette.light {
+        lights.palette.accent_dark
+    } else {
+        lights.palette.accent_pale
+    };
+    let base_visibility = if lights.palette.light { 0.095 } else { 0.038 };
+    let light_boost = if lights.palette.light { 0.145 } else { 0.085 };
+
+    let start_x = rect.left() + STEP * 0.75;
+    let start_y = rect.top() + 10.0;
+    let mut y = start_y;
+    while y < rect.bottom() - 8.0 {
+        let ny = ((y - rect.top()) / height).clamp(0.0, 1.0);
+        // Smooth vertical bell fade: fades near the very top and bottom hairlines.
+        let v_mask = (ny * std::f32::consts::PI).sin().powf(0.75);
+        let mut x = start_x;
+        while x < rect.right() - 8.0 {
+            let nx = ((x - rect.left()) / width).clamp(0.0, 1.0);
+            // Gentle fade at left/right window edges so dots feel atmospheric.
+            let edge_fade = (nx * 10.0).min(1.0) * ((1.0 - nx) * 10.0).min(1.0);
+
+            // Ambient illumination from the rose emblem and connected status glow.
+            let d_logo = ((x - lights.logo_x) / 170.0).abs();
+            let logo_lit = (-d_logo * d_logo).exp() * (0.45 + 0.55 * lights.bloom);
+            let d_status = ((x - lights.status_x) / 160.0).abs();
+            let status_lit = (-d_status * d_status).exp() * lights.bloom;
+            let beam_lit = lights.beam_x.map_or(0.0, |bx| {
+                let d_beam = (x - bx) / 120.0;
+                (-d_beam * d_beam).exp() * 1.1
+            });
+
+            let illumination = (logo_lit + status_lit + beam_lit).min(1.25);
+            let alpha =
+                (base_visibility + light_boost * illumination) * v_mask * edge_fade * lights.intro;
+            if alpha > 0.004 {
+                painter.circle_filled(
+                    egui::pos2(x, y),
+                    DOT_RADIUS,
+                    dot_color.gamma_multiply(alpha.clamp(0.0, 1.0)),
+                );
+            }
+            x += STEP;
         }
-        let (calm_shift, calm_turn) = drift(index, self.time, Speed::Calm, self.seed);
-        let (quick_shift, quick_turn) = drift(index, self.time, Speed::Quick, self.seed);
-        let shift = calm_shift + (quick_shift - calm_shift) * self.quick;
-        let turn = calm_turn + (quick_turn - calm_turn) * self.quick;
-        (shift * self.weight, turn * self.weight)
+        y += STEP;
     }
 }
 
-pub(crate) fn petal_points(petal: &Petal, origin: Pos2, x_scale: f32) -> [Pos2; 4] {
-    let (sin, cos) = petal.rotation.to_radians().sin_cos();
-    PETAL.map(|(x, y)| {
-        let x = x * petal.scale;
-        let y = y * petal.scale;
-        egui::pos2(
-            origin.x + petal.x * x_scale + x * cos - y * sin,
-            origin.y + petal.y + x * sin + y * cos,
-        )
-    })
+/// Evaluates the horizon light intensity (`0..=1`) at normalized horizontal
+/// position `u` along the bottom edge of the header.
+pub(crate) fn horizon_intensity(
+    u: f32,
+    logo_u: f32,
+    status_u: f32,
+    bloom: f32,
+    beam_u: Option<f32>,
+) -> f32 {
+    let logo = (-((u - logo_u) / 0.14).powi(2)).exp() * (0.28 + 0.52 * bloom);
+    let status = (-((u - status_u) / 0.13).powi(2)).exp() * (0.72 * bloom);
+    let bridge = (u * std::f32::consts::PI).sin().max(0.0) * (0.34 * bloom);
+    let beam = beam_u.map_or(0.0, |bu| (-((u - bu) / 0.11).powi(2)).exp());
+    (logo + status + bridge + beam).clamp(0.0, 1.0)
 }
 
+/// Paints the luminous bottom horizon hairline and its soft upward bleed.
+fn paint_horizon_line(painter: &egui::Painter, lights: &HorizonLights<'_>) {
+    const SEGMENTS: usize = 48;
+    let rect = lights.rect;
+    let width = rect.width();
+    if width <= 1.0 || lights.intro <= 0.001 {
+        return;
+    }
+    let logo_u = ((lights.logo_x - rect.left()) / width).clamp(0.0, 1.0);
+    let status_u = ((lights.status_x - rect.left()) / width).clamp(0.0, 1.0);
+    let beam_u = lights.beam_x.map(|bx| (bx - rect.left()) / width);
+
+    let line_color = if lights.palette.light {
+        lights.palette.accent_base
+    } else {
+        lights.palette.accent_light
+    };
+    let bleed_color = lights.palette.accent_base;
+    let max_line_alpha = if lights.palette.light { 0.74 } else { 0.58 };
+    let max_bleed_alpha = if lights.palette.light { 0.16 } else { 0.11 };
+
+    let y_bot = rect.bottom();
+    let y_line_top = y_bot - 1.25;
+    let y_bleed_top = y_bot - 12.0;
+
+    let mut line_mesh = egui::Mesh::default();
+    let mut bleed_mesh = egui::Mesh::default();
+
+    for i in 0..=SEGMENTS {
+        let u = i as f32 / SEGMENTS as f32;
+        let x = rect.left() + width * u;
+        let intensity = horizon_intensity(u, logo_u, status_u, lights.bloom, beam_u) * lights.intro;
+
+        let c_line = line_color.gamma_multiply((intensity * max_line_alpha).clamp(0.0, 1.0));
+        line_mesh.colored_vertex(egui::pos2(x, y_line_top), c_line);
+        line_mesh.colored_vertex(egui::pos2(x, y_bot), c_line);
+
+        let c_bleed = bleed_color.gamma_multiply((intensity * max_bleed_alpha).clamp(0.0, 1.0));
+        bleed_mesh.colored_vertex(egui::pos2(x, y_bleed_top), Color32::TRANSPARENT);
+        bleed_mesh.colored_vertex(egui::pos2(x, y_bot), c_bleed);
+    }
+
+    for i in 0..SEGMENTS as u32 {
+        let a = i * 2;
+        let b = a + 1;
+        let c = a + 2;
+        let d = a + 3;
+        line_mesh.indices.extend_from_slice(&[a, c, d, a, d, b]);
+        bleed_mesh.indices.extend_from_slice(&[a, c, d, a, d, b]);
+    }
+
+    painter.add(Shape::mesh(bleed_mesh));
+    painter.add(Shape::mesh(line_mesh));
+}
+
+/// Paints the header's "Luminous Horizon" backdrop: smooth atmospheric light
+/// around the emblem and status pill, a delicate micro dot-grid catching that
+/// light, and a luminous horizon line along the bottom border.
 pub(crate) fn paint_petals(
     painter: &egui::Painter,
     rect: Rect,
@@ -191,28 +234,97 @@ pub(crate) fn paint_petals(
     drift: Drift,
 ) {
     let painter = painter.with_clip_rect(rect);
-    let origin = rect.left_top() + egui::vec2(0.0, -20.0 * (1.0 - intro));
-    for (index, petal) in PETALS.iter().enumerate() {
-        let (shift, turn) = drift.offset(index);
-        let moved = Petal {
-            rotation: petal.rotation + turn,
-            ..*petal
-        };
-        let points = petal_points(&moved, origin + shift, rect.width() / 1200.0).to_vec();
-        let alpha = petal_alpha(petal.alpha, bloom, intro) * HEADER_PETAL_FADE;
-        if petal.outline {
-            painter.add(Shape::closed_line(
-                points,
-                Stroke::new(1.0, theme::palette().accent_light.gamma_multiply(alpha)),
-            ));
+    let palette = theme::palette();
+
+    let logo_x = rect.left() + 42.0;
+    let status_x = (rect.right() - 165.0).max(rect.center().x);
+
+    // Subtle breathing modulation while actively settling, zero once settled.
+    let breath = 1.0 + 0.08 * (drift.time as f32 * 1.1).sin() * drift.weight;
+
+    // Travelling connection light beam while connecting / reconnecting.
+    let beam_x = (drift.quick > 0.02 && drift.weight > 0.01).then(|| {
+        let cycle = ((drift.time / 1.8).fract()) as f32;
+        // Sweep from slightly left of the logo past the status pill.
+        rect.left() - 80.0 + (rect.width() + 160.0) * cycle
+    });
+
+    // 1. Soft top-edge atmospheric wash.
+    let wash_alpha = if palette.light {
+        (0.045 + 0.065 * bloom) * intro
+    } else {
+        (0.026 + 0.040 * bloom) * intro
+    };
+    paint_top_wash(&painter, rect, palette.accent_base, wash_alpha);
+
+    // 2. Smooth radial aura behind the rose emblem (left) and status pill (right).
+    let logo_alpha = if palette.light {
+        (0.095 + 0.135 * bloom) * intro * breath
+    } else {
+        (0.055 + 0.095 * bloom) * intro * breath
+    };
+    paint_radial_glow(
+        &painter,
+        egui::pos2(logo_x, rect.center().y),
+        175.0,
+        78.0,
+        palette.accent_base,
+        logo_alpha,
+    );
+
+    if bloom > 0.01 {
+        let (status_color, status_alpha) = if palette.light {
+            (palette.accent_base, 0.145 * bloom * intro * breath)
         } else {
-            painter.add(Shape::convex_polygon(
-                points,
-                theme::palette().accent_base.gamma_multiply(alpha),
-                Stroke::NONE,
-            ));
-        }
+            (palette.accent_light, 0.090 * bloom * intro * breath)
+        };
+        paint_radial_glow(
+            &painter,
+            egui::pos2(status_x, rect.center().y),
+            165.0,
+            72.0,
+            status_color,
+            status_alpha,
+        );
     }
+
+    if let Some(bx) = beam_x {
+        let (beam_color, beam_alpha) = if palette.light {
+            (
+                palette.accent_base,
+                0.20 * drift.quick * drift.weight * intro,
+            )
+        } else {
+            (
+                palette.accent_light,
+                0.12 * drift.quick * drift.weight * intro,
+            )
+        };
+        paint_radial_glow(
+            &painter,
+            egui::pos2(bx, rect.bottom() - 4.0),
+            150.0,
+            52.0,
+            beam_color,
+            beam_alpha,
+        );
+    }
+
+    let lights = HorizonLights {
+        rect,
+        logo_x,
+        status_x,
+        beam_x,
+        palette,
+        bloom,
+        intro,
+    };
+
+    // 3. Delicate micro dot-grid catching the ambient glow.
+    paint_dot_grid(&painter, &lights);
+
+    // 4. Luminous horizon hairline along the bottom edge of the header.
+    paint_horizon_line(&painter, &lights);
 }
 
 fn emblem_pixel_size(side: f32, pixels_per_point: f32) -> u32 {
@@ -259,7 +371,7 @@ pub(crate) fn paint_emblem(painter: &egui::Painter, rect: Rect) {
         texture.id(),
         rect,
         Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
-        egui::Color32::WHITE,
+        Color32::WHITE,
     );
 }
 
@@ -273,47 +385,7 @@ pub(crate) fn bloom(settled: f32, transitional: bool, time: f64) -> f32 {
     }
 }
 
-/// A petal's shift in points and turn in degrees at `time`: each of the
-/// three wanders on its own random path inside the drift's bounds.
-pub(crate) fn drift(index: usize, time: f64, speed: Speed, seed: u64) -> (Vec2, f32) {
-    let at = |channel: usize| {
-        let key = [seed, index as u64, channel as u64, speed as u64];
-        let wander = smooth_noise(key, time / speed.knot_spacing());
-        DRIFT_LOW[channel] + (DRIFT_HIGH[channel] - DRIFT_LOW[channel]) * wander
-    };
-    (egui::vec2(at(0), at(1)), at(2))
-}
-
-/// Smooth 1D value noise in `0..=1`: random knots at whole `position`s
-/// joined by a Catmull-Rom curve, so a petal never stops at a knot or jerks.
-fn smooth_noise(key: [u64; 4], position: f64) -> f32 {
-    let knot = position.floor();
-    let t = (position - knot) as f32;
-    let knot = knot as i64;
-    // Knots stay within 0.1..0.9 because the curve overshoots by at most an
-    // eighth of their spread.
-    let value = |offset: i64| 0.1 + 0.8 * unit_hash(key, knot.wrapping_add(offset));
-    let [p0, p1, p2, p3] = [value(-1), value(0), value(1), value(2)];
-    let curve = 0.5
-        * (2.0 * p1
-            + (p2 - p0) * t
-            + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t * t
-            + (3.0 * p1 - p0 - 3.0 * p2 + p3) * t * t * t);
-    curve.clamp(0.0, 1.0)
-}
-
-/// SplitMix64 over the key and knot, mapped to `0..1`.
-fn unit_hash(key: [u64; 4], knot: i64) -> f32 {
-    let mut hash = 0x9e37_79b9_7f4a_7c15_u64;
-    for word in key.into_iter().chain([knot as u64]) {
-        hash = (hash ^ word).wrapping_add(0x9e37_79b9_7f4a_7c15);
-        hash = (hash ^ (hash >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-        hash = (hash ^ (hash >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-        hash ^= hash >> 31;
-    }
-    (hash >> 40) as f32 / (1u64 << 24) as f32
-}
-
+#[cfg(test)]
 pub(crate) fn petal_alpha(base: f32, bloom: f32, intro: f32) -> f32 {
     (base * (1.0 + 1.2 * bloom) * intro).clamp(0.0, 1.0)
 }
@@ -327,32 +399,46 @@ mod tests {
     }
 
     #[test]
-    fn petal_transform_scales_and_rotates() {
-        let petal = Petal {
-            x: 100.0,
-            y: 10.0,
-            rotation: 90.0,
-            scale: 1.0,
-            alpha: 0.1,
-            outline: false,
-        };
-        let origin = egui::pos2(0.0, 0.0);
-        let point = petal_points(&petal, origin, 1.0)[0];
-        near(point.x, 120.0);
-        near(point.y, 10.0);
-        near(
-            petal_points(
-                &Petal {
-                    scale: 2.0,
-                    ..petal
-                },
-                origin,
-                1.0,
-            )[0]
-            .x,
-            140.0,
-        );
-        near(petal_points(&petal, origin, 0.8)[1].x, 80.0);
+    fn horizon_brightens_when_connected_and_peaks_at_beam() {
+        let idle_mid = horizon_intensity(0.5, 0.04, 0.88, 0.0, None);
+        let connected_mid = horizon_intensity(0.5, 0.04, 0.88, 1.0, None);
+        let connected_status = horizon_intensity(0.88, 0.04, 0.88, 1.0, None);
+        let beamed = horizon_intensity(0.5, 0.04, 0.88, 0.2, Some(0.5));
+        assert!(connected_mid > idle_mid);
+        assert!(connected_status > connected_mid);
+        assert!(beamed > connected_mid);
+    }
+
+    #[test]
+    fn luminous_horizon_renders_valid_meshes_across_states() {
+        let ctx = egui::Context::default();
+        theme::apply(&ctx);
+        for (bloom_val, quick) in [(0.0, 0.0), (0.35, 1.0), (1.0, 0.0)] {
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let rect = Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1200.0, 76.0));
+                    paint_petals(
+                        ui.painter(),
+                        rect,
+                        bloom_val,
+                        1.0,
+                        Drift {
+                            time: 0.9,
+                            weight: 1.0,
+                            quick,
+                        },
+                    );
+                });
+            });
+            for clipped in &output.shapes {
+                if let Shape::Mesh(mesh) = &clipped.shape {
+                    let v_len = mesh.vertices.len() as u32;
+                    assert!(mesh.indices.len().is_multiple_of(3));
+                    assert!(mesh.indices.iter().all(|&idx| idx < v_len));
+                }
+            }
+            output.textures_delta.clear();
+        }
     }
 
     #[test]
@@ -396,96 +482,5 @@ mod tests {
         near(petal_alpha(0.1, 1.0, 1.0), 0.22);
         near(petal_alpha(0.1, 0.5, 1.0), 0.16);
         near(petal_alpha(0.1, 1.0, 0.0), 0.0);
-    }
-
-    #[test]
-    fn petals_stay_in_place_without_drift_weight() {
-        for time in [0.0, 3.7, 120.25] {
-            for quick in [0.0, 0.5, 1.0] {
-                let drift = Drift {
-                    time,
-                    seed: 7,
-                    weight: 0.0,
-                    quick,
-                };
-                for index in 0..PETALS.len() {
-                    assert_eq!(drift.offset(index), (Vec2::ZERO, 0.0));
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn drift_stays_inside_its_bounds() {
-        for seed in [0, 7, u64::MAX] {
-            for speed in [Speed::Calm, Speed::Quick] {
-                for index in 0..PETALS.len() {
-                    for step in 0..400 {
-                        let (shift, turn) = drift(index, f64::from(step) * 0.137, speed, seed);
-                        assert!((-5.0..=7.0).contains(&shift.x), "{shift:?}");
-                        assert!((-6.0..=5.0).contains(&shift.y), "{shift:?}");
-                        assert!((-8.0..=10.0).contains(&turn), "{turn}");
-                    }
-                }
-            }
-        }
-        let full = Drift {
-            time: 4.2,
-            seed: 7,
-            weight: 1.0,
-            quick: 0.0,
-        };
-        assert_eq!(full.offset(3), drift(3, 4.2, Speed::Calm, 7));
-        let (half_shift, half_turn) = Drift {
-            weight: 0.5,
-            ..full
-        }
-        .offset(3);
-        let (shift, turn) = drift(3, 4.2, Speed::Calm, 7);
-        near(half_shift.x, shift.x / 2.0);
-        near(half_turn, turn / 2.0);
-    }
-
-    #[test]
-    fn neighbouring_petals_drift_out_of_step() {
-        for speed in [Speed::Calm, Speed::Quick] {
-            for time in [0.0, 2.5, 17.3] {
-                for index in 0..PETALS.len() - 1 {
-                    let (shift, turn) = drift(index, time, speed, 7);
-                    let (next_shift, next_turn) = drift(index + 1, time, speed, 7);
-                    assert!(
-                        (shift - next_shift).length() > 0.01 || (turn - next_turn).abs() > 0.01,
-                        "petals {index} and {} move together",
-                        index + 1
-                    );
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn drift_moves_without_jumps() {
-        for speed in [Speed::Calm, Speed::Quick] {
-            for index in 0..PETALS.len() {
-                let mut last = drift(index, 0.0, speed, 7);
-                for step in 1..3000 {
-                    let next = drift(index, f64::from(step) * 0.033, speed, 7);
-                    assert!((next.0 - last.0).length() < 1.0, "{last:?} -> {next:?}");
-                    assert!((next.1 - last.1).abs() < 1.5, "{last:?} -> {next:?}");
-                    last = next;
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn each_launch_wanders_its_own_way() {
-        let path = |seed| {
-            (0..20)
-                .map(|step| drift(0, f64::from(step) * 1.3, Speed::Calm, seed))
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(path(7), path(7));
-        assert_ne!(path(7), path(8));
     }
 }
