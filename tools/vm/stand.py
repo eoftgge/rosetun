@@ -30,8 +30,27 @@ import tempfile
 import tomllib
 from typing import Any
 
-SUITES = ('linux-l3', 'linux-proxy', 'windows-proxy', 'windows-failure', 'windows-lockdown')
-LINUX_LAB_SUITES = {'linux-l3', 'linux-proxy'}
+SUITES = (
+    'linux-l3',
+    'linux-l4',
+    'linux-l5',
+    'linux-proxy',
+    'windows-list',
+    'windows-proxy',
+    'windows-failure',
+    'windows-lockdown',
+    'windows-lan',
+    'windows-upgrade',
+    'windows-protocols',
+    'windows-twohop',
+)
+LINUX_LAB_SUITES = {'linux-l3', 'linux-l4', 'linux-l5', 'linux-proxy'}
+LINUX_CONTENT_KEYS = {
+    'linux-l3': 'linux_l3_content',
+    'linux-l4': 'linux_l4_content',
+    'linux-l5': 'linux_l5_content',
+    'linux-proxy': 'linux_proxy_content',
+}
 
 
 def sha256_file(path: Path) -> str:
@@ -102,13 +121,22 @@ def windows_qemu_block(stand: dict[str, Any]) -> str:
     ])
 
 
-def lab_common_blocks(stand: dict[str, Any], lab_image_key: str, *, include_ca: bool, include_qemu: bool) -> str:
+def lab_common_blocks(
+    stand: dict[str, Any],
+    lab_image_key: str,
+    *,
+    include_ca: bool,
+    include_qemu: bool,
+    extra_lab_keys: tuple[str, ...] = (),
+) -> str:
     lab = stand['lab']
     lines = [
         '[lab]',
         f'https_cert_sha256 = {q(lab["https_cert_sha256"])}',
         f'doh_cert_sha256 = {q(lab["doh_cert_sha256"])}',
     ]
+    for key in extra_lab_keys:
+        lines.append(f'{key} = {q(lab[key])}')
     if include_ca:
         lines.append(f'ca_certificate = {q(lab["ca_certificate"])}')
     blocks = ['\n'.join(lines), image_block('lab.image', stand['images'][lab_image_key])]
@@ -134,12 +162,22 @@ def render_config(
     xorriso = qemu.get('xorriso', '/usr/bin/xorriso')
     stand_id = f'{suite}-stand'
 
-    if suite in ('linux-l3', 'linux-proxy'):
+    if suite in LINUX_LAB_SUITES:
         linux_image = stand['images']['linux']
         stand_id = linux_image.get('stand_id', stand_id)
-        content_key = 'linux_l3_content' if suite == 'linux-l3' else 'linux_proxy_content'
-        section = 'l3'
+        content_key = LINUX_CONTENT_KEYS[suite]
         lab_key = 'lab_v5m'
+        job_timeout = 600 if suite == 'linux-l4' else 900
+        exec_deadline = 2460 if suite == 'linux-l4' else 1080
+        l3_lines = ['[l3]']
+        if suite != 'linux-l5':
+            l3_lines.append(f'sing_box_sha256 = {q(stand["lab"]["sing_box_sha256"])}')
+        l3_lines.extend([
+            'host_address = "192.0.2.1"',
+            f'node_port = {int(stand["lab"].get("node_port", 8388))}',
+            'probe_address = "203.0.113.2"',
+            'dns_probe_address = "203.0.113.53"',
+        ])
         parts = [
             '\n'.join([
                 'schema = "rosetun.matrix.execution.v3"',
@@ -167,16 +205,9 @@ def render_config(
                 'qga = true',
             ]),
             '[accounts]\nuser_a = "l2a"\nuser_b = "l2b"',
-            '[timeouts]\nscenario = 30\nunit = 180\njob = 900',
-            '[deadlines]\npreparation = 600\nboot = 300\nimport = 900\nexecution = 1080',
-            '\n'.join([
-                f'[{section}]',
-                f'sing_box_sha256 = {q(stand["lab"]["sing_box_sha256"])}',
-                'host_address = "192.0.2.1"',
-                f'node_port = {int(stand["lab"].get("node_port", 8388))}',
-                'probe_address = "203.0.113.2"',
-                'dns_probe_address = "203.0.113.53"',
-            ]),
+            f'[timeouts]\nscenario = 30\nunit = 180\njob = {job_timeout}',
+            f'[deadlines]\npreparation = 600\nboot = 300\nimport = 900\nexecution = {exec_deadline}',
+            '\n'.join(l3_lines),
             lab_common_blocks(stand, lab_key, include_ca=False, include_qemu=False),
         ]
         return '\n\n'.join(parts) + '\n'
@@ -188,8 +219,28 @@ def render_config(
     rosetun_sha = sha256_file(rosetun)
     helper_sha = sha256_file(helper)
     sing_box_sha = sha256_file(sing_box)
+    extra_lab_keys: tuple[str, ...] = ()
 
-    if suite == 'windows-proxy':
+    if suite == 'windows-list':
+        schema = 'rosetun.matrix.execution.windows.v3'
+        lab_key = 'lab_v5m'
+        suite_block = '\n'.join([
+            '[list]',
+            'agent_wait_seconds = 300',
+            'script_seconds = 300',
+            'settle_seconds = 60',
+            'runner_seconds = 900',
+            'poll_seconds = 20',
+            'shutdown_wait_seconds = 240',
+            f'xorriso = {q(xorriso)}',
+            f'rosetun = {q(str(rosetun))}',
+            f'rosetun_sha256 = {q(rosetun_sha)}',
+            f'helper = {q(str(helper))}',
+            f'helper_sha256 = {q(helper_sha)}',
+            f'sing_box = {q(str(sing_box))}',
+            f'sing_box_sha256 = {q(sing_box_sha)}',
+        ])
+    elif suite == 'windows-proxy':
         desktop_proxy = win_bin / 'desktop_proxy.exe'
         desktop_sha = sha256_file(desktop_proxy)
         schema = 'rosetun.matrix.execution.windows.v6'
@@ -255,6 +306,108 @@ def render_config(
             f'sing_box = {q(str(sing_box))}',
             f'sing_box_sha256 = {q(sing_box_sha)}',
         ])
+    elif suite == 'windows-lan':
+        schema = 'rosetun.matrix.execution.windows.v7'
+        lab_key = 'lab_v5n'
+        suite_block = '\n'.join([
+            '[lan]',
+            'long_session_seconds = 600',
+            'agent_wait_seconds = 180',
+            'script_seconds = 120',
+            'settle_seconds = 60',
+            'runner_seconds = 1600',
+            'poll_seconds = 10',
+            'shutdown_wait_seconds = 240',
+            f'xorriso = {q(xorriso)}',
+            f'rosetun = {q(str(rosetun))}',
+            f'rosetun_sha256 = {q(rosetun_sha)}',
+            f'helper = {q(str(helper))}',
+            f'helper_sha256 = {q(helper_sha)}',
+            f'sing_box = {q(str(sing_box))}',
+            f'sing_box_sha256 = {q(sing_box_sha)}',
+        ])
+    elif suite == 'windows-upgrade':
+        old_setup = Path(stand['upgrade_old_setup'])
+        new_setup = Path(stand['upgrade_new_setup'])
+        old_setup_sha = sha256_file(old_setup)
+        new_setup_sha = sha256_file(new_setup)
+        schema = 'rosetun.matrix.execution.windows.v8'
+        lab_key = 'lab_v5n'
+        suite_block = '\n'.join([
+            '[upgrade]',
+            'agent_wait_seconds = 180',
+            'script_seconds = 120',
+            'settle_seconds = 60',
+            'runner_seconds = 1600',
+            'setup_timeout_seconds = 180',
+            'poll_seconds = 10',
+            'shutdown_wait_seconds = 240',
+            f'xorriso = {q(xorriso)}',
+            f'old_setup = {q(str(old_setup))}',
+            f'old_setup_sha256 = {q(old_setup_sha)}',
+            f'new_setup = {q(str(new_setup))}',
+            f'new_setup_sha256 = {q(new_setup_sha)}',
+            f'rosetun = {q(str(rosetun))}',
+            f'rosetun_sha256 = {q(rosetun_sha)}',
+            f'helper = {q(str(helper))}',
+            f'helper_sha256 = {q(helper_sha)}',
+            f'sing_box = {q(str(sing_box))}',
+            f'sing_box_sha256 = {q(sing_box_sha)}',
+        ])
+    elif suite == 'windows-protocols':
+        xray = Path(stand['xray_win'])
+        xray_sha = sha256_file(xray)
+        schema = 'rosetun.matrix.execution.windows.v9'
+        lab_key = 'lab_v5o'
+        extra_lab_keys = ('xray_sha256', 'proto_cert_sha256')
+        suite_block = '\n'.join([
+            '[protocols]',
+            'agent_wait_seconds = 180',
+            'script_seconds = 120',
+            'settle_seconds = 60',
+            'runner_seconds = 1200',
+            'poll_seconds = 10',
+            'shutdown_wait_seconds = 240',
+            f'xorriso = {q(xorriso)}',
+            f'rosetun = {q(str(rosetun))}',
+            f'rosetun_sha256 = {q(rosetun_sha)}',
+            f'helper = {q(str(helper))}',
+            f'helper_sha256 = {q(helper_sha)}',
+            f'sing_box = {q(str(sing_box))}',
+            f'sing_box_sha256 = {q(sing_box_sha)}',
+            f'xray = {q(str(xray))}',
+            f'xray_sha256 = {q(xray_sha)}',
+        ])
+    elif suite == 'windows-twohop':
+        xray = Path(stand['xray_win'])
+        xray_sha = sha256_file(xray)
+        schema = 'rosetun.matrix.execution.windows.v10'
+        lab_key = 'lab_v5o'
+        extra_lab_keys = (
+            'xray_sha256',
+            'proto_cert_sha256',
+            'twohop_cert_sha256',
+            'twohop_untrusted_cert_sha256',
+        )
+        suite_block = '\n'.join([
+            '[twohop]',
+            'proxy_port = 10808',
+            'agent_wait_seconds = 180',
+            'script_seconds = 120',
+            'settle_seconds = 60',
+            'runner_seconds = 1600',
+            'poll_seconds = 10',
+            'shutdown_wait_seconds = 240',
+            f'xorriso = {q(xorriso)}',
+            f'rosetun = {q(str(rosetun))}',
+            f'rosetun_sha256 = {q(rosetun_sha)}',
+            f'helper = {q(str(helper))}',
+            f'helper_sha256 = {q(helper_sha)}',
+            f'sing_box = {q(str(sing_box))}',
+            f'sing_box_sha256 = {q(sing_box_sha)}',
+            f'xray = {q(str(xray))}',
+            f'xray_sha256 = {q(xray_sha)}',
+        ])
     else:
         raise SystemExit(f'stand.py: unsupported suite {suite}')
 
@@ -271,7 +424,13 @@ def render_config(
         windows_qemu_block(stand),
         suite_block,
         '[deadlines]\npreparation = 1800\nboot = 300',
-        lab_common_blocks(stand, lab_key, include_ca=True, include_qemu=True),
+        lab_common_blocks(
+            stand,
+            lab_key,
+            include_ca=True,
+            include_qemu=True,
+            extra_lab_keys=extra_lab_keys,
+        ),
     ]
     return '\n\n'.join(parts) + '\n'
 
@@ -289,8 +448,8 @@ def load_execution(path: Path, suite: str, *, case: str | None = None) -> dict[s
 
 def build_and_stage(suite: str, stand: dict[str, Any], repo_root: Path) -> None:
     """Build release binaries and stage them into the stand's artifact directory."""
-    if suite in ('linux-l3', 'linux-proxy'):
-        content_key = 'linux_l3_content' if suite == 'linux-l3' else 'linux_proxy_content'
+    if suite in LINUX_LAB_SUITES:
+        content_key = LINUX_CONTENT_KEYS[suite]
         content_dir = Path(stand[content_key])
         artifacts_dir = content_dir / 'artifacts'
         artifacts_dir.mkdir(parents=True, exist_ok=True)

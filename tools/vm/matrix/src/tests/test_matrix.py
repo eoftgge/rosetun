@@ -449,9 +449,11 @@ class StandCliTests(unittest.TestCase):
             root = Path(temporary)
             for directory in ('win-bin', 'qual-images'):
                 (root / directory).mkdir()
-            for name in ('rosetun.exe', 'rosetun-helper-privileged.exe', 'desktop_proxy.exe'):
+            for name in ('rosetun.exe', 'rosetun-helper-privileged.exe', 'desktop_proxy.exe', 'xray.exe'):
                 (root / 'win-bin' / name).write_bytes(b'test artifact')
-            for name in ('test-v6d', 'lab-v5m', 'lab-v5n'):
+            (root / 'win-bin' / 'rosetun-old-setup.exe').write_bytes(b'old setup')
+            (root / 'win-bin' / 'rosetun-new-setup.exe').write_bytes(b'new setup')
+            for name in ('test-v6d', 'lab-v5m', 'lab-v5n', 'lab-v5o'):
                 (root / 'qual-images' / f'{name}.qcow2').write_bytes(b'test image')
             (root / 'sing-box.exe').write_bytes(b'test artifact')
             sample = (CONFIGS / 'stand.example.toml').read_text(encoding='utf-8')
