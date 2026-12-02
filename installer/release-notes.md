@@ -16,8 +16,10 @@ Includes sing-box {{sing_box_version}} and [Xray-core {{xray_version}}](https://
 ## Download and verify
 
 - **Windows 11 x64:** `{{setup}}`, SHA-256 `{{sha256}}` (unsigned; [code signing policy](https://github.com/eoftgge/rosetun/blob/master/CODE_SIGNING_POLICY.md)).
-- **Debian 13 amd64:** `{{deb}}`, SHA-256 `{{deb_sha256}}` (`sudo apt install ./{{deb}}`, `sudo usermod -aG rosetun "$USER"`, reboot; [Linux guide](https://eoftgge.github.io/rosetun/en/docs/install/#debian-13)).
-- **Arch Linux:** `rosetun-bin` recipe using `{{linux_archive}}`, SHA-256 `{{linux_archive_sha256}}` ([Arch guide](https://eoftgge.github.io/rosetun/en/docs/install/#arch-linux)).
+- **Windows 11 ARM64:** `{{setup_arm64}}`, SHA-256 `{{sha256_arm64}}` (unsigned).
+- **Debian / Ubuntu amd64:** `{{deb}}`, SHA-256 `{{deb_sha256}}` (`sudo apt install ./{{deb}}`, `sudo usermod -aG rosetun "$USER"`, reboot; [Linux guide](https://eoftgge.github.io/rosetun/en/docs/install/#debian-13)).
+- **Debian / Ubuntu arm64:** `{{deb_arm64}}`, SHA-256 `{{deb_arm64_sha256}}`.
+- **Linux archive (amd64 / arm64):** `{{linux_archive}}` (SHA-256 `{{linux_archive_sha256}}`), `{{linux_arm64_archive}}` (SHA-256 `{{linux_arm64_archive_sha256}}`; [Arch guide](https://eoftgge.github.io/rosetun/en/docs/install/#arch-linux)).
 - **macOS (Apple Silicon) · experimental build:** `{{macos_pkg}}`, SHA-256 `{{macos_pkg_sha256}}` (macOS 14+, `arm64`; no kill switch or Lockdown; [macOS guide](https://eoftgge.github.io/rosetun/en/docs/install/#macos)).
 - **macOS (Intel) · experimental build:** `{{macos_x86_64_pkg}}`, SHA-256 `{{macos_x86_64_pkg_sha256}}` (macOS 14+, `x86_64`; no kill switch or Lockdown; [macOS guide](https://eoftgge.github.io/rosetun/en/docs/install/#macos)).
 
@@ -47,8 +49,10 @@ Engine sources: `sing-box-{{sing_box_version}}-source.tar.gz` (GPL-3.0-or-later)
 ### Загрузка и проверка
 
 - **Windows 11 x64:** `{{setup}}`, SHA-256 `{{sha256}}` (без подписи; [политика подписи кода](https://github.com/eoftgge/rosetun/blob/master/CODE_SIGNING_POLICY.md)).
-- **Debian 13 amd64:** `{{deb}}`, SHA-256 `{{deb_sha256}}` (`sudo apt install ./{{deb}}`, `sudo usermod -aG rosetun "$USER"`, перезагрузка; [установка на Linux](https://eoftgge.github.io/rosetun/docs/install/#debian-13)).
-- **Arch Linux:** рецепт `rosetun-bin` с архивом `{{linux_archive}}`, SHA-256 `{{linux_archive_sha256}}` ([установка на Arch](https://eoftgge.github.io/rosetun/docs/install/#arch-linux)).
+- **Windows 11 ARM64:** `{{setup_arm64}}`, SHA-256 `{{sha256_arm64}}` (без подписи).
+- **Debian / Ubuntu amd64:** `{{deb}}`, SHA-256 `{{deb_sha256}}` (`sudo apt install ./{{deb}}`, `sudo usermod -aG rosetun "$USER"`, перезагрузка; [установка на Linux](https://eoftgge.github.io/rosetun/docs/install/#debian-13)).
+- **Debian / Ubuntu arm64:** `{{deb_arm64}}`, SHA-256 `{{deb_arm64_sha256}}`.
+- **Архив Linux (amd64 / arm64):** `{{linux_archive}}` (SHA-256 `{{linux_archive_sha256}}`), `{{linux_arm64_archive}}` (SHA-256 `{{linux_arm64_archive_sha256}}`; [установка на Arch](https://eoftgge.github.io/rosetun/docs/install/#arch-linux)).
 - **macOS (Apple Silicon) · экспериментальная сборка:** `{{macos_pkg}}`, SHA-256 `{{macos_pkg_sha256}}` (macOS 14+, `arm64`; без kill switch и Lockdown; [установка на macOS](https://eoftgge.github.io/rosetun/docs/install/#macos)).
 - **macOS (Intel) · экспериментальная сборка:** `{{macos_x86_64_pkg}}`, SHA-256 `{{macos_x86_64_pkg_sha256}}` (macOS 14+, `x86_64`; без kill switch и Lockdown; [установка на macOS](https://eoftgge.github.io/rosetun/docs/install/#macos)).
 

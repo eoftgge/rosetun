@@ -1,4 +1,8 @@
-param([switch]$Release)
+param(
+    [switch]$Release,
+    [ValidateSet('amd64', 'arm64')]
+    [string]$Arch = 'amd64'
+)
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -27,15 +31,31 @@ if ($LASTEXITCODE -ne 0 -or ($installedCargoAbout | Out-String).Trim() -ne "carg
 
 # Update these together with Install-RosetunSingBox, SUPPORTED_SING_BOX_VERSION and installer/linux/build-deb.sh.
 $singBoxVersion = '1.14.3'
-$expectedHash = '5C19BB3F8C12D4E85B3D47FE63123A7624B314B58DD7A8E32F51004F1C4D2FAF'
 $xrayVersion = '26.11.9'
-$xrayArchiveHash = '1262522266337B824F07BEB8E1375786B437683B3890105469088F8E17E0A69D'
 # GitHub's archives of the v<version> tags, shipped with -Release as the corresponding source.
 $singBoxSourceHash = '9A8E3712A5F611AD95F1D16874BBDCDFFBD3B8EED16DAE2D71CE7042A33C3386'
 $xraySourceHash = 'D5A47BED1B85E1CDFE3CB2F88A02E2DB7144F0F8BEE541D20B84FAFA8FDF6C8D'
 $wintunVersion = '0.14.1'
-$wintunDllLength = 427552
-$wintunDllHash = 'E5DA8447DC2C320EDC0FC52FA01885C103DE8C118481F683643CACC3220DAFCE'
+if ($Arch -eq 'arm64') {
+    $rustTarget = 'aarch64-pc-windows-msvc'
+    $singBoxArchiveName = "sing-box-$singBoxVersion-windows-arm64"
+    $expectedHash = 'DB11AFC05195E2E6484830A0A62050A22B3D488E080BFA8E21023E55CA3153D4'
+    $xrayArchiveName = 'Xray-windows-arm64-v8a.zip'
+    $xrayArchiveHash = '9FDD48FF890E54FFDC37F92DF9037C940FE4D4F914755B70CC644B97E9678A83'
+    $wintunDllLength = 222488
+    $wintunDllHash = 'F7BA89005544BE9D85231A9E0D5F23B2D15B3311667E2DAD0DEBD344918A3F80'
+    $setupFileName = "rosetun-$version-windows-arm64-setup.exe"
+}
+else {
+    $rustTarget = ''
+    $singBoxArchiveName = "sing-box-$singBoxVersion-windows-amd64"
+    $expectedHash = '5C19BB3F8C12D4E85B3D47FE63123A7624B314B58DD7A8E32F51004F1C4D2FAF'
+    $xrayArchiveName = 'Xray-windows-64.zip'
+    $xrayArchiveHash = '1262522266337B824F07BEB8E1375786B437683B3890105469088F8E17E0A69D'
+    $wintunDllLength = 427552
+    $wintunDllHash = 'E5DA8447DC2C320EDC0FC52FA01885C103DE8C118481F683643CACC3220DAFCE'
+    $setupFileName = "rosetun-$version-setup.exe"
+}
 $versionFile = Get-Content -LiteralPath (Join-Path $root 'crates/rosetun-engine-singbox/src/version.rs') -Raw
 $supportedVersion = [regex]::Match($versionFile, '(?m)^pub const SUPPORTED_SING_BOX_VERSION:\s*&str\s*=\s*"([^"]+)"\s*;')
 if (-not $supportedVersion.Success) {
@@ -50,13 +70,13 @@ if (-not $supportedXrayVersion.Success -or $xrayVersion -ne $supportedXrayVersio
     throw "Installer Xray $xrayVersion differs from SUPPORTED_XRAY_VERSION in version.rs."
 }
 
-$buildDir = Join-Path $root 'target/release'
+$buildDir = if ($rustTarget) { Join-Path $root "target/$rustTarget/release" } else { Join-Path $root 'target/release' }
 $outputDir = Join-Path $root 'target/installer'
 $licensesDir = Join-Path $outputDir 'licenses'
-$singBoxDir = Join-Path $outputDir 'sing-box'
+$singBoxDir = Join-Path $outputDir "sing-box-$Arch"
 $binary = Join-Path $singBoxDir 'sing-box.exe'
 $license = Join-Path $singBoxDir 'LICENSE'
-$xrayDir = Join-Path $outputDir 'xray'
+$xrayDir = Join-Path $outputDir "xray-$Arch"
 $xrayBinary = Join-Path $xrayDir 'xray.exe'
 
 if (Test-Path -LiteralPath $licensesDir) {
@@ -66,12 +86,13 @@ New-Item -ItemType Directory -Path $licensesDir -Force | Out-Null
 
 Push-Location $root
 try {
+    $targetArgs = if ($rustTarget) { @('--target', $rustTarget) } else { @() }
     # The CLI in a run of its own: one run would give it the GUI's features.
-    & cargo build -q --release --locked -p rosetun-gui -p rosetun-helper-privileged
+    & cargo build -q --release --locked @targetArgs -p rosetun-gui -p rosetun-helper-privileged
     if ($LASTEXITCODE -ne 0) {
         throw "Building release binaries failed with cargo exit code $LASTEXITCODE."
     }
-    & cargo build -q --release --locked -p rosetun
+    & cargo build -q --release --locked @targetArgs -p rosetun
     if ($LASTEXITCODE -ne 0) {
         throw "Building release binaries failed with cargo exit code $LASTEXITCODE."
     }
@@ -87,7 +108,7 @@ finally {
 if (-not ((Test-Path -LiteralPath $binary -PathType Leaf) -and
            (Test-Path -LiteralPath $license -PathType Leaf) -and
            (Get-FileHash -LiteralPath $binary -Algorithm SHA256).Hash -eq $expectedHash)) {
-    $name = "sing-box-$singBoxVersion-windows-amd64"
+    $name = $singBoxArchiveName
     $url = "https://github.com/SagerNet/sing-box/releases/download/v$singBoxVersion/$name.zip"
     $tempDir = Join-Path ([IO.Path]::GetTempPath()) ("rosetun-installer-" + [guid]::NewGuid().ToString('N'))
     $archive = Join-Path $tempDir "$name.zip"
@@ -120,11 +141,11 @@ if (-not ((Test-Path -LiteralPath $binary -PathType Leaf) -and
     }
 }
 
-$xrayUrl = "https://github.com/XTLS/Xray-core/releases/download/v$xrayVersion/Xray-windows-64.zip"
+$xrayUrl = "https://github.com/XTLS/Xray-core/releases/download/v$xrayVersion/$xrayArchiveName"
 $xrayTemp = Join-Path ([IO.Path]::GetTempPath()) ("rosetun-xray-" + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $xrayTemp | Out-Null
 try {
-    $archive = Join-Path $xrayTemp 'Xray-windows-64.zip'
+    $archive = Join-Path $xrayTemp $xrayArchiveName
     # As for sing-box: the pinned hash vouches for the archive.
     & curl.exe --fail --silent --show-error --location --ssl-revoke-best-effort --output $archive $xrayUrl
     if ($LASTEXITCODE -ne 0) {
@@ -170,7 +191,7 @@ finally {
     $sha256.Dispose()
 }
 if (-not $wintunFound) {
-    throw "Wintun notice verification failed: sing-box.exe does not contain the pinned Wintun $wintunVersion amd64 DLL (SHA-256 $wintunDllHash). Review the Wintun version, DLL pin and license notices before packaging."
+    throw "Wintun notice verification failed: sing-box.exe does not contain the pinned Wintun $wintunVersion $Arch DLL (SHA-256 $wintunDllHash). Review the Wintun version, DLL pin and license notices before packaging."
 }
 
 Copy-Item -LiteralPath (Join-Path $root 'LICENSE') -Destination (Join-Path $licensesDir 'rosetun.txt')
@@ -178,7 +199,7 @@ Copy-Item -LiteralPath $license -Destination (Join-Path $licensesDir 'sing-box.t
 Copy-Item -LiteralPath (Join-Path $root 'installer/third-party/xray-mpl-2.0.txt') -Destination $licensesDir
 $xrayNotice = @"
 Rosetun ships the unmodified official Xray-core $xrayVersion executable,
-Xray-windows-64.zip SHA-256 $xrayArchiveHash, under the Mozilla Public License 2.0
+$xrayArchiveName SHA-256 $xrayArchiveHash, under the Mozilla Public License 2.0
 (see xray-mpl-2.0.txt). No Xray geoip.dat or geosite.dat files are installed.
 
 Corresponding source:
@@ -197,7 +218,7 @@ under the Wintun Prebuilt Binaries License; see wintun-prebuilt-binaries-license
 
 Upstream binary distribution:
 https://www.wintun.net/builds/wintun-$wintunVersion.zip
-Embedded amd64 DLL: $wintunDllLength bytes, SHA-256 $wintunDllHash.
+Embedded $Arch DLL: $wintunDllLength bytes, SHA-256 $wintunDllHash.
 
 Wintun source code (GPL-2.0):
 https://git.zx2c4.com/wintun/tree/?h=$wintunVersion
@@ -213,7 +234,7 @@ Copy-Item -LiteralPath (Join-Path $root 'crates/rosetun-gui/assets/flags/MIT-fla
 $sourceNotice = @"
 sing-box $singBoxVersion is licensed under the GNU General Public License,
 version 3 or later (see sing-box.txt). Rosetun ships the unmodified official
-build sing-box-$singBoxVersion-windows-amd64, sing-box.exe SHA-256 $expectedHash.
+build $singBoxArchiveName, sing-box.exe SHA-256 $expectedHash.
 
 Corresponding source:
 https://github.com/SagerNet/sing-box/tree/v$singBoxVersion
@@ -256,7 +277,7 @@ try {
     if ($null -ne $nonAscii -and -not $compiledHasBom) {
         throw "$compiledIssPath has non-ASCII text but no UTF-8 BOM, so Inno Setup would read it as ANSI and corrupt the Russian messages."
     }
-    & $iscc /Qp "/DAppVersion=$version" "/DFileVersion=$fileVersion" "/DBuildDir=$buildDir" "/DSingBoxDir=$singBoxDir" "/DXrayDir=$xrayDir" "/DLicensesDir=$licensesDir" "/O$outputDir" $compiledIssPath
+    & $iscc /Qp "/DArch=$Arch" "/DAppVersion=$version" "/DFileVersion=$fileVersion" "/DBuildDir=$buildDir" "/DSingBoxDir=$singBoxDir" "/DXrayDir=$xrayDir" "/DLicensesDir=$licensesDir" "/O$outputDir" $compiledIssPath
     if ($LASTEXITCODE -ne 0) {
         throw "Compiling $issPath failed with ISCC exit code $LASTEXITCODE."
     }
@@ -264,14 +285,14 @@ try {
 finally {
     Remove-Item -LiteralPath $compiledIssPath -Force -ErrorAction SilentlyContinue
 }
-$setup = Join-Path $outputDir "rosetun-$version-setup.exe"
+$setup = Join-Path $outputDir $setupFileName
 if (-not (Test-Path -LiteralPath $setup -PathType Leaf)) {
     throw "ISCC did not produce $setup."
 }
 Write-Host "Installer: $setup"
 Write-Host "SHA-256: $((Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash)"
 
-if ($Release) {
+if ($Release -and $Arch -eq 'amd64') {
     $sourceArchive = Join-Path $outputDir "sing-box-$singBoxVersion-source.tar.gz"
     $partialArchive = "$sourceArchive.download"
     $sourceUrl = "https://github.com/SagerNet/sing-box/archive/refs/tags/v$singBoxVersion.tar.gz"

@@ -101,9 +101,16 @@ def assemble_release(directory: Path, manifest: Path) -> dict[str, str]:
     version = read_workspace_version(manifest)
     prerelease = 'true' if '-' in version else 'false'
 
-    setup = find_single(directory, 'rosetun-*-setup.exe', 'Windows installer')
-    deb = find_single(directory, 'rosetun_*_amd64.deb', 'Debian package')
-    archive = find_single(directory, 'rosetun-*-linux-amd64.tar.gz', 'Linux archive')
+    setup = find_single(directory, f'rosetun-{version}-setup.exe', 'Windows x64 installer')
+    setup_arm64 = find_single(
+        directory,
+        f'rosetun-{version}-windows-arm64-setup.exe',
+        'Windows arm64 installer',
+    )
+    deb = find_single(directory, 'rosetun_*_amd64.deb', 'Debian amd64 package')
+    deb_arm64 = find_single(directory, 'rosetun_*_arm64.deb', 'Debian arm64 package')
+    archive = find_single(directory, 'rosetun-*-linux-amd64.tar.gz', 'Linux amd64 archive')
+    archive_arm64 = find_single(directory, 'rosetun-*-linux-arm64.tar.gz', 'Linux arm64 archive')
     macos = find_single(directory, 'rosetun-*-macos-arm64-experimental.pkg', 'macOS arm64 package')
     macos_x86_64 = find_single(directory, 'rosetun-*-macos-x86_64-experimental.pkg', 'macOS x86_64 package')
     sing_box_source = find_single(directory, 'sing-box-*-source.tar.gz', 'sing-box source archive')
@@ -111,14 +118,22 @@ def assemble_release(directory: Path, manifest: Path) -> dict[str, str]:
 
     # GitHub turns "~" in an asset name into ".", which would part it from
     # SHA256SUMS.txt. The package's internal Debian version keeps "~".
-    clean_deb_name = deb.name.replace('~', '-')
-    if clean_deb_name != deb.name:
-        target_deb = directory / clean_deb_name
-        deb.rename(target_deb)
-        deb = target_deb
+    def strip_tilde(path: Path) -> Path:
+        clean_name = path.name.replace('~', '-')
+        if clean_name != path.name:
+            target = directory / clean_name
+            path.rename(target)
+            return target
+        return path
 
+    deb = strip_tilde(deb)
+    deb_arm64 = strip_tilde(deb_arm64)
+
+    setup_arm64_hash = sha256_file(setup_arm64)
     deb_hash = sha256_file(deb)
+    deb_arm64_hash = sha256_file(deb_arm64)
     archive_hash = sha256_file(archive)
+    archive_arm64_hash = sha256_file(archive_arm64)
     macos_hash = sha256_file(macos)
     macos_x86_64_hash = sha256_file(macos_x86_64)
 
@@ -127,8 +142,11 @@ def assemble_release(directory: Path, manifest: Path) -> dict[str, str]:
     if sums_text and not sums_text.endswith('\n'):
         sums_text += '\n'
     sums_text += (
+        f'{setup_arm64_hash}  {setup_arm64.name}\n'
         f'{deb_hash}  {deb.name}\n'
+        f'{deb_arm64_hash}  {deb_arm64.name}\n'
         f'{archive_hash}  {archive.name}\n'
+        f'{archive_arm64_hash}  {archive_arm64.name}\n'
         f'{macos_hash}  {macos.name}\n'
         f'{macos_x86_64_hash}  {macos_x86_64.name}\n'
     )
@@ -137,10 +155,16 @@ def assemble_release(directory: Path, manifest: Path) -> dict[str, str]:
     notes_path = directory / 'release-notes.md'
     notes = notes_path.read_text(encoding='utf-8')
     replacements = {
+        '{{setup_arm64}}': setup_arm64.name,
+        '{{sha256_arm64}}': setup_arm64_hash,
         '{{deb}}': deb.name,
         '{{deb_sha256}}': deb_hash,
+        '{{deb_arm64}}': deb_arm64.name,
+        '{{deb_arm64_sha256}}': deb_arm64_hash,
         '{{linux_archive}}': archive.name,
         '{{linux_archive_sha256}}': archive_hash,
+        '{{linux_arm64_archive}}': archive_arm64.name,
+        '{{linux_arm64_archive_sha256}}': archive_arm64_hash,
         '{{macos_pkg}}': macos.name,
         '{{macos_pkg_sha256}}': macos_hash,
         '{{macos_x86_64_pkg}}': macos_x86_64.name,
@@ -160,8 +184,11 @@ def assemble_release(directory: Path, manifest: Path) -> dict[str, str]:
         'version': version,
         'prerelease': prerelease,
         'setup': setup.as_posix(),
+        'setup_arm64': setup_arm64.as_posix(),
         'deb': deb.as_posix(),
+        'deb_arm64': deb_arm64.as_posix(),
         'archive': archive.as_posix(),
+        'archive_arm64': archive_arm64.as_posix(),
         'macos': macos.as_posix(),
         'macos_x86_64': macos_x86_64.as_posix(),
         'sing_box_source': sing_box_source.as_posix(),

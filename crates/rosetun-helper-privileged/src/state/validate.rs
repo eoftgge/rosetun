@@ -30,7 +30,10 @@ pub(super) fn validate_request(request: &ConnectRequest) -> Result<(), HelperErr
         && !cfg!(any(
             target_os = "linux",
             target_os = "macos",
-            all(windows, target_arch = "x86_64")
+            all(
+                windows,
+                any(target_arch = "x86_64", target_arch = "aarch64")
+            )
         ))
     {
         return Err(HelperError::new(

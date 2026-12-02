@@ -9,6 +9,10 @@
   #error Run installer\windows\build.ps1 to provide the licenses directory
 #endif
 
+#ifndef Arch
+  #define Arch "amd64"
+#endif
+
 #define AppName "Rosetun"
 #define GuiExe "rosetun-gui.exe"
 #define HelperExe "rosetun-helper-privileged.exe"
@@ -30,10 +34,16 @@ DisableDirPage=auto
 UsePreviousAppDir=yes
 DisableProgramGroupPage=yes
 PrivilegesRequired=admin
+#if Arch == "arm64"
+ArchitecturesAllowed=arm64
+ArchitecturesInstallIn64BitMode=arm64
+OutputBaseFilename=rosetun-{#AppVersion}-windows-arm64-setup
+#else
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
-MinVersion=10.0
 OutputBaseFilename=rosetun-{#AppVersion}-setup
+#endif
+MinVersion=10.0
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern

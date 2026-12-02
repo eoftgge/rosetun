@@ -8,7 +8,12 @@ version=${2:?missing release version}
 [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta)\.[0-9]+)?$ ]] || exit 64
 : "${SOURCE_DATE_EPOCH:?set SOURCE_DATE_EPOCH to the source commit timestamp}"
 [[ $SOURCE_DATE_EPOCH =~ ^[0-9]+$ ]] || exit 64
-out=$(dirname -- "$package")/rosetun-$version-linux-amd64.tar.gz
+arch=$(dpkg-deb --field "$package" Architecture)
+case $arch in
+amd64 | arm64) ;;
+*) exit 64 ;;
+esac
+out=$(dirname -- "$package")/rosetun-$version-linux-$arch.tar.gz
 stage=$(mktemp -d)
 trap 'rm -rf -- "$stage"' EXIT
 dpkg-deb --extract "$package" "$stage"

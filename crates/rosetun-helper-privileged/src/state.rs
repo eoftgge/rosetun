@@ -14,7 +14,7 @@ mod native_tun;
 #[cfg(target_os = "macos")]
 #[path = "state/native_tun_macos.rs"]
 mod native_tun;
-#[cfg(all(windows, target_arch = "x86_64"))]
+#[cfg(all(windows, any(target_arch = "x86_64", target_arch = "aarch64")))]
 #[path = "state/native_tun_windows.rs"]
 mod native_tun;
 mod probe;

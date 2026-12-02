@@ -109,11 +109,11 @@ fn classify_osascript_result(code: Option<i32>, stderr: &str) -> Option<u32> {
     }
 }
 
-/// Whether this Linux process is the `.deb`-installed GUI on `amd64` with
-/// Polkit and `dpkg` available for an in-app package upgrade.
+/// Whether this Linux process is the `.deb`-installed GUI on `amd64`/`arm64`
+/// with Polkit and `dpkg` available for an in-app package upgrade.
 #[cfg(target_os = "linux")]
 pub fn can_install_updates() -> bool {
-    if !cfg!(target_arch = "x86_64") {
+    if !cfg!(any(target_arch = "x86_64", target_arch = "aarch64")) {
         return false;
     }
     let installed_exe = std::fs::read_link("/proc/self/exe").is_ok_and(|exe| {

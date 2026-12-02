@@ -318,7 +318,7 @@ impl Session {
             self.lan.access(),
             &read(&self.lockdown),
         )?;
-        #[cfg(all(windows, target_arch = "x86_64"))]
+        #[cfg(all(windows, any(target_arch = "x86_64", target_arch = "aarch64")))]
         if !cfg!(test)
             && let Some(request) = self.request.as_ref()
             && super::native_tun_requested(request)

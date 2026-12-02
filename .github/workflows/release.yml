@@ -95,6 +95,48 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  windows-arm64:
+    needs: validate
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        shell: bash
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
+          rustup default "$RUST_TOOLCHAIN"
+          rustup target add aarch64-pc-windows-msvc
+      - name: Install Inno Setup if needed
+        shell: bash
+        run: |
+          find_iscc() {
+            for candidate in \
+              '/c/Program Files (x86)/Inno Setup 6/ISCC.exe' \
+              '/c/Program Files/Inno Setup 6/ISCC.exe'; do
+              if [ -f "$candidate" ]; then
+                printf '%s\n' "$candidate"
+                return 0
+              fi
+            done
+            return 1
+          }
+          if ! iscc=$(find_iscc); then
+            choco install innosetup --version "$INNO_SETUP_VERSION" -y --no-progress
+            iscc=$(find_iscc)
+          fi
+          printf 'ISCC=%s\n' "$(cygpath -w "$iscc")" >>"$GITHUB_ENV"
+      - name: Build release assets
+        run: ./installer/windows/build.ps1 -Release -Arch arm64
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rosetun-windows-arm64
+          path: |
+            target/installer/rosetun-*-windows-arm64-setup.exe
+          if-no-files-found: error
+          retention-days: 1
+
   deb:
     needs: validate
     runs-on: ubuntu-24.04
@@ -162,6 +204,68 @@ jobs:
         run: |
           apt-get update
           apt-get --simulate install ./packages/rosetun_*_amd64.deb
+
+  deb-arm64:
+    needs: validate
+    runs-on: ubuntu-24.04-arm
+    # Build and resolve dependencies on glibc 2.36, also usable on newer systems.
+    container: debian:12-slim@sha256:734a72b3d6142a71993b4bc580ca01d8ca687f77a2c422d96a961d3376b179bc
+    steps:
+      - name: Install build tools
+        run: |
+          apt-get update
+          apt-get install --yes --no-install-recommends binutils ca-certificates curl dpkg-dev gcc git libc6-dev libegl1-mesa-dev libgl1-mesa-dev libstdc++6 libwayland-dev libx11-dev libx11-xcb-dev libxcb1-dev libxcursor-dev libxi-dev libxkbcommon-dev libxkbcommon-x11-dev libxrender-dev pkg-config python3 unzip xz-utils
+          curl --fail --silent --show-error --location --proto '=https' \
+            -o /tmp/rustup-init https://static.rust-lang.org/rustup/archive/1.28.2/aarch64-unknown-linux-gnu/rustup-init
+          echo 'e3853c5a252fca15252d07cb23a1bdd9377a8c6f3efa01531109281ae47f841c  /tmp/rustup-init' | sha256sum --check
+          chmod 0755 /tmp/rustup-init
+          useradd --create-home builder
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test and build the package
+        run: |
+          chown -R builder:builder "$GITHUB_WORKSPACE"
+          runuser -u builder -- env -i HOME=/home/builder PATH=/usr/local/bin:/usr/bin:/bin \
+            RUST_TOOLCHAIN="$RUST_TOOLCHAIN" bash -euc '
+              /tmp/rustup-init -y --profile minimal --default-toolchain "$RUST_TOOLCHAIN" --no-modify-path
+              export PATH="$HOME/.cargo/bin:$PATH"
+              cargo test -q --workspace --locked
+              installer/linux/build-deb.sh --release
+              sha256sum target/deb/rosetun_*_arm64.deb > /tmp/rosetun-deb.sha256
+              cargo clean -q --release
+              installer/linux/build-deb.sh --release
+              sha256sum --check /tmp/rosetun-deb.sha256
+              dpkg-deb --field target/deb/rosetun_*_arm64.deb Depends
+            '
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rosetun-deb-arm64
+          path: |
+            target/deb/rosetun_*_arm64.deb
+            target/deb/rosetun-*-linux-arm64.tar.gz
+          if-no-files-found: error
+          retention-days: 1
+
+  linux-dependencies-arm64:
+    needs: deb-arm64
+    runs-on: ubuntu-24.04-arm
+    strategy:
+      matrix:
+        image:
+          - debian:12-slim@sha256:734a72b3d6142a71993b4bc580ca01d8ca687f77a2c422d96a961d3376b179bc
+          - debian:13@sha256:9c6e381421d0f48d1b8133e573f33c185ee16cbf505eda9c4a8a4791b25ea8a6
+          - ubuntu:24.04@sha256:fe81560990fae86dc4743202b2cb4d3df98d0bcf949173cecef15ce1127ef852
+    container: ${{ matrix.image }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: rosetun-deb-arm64
+          path: packages
+      - name: Resolve package dependencies without installing the service
+        run: |
+          apt-get update
+          apt-get --simulate install ./packages/rosetun_*_arm64.deb
 
   arch:
     needs: deb
@@ -284,7 +388,7 @@ jobs:
           retention-days: 1
 
   release:
-    needs: [windows, deb, linux-dependencies, arch, macos]
+    needs: [windows, windows-arm64, deb, deb-arm64, linux-dependencies, linux-dependencies-arm64, arch, macos]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -300,7 +404,15 @@ jobs:
           path: target/installer
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
+          name: rosetun-windows-arm64
+          path: target/installer
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
           name: rosetun-deb
+          path: target/installer
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: rosetun-deb-arm64
           path: target/installer
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -315,7 +427,9 @@ jobs:
           subject-path: |
             target/installer/rosetun-*-setup.exe
             target/installer/rosetun_*_amd64.deb
+            target/installer/rosetun_*_arm64.deb
             target/installer/rosetun-*-linux-amd64.tar.gz
+            target/installer/rosetun-*-linux-arm64.tar.gz
             target/installer/rosetun-*-macos-arm64-experimental.pkg
             target/installer/rosetun-*-macos-x86_64-experimental.pkg
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -324,8 +438,11 @@ jobs:
           name: rosetun-${{ steps.assemble.outputs.version }}-preview
           path: |
             ${{ steps.assemble.outputs.setup }}
+            ${{ steps.assemble.outputs.setup_arm64 }}
             ${{ steps.assemble.outputs.deb }}
+            ${{ steps.assemble.outputs.deb_arm64 }}
             ${{ steps.assemble.outputs.archive }}
+            ${{ steps.assemble.outputs.archive_arm64 }}
             ${{ steps.assemble.outputs.macos }}
             ${{ steps.assemble.outputs.macos_x86_64 }}
             ${{ steps.assemble.outputs.sums }}
@@ -340,8 +457,11 @@ jobs:
           VERSION: ${{ steps.assemble.outputs.version }}
           PRERELEASE: ${{ steps.assemble.outputs.prerelease }}
           SETUP: ${{ steps.assemble.outputs.setup }}
+          SETUP_ARM64: ${{ steps.assemble.outputs.setup_arm64 }}
           DEB: ${{ steps.assemble.outputs.deb }}
+          DEB_ARM64: ${{ steps.assemble.outputs.deb_arm64 }}
           ARCHIVE: ${{ steps.assemble.outputs.archive }}
+          ARCHIVE_ARM64: ${{ steps.assemble.outputs.archive_arm64 }}
           MACOS: ${{ steps.assemble.outputs.macos }}
           MACOS_X86_64: ${{ steps.assemble.outputs.macos_x86_64 }}
           SING_BOX_SOURCE: ${{ steps.assemble.outputs.sing_box_source }}
@@ -352,8 +472,11 @@ jobs:
           args=(
             "$TAG"
             "$SETUP"
+            "$SETUP_ARM64"
             "$DEB"
+            "$DEB_ARM64"
             "$ARCHIVE"
+            "$ARCHIVE_ARM64"
             "$MACOS"
             "$MACOS_X86_64"
             "$SING_BOX_SOURCE"

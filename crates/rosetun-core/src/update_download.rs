@@ -40,7 +40,9 @@ const CHUNK_BYTES: usize = 64 * 1024;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum UpdatePlatform {
     WindowsX64,
+    WindowsArm64,
     LinuxX64Deb,
+    LinuxArm64Deb,
     MacosArm64Pkg,
     MacosX86_64Pkg,
     Unsupported,
@@ -48,10 +50,14 @@ enum UpdatePlatform {
 
 impl UpdatePlatform {
     const fn current() -> Self {
-        if cfg!(all(windows, target_arch = "x86_64")) || cfg!(windows) {
+        if cfg!(all(windows, target_arch = "aarch64")) {
+            Self::WindowsArm64
+        } else if cfg!(all(windows, target_arch = "x86_64")) || cfg!(windows) {
             Self::WindowsX64
         } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
             Self::LinuxX64Deb
+        } else if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
+            Self::LinuxArm64Deb
         } else if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
             Self::MacosArm64Pkg
         } else if cfg!(all(target_os = "macos", target_arch = "x86_64")) {
@@ -158,7 +164,11 @@ fn installer_candidates(
     validate_version(version)?;
     match platform {
         UpdatePlatform::WindowsX64 => Ok(vec![format!("rosetun-{version}-setup.exe")]),
+        UpdatePlatform::WindowsArm64 => {
+            Ok(vec![format!("rosetun-{version}-windows-arm64-setup.exe")])
+        }
         UpdatePlatform::LinuxX64Deb => Ok(vec![format!("rosetun_{version}_amd64.deb")]),
+        UpdatePlatform::LinuxArm64Deb => Ok(vec![format!("rosetun_{version}_arm64.deb")]),
         UpdatePlatform::MacosArm64Pkg => Ok(vec![
             format!("rosetun-{version}-macos-arm64.pkg"),
             format!("rosetun-{version}-macos-arm64-experimental.pkg"),
@@ -492,7 +502,8 @@ fn hash_copy(
 fn is_rosetun_installer_artifact(name: &str) -> bool {
     let base = name.strip_suffix(".partial").unwrap_or(name);
     (base.starts_with("rosetun-") && base.ends_with("-setup.exe"))
-        || (base.starts_with("rosetun_") && base.ends_with("_amd64.deb"))
+        || (base.starts_with("rosetun_")
+            && (base.ends_with("_amd64.deb") || base.ends_with("_arm64.deb")))
         || (base.starts_with("rosetun-")
             && (base.ends_with("-macos-arm64.pkg")
                 || base.ends_with("-macos-arm64-experimental.pkg")
@@ -616,8 +627,18 @@ mod tests {
             Ok(vec!["rosetun-0.8.0-beta.1-setup.exe".to_owned()])
         );
         assert_eq!(
+            installer_candidates("0.8.0-beta.1", UpdatePlatform::WindowsArm64),
+            Ok(vec![
+                "rosetun-0.8.0-beta.1-windows-arm64-setup.exe".to_owned()
+            ])
+        );
+        assert_eq!(
             installer_candidates("0.8.0-beta.1", UpdatePlatform::LinuxX64Deb),
             Ok(vec!["rosetun_0.8.0-beta.1_amd64.deb".to_owned()])
+        );
+        assert_eq!(
+            installer_candidates("0.8.0-beta.1", UpdatePlatform::LinuxArm64Deb),
+            Ok(vec!["rosetun_0.8.0-beta.1_arm64.deb".to_owned()])
         );
         assert_eq!(
             installer_candidates("0.8.0-beta.1", UpdatePlatform::MacosArm64Pkg),

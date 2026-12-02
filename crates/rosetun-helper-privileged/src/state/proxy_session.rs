@@ -37,7 +37,7 @@ pub(super) struct ProxySession {
     #[cfg(any(
         target_os = "linux",
         target_os = "macos",
-        all(windows, target_arch = "x86_64")
+        all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
     ))]
     native: Option<super::native_tun::NativeTun>,
 }
@@ -262,7 +262,7 @@ impl ProxySession {
         #[cfg(any(
             target_os = "linux",
             target_os = "macos",
-            all(windows, target_arch = "x86_64")
+            all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
         ))]
         if let Some(native) = self.native.as_mut() {
             native.close()?;
@@ -407,7 +407,7 @@ impl Session {
         #[cfg(any(
             target_os = "linux",
             target_os = "macos",
-            all(windows, target_arch = "x86_64")
+            all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
         ))]
         let mut native = if native_requested && !cfg!(test) {
             Some(super::native_tun::NativeTun::open(&settings.tun)?)
@@ -417,7 +417,7 @@ impl Session {
         #[cfg(any(
             target_os = "linux",
             target_os = "macos",
-            all(windows, target_arch = "x86_64")
+            all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
         ))]
         if native_requested {
             let actual_name = native.as_ref().map_or_else(
@@ -452,12 +452,12 @@ impl Session {
         #[cfg(any(
             target_os = "linux",
             target_os = "macos",
-            all(windows, target_arch = "x86_64")
+            all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
         ))]
         let dataplane = if let Some(native) = &native {
             let dataplane =
                 start(Some(native.tunnel()?)).map_err(super::native_tun::route_error)?;
-            #[cfg(all(windows, target_arch = "x86_64"))]
+            #[cfg(all(windows, any(target_arch = "x86_64", target_arch = "aarch64")))]
             if self.protection.is_active() {
                 self.authorize_native_listeners(&dataplane)?;
             }
@@ -468,7 +468,7 @@ impl Session {
         #[cfg(not(any(
             target_os = "linux",
             target_os = "macos",
-            all(windows, target_arch = "x86_64")
+            all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
         )))]
         let dataplane =
             local_proxy::start(settings.local_proxy.port, &self.cancelled, || start(None))?;
@@ -478,7 +478,7 @@ impl Session {
         #[cfg(any(
             target_os = "linux",
             target_os = "macos",
-            all(windows, target_arch = "x86_64")
+            all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
         ))]
         if let Some(native) = &mut native {
             let bypass = if settings.allow_lan {
@@ -510,7 +510,7 @@ impl Session {
             #[cfg(any(
                 target_os = "linux",
                 target_os = "macos",
-                all(windows, target_arch = "x86_64")
+                all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
             ))]
             native,
         });
@@ -536,7 +536,7 @@ impl Session {
     #[cfg(any(
         target_os = "linux",
         target_os = "macos",
-        all(windows, target_arch = "x86_64")
+        all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
     ))]
     fn authorize_native_tunnel(
         &mut self,
@@ -627,12 +627,12 @@ impl Session {
                 #[cfg(any(
                     target_os = "linux",
                     target_os = "macos",
-                    all(windows, target_arch = "x86_64")
+                    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
                 ))]
                 if let Some(native) = proxy.native.as_mut() {
                     native.ensure_endpoints(&servers)?;
                 }
-                #[cfg(all(windows, target_arch = "x86_64"))]
+                #[cfg(all(windows, any(target_arch = "x86_64", target_arch = "aarch64")))]
                 if binaries_changed && let Some(native) = proxy.native.as_mut() {
                     let mut binaries = previous_binaries.clone();
                     binaries.extend(
@@ -663,12 +663,12 @@ impl Session {
                 #[cfg(any(
                     target_os = "linux",
                     target_os = "macos",
-                    all(windows, target_arch = "x86_64")
+                    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
                 ))]
                 if let Some(native) = proxy.native.as_mut() {
                     native.retain_endpoints(self.lan.servers());
                 }
-                #[cfg(all(windows, target_arch = "x86_64"))]
+                #[cfg(all(windows, any(target_arch = "x86_64", target_arch = "aarch64")))]
                 if binaries_changed && let Some(native) = proxy.native.as_mut() {
                     let mut binaries = previous_binaries.clone();
                     binaries.extend(plan.proxy_application.as_deref());
@@ -697,7 +697,7 @@ impl Session {
                 return Err(error);
             }
             update.commit(&mut proxy.workers);
-            #[cfg(all(windows, target_arch = "x86_64"))]
+            #[cfg(all(windows, any(target_arch = "x86_64", target_arch = "aarch64")))]
             if binaries_changed && let Some(native) = proxy.native.as_mut() {
                 let mut binaries = previous.binaries(&proxy.workers);
                 binaries.extend(plan.proxy_application.as_deref());
@@ -708,7 +708,7 @@ impl Session {
             #[cfg(any(
                 target_os = "linux",
                 target_os = "macos",
-                all(windows, target_arch = "x86_64")
+                all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
             ))]
             if let Some(native) = proxy.native.as_mut() {
                 native.retain_endpoints(&servers);
@@ -741,7 +741,7 @@ impl Session {
             let tunnel =
                 rosetun_routing::TunnelInterface::try_from(&request.settings.tun).map_err(error)?;
             self.protection.authorize_tunnel(&tunnel).map_err(error)?;
-            #[cfg(all(windows, target_arch = "x86_64"))]
+            #[cfg(all(windows, any(target_arch = "x86_64", target_arch = "aarch64")))]
             if !cfg!(test) {
                 self.authorize_native_listeners(_dataplane)?;
             }
@@ -749,7 +749,7 @@ impl Session {
         Ok(())
     }
 
-    #[cfg(all(windows, target_arch = "x86_64"))]
+    #[cfg(all(windows, any(target_arch = "x86_64", target_arch = "aarch64")))]
     pub(super) fn authorize_native_listeners(
         &self,
         dataplane: &Dataplane,

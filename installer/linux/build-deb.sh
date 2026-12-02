@@ -22,9 +22,11 @@ umask 022
 # Update these together with installer/windows/build.ps1, SUPPORTED_SING_BOX_VERSION
 # and SUPPORTED_XRAY_VERSION.
 SING_BOX_VERSION=1.14.3
-SING_BOX_ARCHIVE_SHA256=e2bdf179c15a3652955dc44867e33ca0965c9c9b91b34267dcc5a5d639a5feee
+SING_BOX_AMD64_ARCHIVE_SHA256=e2bdf179c15a3652955dc44867e33ca0965c9c9b91b34267dcc5a5d639a5feee
+SING_BOX_ARM64_ARCHIVE_SHA256=29dae24d76bea3bc62d07dd3e60cfc12003de7debbd6b768df9be9c68360174e
 XRAY_VERSION=26.11.9
-XRAY_ARCHIVE_SHA256=b651f7e1d9966ee2c1b1ee1bf8b52c72771824d3065dce96bbc8bcc19ed95f82
+XRAY_AMD64_ARCHIVE_SHA256=b651f7e1d9966ee2c1b1ee1bf8b52c72771824d3065dce96bbc8bcc19ed95f82
+XRAY_ARM64_ARCHIVE_SHA256=64ed6858982a7f5eb85d88b811089063bd4f17561f4c8f44e0f1dc8e6f6430be
 CARGO_ABOUT_VERSION=0.9.2
 ICON_SIZES=(16 22 24 32 48 64 96 128 256 512)
 MAINTAINER='eoftgge <eoftgge@users.noreply.github.com>'
@@ -57,7 +59,25 @@ while [ $# -gt 0 ]; do
 done
 
 [ "$(id -u)" -ne 0 ] || die 'do not build as root'
-[ "$(uname -s)-$(uname -m)" = Linux-x86_64 ] || die 'needs x86_64 Linux'
+case "$(uname -s)-$(uname -m)" in
+Linux-x86_64)
+    deb_arch=amd64
+    SING_BOX_ARCHIVE_SHA256=$SING_BOX_AMD64_ARCHIVE_SHA256
+    XRAY_ARCHIVE_SHA256=$XRAY_AMD64_ARCHIVE_SHA256
+    sing_box_name=sing-box-$SING_BOX_VERSION-linux-amd64
+    xray_remote=Xray-linux-64.zip
+    xray_archive=Xray-$XRAY_VERSION-linux-64.zip
+    ;;
+Linux-aarch64)
+    deb_arch=arm64
+    SING_BOX_ARCHIVE_SHA256=$SING_BOX_ARM64_ARCHIVE_SHA256
+    XRAY_ARCHIVE_SHA256=$XRAY_ARM64_ARCHIVE_SHA256
+    sing_box_name=sing-box-$SING_BOX_VERSION-linux-arm64
+    xray_remote=Xray-linux-arm64-v8a.zip
+    xray_archive=Xray-$XRAY_VERSION-linux-arm64-v8a.zip
+    ;;
+*) die 'needs x86_64 or aarch64 Linux' ;;
+esac
 if [ -d "$HOME/.cargo/bin" ]; then PATH=$HOME/.cargo/bin:$PATH; fi
 for tool in cargo curl dpkg-deb dpkg-shlibdeps git gzip objdump python3 sha256sum tar unzip; do
     command -v "$tool" >/dev/null 2>&1 || die "$tool is missing"
@@ -138,12 +158,10 @@ fetch() {
     mv -- "$file.download" "$file"
 }
 
-sing_box_name=sing-box-$SING_BOX_VERSION-linux-amd64
 sing_box_archive=$sing_box_name.tar.gz
-xray_archive=Xray-$XRAY_VERSION-linux-64.zip
 fetch "https://github.com/SagerNet/sing-box/releases/download/v$SING_BOX_VERSION/$sing_box_archive" \
     "$sing_box_archive" "$SING_BOX_ARCHIVE_SHA256"
-fetch "https://github.com/XTLS/Xray-core/releases/download/v$XRAY_VERSION/Xray-linux-64.zip" \
+fetch "https://github.com/XTLS/Xray-core/releases/download/v$XRAY_VERSION/$xray_remote" \
     "$xray_archive" "$XRAY_ARCHIVE_SHA256"
 
 # Build paths stay out of the binaries, so where the checkout is does not matter
@@ -222,7 +240,7 @@ Every Rosetun release on GitHub also carries a copy of that source archive.
 NOTICE
 cat >"$root/$licenses/xray-source.txt" <<NOTICE
 Rosetun ships the unmodified official Xray-core $XRAY_VERSION executable,
-Xray-linux-64.zip SHA-256 $XRAY_ARCHIVE_SHA256, under the Mozilla Public License 2.0
+$xray_remote SHA-256 $XRAY_ARCHIVE_SHA256, under the Mozilla Public License 2.0
 (see xray-mpl-2.0.txt). No Xray geoip.dat or geosite.dat files are installed.
 
 Corresponding source:
@@ -262,7 +280,7 @@ installed_kib=$(find "$root" -path "$root/DEBIAN" -prune -o -type f -printf '%s\
 cat >"$root/DEBIAN/control" <<CONTROL
 Package: rosetun
 Version: $deb_version
-Architecture: amd64
+Architecture: $deb_arch
 Maintainer: $MAINTAINER
 Installed-Size: $installed_kib
 Depends: nftables, systemd, init-system-helpers (>= 1.65.2), $libraries, $GUI_LIBRARIES
@@ -283,7 +301,7 @@ chmod 0644 "$root/DEBIAN/control" "$root/DEBIAN/md5sums" "$root/$doc/copyright" 
     "$root/$doc/changelog.Debian.gz" "$root/$licenses/sing-box-source.txt" "$root/$licenses/xray-source.txt"
 find "$root" -exec touch -h -d "@$SOURCE_DATE_EPOCH" {} +
 
-package=$out/rosetun_${deb_version}_amd64.deb
+package=$out/rosetun_${deb_version}_${deb_arch}.deb
 rm -f -- "$package"
 dpkg-deb --root-owner-group --threads-max=1 -Zxz --build "$root" "$package" >/dev/null
 printf 'Package: %s\nSHA-256: %s\n' "$package" "$(sha256_of "$package")"

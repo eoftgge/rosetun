@@ -2426,7 +2426,7 @@ fn local_proxy_request(kill_switch: bool) -> ConnectRequest {
 #[cfg(any(
     target_os = "linux",
     target_os = "macos",
-    all(windows, target_arch = "x86_64")
+    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
 ))]
 #[test]
 fn native_tun_accepts_configs_with_manually_managed_routes() {

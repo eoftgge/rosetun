@@ -90,8 +90,11 @@ class ReleaseAssemblyTests(unittest.TestCase):
 
             files = {
                 'rosetun-0.7.0-beta.1-setup.exe': b'win-setup',
+                'rosetun-0.7.0-beta.1-windows-arm64-setup.exe': b'win-arm64-setup',
                 'rosetun_0.7.0~beta.1_amd64.deb': b'debian-pkg',
+                'rosetun_0.7.0~beta.1_arm64.deb': b'debian-arm64-pkg',
                 'rosetun-0.7.0-beta.1-linux-amd64.tar.gz': b'linux-tar',
+                'rosetun-0.7.0-beta.1-linux-arm64.tar.gz': b'linux-arm64-tar',
                 'rosetun-0.7.0-beta.1-macos-arm64-experimental.pkg': b'macos-pkg',
                 'rosetun-0.7.0-beta.1-macos-x86_64-experimental.pkg': b'macos-x86-pkg',
                 'sing-box-1.14.3-source.tar.gz': b'sing-box-src',
@@ -106,8 +109,11 @@ class ReleaseAssemblyTests(unittest.TestCase):
                 encoding='utf-8',
             )
             (assets / 'release-notes.md').write_text(
+                'win_arm64={{setup_arm64}} {{sha256_arm64}}\n'
                 'deb={{deb}} {{deb_sha256}}\n'
+                'deb_arm64={{deb_arm64}} {{deb_arm64_sha256}}\n'
                 'linux={{linux_archive}} {{linux_archive_sha256}}\n'
+                'linux_arm64={{linux_arm64_archive}} {{linux_arm64_archive_sha256}}\n'
                 'macos={{macos_pkg}} {{macos_pkg_sha256}}\n'
                 'macos_x86={{macos_x86_64_pkg}} {{macos_x86_64_pkg_sha256}}\n',
                 encoding='utf-8',
@@ -116,25 +122,38 @@ class ReleaseAssemblyTests(unittest.TestCase):
             outputs = assemble_release(assets, manifest)
             self.assertEqual(outputs['version'], '0.7.0-beta.1')
             self.assertEqual(outputs['prerelease'], 'true')
+            self.assertTrue(outputs['setup_arm64'].endswith('rosetun-0.7.0-beta.1-windows-arm64-setup.exe'))
             self.assertTrue(outputs['deb'].endswith('rosetun_0.7.0-beta.1_amd64.deb'))
+            self.assertTrue(outputs['deb_arm64'].endswith('rosetun_0.7.0-beta.1_arm64.deb'))
             self.assertTrue(outputs['macos_x86_64'].endswith('rosetun-0.7.0-beta.1-macos-x86_64-experimental.pkg'))
             self.assertFalse((assets / 'rosetun_0.7.0~beta.1_amd64.deb').exists())
             self.assertTrue((assets / 'rosetun_0.7.0-beta.1_amd64.deb').exists())
+            self.assertFalse((assets / 'rosetun_0.7.0~beta.1_arm64.deb').exists())
+            self.assertTrue((assets / 'rosetun_0.7.0-beta.1_arm64.deb').exists())
 
+            win_arm64_hash = hashlib.sha256(b'win-arm64-setup').hexdigest()
             deb_hash = hashlib.sha256(b'debian-pkg').hexdigest()
+            deb_arm64_hash = hashlib.sha256(b'debian-arm64-pkg').hexdigest()
             linux_hash = hashlib.sha256(b'linux-tar').hexdigest()
+            linux_arm64_hash = hashlib.sha256(b'linux-arm64-tar').hexdigest()
             macos_hash = hashlib.sha256(b'macos-pkg').hexdigest()
             macos_x86_hash = hashlib.sha256(b'macos-x86-pkg').hexdigest()
 
             sums = (assets / 'SHA256SUMS.txt').read_text(encoding='utf-8')
+            self.assertIn(f'{win_arm64_hash}  rosetun-0.7.0-beta.1-windows-arm64-setup.exe\n', sums)
             self.assertIn(f'{deb_hash}  rosetun_0.7.0-beta.1_amd64.deb\n', sums)
+            self.assertIn(f'{deb_arm64_hash}  rosetun_0.7.0-beta.1_arm64.deb\n', sums)
             self.assertIn(f'{linux_hash}  rosetun-0.7.0-beta.1-linux-amd64.tar.gz\n', sums)
+            self.assertIn(f'{linux_arm64_hash}  rosetun-0.7.0-beta.1-linux-arm64.tar.gz\n', sums)
             self.assertIn(f'{macos_hash}  rosetun-0.7.0-beta.1-macos-arm64-experimental.pkg\n', sums)
             self.assertIn(f'{macos_x86_hash}  rosetun-0.7.0-beta.1-macos-x86_64-experimental.pkg\n', sums)
 
             notes = (assets / 'release-notes.md').read_text(encoding='utf-8')
+            self.assertIn(f'win_arm64=rosetun-0.7.0-beta.1-windows-arm64-setup.exe {win_arm64_hash}', notes)
             self.assertIn(f'deb=rosetun_0.7.0-beta.1_amd64.deb {deb_hash}', notes)
+            self.assertIn(f'deb_arm64=rosetun_0.7.0-beta.1_arm64.deb {deb_arm64_hash}', notes)
             self.assertIn(f'linux=rosetun-0.7.0-beta.1-linux-amd64.tar.gz {linux_hash}', notes)
+            self.assertIn(f'linux_arm64=rosetun-0.7.0-beta.1-linux-arm64.tar.gz {linux_arm64_hash}', notes)
             self.assertIn(f'macos=rosetun-0.7.0-beta.1-macos-arm64-experimental.pkg {macos_hash}', notes)
             self.assertIn(f'macos_x86=rosetun-0.7.0-beta.1-macos-x86_64-experimental.pkg {macos_x86_hash}', notes)
 
@@ -147,8 +166,11 @@ class ReleaseAssemblyTests(unittest.TestCase):
             assets.mkdir()
             for name in (
                 'rosetun-0.7.0-setup.exe',
+                'rosetun-0.7.0-windows-arm64-setup.exe',
                 'rosetun_0.7.0_amd64.deb',
+                'rosetun_0.7.0_arm64.deb',
                 'rosetun-0.7.0-linux-amd64.tar.gz',
+                'rosetun-0.7.0-linux-arm64.tar.gz',
                 'rosetun-0.7.0-macos-arm64-experimental.pkg',
                 'rosetun-0.7.0-macos-x86_64-experimental.pkg',
                 'sing-box-1.14.3-source.tar.gz',
@@ -157,7 +179,10 @@ class ReleaseAssemblyTests(unittest.TestCase):
                 (assets / name).write_bytes(b'x')
             (assets / 'SHA256SUMS.txt').write_text('', encoding='utf-8')
             (assets / 'release-notes.md').write_text(
-                '{{deb}} {{deb_sha256}} {{linux_archive}} {{linux_archive_sha256}} '
+                '{{setup_arm64}} {{sha256_arm64}} '
+                '{{deb}} {{deb_sha256}} {{deb_arm64}} {{deb_arm64_sha256}} '
+                '{{linux_archive}} {{linux_archive_sha256}} '
+                '{{linux_arm64_archive}} {{linux_arm64_archive_sha256}} '
                 '{{macos_pkg}} {{macos_pkg_sha256}} '
                 '{{macos_x86_64_pkg}} {{macos_x86_64_pkg_sha256}} {{forgotten}}',
                 encoding='utf-8',
@@ -185,8 +210,11 @@ class ReleaseAssemblyTests(unittest.TestCase):
             assets.mkdir()
             for name in (
                 'rosetun-0.7.0-setup.exe',
+                'rosetun-0.7.0-windows-arm64-setup.exe',
                 'rosetun_0.7.0_amd64.deb',
+                'rosetun_0.7.0_arm64.deb',
                 'rosetun-0.7.0-linux-amd64.tar.gz',
+                'rosetun-0.7.0-linux-arm64.tar.gz',
                 'rosetun-0.7.0-macos-arm64-experimental.pkg',
                 'rosetun-0.7.0-macos-x86_64-experimental.pkg',
                 'sing-box-1.14.3-source.tar.gz',
@@ -201,6 +229,9 @@ class ReleaseAssemblyTests(unittest.TestCase):
             self.assertEqual(outputs['prerelease'], 'false')
             final_notes = (assets / 'release-notes.md').read_text(encoding='utf-8')
             self.assertNotIn('{{', final_notes)
+            self.assertIn('rosetun-0.7.0-windows-arm64-setup.exe', final_notes)
+            self.assertIn('rosetun_0.7.0_arm64.deb', final_notes)
+            self.assertIn('rosetun-0.7.0-linux-arm64.tar.gz', final_notes)
             self.assertIn('rosetun-0.7.0-macos-arm64-experimental.pkg', final_notes)
             self.assertIn('rosetun-0.7.0-macos-x86_64-experimental.pkg', final_notes)
 
