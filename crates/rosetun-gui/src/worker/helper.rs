@@ -108,13 +108,28 @@ impl WorkerDispatcher {
         });
     }
 
-    #[cfg(any(windows, target_os = "linux", test))]
-    pub(crate) fn reconnect(&self) {
+    pub(crate) fn reconnect(&self, request: Option<Box<ConnectRequest>>) {
         self.spawn_task("rosetun-reconnect", move |publisher| {
             tracing::info!("reconnect command started");
-            let result = with_helper(HelperClient::reconnect_tunnel);
+            let result = match request {
+                Some(request) => {
+                    rosetun_core::prepare_lists(&publisher.store, request.as_ref().clone())
+                        .map_err(HelperCommandError::from)
+                        .and_then(|prepared| {
+                            with_helper(|client| {
+                                rosetun_core::send_prepared(
+                                    client,
+                                    &prepared,
+                                    ListOperation::Reconnect,
+                                )
+                            })
+                        })
+                        .map(|()| Some(request))
+                }
+                None => with_helper(HelperClient::reconnect_tunnel).map(|()| None),
+            };
             match &result {
-                Ok(()) => tracing::info!("reconnect command succeeded"),
+                Ok(_) => tracing::info!("reconnect command succeeded"),
                 Err(error) => tracing::warn!(%error, "reconnect command failed"),
             }
             emit(

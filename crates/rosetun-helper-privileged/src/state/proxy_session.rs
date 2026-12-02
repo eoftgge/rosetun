@@ -373,6 +373,7 @@ impl Session {
             &extra_endpoints,
             &workers,
             verbose.is_some(),
+            false,
         )?;
         self.protection.permit_binaries(&update.binaries(&workers));
         match (scope, options.mode) {
@@ -572,12 +573,38 @@ impl Session {
         }
     }
 
+    pub(super) fn has_proxy_session(&self) -> bool {
+        self.proxy_session.is_some()
+    }
+
     pub(super) fn apply_proxy(
         &mut self,
         current: &ConnectRequest,
         request: &ConnectRequest,
         endpoint: ResolvedNodeEndpoints,
         extra_endpoints: &[Option<ResolvedNodeEndpoints>],
+    ) -> Result<(), HelperError> {
+        self.apply_proxy_inner(current, request, endpoint, extra_endpoints, false, false)
+    }
+
+    pub(super) fn soft_reconnect_proxy(
+        &mut self,
+        current: &ConnectRequest,
+        request: &ConnectRequest,
+        endpoint: ResolvedNodeEndpoints,
+        extra_endpoints: &[Option<ResolvedNodeEndpoints>],
+    ) -> Result<(), HelperError> {
+        self.apply_proxy_inner(current, request, endpoint, extra_endpoints, true, true)
+    }
+
+    fn apply_proxy_inner(
+        &mut self,
+        current: &ConnectRequest,
+        request: &ConnectRequest,
+        endpoint: ResolvedNodeEndpoints,
+        extra_endpoints: &[Option<ResolvedNodeEndpoints>],
+        force_restart_workers: bool,
+        sync_protection: bool,
     ) -> Result<(), HelperError> {
         let tags = exits::exit_tags(&request.extra_nodes, extra_endpoints);
         let (lan, servers) = self.proxy_lan(&request.settings, &endpoint, extra_endpoints);
@@ -598,21 +625,49 @@ impl Session {
                 extra_endpoints,
                 &proxy.workers,
                 verbose.is_some(),
+                force_restart_workers,
             )?;
             let state = lockdown::read(&self.lockdown);
+            let shared_proxy = local_proxy::shared_port(&request.settings, &state);
+            let native_requested = super::native_tun_requested(request);
+            let previous_scope = self.protection.scope();
+            let desired_scope = if sync_protection {
+                #[cfg(test)]
+                let tunnel_dns = !native_requested
+                    || self.test_local_dns.is_some()
+                    || self
+                        .engines
+                        .get(request.settings.engine)
+                        .and_then(|backend| backend.tunnel_dns_server(&request.settings.tun))
+                        .is_some();
+                #[cfg(not(test))]
+                let tunnel_dns = true;
+                protection::protection_scope(
+                    StartMode::Fresh,
+                    request.settings.kill_switch,
+                    tunnel_dns,
+                    state.enabled,
+                    !native_requested,
+                    shared_proxy.is_some(),
+                )
+            } else {
+                previous_scope
+            };
             let plan = RoutingPlan {
                 lan: lan.clone(),
                 lockdown: state.enabled,
-                scope: self.protection.scope().unwrap_or(proxy.plan.scope),
-                shared_proxy: local_proxy::shared_port(&request.settings, &state),
+                allow_lan: request.settings.allow_lan,
+                scope: desired_scope.unwrap_or(proxy.plan.scope),
+                shared_proxy,
                 ..proxy.plan.clone()
             };
             let previous = WorkerUpdate::keeping();
             let previous_binaries = previous.binaries(&proxy.workers);
             let next_binaries = update.binaries(&proxy.workers);
             let binaries_changed = previous_binaries != next_binaries;
-            let replace_guard =
-                self.protection.is_active() && (binaries_changed || proxy.plan != plan);
+            let scope_changed = sync_protection && previous_scope != desired_scope;
+            let replace_guard = scope_changed
+                || (self.protection.is_active() && (binaries_changed || proxy.plan != plan));
             let replace_lockdown_lan = servers != self.lan.servers();
             if replace_lockdown_lan {
                 self.follow_servers_in_lockdown(&servers)?;
@@ -621,8 +676,18 @@ impl Session {
             let outbounds = update.outbounds(&proxy.workers, &tags);
             let result = (|| {
                 if replace_guard {
-                    self.protection.prepare_reconnect(&plan)?;
-                    self.authorize_native_after_apply(request, &proxy.dataplane)?;
+                    if sync_protection {
+                        let target_plan = desired_scope.map(|_| &plan);
+                        if self
+                            .protection
+                            .sync_live_protection(self.routing.as_mut(), target_plan)?
+                        {
+                            self.authorize_native_after_apply(request, &proxy.dataplane)?;
+                        }
+                    } else {
+                        self.protection.prepare_reconnect(&plan)?;
+                        self.authorize_native_after_apply(request, &proxy.dataplane)?;
+                    }
                 }
                 #[cfg(any(
                     target_os = "linux",
@@ -647,7 +712,8 @@ impl Session {
                 }
                 self.spawn_workers(request.settings.engine, &mut update)?;
                 check_cancelled(&self.cancelled)?;
-                let dns = (request.settings.dns != current.settings.dns
+                let dns = (force_restart_workers
+                    || request.settings.dns != current.settings.dns
                     || outbounds.proxy != proxy.outbounds.proxy)
                     .then_some(&request.settings.dns);
                 proxy
@@ -677,16 +743,36 @@ impl Session {
                     }
                 }
                 self.protection.permit_binaries(&previous_binaries);
-                if replace_guard
-                    && let Err(restore) = self
-                        .protection
-                        .prepare_reconnect(&RoutingPlan {
-                            lan: self.lan.access().clone(),
-                            ..plan
-                        })
-                        .and_then(|()| self.authorize_native_after_apply(current, &proxy.dataplane))
-                {
-                    tracing::error!(code = ?restore.code, "failed to restore the previous proxy protection");
+                if replace_guard {
+                    let restore_plan = RoutingPlan {
+                        lan: self.lan.access().clone(),
+                        allow_lan: current.settings.allow_lan,
+                        scope: previous_scope.unwrap_or(proxy.plan.scope),
+                        ..proxy.plan.clone()
+                    };
+                    let restore = if sync_protection {
+                        self.protection
+                            .sync_live_protection(
+                                self.routing.as_mut(),
+                                previous_scope.map(|_| &restore_plan),
+                            )
+                            .and_then(|active| {
+                                if active {
+                                    self.authorize_native_after_apply(current, &proxy.dataplane)
+                                } else {
+                                    Ok(())
+                                }
+                            })
+                    } else {
+                        self.protection
+                            .prepare_reconnect(&restore_plan)
+                            .and_then(|()| {
+                                self.authorize_native_after_apply(current, &proxy.dataplane)
+                            })
+                    };
+                    if let Err(restore) = restore {
+                        tracing::error!(code = ?restore.code, "failed to restore the previous proxy protection");
+                    }
                 }
                 if replace_lockdown_lan {
                     let previous_servers = self.lan.servers().to_vec();
@@ -697,6 +783,13 @@ impl Session {
                 return Err(error);
             }
             update.commit(&mut proxy.workers);
+            if force_restart_workers {
+                let closed = proxy.dataplane.close_proxied_connections();
+                tracing::debug!(
+                    closed,
+                    "soft reconnect restarted proxy workers and closed proxied flows"
+                );
+            }
             #[cfg(all(windows, any(target_arch = "x86_64", target_arch = "aarch64")))]
             if binaries_changed && let Some(native) = proxy.native.as_mut() {
                 let mut binaries = previous.binaries(&proxy.workers);
@@ -826,6 +919,7 @@ impl Session {
         endpoints: &[Option<ResolvedNodeEndpoints>],
         previous: &Workers,
         verbose: bool,
+        force_restart: bool,
     ) -> Result<WorkerUpdate, HelperError> {
         let settings = &request.settings;
         let main = node_with_endpoints(&request.node, endpoint);
@@ -843,7 +937,8 @@ impl Session {
         let xray_error = |error: rosetun_engine::errors::EngineError| {
             HelperError::new(ErrorCode::XrayStartFailed, error.to_string())
         };
-        let mut located_xray = if xray_nodes.is_empty() || previous.xray.is_some() {
+        let prev_xray = (!force_restart).then_some(previous.xray.as_ref()).flatten();
+        let mut located_xray = if xray_nodes.is_empty() || prev_xray.is_some() {
             None
         } else {
             let located = self
@@ -875,7 +970,7 @@ impl Session {
             .map(|(tag, _)| tag.clone())
             .collect::<Vec<_>>();
         let xray = Worker::prepare(
-            previous.xray.as_ref(),
+            prev_xray,
             &xray_tags,
             || {
                 if let Some(binary) = located_xray.take() {
@@ -927,8 +1022,11 @@ impl Session {
                     .map(|entry| exit_tag(entry.index)),
             )
             .collect::<Vec<_>>();
+        let prev_singbox = (!force_restart)
+            .then_some(previous.singbox.as_ref())
+            .flatten();
         let singbox = Worker::prepare(
-            previous.singbox.as_ref(),
+            prev_singbox,
             &singbox_tags,
             || {
                 self.engines

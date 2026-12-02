@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use std::fmt::Formatter;
 use std::time::Duration;
 
-pub const PROTOCOL_VERSION: u32 = 28;
+pub const PROTOCOL_VERSION: u32 = 29;
 const LOCAL_PROXY_PORT_BUSY: &str = "another program holds the local proxy port ";
 const TUNNEL_ADDRESS_IN_USE: &str = "the tunnel address is still held by the previous session";
 
@@ -73,6 +73,9 @@ pub enum Request {
     Disconnect,
     /// Restarts the running session as it is, under its protection (protocol 18).
     Reconnect,
+    /// Restarts the running session with updated settings and rules, keeping the
+    /// native TUN adapter and direct flows alive when possible (protocol 29).
+    ReconnectWith(Box<ConnectRequest>),
     Apply(Box<ConnectRequest>),
     /// Turns Lockdown on (or updates its LAN permits) or off (protocol 12).
     SetLockdown {
@@ -131,6 +134,10 @@ impl std::fmt::Debug for Request {
             }
             Self::Disconnect => f.write_str("Disconnect"),
             Self::Reconnect => f.write_str("Reconnect"),
+            Self::ReconnectWith(request) => f
+                .debug_tuple("ReconnectWith")
+                .field(&request.node.id)
+                .finish(),
             Self::SetLockdown {
                 enabled,
                 allow_lan,
@@ -830,7 +837,7 @@ mod tests {
             serde_json::to_string(&super::ErrorCode::AccessDenied).unwrap(),
             "\"access_denied\""
         );
-        assert_eq!(super::PROTOCOL_VERSION, 28);
+        assert_eq!(super::PROTOCOL_VERSION, 29);
         assert_eq!(
             serde_json::to_string(&Request::OpenNetwork).unwrap(),
             "\"open_network\""

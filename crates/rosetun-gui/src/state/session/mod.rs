@@ -426,7 +426,22 @@ impl State {
             )
     }
 
-    pub(in crate::state) fn has_pending_apply(&self) -> bool {
+    pub(in crate::state) fn reconnect_request(&self) -> Option<ConnectRequest> {
+        if !self.config_ready {
+            return None;
+        }
+        let inputs = self.request_inputs();
+        ConnectRequest::for_apply_with_exits(
+            &self.config,
+            None,
+            self.session.temporary_rules.clone(),
+            inputs.context(),
+        )
+        .map(|request| inputs.limit(request))
+        .ok()
+    }
+
+    pub(crate) fn has_pending_apply(&self) -> bool {
         let Some(session) = &self.session.session_request else {
             return false;
         };
@@ -455,7 +470,6 @@ impl State {
     }
 
     /// Only a connected tunnel restarts, and only one thing talks to the service at a time.
-    #[cfg(any(windows, target_os = "linux", test))]
     pub(crate) fn can_reconnect(&self) -> bool {
         self.helper_available
             && !self.operations.helper

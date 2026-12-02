@@ -631,10 +631,14 @@ pub(super) fn hero_card(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Acti
                                 });
                             }
                         }
-                        if server_button(ui, state) {
-                            actions.push(Action::Subscriptions(
+                        match server_button(ui, state) {
+                            ServerCardAction::Reveal => actions.push(Action::Subscriptions(
                                 crate::state::SubscriptionsAction::RevealServer,
-                            ));
+                            )),
+                            ServerCardAction::Reconnect => actions.push(Action::Connection(
+                                crate::state::ConnectionAction::Reconnect,
+                            )),
+                            ServerCardAction::None => {}
                         }
                         if selection_changed.is_some() {
                             let applying = server_pending && state.operations.helper;
@@ -728,6 +732,7 @@ pub(super) fn hero_card(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Acti
                                         ui.set_width(address_width);
                                         ui.add(
                                             egui::Label::new(RichText::new(ip).color(ip_color))
+                                                .selectable(state.exit_revealed)
                                                 .truncate(),
                                         );
                                     },
@@ -1110,8 +1115,19 @@ fn detail_row<R>(
     .inner
 }
 
-/// The selected server as a wide button; returns true when clicked.
-fn server_button(ui: &mut egui::Ui, state: &State) -> bool {
+enum ServerCardAction {
+    None,
+    Reveal,
+    Reconnect,
+}
+
+/// The selected server as a wide card. When disconnected, shows "Change >" and
+/// reveals the server in the sidebar; when connected, shows "Reconnect" on the
+/// right while keeping the left side clickable to reveal the server.
+fn server_button(ui: &mut egui::Ui, state: &State) -> ServerCardAction {
+    let connected = state
+        .visible_status()
+        .is_some_and(|status| matches!(status.state, ConnectionState::Connected));
     let country = match (state.visible_status(), &state.exit) {
         (
             Some(status),
@@ -1135,6 +1151,22 @@ fn server_button(ui: &mut egui::Ui, state: &State) -> bool {
         .active_node()
         .and_then(|(_, node)| display::leading_flag(&node.name).0);
     let width = ui.available_width();
+    let reconnect_label = tr!("reconnect");
+    let right_reserve = if connected {
+        let measured = ui
+            .painter()
+            .layout_no_wrap(
+                reconnect_label.clone(),
+                theme::font::semibold(theme::font::BODY),
+                theme::palette().accent_light,
+            )
+            .size()
+            .x;
+        (measured + 36.0).max(100.0)
+    } else {
+        100.0
+    };
+    let mut reconnect_response: Option<egui::Response> = None;
     let response = egui::Frame::new()
         .fill(theme::palette().input)
         .stroke(egui::Stroke::new(
@@ -1168,7 +1200,7 @@ fn server_button(ui: &mut egui::Ui, state: &State) -> bool {
                         verified,
                     );
                 }
-                let text_width = (ui.available_width() - 100.0).max(0.0);
+                let text_width = (ui.available_width() - right_reserve).max(0.0);
                 if let Some((subscription, node)) = state.config.active_node() {
                     ui.allocate_ui_with_layout(
                         egui::vec2(text_width, block_height),
@@ -1239,13 +1271,56 @@ fn server_button(ui: &mut egui::Ui, state: &State) -> bool {
                     );
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(
-                        RichText::new(tr!("server-change")).color(theme::palette().accent_light),
-                    );
+                    if connected {
+                        let enabled = state.can_reconnect();
+                        let pending = state.settings_need_reconnect() || state.has_pending_apply();
+                        let button = if pending {
+                            widgets::button_fill_compact(ui, &reconnect_label, enabled)
+                        } else {
+                            widgets::link_body(ui, &reconnect_label, enabled)
+                        }
+                        .on_hover_text(tr!("reconnect-hint"));
+                        reconnect_response = Some(button);
+                    } else {
+                        ui.label(
+                            RichText::new(tr!("server-change"))
+                                .color(theme::palette().accent_light),
+                        );
+                    }
                 });
             });
         })
         .response;
+    if let Some(button) = reconnect_response {
+        if button.clicked() {
+            return ServerCardAction::Reconnect;
+        }
+        let reveal_max_x = (button.rect.left() - theme::space::S).max(response.rect.left());
+        let reveal_rect = egui::Rect::from_min_max(
+            response.rect.min,
+            egui::pos2(reveal_max_x, response.rect.max.y),
+        );
+        let reveal = ui
+            .interact(
+                reveal_rect,
+                response.id.with("server_button"),
+                egui::Sense::click(),
+            )
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        if reveal.hovered() {
+            ui.painter().rect_stroke(
+                response.rect,
+                theme::RADIUS,
+                egui::Stroke::new(theme::stroke::HAIRLINE, theme::palette().accent_dark),
+                egui::StrokeKind::Inside,
+            );
+        }
+        return if reveal.clicked() {
+            ServerCardAction::Reveal
+        } else {
+            ServerCardAction::None
+        };
+    }
     let response = ui
         .interact(
             response.rect,
@@ -1261,7 +1336,11 @@ fn server_button(ui: &mut egui::Ui, state: &State) -> bool {
             egui::StrokeKind::Inside,
         );
     }
-    response.clicked()
+    if response.clicked() {
+        ServerCardAction::Reveal
+    } else {
+        ServerCardAction::None
+    }
 }
 
 #[cfg(test)]

@@ -237,6 +237,7 @@ fn send_connection(
         PreparedCliRequest::Raw(request) => match operation {
             ListOperation::Connect => client.connect_tunnel(request),
             ListOperation::Apply => client.apply_tunnel(request),
+            ListOperation::Reconnect => client.reconnect_tunnel_with(request),
         },
         PreparedCliRequest::Lists(mut prepared) => {
             let (limited, warning) = limit_to_protection(prepared.request, client.protection());
@@ -857,9 +858,7 @@ fn follow_service_status() {
         .ok();
     #[cfg(target_os = "linux")]
     let status = match status {
-        Some(found)
-            if found.lockdown && found.state != ConnectionState::Connected =>
-        {
+        Some(found) if found.lockdown && found.state != ConnectionState::Connected => {
             if let rosetun_core::Scope::Outside(reason) =
                 rosetun_core::enter_scope(rosetun_core::ScopeProgram::Cli)
             {

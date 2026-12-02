@@ -463,6 +463,12 @@ fn dispatch(
             Ok(()) => Response::Ok,
             Err(error) => Response::Error(error),
         },
+        Request::ReconnectWith(request) => {
+            match helper.reconnect_with_as(caller.expect("caller checked"), request) {
+                Ok(()) => Response::Ok,
+                Err(error) => Response::Error(error),
+            }
+        }
         Request::SetLockdown {
             enabled,
             allow_lan,

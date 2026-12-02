@@ -553,6 +553,17 @@ impl Dataplane {
         Ok(())
     }
 
+    /// Closes active non-direct connections (proxy and exit flows) while keeping
+    /// direct connections intact. Used by soft reconnect when only the proxy
+    /// workers restart without tearing down the native TUN adapter.
+    pub fn close_proxied_connections(&self) -> usize {
+        let active_table = self
+            .native
+            .as_ref()
+            .map_or_else(|| self.router.table(), |native| native.runtime.table());
+        active_table.close_matching(|meta| meta.route != rosetun_engine::EngineRoute::Direct)
+    }
+
     pub fn running(&self) -> bool {
         self.native
             .as_ref()
@@ -797,5 +808,31 @@ mod tests {
             Err(DataplaneError::ListTooLarge)
         ));
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn close_proxied_connections_keeps_direct_flows_alive() {
+        let table = ConnectionTable::new();
+        let register = |host: &str, route: EngineRoute| {
+            table
+                .register(ConnectionMeta {
+                    process: None,
+                    host: host.to_owned(),
+                    ip: None,
+                    port: 443,
+                    network: ConnectionNetwork::Tcp,
+                    route,
+                })
+                .unwrap()
+        };
+        let direct = register("game.example.com", EngineRoute::Direct);
+        let proxied = register("blocked.example.com", EngineRoute::Proxy);
+        let exited = register("exit.example.com", EngineRoute::Exit("exit-a".to_owned()));
+
+        let closed = table.close_matching(|meta| meta.route != EngineRoute::Direct);
+        assert_eq!(closed, 2);
+        assert!(!direct.is_closed());
+        assert!(proxied.is_closed());
+        assert!(exited.is_closed());
     }
 }

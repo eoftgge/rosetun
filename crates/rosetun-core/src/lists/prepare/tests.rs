@@ -567,6 +567,11 @@ impl ListClient for MockClient {
         self.calls.push("apply");
         self.connect(request)
     }
+
+    fn reconnect(&mut self, request: ConnectRequest) -> Result<(), ClientError> {
+        self.calls.push("reconnect");
+        self.connect(request)
+    }
 }
 
 #[test]

@@ -203,6 +203,10 @@ impl HelperClient {
         self.expect_ok(Request::Reconnect)
     }
 
+    pub fn reconnect_tunnel_with(&mut self, request: ConnectRequest) -> Result<(), ClientError> {
+        self.expect_ok(Request::ReconnectWith(Box::new(request)))
+    }
+
     /// `private_networks` counts only with `allow_lan`.
     pub fn set_lockdown(
         &mut self,

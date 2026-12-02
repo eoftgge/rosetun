@@ -308,6 +308,43 @@ impl ProtectionRuntime {
         Ok(())
     }
 
+    /// Adjusts active session protection in place for a soft reconnect (for example,
+    /// toggling Kill Switch without tearing down the native TUN adapter).
+    /// Returns `true` when protection is active after the call so the caller can
+    /// re-authorize the tunnel interface and native listeners.
+    pub(super) fn sync_live_protection(
+        &mut self,
+        backend: &mut dyn RoutingBackend,
+        plan: Option<&RoutingPlan>,
+    ) -> Result<bool, HelperError> {
+        let Some(plan) = plan else {
+            if self.is_active() {
+                self.release("failed to release protection during soft reconnect");
+            }
+            return Ok(false);
+        };
+        if let Some(guard) = self.guard.as_mut() {
+            let binaries = self
+                .binaries
+                .iter()
+                .map(PathBuf::as_path)
+                .collect::<Vec<_>>();
+            guard
+                .routing
+                .lock()
+                .map_err(|_| poisoned())?
+                .update_live_policy(plan, &binaries)
+                .map_err(routing_failed)?;
+            guard.scope = plan.scope;
+            self.programs_withdrawn |= plan.lockdown;
+            self.report_scope();
+            Ok(true)
+        } else {
+            self.install(backend, plan).map_err(routing_failed)?;
+            Ok(true)
+        }
+    }
+
     /// Phase two: the tunnel's identity exists only now.
     pub(super) fn authorize_tunnel(&self, tunnel: &TunnelInterface) -> Result<(), RoutingError> {
         let guard = self

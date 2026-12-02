@@ -28,6 +28,7 @@ enum LockdownText {
 }
 
 pub(crate) fn show(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) {
+    ui.style_mut().interaction.selectable_labels = false;
     if !state.config_ready {
         ui.colored_label(theme::palette().text_dim, tr!("loading"));
     }

@@ -200,12 +200,38 @@ impl Helper {
         }
     }
 
-    /// Restarts the running session as it is: same server, rules and settings. Same path as the
-    /// automatic reconnect, so the guard stays up between the old engine and the new one.
+    /// Restarts the running session as it is: same server, rules and settings.
+    /// In native TUN mode this performs a soft reconnect (restarting only proxy
+    /// workers and closing proxied flows) so direct connections stay intact.
     pub(crate) fn reconnect_as(&self, caller: &Caller) -> Result<(), HelperError> {
+        self.reconnect_session(caller, None)
+    }
+
+    /// Restarts the running session with updated settings and rules. Uses soft
+    /// reconnect (updating Kill Switch / workers in place without tearing down
+    /// the native TUN adapter or direct flows) whenever the TUN parameters and
+    /// LAN routes did not change.
+    pub(crate) fn reconnect_with_as(
+        &self,
+        caller: &Caller,
+        request: &ConnectRequest,
+    ) -> Result<(), HelperError> {
+        self.reconnect_session(caller, Some(request))
+    }
+
+    fn reconnect_session(
+        &self,
+        caller: &Caller,
+        next: Option<&ConnectRequest>,
+    ) -> Result<(), HelperError> {
         self.check_owner(caller)?;
         let mut session = self.session_for(SessionHolder::Reconnect)?;
         self.check_owner(caller)?;
+        if let Some(request) = next {
+            validate_request(request)?;
+            self.require_protection(request)?;
+            self.require_engine_rights(request)?;
+        }
         if !matches!(
             self.with_status(|status| status.state.clone()),
             ConnectionState::Connected
@@ -215,16 +241,89 @@ impl Helper {
                 "the tunnel is not connected",
             ));
         }
-        let request = session.request.clone().ok_or_else(|| {
+        let current = session.request.clone().ok_or_else(|| {
             HelperError::new(ErrorCode::InvalidState, "the tunnel is not connected")
         })?;
+        let target = next.unwrap_or(&current);
+
+        if can_soft_reconnect(&current, target)
+            && session.has_proxy_session()
+            && let Some(endpoint) = resolve_node_for_apply(
+                &target.node,
+                session.last_endpoint.as_ref(),
+                session.engine_lookup(),
+            )
+        {
+            let extra_endpoints = exits::apply_endpoints(
+                &target.extra_nodes,
+                &session.last_extra_endpoints,
+                session.engine_lookup(),
+            );
+            session.reserve_lists(target, Some(&current))?;
+            tracing::info!(
+                kill_switch = target.settings.kill_switch,
+                "soft-reconnecting native TUN session without tearing down the adapter"
+            );
+            self.begin_attempt(ConnectionState::Reconnecting);
+            let previous_exit_tags = session.exit_tags.clone();
+            match session
+                .soft_reconnect_proxy(&current, target, endpoint, &extra_endpoints)
+                .and_then(|()| {
+                    session.request = Some(target.clone());
+                    session.pin_lists(&target.lists);
+                    self.publish_terminal(|status| {
+                        status.state = ConnectionState::Connected;
+                        status.node = Some(target.node.id.clone());
+                        session.record_chain(status, target);
+                    })
+                }) {
+                Ok(()) => {
+                    self.resumed.store(false, Ordering::Release);
+                    if previous_exit_tags != session.exit_tags {
+                        if let Some(monitor) = session.monitor.take() {
+                            monitor.stop();
+                        }
+                        session.start_monitor();
+                    }
+                    tracing::info!("tunnel soft-reconnected at the client's request");
+                    return Ok(());
+                }
+                Err(error) => {
+                    if error.code == ErrorCode::Cancelled {
+                        self.finish_cancelled(&mut session);
+                        return Err(error);
+                    }
+                    if next.is_some() {
+                        session.pin_lists(&current.lists);
+                    }
+                    tracing::warn!(
+                        code = ?error.code,
+                        "soft reconnect at the client's request failed"
+                    );
+                    self.restart_failed(
+                        &mut session,
+                        target.settings.auto_reconnect,
+                        "reconnect failed",
+                        error.clone(),
+                    );
+                    return Err(error);
+                }
+            }
+        }
+
+        if next.is_some() {
+            session.reserve_lists(target, Some(&current))?;
+        }
         let mode = session.protection.restart_mode();
         tracing::info!(?mode, "reconnecting at the client's request");
         self.begin_attempt(ConnectionState::Reconnecting);
-        match session.start(&request, mode, None, None).and_then(|()| {
+        match session.start(target, mode, None, None).and_then(|()| {
+            session.request = Some(target.clone());
+            session.pin_lists(&target.lists);
             self.publish_terminal(|status| {
                 status.state = ConnectionState::Connected;
-                session.record_chain(status, &request);
+                status.node = Some(target.node.id.clone());
+                session.record_chain(status, target);
             })
         }) {
             Ok(()) => {
@@ -239,10 +338,13 @@ impl Helper {
                     self.finish_cancelled(&mut session);
                     return Err(error);
                 }
+                if next.is_some() {
+                    session.pin_lists(&current.lists);
+                }
                 tracing::warn!(code = ?error.code, "reconnect at the client's request failed");
                 self.restart_failed(
                     &mut session,
-                    request.settings.auto_reconnect,
+                    target.settings.auto_reconnect,
                     "reconnect failed",
                     error.clone(),
                 );
@@ -310,6 +412,20 @@ impl Helper {
     pub fn reconnect(&self) -> Result<(), HelperError> {
         self.reconnect_as(&super::test_caller())
     }
+
+    #[cfg(test)]
+    pub fn reconnect_with(&self, request: &ConnectRequest) -> Result<(), HelperError> {
+        self.reconnect_with_as(&super::test_caller(), request)
+    }
+}
+
+pub(super) fn can_soft_reconnect(current: &ConnectRequest, next: &ConnectRequest) -> bool {
+    super::native_tun_requested(current)
+        && super::native_tun_requested(next)
+        && current.settings.engine == next.settings.engine
+        && current.settings.tun == next.settings.tun
+        && current.settings.allow_lan == next.settings.allow_lan
+        && current.settings.private_networks == next.settings.private_networks
 }
 
 pub(super) fn needs_reconnect(current: &ConnectRequest, next: &ConnectRequest) -> bool {

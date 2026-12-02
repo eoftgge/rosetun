@@ -70,8 +70,7 @@ pub(crate) enum ConnectionEvent {
     ConnectSnapshot(AppliedSnapshot),
     Connect(Result<ConnectRequest, HelperCommandError>),
     Disconnect(Result<(), HelperCommandError>),
-    #[cfg(any(windows, target_os = "linux", test))]
-    Reconnect(Result<(), HelperCommandError>),
+    Reconnect(Result<Option<Box<ConnectRequest>>, HelperCommandError>),
     OpenNetwork(Result<(), HelperCommandError>),
     SystemProxy {
         wish: SystemProxyWish,

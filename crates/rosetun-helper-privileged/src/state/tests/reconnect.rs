@@ -1239,8 +1239,8 @@ fn reconnect_replaces_the_engine_under_the_guard_without_teardown() {
 
     assert_eq!(
         *controls.events.lock().unwrap(),
-        ["prepare", "prepare", "tunnel", "sing-box"],
-        "no revert and no new protection between the old engine and the new one"
+        ["sing-box"],
+        "soft reconnect restarts only the proxy worker without touching TUN or protection"
     );
     let status = helper.status();
     assert!(matches!(status.state, ConnectionState::Connected));
@@ -1507,4 +1507,29 @@ fn a_temporary_application_rule_keeps_outbound_worker_rights() {
         controls.rights.lock().unwrap().last(),
         Some(&EngineRights::OutboundWorker)
     );
+}
+
+#[test]
+fn reconnect_with_applies_kill_switch_and_soft_reconnect_eligibility() {
+    let (helper, _, _, _) = supervised_helper(true);
+    let mut request = connect_request();
+    request.settings.kill_switch = false;
+    helper.connect(&request).expect("connect");
+
+    let mut with_kill_switch = request.clone();
+    with_kill_switch.settings.kill_switch = true;
+    assert!(apply::can_soft_reconnect(&request, &with_kill_switch));
+
+    let mut with_allow_lan = request.clone();
+    with_allow_lan.settings.allow_lan = !request.settings.allow_lan;
+    assert!(!apply::can_soft_reconnect(&request, &with_allow_lan));
+
+    let mut with_tun = request.clone();
+    with_tun.settings.tun.mtu = 1400;
+    assert!(!apply::can_soft_reconnect(&request, &with_tun));
+
+    helper
+        .reconnect_with(&with_kill_switch)
+        .expect("reconnect_with applies kill_switch");
+    assert_eq!(helper.status().state, ConnectionState::Connected);
 }

@@ -10,8 +10,8 @@ use super::{Language, tr_in};
 pub(crate) fn tray_tooltip(status: &str, server: Option<&str>, warning: Option<&str>) -> String {
     let title = crate::constants::TITLE;
     let mut tooltip = match server {
-        Some(server) => format!("{title} • {status}\n{server}"),
-        None => format!("{title} • {status}"),
+        Some(server) => format!("{title} · {status}\n{server}"),
+        None => format!("{title} · {status}"),
     };
     if let Some(warning) = warning {
         tooltip.push('\n');
@@ -48,8 +48,42 @@ pub(crate) fn filter_count(label: &str, count: usize) -> String {
     format!("{label} {count}")
 }
 
+fn format_protocol_token(token: &str) -> String {
+    match token {
+        "vless" => "VLESS".to_owned(),
+        "vmess" => "VMess".to_owned(),
+        "trojan" => "Trojan".to_owned(),
+        "shadowsocks" => "Shadowsocks".to_owned(),
+        "hysteria2" => "Hysteria2".to_owned(),
+        "tuic" => "TUIC".to_owned(),
+        "anytls" => "AnyTLS".to_owned(),
+        "wireguard" => "WireGuard".to_owned(),
+        "balancer" => "Balancer".to_owned(),
+        "reality" => "REALITY".to_owned(),
+        "tls" => "TLS".to_owned(),
+        "noise" => "Noise".to_owned(),
+        "plain" => "Plain".to_owned(),
+        "tcp" => "TCP".to_owned(),
+        "udp" => "UDP".to_owned(),
+        "quic" => "QUIC".to_owned(),
+        "ws" => "WS".to_owned(),
+        "grpc" => "gRPC".to_owned(),
+        "http" => "HTTP".to_owned(),
+        "https" => "HTTPS".to_owned(),
+        "socks5" => "SOCKS5".to_owned(),
+        "httpupgrade" => "HTTPUpgrade".to_owned(),
+        "xhttp" => "XHTTP".to_owned(),
+        other => other.to_ascii_uppercase(),
+    }
+}
+
 pub(crate) fn node_details(protocol: &str, tls: &str, transport: &str) -> String {
-    format!("{protocol} • {tls} • {transport}")
+    format!(
+        "{} / {} / {}",
+        format_protocol_token(protocol),
+        format_protocol_token(tls),
+        format_protocol_token(transport),
+    )
 }
 
 pub(crate) fn server_tooltip(name: &str, details: &str, address: &str) -> String {

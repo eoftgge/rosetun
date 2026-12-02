@@ -499,8 +499,9 @@ impl App {
                 self.workers.load_temporary_rules(request);
             }
             Job::Connection(crate::state::ConnectionJob::Disconnect) => self.workers.disconnect(),
-            #[cfg(any(windows, target_os = "linux", test))]
-            Job::Connection(crate::state::ConnectionJob::Reconnect) => self.workers.reconnect(),
+            Job::Connection(crate::state::ConnectionJob::Reconnect(request)) => {
+                self.workers.reconnect(request);
+            }
             Job::Connection(crate::state::ConnectionJob::OpenNetwork) => {
                 self.workers.open_network();
             }

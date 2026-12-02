@@ -42,8 +42,7 @@ pub(crate) enum ConnectionAction {
     KeepBlocked,
     ConfirmProtectionOff,
     SelectNode(SubscriptionId, NodeId),
-    /// The tray's item: the same session again, without dropping its protection.
-    #[cfg(any(windows, target_os = "linux", test))]
+    /// Restarts the active tunnel (and applies pending settings) without dropping direct flows when possible.
     Reconnect,
     /// The tray's server list: as `SelectNode`, and a disconnected tunnel connects.
     #[cfg(any(windows, target_os = "linux", test))]

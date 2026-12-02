@@ -733,11 +733,19 @@ impl State {
                     Err(error) => self.helper_result(Err(error)),
                 }
             }
-            #[cfg(any(windows, target_os = "linux", test))]
             WorkerEvent::Connection(crate::worker::ConnectionEvent::Reconnect(result)) => {
                 self.operations.helper = self.cancel_in_flight;
                 match result {
-                    Ok(()) => self.operation_error = None,
+                    Ok(applied) => {
+                        self.operation_error = None;
+                        if let Some(request) = applied {
+                            self.session.session_request = Some(*request);
+                            self.session.applied_snapshot =
+                                Some(AppliedSnapshot::from_config(&self.config));
+                            self.session.lists_changed_since_apply = false;
+                            self.cache_config_request();
+                        }
+                    }
                     Err(error) if reported_by_status(&error) => self.operation_error = None,
                     Err(error) => self.helper_result(Err(error)),
                 }
@@ -934,12 +942,14 @@ impl State {
                     )));
                 }
             }
-            #[cfg(any(windows, target_os = "linux", test))]
             Action::Connection(crate::state::ConnectionAction::Reconnect) => {
                 if self.can_reconnect() {
                     self.operations.helper = true;
                     self.operation_error = None;
-                    return Some(Job::Connection(crate::state::ConnectionJob::Reconnect));
+                    let request = self.reconnect_request().map(Box::new);
+                    return Some(Job::Connection(crate::state::ConnectionJob::Reconnect(
+                        request,
+                    )));
                 }
             }
             #[cfg(any(windows, target_os = "linux", test))]

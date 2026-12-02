@@ -1362,7 +1362,7 @@ fn reconnect_runs_once_and_only_while_connected() {
     assert!(state.can_reconnect());
     assert!(matches!(
         state.act(Action::Connection(ConnectionAction::Reconnect)),
-        Some(Job::Connection(ConnectionJob::Reconnect))
+        Some(Job::Connection(ConnectionJob::Reconnect(_)))
     ));
     assert!(state.operations.helper);
     assert!(!state.can_reconnect());
@@ -1373,7 +1373,7 @@ fn reconnect_runs_once_and_only_while_connected() {
     );
 
     state.reduce(WorkerEvent::Connection(
-        crate::worker::ConnectionEvent::Reconnect(Ok(())),
+        crate::worker::ConnectionEvent::Reconnect(Ok(None)),
     ));
     assert!(!state.operations.helper);
     assert!(state.can_reconnect());

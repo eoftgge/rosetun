@@ -241,6 +241,7 @@ pub fn prepare_lists(
 pub enum ListOperation {
     Connect,
     Apply,
+    Reconnect,
 }
 
 trait ListClient {
@@ -255,6 +256,7 @@ trait ListClient {
     ) -> Result<(), ClientError>;
     fn connect(&mut self, request: ConnectRequest) -> Result<(), ClientError>;
     fn apply(&mut self, request: ConnectRequest) -> Result<(), ClientError>;
+    fn reconnect(&mut self, request: ConnectRequest) -> Result<(), ClientError>;
 }
 
 impl ListClient for HelperClient {
@@ -280,6 +282,10 @@ impl ListClient for HelperClient {
     fn apply(&mut self, request: ConnectRequest) -> Result<(), ClientError> {
         HelperClient::apply_tunnel(self, request)
     }
+
+    fn reconnect(&mut self, request: ConnectRequest) -> Result<(), ClientError> {
+        HelperClient::reconnect_tunnel_with(self, request)
+    }
 }
 
 pub fn send_prepared(
@@ -301,6 +307,7 @@ fn send_with(
         let result = match operation {
             ListOperation::Connect => client.connect(prepared.request.clone()),
             ListOperation::Apply => client.apply(prepared.request.clone()),
+            ListOperation::Reconnect => client.reconnect(prepared.request.clone()),
         };
         match result {
             Err(ClientError::Helper(error)) if error.code == ErrorCode::ListMissing && !retried => {
