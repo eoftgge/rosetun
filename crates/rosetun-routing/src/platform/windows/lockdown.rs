@@ -742,6 +742,21 @@ fn read_status(engine: &Engine) -> Result<LockdownStatus, RoutingError> {
     })
 }
 
+/// Creates the persistent Lockdown provider and sublayer without adding any
+/// blocking filters yet, so a live protection session can move its permits
+/// into the Lockdown sublayer before the persistent block is committed.
+pub(in crate::platform) fn prepare_sublayer() -> Result<(), RoutingError> {
+    let engine = Engine::standard()?;
+    let transaction = engine.transaction()?;
+    if !provider_exists(&engine, &PROVIDER_KEY)? {
+        add_provider(&engine)?;
+    }
+    if sublayer_weight(&engine)?.is_none() {
+        add_sublayer(&engine)?;
+    }
+    transaction.commit()
+}
+
 pub(in crate::platform) fn enable(
     lan: Option<&LanAccess>,
     apps: &LockdownApps,

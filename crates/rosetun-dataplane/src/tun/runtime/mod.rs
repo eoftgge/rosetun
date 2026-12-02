@@ -367,6 +367,9 @@ impl TunnelRuntime {
     }
 
     pub fn shutdown(&mut self) -> io::Result<()> {
+        // Close active relayed connections before stopping the TUN queues so
+        // local TCP teardowns can flush FIN/RST back to client sockets.
+        self.table.shutdown();
         self.stopped.store(true, Ordering::Release);
         self.dns_queue.shutdown();
         let mut interrupted = Ok(());
@@ -377,7 +380,6 @@ impl TunnelRuntime {
                 interrupted = Err(error);
             }
         }
-        self.table.shutdown();
         let mut result = Ok(());
         for worker in self.threads.drain(..) {
             let joined = worker
@@ -591,7 +593,13 @@ impl Pump {
                         }
                     }
                 }
-                Ok(TcpAction::Drop) | Err(_) => {}
+                Ok(TcpAction::Drop) => {
+                    #[cfg(windows)]
+                    if !cfg!(test) && !is_rst && !self.local_ips.contains(&flow.source.ip()) {
+                        reset_foreign_tcp_flow(flow);
+                    }
+                }
+                Err(_) => {}
             }
             return;
         }
@@ -763,4 +771,49 @@ fn write_reply_into(
     out: &mut Vec<u8>,
 ) -> bool {
     udp_reply_into(source, destination, payload, mtu, out).is_ok() && device.send(out).is_ok()
+}
+
+/// Aborts an orphaned IPv4 TCP socket bound to a non-TUN local IP (for example,
+/// a physical adapter address from before the tunnel came up or during a
+/// reconnect without Kill Switch) so the owning application immediately sees a
+/// reset and opens a fresh connection through the TUN interface.
+#[cfg(windows)]
+#[expect(unsafe_code, reason = "SetTcpEntry Win32 IP Helper call")]
+fn reset_foreign_tcp_flow(flow: TcpFlow) {
+    use windows_sys::Win32::Foundation::NO_ERROR;
+    use windows_sys::Win32::NetworkManagement::IpHelper::{
+        MIB_TCP_STATE_DELETE_TCB, MIB_TCPROW_LH, MIB_TCPROW_LH_0, SetTcpEntry,
+    };
+
+    let (SocketAddr::V4(source), SocketAddr::V4(destination)) = (flow.source, flow.destination)
+    else {
+        return;
+    };
+    let src_ip = *source.ip();
+    let dst_ip = *destination.ip();
+    if src_ip.is_loopback()
+        || src_ip.is_unspecified()
+        || src_ip.is_multicast()
+        || src_ip.is_broadcast()
+        || dst_ip.is_loopback()
+        || dst_ip.is_unspecified()
+        || dst_ip.is_multicast()
+        || dst_ip.is_broadcast()
+    {
+        return;
+    }
+    let row = MIB_TCPROW_LH {
+        Anonymous: MIB_TCPROW_LH_0 {
+            dwState: MIB_TCP_STATE_DELETE_TCB as u32,
+        },
+        dwLocalAddr: u32::from_ne_bytes(src_ip.octets()),
+        dwLocalPort: u32::from(source.port().to_be()),
+        dwRemoteAddr: u32::from_ne_bytes(dst_ip.octets()),
+        dwRemotePort: u32::from(destination.port().to_be()),
+    };
+    // SAFETY: `row` is a valid initialized `MIB_TCPROW_LH` passed synchronously.
+    let status = unsafe { SetTcpEntry(&row) };
+    if status == NO_ERROR {
+        tracing::debug!("reset orphaned non-TUN TCP socket via SetTcpEntry");
+    }
 }

@@ -259,6 +259,13 @@ pub trait RoutingBackend: std::fmt::Debug + Send {
         Ok(LockdownStatus::default())
     }
 
+    /// Ensures Lockdown's persistent sublayer exists before a live session
+    /// moves its permits into it, so the persistent block never lands before
+    /// the session's permits. No-op on platforms without a separate sublayer.
+    fn prepare_lockdown_sublayer(&self) -> Result<(), RoutingError> {
+        Ok(())
+    }
+
     /// `lan` with "Local network" on.
     fn enable_lockdown(
         &self,

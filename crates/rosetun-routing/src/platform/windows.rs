@@ -81,6 +81,10 @@ impl RoutingBackend for WfpBackend {
         lockdown::status()
     }
 
+    fn prepare_lockdown_sublayer(&self) -> Result<(), RoutingError> {
+        lockdown::prepare_sublayer()
+    }
+
     fn enable_lockdown(
         &self,
         lan: Option<&crate::lan::LanAccess>,

@@ -274,33 +274,53 @@ fn format_weight(weight: Option<u16>) -> String {
 }
 
 impl Session {
-    /// Persistent objects first, then the session's filters move above
-    /// Lockdown's block. In between the tunnel is blocked, never open.
+    /// When a session is running, create the Lockdown sublayer and move the
+    /// session's permits (and AllTraffic block) into it before committing
+    /// Lockdown's persistent block, so live tunnel/engine/helper sockets are
+    /// never hit by a transient block during ALE reauthorization.
     fn enable_lockdown(
         &mut self,
         allow_lan: bool,
         private_networks: bool,
     ) -> Result<(), HelperError> {
+        let previous_state = read(&self.lockdown);
+        let next_state = LockdownState {
+            enabled: true,
+            allow_lan,
+            private_networks,
+            ..previous_state
+        };
+        let has_session = self.protection.is_active() || self.request.is_some();
+        let lan = self.lockdown_lan(allow_lan, private_networks);
         // During a session the GUI and the CLI get no permits: the session's
         // filters land in the Lockdown sublayer, above its block but below
         // them.
-        if self.protection.is_active() || self.request.is_some() {
+        if has_session {
+            self.routing
+                .prepare_lockdown_sublayer()
+                .map_err(routing_failed)?;
             self.protection.withdraw_programs();
+            if let Err(error) = self.cover_with_lockdown(&next_state) {
+                if !previous_state.enabled {
+                    self.protection.programs_restored();
+                }
+                return Err(error);
+            }
         }
-        let lan = self.lockdown_lan(allow_lan, private_networks);
-        let status = self
+        let status = match self
             .routing
             .enable_lockdown(lan.as_ref(), &self.lockdown_programs())
-            .map_err(routing_failed)?;
-        write(
-            &self.lockdown,
-            LockdownState {
-                enabled: true,
-                allow_lan,
-                private_networks,
-                ..read(&self.lockdown)
-            },
-        );
+        {
+            Ok(status) => status,
+            Err(error) => {
+                if has_session && !previous_state.enabled {
+                    let _ = self.protection.leave_lockdown();
+                    self.protection.programs_restored();
+                }
+                return Err(routing_failed(error));
+            }
+        };
+        write(&self.lockdown, next_state);
         tracing::info!(
             allow_lan,
             private_networks,
@@ -308,15 +328,15 @@ impl Session {
             sublayer_weight = %format_weight(status.sublayer_weight),
             "Lockdown turned on"
         );
-        self.cover_with_lockdown()
+        Ok(())
     }
 
-    fn cover_with_lockdown(&mut self) -> Result<(), HelperError> {
+    fn cover_with_lockdown(&mut self, state: &LockdownState) -> Result<(), HelperError> {
         self.protection.cover_with_lockdown(
             self.routing.as_mut(),
             self.request.as_ref(),
             self.lan.access(),
-            &read(&self.lockdown),
+            state,
         )?;
         #[cfg(all(windows, any(target_arch = "x86_64", target_arch = "aarch64")))]
         if !cfg!(test)
@@ -534,6 +554,7 @@ mod tests {
     #[derive(Debug, Default)]
     struct Calls {
         enabled: Mutex<Vec<bool>>,
+        events: Mutex<Vec<&'static str>>,
         /// The addresses each write of the set left out of the segment.
         left_out: Mutex<Vec<Vec<std::net::IpAddr>>>,
         apps: Mutex<Vec<LockdownApps>>,
@@ -608,11 +629,17 @@ mod tests {
             Ok(self.0.installed.lock().unwrap().unwrap_or_default())
         }
 
+        fn prepare_lockdown_sublayer(&self) -> Result<(), RoutingError> {
+            self.0.events.lock().unwrap().push("prepare_sublayer");
+            Ok(())
+        }
+
         fn enable_lockdown(
             &self,
             lan: Option<&rosetun_routing::lan::LanAccess>,
             apps: &LockdownApps,
         ) -> Result<LockdownStatus, RoutingError> {
+            self.0.events.lock().unwrap().push("enable_lockdown");
             let allow_lan = lan.is_some();
             self.0.enabled.lock().unwrap().push(allow_lan);
             self.0.left_out.lock().unwrap().push(
@@ -852,6 +879,32 @@ mod tests {
             .unwrap();
         helper.session.lock().unwrap().teardown();
         assert_eq!(calls.apps.lock().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn enabling_lockdown_moves_live_session_before_installing_block() {
+        let calls = Arc::new(Calls::default());
+        let helper = lockdown_helper(&calls);
+        let caller = Caller::fake(b"admin", true);
+        let recorded = Arc::clone(&calls);
+        helper.session.lock().unwrap().protection.install_for_test(
+            RoutingGuard::new_with_lockdown(move |lockdown| {
+                recorded.events.lock().unwrap().push(if lockdown {
+                    "move_to_lockdown"
+                } else {
+                    "leave_lockdown"
+                });
+                Ok(())
+            }),
+            ProtectionScope::AllTraffic,
+        );
+
+        helper.set_lockdown_as(&caller, true, false, false).unwrap();
+
+        assert_eq!(
+            *calls.events.lock().unwrap(),
+            ["prepare_sublayer", "move_to_lockdown", "enable_lockdown"]
+        );
     }
 
     fn segment_around_servers(
