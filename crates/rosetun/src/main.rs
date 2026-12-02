@@ -858,7 +858,7 @@ fn follow_service_status() {
     #[cfg(target_os = "linux")]
     let status = match status {
         Some(found)
-            if found.lockdown && found.state != rosetun_config::ConnectionState::Connected =>
+            if found.lockdown && found.state != ConnectionState::Connected =>
         {
             if let rosetun_core::Scope::Outside(reason) =
                 rosetun_core::enter_scope(rosetun_core::ScopeProgram::Cli)
