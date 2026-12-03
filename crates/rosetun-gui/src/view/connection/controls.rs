@@ -5,10 +5,13 @@ use crate::rules::RuleCaption;
 use crate::state::SettingsSection;
 
 pub(super) fn control_cards(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) {
+    let has_exits = !state.session_exit_rows().is_empty();
+    let max_rules = if has_exits { 5 } else { 2 };
     if ui.available_width() < 520.0 {
         protection_card(ui, state, actions, 0.0);
         ui.add_space(theme::SECTION_GAP);
-        rules_card(ui, state, actions, 0.0);
+        rules_card(ui, state, actions, 0.0, 2);
+        exits_card(ui, state);
         return;
     }
     ui.scope(|ui| {
@@ -20,17 +23,23 @@ pub(super) fn control_cards(ui: &mut egui::Ui, state: &State, actions: &mut Vec<
                     .sizing_pass(),
             );
             protection_card(&mut left, state, &mut Vec::new(), 0.0);
+            exits_card(&mut left, state);
             let left_height = left.min_rect().height();
             let mut right = columns[1].new_child(
                 egui::UiBuilder::new()
                     .max_rect(columns[1].available_rect_before_wrap())
                     .sizing_pass(),
             );
-            rules_card(&mut right, state, &mut Vec::new(), 0.0);
+            rules_card(&mut right, state, &mut Vec::new(), 0.0, max_rules);
             let right_height = right.min_rect().height();
             let height = left_height.max(right_height);
-            protection_card(&mut columns[0], state, actions, height);
-            rules_card(&mut columns[1], state, actions, height);
+            if has_exits {
+                protection_card(&mut columns[0], state, actions, 0.0);
+                exits_card(&mut columns[0], state);
+            } else {
+                protection_card(&mut columns[0], state, actions, height);
+            }
+            rules_card(&mut columns[1], state, actions, height, max_rules);
         });
     });
 }
@@ -130,7 +139,13 @@ fn row_divider(ui: &mut egui::Ui) {
     );
 }
 
-fn rules_card(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>, height: f32) {
+fn rules_card(
+    ui: &mut egui::Ui,
+    state: &State,
+    actions: &mut Vec<Action>,
+    height: f32,
+    max_rules: usize,
+) {
     widgets::card_frame().show(ui, |ui| {
         ui.set_min_width(ui.available_width());
         ui.set_min_height((height - widgets::card_chrome_height()).max(0.0));
@@ -179,7 +194,7 @@ fn rules_card(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>, heigh
         if let Some(rules) = state.config.active_rules() {
             let mut enabled = rules.rules.iter().filter(|rule| rule.enabled);
             let mut shown = 0;
-            for rule in enabled.by_ref().take(2) {
+            for rule in enabled.by_ref().take(max_rules) {
                 shown += 1;
                 rule_row(ui, state, rule);
             }

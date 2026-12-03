@@ -178,11 +178,13 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) 
                     });
                 }
             });
-            let remaining = ui.available_rect_before_wrap();
-            let connected = state
-                .visible_status()
-                .is_some_and(|status| matches!(status.state, ConnectionState::Connected));
-            brand::paint_sidebar_rose(ui.painter(), remaining, connected);
+            if state.config.subscriptions.is_empty() {
+                let remaining = ui.available_rect_before_wrap();
+                let connected = state
+                    .visible_status()
+                    .is_some_and(|status| matches!(status.state, ConnectionState::Connected));
+                brand::paint_sidebar_rose(ui.painter(), remaining, connected);
+            }
         });
 }
 

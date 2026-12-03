@@ -370,7 +370,7 @@ pub(super) fn hero_card(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Acti
             if narrow {
                 theme::space::M
             } else {
-                theme::space::XXL
+                theme::space::XL
             },
             theme::space::L,
         ))
@@ -395,9 +395,12 @@ pub(super) fn hero_card(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Acti
                 },
                 |ui| {
                     ui.allocate_ui_with_layout(
-                        egui::vec2(240.0, 260.0),
+                        egui::vec2(204.0, 224.0),
                         egui::Layout::top_down(egui::Align::Center),
                         |ui| {
+                            if !narrow {
+                                ui.add_space(theme::space::S);
+                            }
                             let action = state.primary_action();
                             let phase = rose_button::rose_phase(
                                 state.helper_available,
@@ -432,7 +435,7 @@ pub(super) fn hero_card(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Acti
                     });
                     ui.vertical(|ui| {
                         ui.set_min_width(ui.available_width());
-                        ui.spacing_mut().item_spacing.y = theme::space::L;
+                        ui.spacing_mut().item_spacing.y = theme::space::M;
                         ui.vertical(|ui| {
                             ui.spacing_mut().item_spacing.y = theme::space::XS;
                             ui.label(
@@ -707,59 +710,46 @@ pub(super) fn hero_card(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Acti
                             .and_then(|status| status.engine)
                             .unwrap_or(state.config.settings.engine);
                         let (ip, ip_color, toggle) = exit_line(&state.exit, state.exit_revealed);
-                        ui.vertical(|ui| {
-                            ui.spacing_mut().item_spacing.y = theme::space::S;
-                            ui.add_space(theme::space::XXS);
-                            detail_row(ui, tr!("external-ip"), |ui| {
-                                ui.spacing_mut().item_spacing.x = 0.0;
-                                let row_height = ui.text_style_height(&egui::TextStyle::Body);
-                                let toggle_width = toggle.as_ref().map_or(0.0, |text| {
-                                    ui.painter()
-                                        .layout_no_wrap(
-                                            text.to_owned(),
-                                            egui::TextStyle::Body.resolve(ui.style()),
-                                            theme::palette().accent_light,
-                                        )
-                                        .size()
-                                        .x
-                                        + 12.0
-                                });
-                                let address_width = (ui.available_width() - toggle_width).max(0.0);
-                                ui.allocate_ui_with_layout(
-                                    egui::vec2(address_width, row_height),
-                                    egui::Layout::left_to_right(egui::Align::Center),
-                                    |ui| {
-                                        ui.set_width(address_width);
-                                        ui.add(
-                                            egui::Label::new(RichText::new(ip).color(ip_color))
-                                                .selectable(state.exit_revealed)
-                                                .truncate(),
-                                        );
-                                    },
-                                );
-                                if let Some(toggle) = toggle {
-                                    ui.add_space(theme::space::M);
-                                    if ui
-                                        .add(
-                                            egui::Label::new(
-                                                RichText::new(toggle)
-                                                    .color(theme::palette().accent_light),
+                        let is_connected = visible_status.is_some_and(|status| {
+                            matches!(status.state, ConnectionState::Connected)
+                        });
+                        let traffic_status = visible_status.filter(|status| {
+                            matches!(
+                                status.state,
+                                ConnectionState::Connected | ConnectionState::Reconnecting
+                            )
+                        });
+                        let show_ip = |ui: &mut egui::Ui, actions: &mut Vec<Action>| {
+                            metric_cell(ui, &tr!("external-ip"), |ui| {
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = theme::space::S;
+                                    ui.add(
+                                        egui::Label::new(RichText::new(&ip).color(ip_color))
+                                            .selectable(state.exit_revealed)
+                                            .truncate(),
+                                    );
+                                    if let Some(toggle) = &toggle
+                                        && ui
+                                            .add(
+                                                egui::Label::new(
+                                                    RichText::new(toggle)
+                                                        .color(theme::palette().accent_light),
+                                                )
+                                                .sense(egui::Sense::click()),
                                             )
-                                            .sense(egui::Sense::click()),
-                                        )
-                                        .on_hover_cursor(egui::CursorIcon::PointingHand)
-                                        .clicked()
+                                            .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                            .clicked()
                                     {
                                         actions.push(Action::Connection(
                                             crate::state::ConnectionAction::ToggleExitReveal,
                                         ));
                                     }
-                                }
+                                });
                             });
-                            if visible_status.is_some_and(|status| {
-                                matches!(status.state, ConnectionState::Connected)
-                            }) {
-                                detail_row(ui, tr!("delay"), |ui| {
+                        };
+                        let show_delay = |ui: &mut egui::Ui, actions: &mut Vec<Action>| {
+                            metric_cell(ui, &tr!("delay"), |ui| {
+                                ui.horizontal(|ui| {
                                     ui.spacing_mut().item_spacing.x = theme::space::XS;
                                     let (text, color) = match state.tunnel_delay.proxy() {
                                         Some(ProbeOutcome::Works { millis }) => (
@@ -808,41 +798,39 @@ pub(super) fn hero_card(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Acti
                                         ));
                                     }
                                 });
-                            }
-                            if let Some(status) = visible_status.filter(|status| {
-                                matches!(
-                                    status.state,
-                                    ConnectionState::Connected | ConnectionState::Reconnecting
-                                )
-                            }) {
-                                detail_row(ui, tr!("traffic"), |ui| {
-                                    let rates = i18n::traffic_rates(
-                                        &i18n::rate(status.traffic.down_bps),
-                                        &i18n::rate(status.traffic.up_bps),
-                                    );
-                                    if ui
-                                        .add(
-                                            egui::Label::new(rates)
-                                                .truncate()
-                                                .sense(egui::Sense::click()),
-                                        )
-                                        .on_hover_text(tr!("traffic-open-hint"))
-                                        .on_hover_cursor(egui::CursorIcon::PointingHand)
-                                        .clicked()
-                                    {
-                                        actions.push(Action::Traffic(
-                                            crate::state::TrafficAction::OpenTraffic,
-                                        ));
-                                    }
-                                });
-                            }
-                            detail_row(ui, tr!("protocol"), |ui| {
-                                ui.add(egui::Label::new(&protocol).truncate())
-                                    .on_hover_text(&protocol);
                             });
-                            detail_row(ui, tr!("engine"), |ui| {
-                                if visible_status.is_some_and(|status| status.xray) {
-                                    ui.vertical(|ui| {
+                        };
+                        let show_traffic = |ui: &mut egui::Ui,
+                                            status: &rosetun_config::Status,
+                                            actions: &mut Vec<Action>| {
+                            metric_cell(ui, &tr!("traffic"), |ui| {
+                                let rates = i18n::traffic_rates(
+                                    &i18n::rate(status.traffic.down_bps),
+                                    &i18n::rate(status.traffic.up_bps),
+                                );
+                                if ui
+                                    .add(
+                                        egui::Label::new(rates)
+                                            .truncate()
+                                            .sense(egui::Sense::click()),
+                                    )
+                                    .on_hover_text(tr!("traffic-open-hint"))
+                                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                    .clicked()
+                                {
+                                    actions.push(Action::Traffic(
+                                        crate::state::TrafficAction::OpenTraffic,
+                                    ));
+                                }
+                            });
+                        };
+                        let show_protocol_and_engine = |ui: &mut egui::Ui| {
+                            metric_cell(ui, &tr!("protocol"), |ui| {
+                                ui.vertical(|ui| {
+                                    ui.spacing_mut().item_spacing.y = theme::space::XXS;
+                                    ui.add(egui::Label::new(&protocol).truncate())
+                                        .on_hover_text(&protocol);
+                                    if visible_status.is_some_and(|status| status.xray) {
                                         let fragmented =
                                             visible_status.is_some_and(|status| status.fragmented);
                                         let label = if fragmented {
@@ -850,22 +838,71 @@ pub(super) fn hero_card(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Acti
                                         } else {
                                             tr!("xray-engine-direct")
                                         };
-                                        ui.add(egui::Label::new(label).truncate())
-                                            .on_hover_text(tr!("xray-engine-detail"));
-                                        if let Some(status) = visible_status {
-                                            unfragmented_note(ui, status);
-                                        }
-                                    });
-                                } else {
-                                    ui.vertical(|ui| {
-                                        ui.add(egui::Label::new(engine.as_str()).truncate())
-                                            .on_hover_text(i18n::engine_detail(engine.as_str()));
-                                        if let Some(status) = visible_status {
-                                            unfragmented_note(ui, status);
-                                        }
-                                    });
-                                }
+                                        ui.add(
+                                            egui::Label::new(
+                                                RichText::new(label)
+                                                    .small()
+                                                    .color(theme::palette().text_dim),
+                                            )
+                                            .truncate(),
+                                        )
+                                        .on_hover_text(tr!("xray-engine-detail"));
+                                    } else {
+                                        ui.add(
+                                            egui::Label::new(
+                                                RichText::new(engine.as_str())
+                                                    .small()
+                                                    .color(theme::palette().text_dim),
+                                            )
+                                            .truncate(),
+                                        )
+                                        .on_hover_text(i18n::engine_detail(engine.as_str()));
+                                    }
+                                    if let Some(status) = visible_status {
+                                        unfragmented_note(ui, status);
+                                    }
+                                });
                             });
+                        };
+
+                        ui.vertical(|ui| {
+                            ui.spacing_mut().item_spacing.y = theme::space::M;
+                            let two_cols = ui.available_width() >= 300.0;
+                            if two_cols {
+                                ui.scope(|ui| {
+                                    ui.spacing_mut().item_spacing.x = theme::space::L;
+                                    ui.columns(2, |cols| {
+                                        show_ip(&mut cols[0], actions);
+                                        if is_connected {
+                                            show_delay(&mut cols[1], actions);
+                                        } else {
+                                            show_protocol_and_engine(&mut cols[1]);
+                                        }
+                                    });
+                                });
+                                if is_connected {
+                                    ui.scope(|ui| {
+                                        ui.spacing_mut().item_spacing.x = theme::space::L;
+                                        ui.columns(2, |cols| {
+                                            if let Some(status) = traffic_status {
+                                                show_traffic(&mut cols[0], status, actions);
+                                            }
+                                            show_protocol_and_engine(&mut cols[1]);
+                                        });
+                                    });
+                                } else if let Some(status) = traffic_status {
+                                    show_traffic(ui, status, actions);
+                                }
+                            } else {
+                                show_ip(ui, actions);
+                                if is_connected {
+                                    show_delay(ui, actions);
+                                }
+                                if let Some(status) = traffic_status {
+                                    show_traffic(ui, status, actions);
+                                }
+                                show_protocol_and_engine(ui);
+                            }
                         });
                     });
                 },
@@ -1083,34 +1120,12 @@ fn exit_line(exit: &ExitLookup, revealed: bool) -> (String, Color32, Option<Stri
     }
 }
 
-/// One line of the details list: a small label in a 96 px column, then the
-/// value, both centred on one row height.
-fn detail_row<R>(
-    ui: &mut egui::Ui,
-    label: impl AsRef<str>,
-    value: impl FnOnce(&mut egui::Ui) -> R,
-) -> R {
-    let row_height = ui.text_style_height(&egui::TextStyle::Body);
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = theme::space::M;
-        ui.allocate_ui_with_layout(
-            egui::vec2(96.0, row_height),
-            egui::Layout::left_to_right(egui::Align::Center),
-            |ui| {
-                ui.set_width(96.0);
-                ui.label(
-                    RichText::new(label.as_ref())
-                        .small()
-                        .color(theme::palette().text_dim),
-                );
-            },
-        );
-        ui.allocate_ui_with_layout(
-            egui::vec2(ui.available_width(), row_height),
-            egui::Layout::left_to_right(egui::Align::Center),
-            value,
-        )
-        .inner
+/// A compact metric cell: small muted label above its value.
+fn metric_cell<R>(ui: &mut egui::Ui, label: &str, value: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing.y = theme::space::XXS;
+        ui.label(RichText::new(label).small().color(theme::palette().text_dim));
+        value(ui)
     })
     .inner
 }

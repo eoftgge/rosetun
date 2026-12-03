@@ -105,9 +105,9 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) 
     hero_card(ui, state, actions);
     ui.add_space(theme::SECTION_GAP);
     // Protection right under the hero, so a 960 px window shows it without
-    // scrolling; the exits card only reports and comes last.
+    // scrolling; when session exits exist, they tuck under Protection in the
+    // left column so ping values stay close to their server names.
     control_cards(ui, state, actions);
-    exits_card(ui, state);
 }
 
 fn group_access_banner(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) {
