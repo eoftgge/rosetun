@@ -733,7 +733,7 @@ impl ResolvedLink {
     fn call(
         &self,
         method: &str,
-        args: &(impl serde::Serialize + zbus::zvariant::DynamicType),
+        args: &(impl Serialize + zbus::zvariant::DynamicType),
     ) -> zbus::Result<()> {
         self.connection.call_method(
             Some(RESOLVED),
