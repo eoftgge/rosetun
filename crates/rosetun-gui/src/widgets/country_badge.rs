@@ -73,12 +73,13 @@ pub(crate) fn country_badge(
     } else {
         (palette.border_strong, palette.text_muted)
     };
+    let border_stroke = egui::Stroke::new(theme::stroke::HAIRLINE, border);
     let tile = |fill| {
         epaint::RectShape::new(
             rect,
             theme::RADIUS_INNER,
             fill,
-            egui::Stroke::new(theme::stroke::HAIRLINE, border),
+            border_stroke,
             egui::StrokeKind::Inside,
         )
         .with_round_to_pixels(true)
@@ -88,9 +89,22 @@ pub(crate) fn country_badge(
         && let Some(index) = flag_index(code)
         && let Some(atlas) = flag_atlas(ui.ctx())
     {
+        // Keep textured fill and untextured border in separate shapes: epaint
+        // tessellates a RectShape's fill and stroke into the same Mesh, which
+        // asserts in debug builds when a texture is assigned.
         painter.add(
-            tile(egui::Color32::WHITE)
+            epaint::RectShape::filled(rect, theme::RADIUS_INNER, egui::Color32::WHITE)
+                .with_round_to_pixels(true)
                 .with_texture(atlas.id(), flag_uv(index, atlas.size_vec2(), rect.size())),
+        );
+        painter.add(
+            epaint::RectShape::stroke(
+                rect,
+                theme::RADIUS_INNER,
+                border_stroke,
+                egui::StrokeKind::Inside,
+            )
+            .with_round_to_pixels(true),
         );
         return;
     }
@@ -205,12 +219,28 @@ mod tests {
                 })
                 .collect();
             assert_eq!(flags.len(), 2);
+            let flag_borders: Vec<_> = output
+                .shapes
+                .iter()
+                .filter_map(|shape| match &shape.shape {
+                    egui::Shape::Rect(badge)
+                        if badge.brush.is_none()
+                            && badge.fill == egui::Color32::TRANSPARENT
+                            && badge.stroke.color == theme::palette().border_strong =>
+                    {
+                        Some(badge)
+                    }
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(flag_borders.len(), 2);
             let code_badges: Vec<_> = output
                 .shapes
                 .iter()
                 .filter_map(|shape| match &shape.shape {
                     egui::Shape::Rect(badge)
                         if badge.brush.is_none()
+                            && badge.fill != egui::Color32::TRANSPARENT
                             && badge.stroke.color == theme::palette().border_strong =>
                     {
                         Some(badge)
@@ -219,18 +249,22 @@ mod tests {
                 })
                 .collect();
             assert_eq!(code_badges.len(), 3);
-            for (flag, code) in flags.iter().zip(code_badges) {
+            for ((flag, border), code) in flags.iter().zip(flag_borders).zip(code_badges) {
                 assert_eq!(flag.rect.size(), code.rect.size());
                 assert_eq!(flag.corner_radius, code.corner_radius);
-                assert_eq!(flag.stroke, code.stroke);
-                assert_eq!(flag.stroke_kind, code.stroke_kind);
+                assert_eq!(flag.stroke, egui::Stroke::NONE);
+                assert_eq!(border.rect, flag.rect);
+                assert_eq!(border.corner_radius, code.corner_radius);
+                assert_eq!(border.stroke, code.stroke);
+                assert_eq!(border.stroke_kind, code.stroke_kind);
                 assert_eq!(flag.round_to_pixels, code.round_to_pixels);
-                assert_ne!(code.fill, egui::Color32::TRANSPARENT);
+                assert_eq!(border.round_to_pixels, code.round_to_pixels);
             }
             assert_eq!(
                 flags[0].brush.as_ref().unwrap().fill_texture_id,
                 flags[1].brush.as_ref().unwrap().fill_texture_id,
             );
+            let _primitives = ctx.tessellate(output.shapes, output.pixels_per_point);
         }
     }
 

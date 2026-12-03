@@ -981,7 +981,7 @@ mod tests {
             let badges = output.shapes.iter().filter(|shape| {
                 matches!(&shape.shape, egui::Shape::Rect(badge)
                     if badge.rect.size() == theme::country_badge::ROW_SIZE.into()
-                        && badge.stroke.color == theme::palette().border_strong
+                        && (flags || badge.stroke.color == theme::palette().border_strong)
                         && badge.brush.is_some() == flags)
             });
             assert_eq!(badges.count(), 3);
