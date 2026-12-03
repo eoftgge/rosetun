@@ -1121,10 +1121,51 @@ enum ServerCardAction {
     Reconnect,
 }
 
+fn compact_pending_reconnect_button(
+    ui: &mut egui::Ui,
+    label: &str,
+    enabled: bool,
+) -> egui::Response {
+    let sense = if enabled {
+        egui::Sense::click()
+    } else {
+        egui::Sense::hover()
+    };
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(28.0, 28.0), sense);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
+    if ui.is_rect_visible(rect) {
+        let palette = theme::palette();
+        let fill = if !enabled {
+            palette.border
+        } else if response.is_pointer_button_down_on() {
+            palette.accent_dark
+        } else if response.hovered() {
+            palette.accent_bright
+        } else {
+            palette.accent_base
+        };
+        let fg = if enabled {
+            palette.on_accent
+        } else {
+            theme::disabled()
+        };
+        ui.painter()
+            .rect_filled(rect, theme::RADIUS_INNER, fill);
+        icons::paint(ui.painter(), rect.center(), Icon::Refresh, fg);
+    }
+    if enabled {
+        response.on_hover_cursor(egui::CursorIcon::PointingHand)
+    } else {
+        response
+    }
+}
+
 /// The selected server as a wide card. When disconnected, shows "Change >" and
 /// reveals the server in the sidebar; when connected, shows "Reconnect" on the
-/// right while keeping the left side clickable to reveal the server.
+/// right while keeping the left side clickable to reveal the server. On narrow
+/// cards the right action collapses to an icon so the server name stays readable.
 fn server_button(ui: &mut egui::Ui, state: &State) -> ServerCardAction {
+    const MIN_SERVER_NAME_WIDTH: f32 = 120.0;
     let connected = state
         .visible_status()
         .is_some_and(|status| matches!(status.state, ConnectionState::Connected));
@@ -1151,8 +1192,19 @@ fn server_button(ui: &mut egui::Ui, state: &State) -> ServerCardAction {
         .active_node()
         .and_then(|(_, node)| display::leading_flag(&node.name).0);
     let width = ui.available_width();
+    let inner_width = (width - 2.0 * theme::space::M).max(0.0);
+    let badge_size = egui::Vec2::from(theme::country_badge::SERVER_SIZE);
+    let badge = country
+        .map(|code| (code, true))
+        .or_else(|| flag.as_deref().map(|code| (code, false)));
+    let badge_reserve = if badge.is_some() {
+        badge_size.x + ui.spacing().item_spacing.x
+    } else {
+        0.0
+    };
     let reconnect_label = tr!("reconnect");
-    let right_reserve = if connected {
+    let change_label = tr!("server-change");
+    let (compact_action, right_reserve) = if connected {
         let measured = ui
             .painter()
             .layout_no_wrap(
@@ -1162,9 +1214,28 @@ fn server_button(ui: &mut egui::Ui, state: &State) -> ServerCardAction {
             )
             .size()
             .x;
-        (measured + 36.0).max(100.0)
+        let full_reserve = (measured + 36.0).max(100.0);
+        if inner_width - badge_reserve - full_reserve < MIN_SERVER_NAME_WIDTH {
+            (true, 36.0)
+        } else {
+            (false, full_reserve)
+        }
     } else {
-        100.0
+        let measured = ui
+            .painter()
+            .layout_no_wrap(
+                change_label.clone(),
+                egui::FontId::proportional(theme::font::BODY),
+                theme::palette().accent_light,
+            )
+            .size()
+            .x;
+        let full_reserve = (measured + 16.0).max(80.0);
+        if inner_width - badge_reserve - full_reserve < MIN_SERVER_NAME_WIDTH {
+            (true, 20.0)
+        } else {
+            (false, full_reserve)
+        }
     };
     let mut reconnect_response: Option<egui::Response> = None;
     let response = egui::Frame::new()
@@ -1176,14 +1247,10 @@ fn server_button(ui: &mut egui::Ui, state: &State) -> ServerCardAction {
         .corner_radius(theme::RADIUS)
         .inner_margin(theme::margin::same(theme::space::M))
         .show(ui, |ui| {
-            ui.set_min_width(width - 2.0 * theme::space::M);
+            ui.set_min_width(inner_width);
             ui.horizontal(|ui| {
-                let badge_size = egui::Vec2::from(theme::country_badge::SERVER_SIZE);
                 let badge_height = badge_size.y;
                 let name_font = theme::font::title();
-                let badge = country
-                    .map(|code| (code, true))
-                    .or_else(|| flag.as_deref().map(|code| (code, false)));
                 let block_height =
                     badge_height + 2.0 + ui.text_style_height(&egui::TextStyle::Small);
                 if let Some((code, verified)) = badge {
@@ -1274,16 +1341,39 @@ fn server_button(ui: &mut egui::Ui, state: &State) -> ServerCardAction {
                     if connected {
                         let enabled = state.can_reconnect();
                         let pending = state.settings_need_reconnect() || state.has_pending_apply();
-                        let button = if pending {
+                        let button = if compact_action {
+                            let tooltip = format!("{reconnect_label}\n{}", tr!("reconnect-hint"));
+                            if pending {
+                                compact_pending_reconnect_button(ui, &reconnect_label, enabled)
+                                    .on_hover_text(tooltip)
+                            } else {
+                                let resp = icons::icon_button_sized(ui, Icon::Refresh, enabled, 28.0);
+                                resp.widget_info(|| {
+                                    egui::WidgetInfo::labeled(
+                                        egui::Role::Button,
+                                        enabled,
+                                        &reconnect_label,
+                                    )
+                                });
+                                resp.on_hover_text(tooltip)
+                            }
+                        } else if pending {
                             widgets::button_fill_compact(ui, &reconnect_label, enabled)
+                                .on_hover_text(tr!("reconnect-hint"))
                         } else {
                             widgets::link_body(ui, &reconnect_label, enabled)
-                        }
-                        .on_hover_text(tr!("reconnect-hint"));
+                                .on_hover_text(tr!("reconnect-hint"))
+                        };
                         reconnect_response = Some(button);
+                    } else if compact_action {
+                        ui.label(
+                            RichText::new("›")
+                                .font(theme::font::title())
+                                .color(theme::palette().accent_light),
+                        );
                     } else {
                         ui.label(
-                            RichText::new(tr!("server-change"))
+                            RichText::new(&change_label)
                                 .color(theme::palette().accent_light),
                         );
                     }
