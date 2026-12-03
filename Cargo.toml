@@ -73,7 +73,7 @@ arboard = { version = "3.6.1", default-features = false, features = ["image-data
 image = { version = "0.25.10", default-features = false, features = ["bmp", "jpeg", "png", "webp"] }
 rqrr = { version = "0.11", default-features = false }
 qrcode = { version = "0.15", default-features = false }
-skrifa = { version = "0.48", default-features = false, features = ["std"] }
+skrifa = { version = "0.50", default-features = false, features = ["std"] }
 memmap2 = "0.9.11"
 ureq = { version = "3.4", default-features = false }
 flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }
