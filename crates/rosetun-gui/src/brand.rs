@@ -83,10 +83,7 @@ pub(crate) fn paint_petals(
 
 const SIDEBAR_ROSE: &[u8] = include_bytes!("../assets/sidebar-rose.png");
 
-fn sidebar_rose_texture(
-    ctx: &egui::Context,
-    accent: AccentPreset,
-) -> Option<egui::TextureHandle> {
+fn sidebar_rose_texture(ctx: &egui::Context, accent: AccentPreset) -> Option<egui::TextureHandle> {
     let id = egui::Id::unique(("sidebar_rose_texture", accent));
     if let Some(cached) = ctx.data(|data| data.get_temp::<Option<egui::TextureHandle>>(id)) {
         return cached;
@@ -133,21 +130,22 @@ fn sidebar_rose_texture(
                 };
 
                 // Porter-Duff `over` composite: body → shade → ink (premultiplied then unpremultiplied).
-                let over = |dst_rgb: [f32; 3], dst_a: f32, src: Color32, src_a: f32| -> ([f32; 3], f32) {
-                    let inv = 1.0 - src_a;
-                    let out_a = src_a + dst_a * inv;
-                    let sr = f32::from(src.r()) / 255.0;
-                    let sg = f32::from(src.g()) / 255.0;
-                    let sb = f32::from(src.b()) / 255.0;
-                    (
-                        [
-                            sr * src_a + dst_rgb[0] * inv,
-                            sg * src_a + dst_rgb[1] * inv,
-                            sb * src_a + dst_rgb[2] * inv,
-                        ],
-                        out_a,
-                    )
-                };
+                let over =
+                    |dst_rgb: [f32; 3], dst_a: f32, src: Color32, src_a: f32| -> ([f32; 3], f32) {
+                        let inv = 1.0 - src_a;
+                        let out_a = src_a + dst_a * inv;
+                        let sr = f32::from(src.r()) / 255.0;
+                        let sg = f32::from(src.g()) / 255.0;
+                        let sb = f32::from(src.b()) / 255.0;
+                        (
+                            [
+                                sr * src_a + dst_rgb[0] * inv,
+                                sg * src_a + dst_rgb[1] * inv,
+                                sb * src_a + dst_rgb[2] * inv,
+                            ],
+                            out_a,
+                        )
+                    };
 
                 let (rgb, a) = over([0.0; 3], 0.0, body_col, body_a);
                 let (rgb, a) = over(rgb, a, shade_col, shade_a);

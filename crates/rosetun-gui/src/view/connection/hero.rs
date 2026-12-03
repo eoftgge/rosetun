@@ -800,30 +800,31 @@ pub(super) fn hero_card(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Acti
                                 });
                             });
                         };
-                        let show_traffic = |ui: &mut egui::Ui,
-                                            status: &rosetun_config::Status,
-                                            actions: &mut Vec<Action>| {
-                            metric_cell(ui, &tr!("traffic"), |ui| {
-                                let rates = i18n::traffic_rates(
-                                    &i18n::rate(status.traffic.down_bps),
-                                    &i18n::rate(status.traffic.up_bps),
-                                );
-                                if ui
-                                    .add(
-                                        egui::Label::new(rates)
-                                            .truncate()
-                                            .sense(egui::Sense::click()),
-                                    )
-                                    .on_hover_text(tr!("traffic-open-hint"))
-                                    .on_hover_cursor(egui::CursorIcon::PointingHand)
-                                    .clicked()
-                                {
-                                    actions.push(Action::Traffic(
-                                        crate::state::TrafficAction::OpenTraffic,
-                                    ));
-                                }
-                            });
-                        };
+                        let show_traffic =
+                            |ui: &mut egui::Ui,
+                             status: &rosetun_config::Status,
+                             actions: &mut Vec<Action>| {
+                                metric_cell(ui, &tr!("traffic"), |ui| {
+                                    let rates = i18n::traffic_rates(
+                                        &i18n::rate(status.traffic.down_bps),
+                                        &i18n::rate(status.traffic.up_bps),
+                                    );
+                                    if ui
+                                        .add(
+                                            egui::Label::new(rates)
+                                                .truncate()
+                                                .sense(egui::Sense::click()),
+                                        )
+                                        .on_hover_text(tr!("traffic-open-hint"))
+                                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                        .clicked()
+                                    {
+                                        actions.push(Action::Traffic(
+                                            crate::state::TrafficAction::OpenTraffic,
+                                        ));
+                                    }
+                                });
+                            };
                         let show_protocol_and_engine = |ui: &mut egui::Ui| {
                             metric_cell(ui, &tr!("protocol"), |ui| {
                                 ui.vertical(|ui| {
@@ -1124,7 +1125,11 @@ fn exit_line(exit: &ExitLookup, revealed: bool) -> (String, Color32, Option<Stri
 fn metric_cell<R>(ui: &mut egui::Ui, label: &str, value: impl FnOnce(&mut egui::Ui) -> R) -> R {
     ui.vertical(|ui| {
         ui.spacing_mut().item_spacing.y = theme::space::XXS;
-        ui.label(RichText::new(label).small().color(theme::palette().text_dim));
+        ui.label(
+            RichText::new(label)
+                .small()
+                .color(theme::palette().text_dim),
+        );
         value(ui)
     })
     .inner
@@ -1164,8 +1169,7 @@ fn compact_pending_reconnect_button(
         } else {
             theme::disabled()
         };
-        ui.painter()
-            .rect_filled(rect, theme::RADIUS_INNER, fill);
+        ui.painter().rect_filled(rect, theme::RADIUS_INNER, fill);
         icons::paint(ui.painter(), rect.center(), Icon::Refresh, fg);
     }
     if enabled {
@@ -1362,7 +1366,8 @@ fn server_button(ui: &mut egui::Ui, state: &State) -> ServerCardAction {
                                 compact_pending_reconnect_button(ui, &reconnect_label, enabled)
                                     .on_hover_text(tooltip)
                             } else {
-                                let resp = icons::icon_button_sized(ui, Icon::Refresh, enabled, 28.0);
+                                let resp =
+                                    icons::icon_button_sized(ui, Icon::Refresh, enabled, 28.0);
                                 resp.widget_info(|| {
                                     egui::WidgetInfo::labeled(
                                         egui::Role::Button,
@@ -1387,10 +1392,7 @@ fn server_button(ui: &mut egui::Ui, state: &State) -> ServerCardAction {
                                 .color(theme::palette().accent_light),
                         );
                     } else {
-                        ui.label(
-                            RichText::new(&change_label)
-                                .color(theme::palette().accent_light),
-                        );
+                        ui.label(RichText::new(&change_label).color(theme::palette().accent_light));
                     }
                 });
             });

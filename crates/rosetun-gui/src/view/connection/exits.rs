@@ -315,7 +315,8 @@ mod tests {
                     egui::Shape::Rect(badge)
                         if badge.rect.size() == theme::country_badge::ROW_SIZE.into()
                             && badge.brush.is_some() == show_flags
-                            && (show_flags || badge.stroke.color == theme::palette().border_strong) =>
+                            && (show_flags
+                                || badge.stroke.color == theme::palette().border_strong) =>
                     {
                         Some(badge.rect)
                     }
