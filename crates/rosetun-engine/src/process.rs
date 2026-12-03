@@ -714,7 +714,7 @@ mod tests {
     fn an_engine_gets_sigterm_when_the_helper_dies() {
         const PARENT: &str = "ROSETUN_TEST_ENGINE_PARENT";
         if let Some(dir) = std::env::var_os(PARENT) {
-            let mut set = std::mem::MaybeUninit::<libc::sigset_t>::uninit();
+            let mut set = MaybeUninit::<libc::sigset_t>::uninit();
             // SAFETY: Initializes and fills a local set, then blocks it for
             // this thread only; the launcher thread inherits the mask.
             unsafe {

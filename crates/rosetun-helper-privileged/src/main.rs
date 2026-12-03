@@ -837,7 +837,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn the_service_looks_for_the_marker_where_the_package_leaves_it() {
-        let line = format!("MARKER={}\n", UPGRADE_MARKER);
+        let line = format!("MARKER={UPGRADE_MARKER}\n");
         for script in [
             include_str!("../../../packaging/linux/debian/prerm"),
             include_str!("../../../packaging/linux/debian/postinst"),

@@ -352,7 +352,7 @@ fn process_names_match_complete_paths_without_case_sensitivity() {
 #[test]
 fn process_names_match_complete_paths_in_their_own_case() {
     let mut rule = Rule {
-        id: rosetun_config::RuleId::new("process"),
+        id: RuleId::new("process"),
         enabled: true,
         matcher: RuleMatcher::Process(ProcessMatch::Name("Telegram".into())),
         target: RuleTarget::Direct,

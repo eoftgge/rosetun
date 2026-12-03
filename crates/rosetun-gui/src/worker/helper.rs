@@ -352,7 +352,7 @@ fn run_lockdown_command(
     const INSTALLED_CLI: &str = "/usr/lib/rosetun/rosetun";
     /// The prompt was dismissed or the account is not allowed.
     const NOT_AUTHORIZED: i32 = 126;
-    if !std::path::Path::new(PKEXEC).is_file() {
+    if !Path::new(PKEXEC).is_file() {
         return Err(HelperCommandError::LockdownLaunch(std::io::Error::new(
             std::io::ErrorKind::NotFound,
             "pkexec is missing",

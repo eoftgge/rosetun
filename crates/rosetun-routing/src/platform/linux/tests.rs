@@ -398,8 +398,8 @@ fn apps(gui: bool, cli: bool) -> LockdownApps {
     }
 }
 
-fn lan() -> crate::lan::LanAccess {
-    crate::lan::LanAccess::default()
+fn lan() -> LanAccess {
+    LanAccess::default()
 }
 
 const GUI_PERMIT: &str = "\"user.slice/user-1000.slice/user@1000.service/app.slice/rosetun-gui.scope\" meta l4proto tcp accept";
@@ -420,7 +420,7 @@ fn lockdown_is_offered_only_with_the_boot_unit_enabled() {
     );
     let bare = Mount::new(false);
     bare.enable_unit();
-    assert!(!super::tests::backend(&nft, &bare).capabilities().lockdown);
+    assert!(!tests::backend(&nft, &bare).capabilities().lockdown);
 }
 
 #[test]

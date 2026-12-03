@@ -124,7 +124,7 @@ mod tests {
             publisher: ConfigPublisher {
                 store,
                 tx,
-                repaint: crate::repaint::Repaint::of(eframe::egui::Context::default()),
+                repaint: Repaint::of(eframe::egui::Context::default()),
                 generation: Arc::default(),
             },
             connections: Arc::default(),
