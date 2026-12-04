@@ -46,9 +46,9 @@ read_pin() {
     sed -n "s/^$1=//p" installer/linux/build-deb.sh | head -n 1
 }
 SING_BOX_VERSION=$(read_pin SING_BOX_VERSION)
-SING_BOX_ARCHIVE_SHA256=$(read_pin SING_BOX_ARCHIVE_SHA256)
+SING_BOX_ARCHIVE_SHA256=$(read_pin SING_BOX_AMD64_ARCHIVE_SHA256)
 XRAY_VERSION=$(read_pin XRAY_VERSION)
-XRAY_ARCHIVE_SHA256=$(read_pin XRAY_ARCHIVE_SHA256)
+XRAY_ARCHIVE_SHA256=$(read_pin XRAY_AMD64_ARCHIVE_SHA256)
 [ -n "$SING_BOX_VERSION" ] && [ -n "$SING_BOX_ARCHIVE_SHA256" ] || die 'cannot read sing-box pin'
 [ -n "$XRAY_VERSION" ] && [ -n "$XRAY_ARCHIVE_SHA256" ] || die 'cannot read Xray pin'
 
