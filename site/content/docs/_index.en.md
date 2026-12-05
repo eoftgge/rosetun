@@ -10,10 +10,11 @@ toc_labels = { "history" = "History" }
 
 ## New in 0.9 {#new-in-09}
 
-- **Soft Native TUN reconnect and main-screen action:** a **Reconnect** action is now right inside the server bar. In Native TUN mode it restarts only the proxy workers, applies protection updates (including Kill switch) live and closes only proxied flows, leaving `Direct` connections (such as games and local apps) alive. [Connection and protection](../docs/protection/)
-- **Selective TCP reset on Live Apply and faster DNS:** updating rules live now closes only active TCP connections whose route changed, while orphaned flows after a TUN restart receive a synthetic `TCP RST`. The built-in DoH resolver adds RFC 8767 Serve-Stale with background prefetch and forwards known domain names to proxy exits for optimal CDN routing.
-- **Data-plane performance and traffic accounting:** separate **VPN** and **Direct** traffic counters with even 1-second sampling; zero-copy `UdpFastPath` and Linux `IFF_MULTI_QUEUE` TUN support; preserved Native TUN permits when toggling Lockdown.
-- **10 colour themes and refreshed UI:** 10 WCAG-verified themes (8 dark and 2 light, including **Rose Garden**, **Rosé Pine / Dawn**, **Catppuccin Mocha**, **Tokyo Night**, **Kanagawa**, **Everforest**, **Pure Black** and **One Light**), a rebalanced connection screen with a 2×2 metrics grid, clean header and refined rose button, configurable list auto-update interval (6 h – 7 d) and a unified pending-apply bar. [Everyday use](../docs/everyday/)
+- **Reconnect** button on the connection screen. Direct connections stay up. [Connection and protection](../docs/protection/)
+- When rules change live, only connections with a new route are closed.
+- VPN and direct traffic are counted separately.
+- Ten colour themes. [Everyday use](../docs/everyday/)
+- List auto-update interval is configurable: 6 hours to 7 days.
 
 ## Documentation history {#history}
 

@@ -13,7 +13,7 @@ all_releases = 'All releases'
 verify_download = 'Verify download'
 features_eyebrow = 'MADE FOR YOUR ROUTINE'
 features_title = 'One connection. More choice.'
-note = 'Rosetun protects against accidental leaks, not malware running under your account. Without Lockdown, a service crash removes the block on Windows; on Linux the kill switch stays. Third-party firewalls, antivirus software, hibernation and sleep on real hardware are untested. <a href="docs/privacy/">Network requests and protection model</a>'
+note = 'Rosetun protects against accidental leaks, not malware running under your account. If the service crashes, the block goes away on Windows without Lockdown; on Linux the kill switch stays. Third-party firewalls, antivirus software, hibernation and sleep on real hardware are untested. <a href="docs/privacy/">Network requests and protection model</a>'
 screens_title = 'A look at the interface'
 screens_lead = 'Explore the key features of Rosetun in one interface.'
 lightbox_label = 'Screenshot preview'
@@ -21,35 +21,35 @@ lightbox_close = 'Close preview'
 
 [[extra.features]]
 title = 'Connection protection'
-text = 'The kill switch blocks traffic when the tunnel drops and keeps the network closed through an update. Without it, a DNS lock keeps system DNS inside the tunnel. The window and rosetun status show what is in place and what is missing. Lockdown keeps traffic blocked without a connection and after a restart.'
+text = 'The kill switch closes the network if the tunnel drops, and keeps it closed during an update. The DNS lock keeps DNS in the tunnel when the kill switch is off. Lockdown stays on without a connection and after a restart. The window and rosetun status show what is on.'
 
 [[extra.features]]
 title = 'Your rules'
-text = 'Send apps, websites, IP addresses and rule groups through the VPN, connect directly or block them. Use ready-made templates, GeoIP, GeoSite and your own lists. Undo a change with Ctrl+Z. Temporary rules last until you disconnect. Rules by app work on Windows and Linux. See the <a href="docs/rules/">Linux limitations</a>.'
+text = 'Send apps, websites, IP addresses and rule groups through the VPN, direct, or to a block. There are templates, GeoIP, GeoSite and your own lists. Ctrl+Z undoes an edit; temporary rules last until you disconnect. Rules by app work on Windows and Linux (<a href="docs/rules/">Linux limitations</a>).'
 
 [[extra.features]]
 title = 'More than one exit'
-text = 'Choose another country or server for an individual rule. If its exit server disappears, that traffic is blocked and never falls back to a direct connection.'
+text = 'Pick another country or server for a single rule. If that server disappears, the traffic is blocked and never goes direct.'
 
 [[extra.features]]
 title = 'Subscriptions at hand'
-text = 'Add a subscription with a link, a QR code or a rosetun:// button on your provider’s site, or your own HTTP, HTTPS or SOCKS5 proxy. You can turn off device ID sharing for each subscription.'
+text = 'Add a subscription by link, QR code or the rosetun:// button on your provider’s site. Your own HTTP, HTTPS or SOCKS5 proxy works too. Device ID sharing can be turned off per subscription.'
 
 [[extra.features]]
 title = 'Connection choices'
-text = 'VLESS, VMess, Trojan, Shadowsocks, Hysteria2, TUIC v5, AnyTLS and WireGuard. sing-box and Xray engines, REALITY, XHTTP, balancers and finalmask, TLS fragmentation. See the provider page for transports and limitations.'
+text = 'VLESS, VMess, Trojan, Shadowsocks, Hysteria2, TUIC v5, AnyTLS and WireGuard, on sing-box and Xray. Transports and limits are on the provider page.'
 
 [[extra.features]]
-title = 'Privacy without promises'
-text = 'No telemetry. The app contacts your provider, servers, DNS, lists, GitHub and network check services. Connections stay in memory until you disconnect and are not written to disk.'
+title = 'Privacy'
+text = 'No telemetry. Rosetun contacts your provider, servers, DNS, lists, GitHub and network check services. Connections stay in memory and are not written to disk.'
 
 [[extra.features]]
 title = 'TUN or system proxy'
-text = '''TUN takes all of this computer's traffic. System proxy covers the programs that use it, for when TUN gets in the way, with a strict kill switch and access from your network if you want them.'''
+text = '''TUN takes all of this computer's traffic. System proxy is for when TUN gets in the way: it covers the programs that use it. A strict kill switch and access from your network are optional.'''
 
 [[extra.features]]
 title = 'Your local network'
-text = 'Reach a printer, a NAS or game streaming past the tunnel. On Windows only your own network opens, unless you also open private networks behind the router. On Linux every private range opens.'
+text = 'A printer, a NAS and game streaming go past the tunnel. On Windows only your own network is open; private networks behind the router are a separate option. On Linux every private range is open.'
 
 [[extra.screens]]
 image = 'main'

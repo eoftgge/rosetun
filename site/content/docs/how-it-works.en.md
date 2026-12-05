@@ -25,7 +25,7 @@ Rosetun (root) ── TUN + rules + DNS + nftables + cgroup
     └── sing-box (outbound worker)
         rosetun-engine account</code></pre>
 
-The service (`rosetun-helper-privileged`) runs Rosetun's native TUN, system routes, built-in DNS-over-HTTPS, sniffer, rule engine, process lookup and connection table directly. The official Xray and sing-box binaries are spawned only when needed as unprivileged loopback SOCKS5 outbound workers: in "Automatically" mode, all protocols supported by Xray (VLESS, VMess, Trojan, Shadowsocks, Xray balancers) go straight to Xray without starting sing-box. The service owns protection, so closing the window does not remove it. In the proxy mode there is no TUN: the service listens as a local proxy.
+The service (`rosetun-helper-privileged`) runs the native TUN, system routes, built-in DNS-over-HTTPS, sniffer, rules, process lookup and connection table itself. Xray and sing-box are started when needed as unprivileged loopback SOCKS5 outbound workers. In "Automatically" mode, all protocols Xray supports (VLESS, VMess, Trojan, Shadowsocks, balancers) go straight to Xray and sing-box does not start. The service owns protection, so closing the window does not remove it. In the proxy mode there is no TUN: the service listens as a local proxy.
 
 Windows. The kill switch and DNS lock are WFP filters in the service's dynamic session, so Windows removes them if the service stops or crashes (fail-open). This avoids leaving the computer permanently offline. The service opens the Wintun adapter itself (`wintun.dll`, extracted at install time and verified by SHA-256) and runs sing-box from its protected copy, `data\engines\sing-box.exe`, which only SYSTEM and Administrators can open. The copy is refreshed and checked by SHA-256 when the service starts; if it cannot be made, connecting fails rather than running the installed `sing-box.exe`.
 
@@ -35,13 +35,13 @@ Linux. The firewall is one nftables table, `inet rosetun`, written in one transa
 
 The table outlives the service, so a crash leaves it in place, and the restarted service keeps the network closed. It does not outlive a restart of the computer: Lockdown's record in `/var/lib/rosetun/lockdown` does, and `rosetun-lockdown.service` writes the table again before any network comes up. The app and the `rosetun` command get out under Lockdown only from their own systemd scopes.
 
-What Lockdown leaves open. The engines get through only when the service starts them, and the Rosetun app and the `rosetun` command only over TCP and DNS and only while not connected, but a program running under your account can still go out through the `rosetun` command, among many other ways.
+What Lockdown leaves open. The engines get through only when the service starts them. The app and the `rosetun` command get out only over TCP and DNS, and only while not connected. But a program running under your account can still go out through the `rosetun` command, among many other ways.
 
 systemd restarts the service after a crash without a start rate limit. Package upgrades mark the stop as an upgrade before stopping the service, so the protection table stays in place for the new service.
 
 ## About Rosetun {#about-rosetun}
 
-Rosetun is a native VPN client for Windows, Linux and macOS (experimental). The system service manages native TUN, routing, rules and DNS-over-HTTPS, while Xray and sing-box run as isolated outbound workers. Kill Switch and DNS protection run at the OS firewall level.
+Rosetun is a native VPN client for Windows, Linux and macOS (experimental). The system service manages TUN, routing, rules and DNS-over-HTTPS, while Xray and sing-box run as isolated outbound workers. The kill switch and DNS protection work at the OS firewall level.
 
 Rosetun is maintained by one developer with help from coding agents. Problems can be reported in [Issues](https://github.com/eoftgge/rosetun/issues).
 

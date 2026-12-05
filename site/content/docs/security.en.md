@@ -6,16 +6,16 @@ weight = 10
 group = "Protection and privacy"
 +++
 
-What Rosetun protects, what counts as a vulnerability and what does not. To report one privately, use [Security → Report a vulnerability](https://github.com/eoftgge/rosetun/security/advisories/new); [SECURITY.md](https://github.com/eoftgge/rosetun/blob/master/SECURITY.md) says which versions get fixes and how reports are handled. For how the protection works, see [How it works](../how-it-works/); for what stays closed at each moment, [Protection guarantees](../guarantees/).
+This page says what Rosetun protects, what counts as a vulnerability and what does not. To report one privately: [Security → Report a vulnerability](https://github.com/eoftgge/rosetun/security/advisories/new). [SECURITY.md](https://github.com/eoftgge/rosetun/blob/master/SECURITY.md) says which versions get fixes and how reports are handled. How the protection works: [How it works](../how-it-works/). What stays closed at each moment: [Protection guarantees](../guarantees/).
 
 ## What to report {#what-to-report}
 
 **On both systems:**
 
-- **Traffic outside the tunnel:** a way around the kill switch, the DNS lock or Lockdown, including from another account on the same computer while connected. Name the moment and the mode, as in the table of [Protection guarantees](../guarantees/), where that cell says the network is closed.
+- **Traffic outside the tunnel:** a way around the kill switch, the DNS lock or Lockdown, including from another account on the same computer while connected. Name the moment and the mode, as in the table of [Protection guarantees](../guarantees/), in a cell where the network should be closed.
 - **Leaks:** subscription links, credentials, server addresses or visited sites in logs, in **Collect report**, in notifications or in the interface where they should be hidden.
 - **Rule exchange:** an import that changes a rule set before confirmation, or an export that includes list URLs without consent.
-- **Subscription updates:** a direct request after a VPN request fails while **Update subscriptions through VPN** is enabled. Include the connection mode and whether Rosetun showed an active connection. [Subscription updates](../subscriptions/#updates)
+- **Subscription updates:** a direct request after a VPN request fails, with **Update subscriptions through VPN** on. Include the connection mode and whether Rosetun showed an active connection. [Subscription updates](../subscriptions/#updates)
 - **Input from outside:** a `rosetun://` link that adds or downloads anything before you confirm it; a subscription or list that makes Rosetun write outside its folders or run anything; an update offer that points anywhere but this repository's releases; a program icon read from a network path.
 
 **On Windows:**
@@ -42,17 +42,17 @@ What Rosetun protects, what counts as a vulnerability and what does not. To repo
 - **`/Library/Application Support/Rosetun`:** the folder or lists readable or writable without `root`.
 - Kill switch and Lockdown are not implemented on macOS; traffic going direct if the tunnel drops is a known limitation (see [macOS support](../macos/)).
 
-Include the Rosetun version, system, connection mode, protection settings and steps to reproduce. **Collect report** (Settings → Service and log) prepares a redacted report. Review it before attaching it and leave out subscription links, server links, credentials and raw logs.
+In your message, give the Rosetun version, system, connection mode, protection settings and steps to reproduce. **Collect report** (Settings → Service and log) makes a redacted report. Review it before attaching and leave out subscription links, server links, credentials and raw logs.
 
 ## Out of scope {#out-of-scope}
 
 - Malware already running under your account or as administrator. Lockdown stops accidental leaks, not a program you run yourself (see [How it works](../how-it-works/)).
 - An administrator or root changing Rosetun, its service or its firewall rules.
 - What your VPN server or subscription provider can see by design: the traffic the server carries, and your real IP address when Rosetun updates a subscription without a connection or uses an ordinary direct path with VPN updates switched off. See [Updates through VPN](../subscriptions/#updates).
-- Bugs in sing-box, Xray or Wintun themselves: please report them to those projects. Do report to us when the way Rosetun runs them opens a hole. In 0.4 one such case was fixed: while connected, sing-box's own firewall permit let any account on the computer start Rosetun's `sing-box.exe` and get around the tunnel.
+- Bugs in sing-box, Xray or Wintun themselves: report them to those projects. If the hole comes from how Rosetun runs them, report it to us. 0.4 fixed one such case: while connected, sing-box's own firewall permit let any account start Rosetun's `sing-box.exe` and get around the tunnel.
 
 ## A folder that was ever writable {#writable-folder}
 
-Install-folder checks inspect current ownership and ACLs. They cannot detect access handles opened while a folder or file was writable in the past: changing its ACL does not revoke those handles. If an installation was ever writable by an untrusted account, do not execute its binaries or treat an in-place upgrade as a repair. Disable the affected service using trusted administrative tools before rebooting to clear old handles, then reinstall into a fresh protected folder.
+Install-folder checks look at current ownership and ACLs. They cannot see handles opened while the folder or a file was writable: changing the ACL does not revoke them. If an untrusted account could ever write to an installation, do not run its binaries and do not treat an in-place upgrade as a repair. Disable the service with trusted administrative tools, reboot to clear old handles, then reinstall into a fresh protected folder.
 
 To check that a download is the file Rosetun published, see [Verify the download](../install/#verify-the-download).

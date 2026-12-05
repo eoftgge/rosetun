@@ -9,7 +9,7 @@ overview = "Connection and protection"
 
 In Settings → Connection, Lockdown is nested under Kill switch. While Lockdown is on, the parent stays on and cannot be turned off: **On together with Lockdown**. The **Settings** link in the Protection card opens this section.
 
-- A **Kill switch** blocks traffic when the tunnel drops. A **DNS lock** keeps system DNS from leaving outside the tunnel when the kill switch is off. It depends on the firewall: if it cannot be set, Rosetun still connects and says so. On macOS, kill switch and Lockdown are unavailable. Traffic may go direct if the tunnel drops. [macOS support](../macos/)
+- A **Kill switch** blocks traffic when the tunnel drops. A **DNS lock** keeps system DNS from leaving outside the tunnel when the kill switch is off. It depends on the firewall: if it cannot be set, Rosetun still connects and says so. On macOS, kill switch and Lockdown are unavailable: traffic may go direct if the tunnel drops. [macOS support](../macos/)
 - **Lockdown** (Settings → Connection) closes the internet to everything outside the tunnel, also while disconnected, after a restart (from boot, before you sign in) and if the service stops or crashes. While it is on, the kill switch is always on. Incoming connections are blocked too, except from your network when **Local network** is on. Turning it on and off asks for confirmation and an administrator's rights: UAC on Windows, polkit on Linux. `rosetun lockdown` needs a terminal opened as administrator, or `sudo`. The way out is under [Troubleshooting](../troubleshooting/).
 - **The protection in place** shows on the connection screen, in the tray tooltip and in `rosetun status`, which also says what is missing and whether it stays if the service crashes:
   ```
@@ -18,8 +18,8 @@ In Settings → Connection, Lockdown is nested under Kill switch. While Lockdown
   ```
 - **The network stays closed through an update**, with the kill switch on, on both systems, and **after a service crash** on Linux only. See [Protection guarantees](../guarantees/).
 - On Linux the service checks its firewall table every two seconds and puts it back if another program removed or changed it. `rosetun status` says when it did, or that it cannot.
-- **Reconnect** in the server bar on the connection screen, in the tray menu or `rosetun reconnect` restarts the proxy tunnel and applies pending settings (including Kill switch). In Native TUN mode it performs a soft reconnect: the adapter and `Direct` connections stay alive while only proxied flows are closed.
-- Change the server, rules or DNS live while connected without recreating TUN: active TCP connections are reset selectively only when their route changed, and the kill switch keeps protection active meanwhile.
+- **Reconnect** in the server bar, in the tray menu or `rosetun reconnect` restarts the proxy tunnel and applies pending settings (including the kill switch). In Native TUN mode the reconnect is soft: the adapter and `Direct` connections stay up, only proxied flows are closed.
+- Server, rules and DNS can change live while connected (Live Apply), without recreating TUN. Active TCP connections are reset selectively, only if their route changed. The kill switch keeps protecting meanwhile.
 - **Reconnect automatically** after sleep, a network outage or an engine failure, with a DNS watchdog while connected.
 
 ## Tunnel bypass warning {#bypass-warning}

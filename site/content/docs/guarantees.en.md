@@ -15,7 +15,7 @@ What stays closed outside the tunnel at each moment:
 - **held:** closed, and it stays closed until you connect or run `rosetun open-network`.
 - **\*** read from the code: no matrix scenario covers this cell. Every other cell has a scenario in [`tools/vm`](https://github.com/eoftgge/rosetun/blob/master/tools/README.md); a release's notes say which matrices were run for it.
 
-"No protection" means the kill switch is off and the DNS lock is not in place: the firewall refused it, or the tunnel has no DNS of its own. On Windows sing-box closes port 53 outside the tunnel by itself while it runs, so system DNS can leave only while it restarts, or after the service stops. On Linux a program that picks the physical interface itself can also send DNS past the tunnel while connected.
+"No protection" means the kill switch is off and there is no DNS lock: the firewall refused it, or the tunnel has no DNS of its own. On Windows sing-box closes port 53 outside the tunnel by itself while it runs, so system DNS can leave only while it restarts or after the service stops. On Linux a program that picks the physical interface itself can send DNS past the tunnel even while connected.
 
 ## Windows {#windows}
 
@@ -41,7 +41,7 @@ What stays closed outside the tunnel at each moment:
 | Update | open\* | DNS closed until the new service starts, then open\* | held | closed | open\* | held\* |
 | Restart of the computer | open\* | open\* | open\* | closed | open\* | open\* |
 
-The difference to remember: **on Windows a crash of the service opens the network**, because the firewall removes a session's filters with its process, and only Lockdown stays. On Linux the firewall table outlives the service, so a kill switch holds the network closed after a crash. A restart of the computer opens both, except under Lockdown. On Windows a hold from an update is Lockdown's persistent set, so by the code it also lasts through a restart (no scenario covers it); on Linux it does not.
+The main difference: **on Windows a service crash opens the network**, because the firewall removes a session's filters along with its process, and only Lockdown stays. On Linux the firewall table outlives the service, so the kill switch keeps the network closed after a crash. A computer restart opens the network on both systems, except under Lockdown. On Windows a hold from an update is Lockdown's persistent set, so by the code it also survives a restart (no scenario covers it); on Linux it does not.
 
 ## macOS {#macos}
 
@@ -58,4 +58,4 @@ In the experimental macOS builds, **kill switch and Lockdown are unavailable**. 
 - on Linux, the window, the tray and the polkit prompt in an automated run: no matrix drives a desktop. GNOME was checked by hand; KDE Plasma was not, on Wayland or X11;
 - automated failure tests on real Macs (experimental builds).
 
-Lockdown protects against accidental leaks: the VPN drops, the service stops, the computer boots. It does not protect against malware you run yourself. The kill switch stays the main protection.
+Lockdown protects against accidental leaks: the VPN drops, the service stops, the computer boots. It does not protect against malware you run yourself. The main protection is still the kill switch.
