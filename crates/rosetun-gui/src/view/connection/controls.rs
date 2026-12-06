@@ -239,7 +239,7 @@ fn rules_card(
             });
         }
         if tunnel_up(state) && state.pending_reconnect(SessionPart::Rules) {
-            if state.can_apply() {
+            if state.can_show_apply() {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 0.0;
                     ui.label(
@@ -253,7 +253,7 @@ fn rules_card(
                             .color(theme::palette().text_dim),
                     );
                     let hint = tr!("apply-hint-live");
-                    if widgets::link(ui, &tr!("apply"), true)
+                    if widgets::link(ui, &tr!("apply"), state.can_apply())
                         .on_hover_text(hint)
                         .clicked()
                     {

@@ -199,6 +199,7 @@ fn undo_notice(ctx: &egui::Context, state: &State, actions: &mut Vec<Action>) ->
 fn pending_apply_notice(ctx: &egui::Context, state: &State, actions: &mut Vec<Action>) {
     let pending_apply = state.lists.tab == RulesTab::Rules
         && state.config_ready
+        && !state.rule_history_transition_pending()
         && state
             .visible_status()
             .is_some_and(|status| status.state.is_active() || status.state.is_transitional())

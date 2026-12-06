@@ -1817,3 +1817,31 @@ fn failed_exit_for_a_temporary_rule_keeps_the_dialog_with_the_error() {
     assert!(state.take_rule_resubmit().is_none());
     assert!(state.session.temporary_rules.is_empty());
 }
+
+#[test]
+fn can_show_apply_stays_true_while_apply_is_in_flight() {
+    let mut state = connected_state_for_apply();
+    state.config.rule_sets[0].rules.push(Rule {
+        id: RuleId::new("extra"),
+        enabled: true,
+        matcher: RuleMatcher::Domain(DomainMatch::Exact("example.org".into())),
+        target: RuleTarget::Direct,
+        exit: None,
+    });
+    assert!(state.pending_reconnect(SessionPart::Rules));
+    assert!(state.can_show_apply());
+    assert!(state.can_apply());
+
+    assert!(matches!(
+        state.act(Action::Session(SessionAction::Apply)),
+        Some(Job::Session(SessionJob::Apply(_)))
+    ));
+    assert!(
+        state.can_show_apply(),
+        "pill must keep showing live-apply wording while apply is in flight"
+    );
+    assert!(
+        !state.can_apply(),
+        "apply button itself stays disabled while helper is busy"
+    );
+}

@@ -42,6 +42,34 @@ pub(crate) fn pending_notice(
     action_notice(ctx, BOTTOM_NOTICE_ID, notice.text, &actions).map(|index| slots[index])
 }
 
+/// Measures the inner content size of a bottom notice so its `Area` can be
+/// centered on the very first frame after appearing or changing text without
+/// waiting a frame for `Area`'s cached size to catch up.
+fn measure_notice_size(ctx: &egui::Context, text: &str, actions: &[NoticeAction<'_>]) -> egui::Vec2 {
+    let body_font = egui::FontId::proportional(theme::font::BODY);
+    let link_font = theme::font::semibold(theme::font::BODY);
+    let min_height = ctx.global_style().spacing.interact_size.y.max(14.0);
+    ctx.fonts_mut(|fonts| {
+        let text_galley =
+            fonts.layout_no_wrap(text.to_owned(), body_font, egui::Color32::PLACEHOLDER);
+        let mut width = text_galley.size().x;
+        let mut height = text_galley.size().y.max(min_height);
+        for action in actions {
+            let action_galley = fonts.layout_no_wrap(
+                action.label.to_owned(),
+                link_font.clone(),
+                egui::Color32::PLACEHOLDER,
+            );
+            width += theme::space::M
+                + theme::stroke::HAIRLINE
+                + theme::space::M
+                + action_galley.size().x;
+            height = height.max(action_galley.size().y);
+        }
+        egui::vec2(width, height)
+    })
+}
+
 /// A short notice at the bottom of the window with actions after it, as
 /// "Rule deleted · Undo · Apply". Returns the index of the clicked action.
 fn action_notice(
@@ -50,20 +78,26 @@ fn action_notice(
     text: &str,
     actions: &[NoticeAction<'_>],
 ) -> Option<usize> {
+    let frame =
+        modal_frame().inner_margin(theme::margin::symmetric(theme::space::XL, theme::space::L));
+    let total_size = measure_notice_size(ctx, text, actions) + frame.total_margin().sum();
+    let viewport = ctx.content_rect();
+    let pos = egui::pos2(
+        (viewport.center().x - total_size.x / 2.0).max(viewport.left() + theme::space::L),
+        viewport.bottom() - theme::space::XL - total_size.y,
+    );
     egui::Area::new(egui::Id::unique(id))
-        .anchor(
-            egui::Align2::CENTER_BOTTOM,
-            egui::vec2(0.0, -theme::space::XL),
-        )
+        .fixed_pos(pos)
+        .default_size(total_size)
         .order(egui::Order::Foreground)
         .movable(false)
         .fade_in(false)
         .show(ctx, |ui| {
-            modal_frame()
-                .inner_margin(theme::margin::symmetric(theme::space::XL, theme::space::L))
+            frame
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 0.0;
+                        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
                         let palette = theme::palette();
                         ui.label(
                             RichText::new(text)
@@ -139,5 +173,85 @@ mod tests {
 
         screen.click_text("Apply", &mut show);
         assert_eq!(clicked, [1]);
+    }
+
+    #[test]
+    fn switching_notice_text_stays_centered_on_the_first_frame() {
+        fn find_modal_rect(shape: &egui::Shape) -> Option<egui::Rect> {
+            match shape {
+                egui::Shape::Rect(rect) if rect.fill == theme::palette().modal => Some(rect.rect),
+                egui::Shape::Vec(shapes) => shapes.iter().find_map(find_modal_rect),
+                _ => None,
+            }
+        }
+
+        let ctx = egui::Context::default();
+        theme::apply(&ctx);
+        let screen_size = egui::vec2(960.0, 640.0);
+        let input = || egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, screen_size)),
+            ..egui::RawInput::default()
+        };
+        let pill_rect = |output: &egui::FullOutput| {
+            output
+                .shapes
+                .iter()
+                .find_map(|shape| find_modal_rect(&shape.shape))
+                .expect("notice pill background")
+        };
+
+        let mut short_rect = egui::Rect::NOTHING;
+        for _ in 0..2 {
+            let mut output = ctx.run_ui(input(), |ctx| {
+                action_notice(ctx, "same_pill", "Short", &[]);
+            });
+            output.textures_delta.clear();
+            if let Some(rect) = output
+                .shapes
+                .iter()
+                .find_map(|shape| find_modal_rect(&shape.shape))
+            {
+                short_rect = rect;
+            }
+        }
+        assert!(
+            short_rect != egui::Rect::NOTHING,
+            "short notice pill should be painted"
+        );
+        assert!(
+            (short_rect.center().x - screen_size.x / 2.0).abs() <= 1.0,
+            "short pill not centered: {short_rect:?}"
+        );
+
+        let actions = [
+            NoticeAction {
+                label: "Apply now",
+                hint: None,
+                enabled: true,
+            },
+            NoticeAction {
+                label: "Revert",
+                hint: None,
+                enabled: true,
+            },
+        ];
+        let mut output = ctx.run_ui(input(), |ctx| {
+            action_notice(
+                ctx,
+                "same_pill",
+                "Changes apply when you leave this tab",
+                &actions,
+            );
+        });
+        output.textures_delta.clear();
+        let long_rect = pill_rect(&output);
+        assert!(
+            long_rect.width() > short_rect.width() + 100.0,
+            "expected a much wider second pill: short={short_rect:?}, long={long_rect:?}"
+        );
+        assert!(
+            (long_rect.center().x - screen_size.x / 2.0).abs() <= 1.5,
+            "long pill jumped off-center on first frame: {long_rect:?}"
+        );
     }
 }

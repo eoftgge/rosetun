@@ -478,13 +478,25 @@ impl State {
     }
 
     /// Whether live apply is available for the current pending edits, ignoring
-    /// transient config saves so the bottom apply pill does not flicker.
+    /// transient saves and in-flight helper operations so the bottom apply pill
+    /// does not flicker to "next connect".
     pub(crate) fn can_show_apply(&self) -> bool {
-        self.can_change_temporary() && self.has_pending_apply()
+        self.helper_available
+            && self.config_ready
+            && self.session.temporary_rules_loaded
+            && self.session.session_request.is_some()
+            && matches!(
+                self.visible_status().map(|status| &status.state),
+                Some(ConnectionState::Connected)
+            )
+            && self.has_pending_apply()
     }
 
     pub(crate) fn can_apply(&self) -> bool {
-        self.can_show_apply() && !self.saving_config_shown()
+        self.can_show_apply()
+            && !self.operations.helper
+            && !self.session.flow.restore_pending()
+            && !self.saving_config_shown()
     }
 
     pub(super) fn start_apply(&mut self, temporary_before: Option<Vec<Rule>>) {

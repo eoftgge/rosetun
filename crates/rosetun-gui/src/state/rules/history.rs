@@ -277,6 +277,16 @@ impl State {
             .then(|| (notice, Duration::from_millis(left)))
     }
 
+    /// Whether a rule history restore or a notice-producing edit is in flight,
+    /// during which the fallback apply pill must wait instead of flashing
+    /// between notices.
+    pub(crate) fn rule_history_transition_pending(&self) -> bool {
+        matches!(
+            self.rules.history.pending,
+            Some(Pending::Edit { notice: Some(_), .. } | Pending::Restore { .. })
+        )
+    }
+
     /// The active set as the running session uses it, when the saved rules
     /// differ from it and that set still exists.
     fn revert_snapshot(&self) -> Option<RuleSetsSnapshot> {

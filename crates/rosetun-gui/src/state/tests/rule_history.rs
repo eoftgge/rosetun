@@ -809,6 +809,38 @@ fn revert_makes_the_session_set_active_again_while_it_exists() {
     assert!(!state.can_revert_rules(), "the session set is gone");
 }
 
+#[test]
+fn undo_and_notice_edits_suppress_fallback_apply_pill_while_saving() {
+    let (mut state, mut saved) = connected_with_rules();
+    assert!(!state.rule_history_transition_pending());
+
+    let job = state
+        .act(Action::Rules(RulesAction::DeleteRule(RuleId::new("2"))))
+        .expect("delete job");
+    assert!(
+        state.rule_history_transition_pending(),
+        "deleting a rule must suppress fallback apply pill until the undo notice arrives"
+    );
+    saved.run(&mut state, Some(job));
+    assert!(!state.rule_history_transition_pending());
+    assert!(matches!(
+        state.rule_notice(),
+        Some((UndoNotice::RulesDeleted(1), _))
+    ));
+
+    let job = state
+        .act(Action::Rules(RulesAction::UndoRules))
+        .expect("undo job");
+    assert!(state.rule_notice().is_none());
+    assert!(
+        state.rule_history_transition_pending(),
+        "clicking Undo must suppress fallback apply pill while restoring"
+    );
+    saved.run(&mut state, Some(job));
+    assert!(!state.rule_history_transition_pending());
+    assert!(!state.pending_reconnect(SessionPart::Rules));
+}
+
 fn import_document() -> String {
     r#"{"format":"rosetun-rules","version":1,"exported_by":"test","system":"windows","default_target":"direct","rules":[{"enabled":true,"matcher":{"domain":{"exact":"import.example.com"}},"target":"proxy"}],"lists":[]}"#.into()
 }
