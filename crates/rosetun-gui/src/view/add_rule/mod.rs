@@ -48,6 +48,7 @@ const ADDRESS_ROWS: usize = 5;
 const ADDRESS_MIN_ROWS: usize = 3;
 const DESTINATION_POPUP_MARGIN: f32 = theme::space::XL;
 const MIN_DESTINATION_POPUP: f32 = 120.0;
+const ADVANCED_POPOVER_WIDTH: f32 = 280.0;
 
 use address::address_input;
 #[cfg(test)]
@@ -330,7 +331,7 @@ fn advanced_options_button(
             egui::Frame::NONE
                 .inner_margin(theme::margin::symmetric(theme::space::S, theme::space::XS))
                 .show(ui, |ui| {
-                    ui.set_width(280.0);
+                    ui.set_width(ADVANCED_POPOVER_WIDTH);
                     ui.spacing_mut().item_spacing.y = theme::space::XS;
                     if show_folder {
                         let applies = dialog.chosen.is_empty() || dialog.folder_setting_applies();

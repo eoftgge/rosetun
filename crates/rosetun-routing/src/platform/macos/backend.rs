@@ -283,7 +283,6 @@ impl RoutingBackend for PfBackend {
     fn capabilities(&self) -> ProtectionCapabilities {
         ProtectionCapabilities {
             kill_switch: true,
-            dns_lock: true,
             lockdown: true,
         }
     }
@@ -318,10 +317,10 @@ impl RoutingBackend for PfBackend {
             state.hold = false;
             state.session = Some(SessionRules::of(plan, None));
         })?;
-        Ok(RoutingGuard::from_session(Box::new(PfSession {
+        Ok(RoutingGuard::from_session(PfSession {
             anchor: self.anchor.clone(),
             active: true,
-        })))
+        }))
     }
 
     fn lockdown_status(&self) -> Result<LockdownStatus, RoutingError> {

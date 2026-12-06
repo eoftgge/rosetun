@@ -473,7 +473,7 @@ impl RoutingGuard {
         Self::new_with_reconnector(|_, _| Ok(()), |_| Ok(()), || Ok(()))
     }
 
-    #[cfg(any(windows, target_os = "linux"))]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     pub(crate) fn from_session(session: impl ProtectionSession + 'static) -> Self {
         Self {
             session: Some(Box::new(session)),
