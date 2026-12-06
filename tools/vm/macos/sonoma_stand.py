@@ -28,6 +28,7 @@ DEFAULT_CPU = (
 APPLESMC_OSK = 'ourhardworkbythesewordsguardedpleasedontsteal(c)AppleComputerInc'
 REPO_ROOT = Path(__file__).resolve().parents[3]
 GUEST_SCRIPT = Path(__file__).resolve().parent / 'guest' / 'run-macos-pf.sh'
+TUNNEL_SCRIPT = Path(__file__).resolve().parent / 'guest' / 'run-macos-tunnel.sh'
 
 
 @dataclass(frozen=True)
@@ -276,6 +277,76 @@ def run_guest_checks(
     return result.returncode
 
 
+def run_tunnel_checks(
+    cfg: SonomaConfig,
+    *,
+    proxy_port: int,
+    install_pkg: bool = True,
+    skip_uninstall: bool = False,
+) -> int:
+    target = f'{cfg.ssh_user}@127.0.0.1'
+    subprocess.run(
+        ['scp', *scp_base_args(cfg), str(TUNNEL_SCRIPT), f'{target}:/tmp/run-macos-tunnel.sh'],
+        check=True,
+    )
+    script_args = [
+        '--proxy-host',
+        '10.0.2.2',
+        '--proxy-port',
+        str(proxy_port),
+    ]
+    if skip_uninstall:
+        script_args.append('--skip-uninstall')
+    if install_pkg and cfg.pkg_path is not None:
+        subprocess.run(
+            ['scp', *scp_base_args(cfg), str(cfg.pkg_path), f'{target}:/tmp/rosetun.pkg'],
+            check=True,
+        )
+        script_args.extend(['--pkg', '/tmp/rosetun.pkg'])
+
+    # Run detached inside Sonoma so enabling pf / Kill Switch cannot SIGHUP the
+    # script if the pre-pf SSH TCP state is dropped; poll the log and exit code
+    # over fresh SSH connections (which start with SYN and pass pf LAN rules).
+    joined_args = ' '.join(script_args)
+    launch_cmd = (
+        'sudo rm -f /tmp/macos-tunnel.log /tmp/macos-tunnel.rc && '
+        f'sudo nohup sh -c \'bash /tmp/run-macos-tunnel.sh {joined_args} '
+        '>/tmp/macos-tunnel.log 2>&1; echo $? >/tmp/macos-tunnel.rc\' '
+        '</dev/null >/dev/null 2>&1 &'
+    )
+    subprocess.run(['ssh', *ssh_base_args(cfg), target, launch_cmd], check=True)
+
+    printed_lines = 0
+    deadline = time.monotonic() + 240
+    while time.monotonic() < deadline:
+        time.sleep(2)
+        poll = subprocess.run(
+            [
+                'ssh',
+                *ssh_base_args(cfg),
+                target,
+                'cat /tmp/macos-tunnel.log 2>/dev/null || true; '
+                'echo "___RC___"; '
+                'cat /tmp/macos-tunnel.rc 2>/dev/null || true',
+            ],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            check=False,
+        )
+        if poll.returncode != 0:
+            continue
+        log_part, _, rc_part = poll.stdout.partition('___RC___')
+        lines = log_part.splitlines()
+        for line in lines[printed_lines:]:
+            print(line, flush=True)
+        printed_lines = len(lines)
+        rc_text = rc_part.strip()
+        if rc_text:
+            return int(rc_text)
+    raise TimeoutError('macos-tunnel checks did not finish within 240s')
+
+
 def wait_for_ssh_down(cfg: SonomaConfig, proc: subprocess.Popen[bytes], timeout_seconds: int = 45) -> None:
     deadline = time.monotonic() + timeout_seconds
     target = f'{cfg.ssh_user}@127.0.0.1'
@@ -344,6 +415,8 @@ def sync_and_build_in_guest(cfg: SonomaConfig, repo_root: Path = REPO_ROOT) -> N
         '/usr/local/libexec/rosetun/rosetun-helper-privileged; '
         'sudo /usr/bin/install -o root -g wheel -m 0755 '
         '~/rosetun/target/release/rosetun /usr/local/bin/rosetun; '
+        'sudo /usr/bin/install -o root -g wheel -m 0755 '
+        '~/rosetun/packaging/macos/uninstall.sh /usr/local/libexec/rosetun/uninstall.sh; '
         'sudo /bin/launchctl enable system/io.github.eoftgge.rosetun.helper >/dev/null 2>&1 || true; '
         'sudo /bin/launchctl bootstrap system /Library/LaunchDaemons/io.github.eoftgge.rosetun.helper.plist'
     )
@@ -356,6 +429,7 @@ def sync_and_build_in_guest(cfg: SonomaConfig, repo_root: Path = REPO_ROOT) -> N
 def run_suite(
     cfg: SonomaConfig,
     *,
+    suite: str = 'pf',
     dry_run: bool = False,
     keep_overlay: bool = False,
     headless: bool = True,
@@ -364,22 +438,34 @@ def run_suite(
     skip_pkg: bool = False,
     build: bool = False,
 ) -> int:
+    if suite not in ('pf', 'tunnel'):
+        raise ValueError(f'unknown macOS stand suite: {suite!r}')
     install_pkg = not skip_pkg and not build
     if connect_running:
         if install_pkg and cfg.pkg_path is not None and not cfg.pkg_path.is_file():
             raise FileNotFoundError(f'missing macOS stand file (pkg_path): {cfg.pkg_path}')
         if build:
             sync_and_build_in_guest(cfg)
+        if suite == 'tunnel':
+            from lab_proxy import LabSocks5Server
+            with LabSocks5Server() as proxy:
+                return run_tunnel_checks(
+                    cfg,
+                    proxy_port=proxy.port,
+                    install_pkg=install_pkg,
+                    skip_uninstall=True,
+                )
         return run_guest_checks(cfg, phase='all', install_pkg=install_pkg)
 
     validate_paths(cfg)
     if dry_run:
         fake_overlay = Path('/tmp/rosetun-sonoma/mac_hdd_overlay.qcow2')
         fake_vars = Path('/tmp/rosetun-sonoma/OVMF_VARS.fd')
+        print('Suite:', suite)
         print('Overlay command:', ' '.join(build_overlay_command(cfg, fake_overlay)))
         print('QEMU command:', ' '.join(build_qemu_command(cfg, fake_overlay, fake_vars, headless=headless)))
-        print('Guest script:', GUEST_SCRIPT)
-        print('Reboot check:', reboot_check)
+        print('Guest script:', TUNNEL_SCRIPT if suite == 'tunnel' else GUEST_SCRIPT)
+        print('Reboot check:', reboot_check if suite == 'pf' else False)
         print('Build in guest:', build)
         return 0
 
@@ -410,7 +496,17 @@ def run_suite(
             sync_and_build_in_guest(cfg)
 
         target = f'{cfg.ssh_user}@127.0.0.1'
-        if reboot_check:
+        if suite == 'tunnel':
+            from lab_proxy import LabSocks5Server
+            with LabSocks5Server() as proxy:
+                print(f'sonoma_stand.py: started host lab SOCKS5 proxy on 127.0.0.1:{proxy.port} (guest 10.0.2.2:{proxy.port})')
+                rc = run_tunnel_checks(
+                    cfg,
+                    proxy_port=proxy.port,
+                    install_pkg=install_pkg,
+                    skip_uninstall=False,
+                )
+        elif reboot_check:
             rc = run_guest_checks(cfg, phase='pre-reboot', install_pkg=install_pkg)
             # Enabling pf + shutdown -r now inside pre-reboot terminates the pre-pf
             # SSH TCP state (rc=255); any actual test failure exits with rc=1, and
@@ -453,8 +549,9 @@ def run_suite(
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description='Run Rosetun macOS Sonoma pf stand checks via QEMU KVM.')
+    parser = argparse.ArgumentParser(description='Run Rosetun macOS Sonoma stand checks via QEMU KVM.')
     parser.add_argument('--stand', type=Path, default=Path.home() / 'stand.toml')
+    parser.add_argument('--suite', choices=('pf', 'tunnel'), default='pf', help='Which macOS guest verification suite to run')
     parser.add_argument('--dry-run', action='store_true')
     parser.add_argument('--keep-overlay', action='store_true')
     parser.add_argument('--gui', action='store_true', help='Show the QEMU window instead of running headless')
@@ -487,6 +584,7 @@ def main(argv: list[str] | None = None) -> int:
         cfg = load_macos_config(stand)
         return run_suite(
             cfg,
+            suite=args.suite,
             dry_run=args.dry_run,
             keep_overlay=args.keep_overlay,
             headless=not args.gui,

@@ -68,8 +68,43 @@ class SonomaStandTests(unittest.TestCase):
             self.assertIn('-display', q_cmd)
             self.assertIn('none', q_cmd)
 
-    def test_guest_script_exists(self) -> None:
+    def test_guest_scripts_exist(self) -> None:
         self.assertTrue(sonoma_stand.GUEST_SCRIPT.is_file())
+        self.assertTrue(sonoma_stand.TUNNEL_SCRIPT.is_file())
+
+    def test_lab_socks5_server_echoes_sentinel_and_refuses_other_targets(self) -> None:
+        import ipaddress
+        import socket
+        import struct
+        import lab_proxy
+
+        with lab_proxy.LabSocks5Server() as proxy:
+            # Sentinel target succeeds and returns HTTP 200 ROSETUN-TUNNEL-OK.
+            with socket.create_connection((proxy.host, proxy.port), timeout=5) as sock:
+                sock.sendall(b'\x05\x01\x00')
+                self.assertEqual(sock.recv(2), b'\x05\x00')
+                ip_bytes = ipaddress.IPv4Address(lab_proxy.SENTINEL_HOST).packed
+                sock.sendall(b'\x05\x01\x00\x01' + ip_bytes + struct.pack('!H', lab_proxy.SENTINEL_PORT))
+                reply = sock.recv(10)
+                self.assertEqual(reply[:2], b'\x05\x00')
+                sock.sendall(b'GET / HTTP/1.1\r\nHost: sentinel\r\n\r\n')
+                response = b''
+                while True:
+                    chunk = sock.recv(4096)
+                    if not chunk:
+                        break
+                    response += chunk
+                self.assertIn(b'200 OK', response)
+                self.assertTrue(response.endswith(lab_proxy.SENTINEL_BODY))
+
+            # Unreachable closed local port is refused cleanly (REP=0x05).
+            with socket.create_connection((proxy.host, proxy.port), timeout=5) as sock:
+                sock.sendall(b'\x05\x01\x00')
+                self.assertEqual(sock.recv(2), b'\x05\x00')
+                ip_bytes = ipaddress.IPv4Address('127.0.0.1').packed
+                sock.sendall(b'\x05\x01\x00\x01' + ip_bytes + struct.pack('!H', 1))
+                reply = sock.recv(10)
+                self.assertEqual(reply[:2], b'\x05\x05')
 
 
 if __name__ == '__main__':
