@@ -26,6 +26,7 @@ DEFAULT_CPU = (
     'vmware-cpuid-freq=on,+ssse3,+sse4.2,+popcnt,+avx,+aes,+xsave,+xsaveopt,check'
 )
 APPLESMC_OSK = 'ourhardworkbythesewordsguardedpleasedontsteal(c)AppleComputerInc'
+REPO_ROOT = Path(__file__).resolve().parents[3]
 GUEST_SCRIPT = Path(__file__).resolve().parent / 'guest' / 'run-macos-pf.sh'
 
 
@@ -196,6 +197,10 @@ def ssh_base_args(cfg: SonomaConfig) -> list[str]:
         'UserKnownHostsFile=/dev/null',
         '-o',
         'ConnectTimeout=5',
+        '-o',
+        'ServerAliveInterval=15',
+        '-o',
+        'ServerAliveCountMax=4',
         '-p',
         str(cfg.ssh_port),
     ]
@@ -246,14 +251,19 @@ def wait_for_ssh(cfg: SonomaConfig, proc: subprocess.Popen[bytes]) -> None:
     raise TimeoutError(f'macOS SSH did not become ready within {cfg.boot_timeout_seconds}s{detail}')
 
 
-def run_guest_checks(cfg: SonomaConfig) -> int:
+def run_guest_checks(
+    cfg: SonomaConfig,
+    *,
+    phase: str = 'all',
+    install_pkg: bool = True,
+) -> int:
     target = f'{cfg.ssh_user}@127.0.0.1'
     subprocess.run(
         ['scp', *scp_base_args(cfg), str(GUEST_SCRIPT), f'{target}:/tmp/run-macos-pf.sh'],
         check=True,
     )
-    remote_args = ['sudo', 'bash', '/tmp/run-macos-pf.sh']
-    if cfg.pkg_path is not None:
+    remote_args = ['sudo', 'bash', '/tmp/run-macos-pf.sh', '--phase', phase]
+    if install_pkg and cfg.pkg_path is not None:
         subprocess.run(
             ['scp', *scp_base_args(cfg), str(cfg.pkg_path), f'{target}:/tmp/rosetun.pkg'],
             check=True,
@@ -266,6 +276,83 @@ def run_guest_checks(cfg: SonomaConfig) -> int:
     return result.returncode
 
 
+def wait_for_ssh_down(cfg: SonomaConfig, proc: subprocess.Popen[bytes], timeout_seconds: int = 45) -> None:
+    deadline = time.monotonic() + timeout_seconds
+    target = f'{cfg.ssh_user}@127.0.0.1'
+    while time.monotonic() < deadline:
+        if proc.poll() is not None:
+            raise RuntimeError(f'QEMU exited during reboot with code {proc.returncode}')
+        probe = subprocess.run(
+            ['ssh', *ssh_base_args(cfg), target, 'true'],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
+        if probe.returncode != 0:
+            return
+        time.sleep(2)
+
+
+def sync_and_build_in_guest(cfg: SonomaConfig, repo_root: Path = REPO_ROOT) -> None:
+    """Sync tracked workspace sources into ~/rosetun (preserving ~/rosetun/target)
+    and build/install rosetun-helper-privileged + rosetun CLI directly inside Sonoma."""
+    target = f'{cfg.ssh_user}@127.0.0.1'
+    print('sonoma_stand.py: syncing workspace sources to Sonoma...')
+    ls_files = subprocess.run(
+        ['git', 'ls-files'],
+        cwd=repo_root,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        check=True,
+    )
+    tracked = [
+        line for line in ls_files.stdout.splitlines()
+        if line and not line.startswith('tools/docs/')
+    ]
+    tar_proc = subprocess.Popen(
+        ['tar', '-C', str(repo_root), '-czf', '-', '-T', '-'],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+    )
+    ssh_unpack = subprocess.Popen(
+        ['ssh', *ssh_base_args(cfg), target, 'mkdir -p ~/rosetun && tar -C ~/rosetun -xzf -'],
+        stdin=tar_proc.stdout,
+    )
+    assert tar_proc.stdin is not None
+    assert tar_proc.stdout is not None
+    tar_proc.stdout.close()
+    tar_proc.stdin.write(('\n'.join(tracked) + '\n').encode('utf-8'))
+    tar_proc.stdin.close()
+    unpack_rc = ssh_unpack.wait()
+    tar_rc = tar_proc.wait()
+    if tar_rc != 0 or unpack_rc != 0:
+        raise RuntimeError(f'source sync failed (tar={tar_rc}, ssh={unpack_rc})')
+
+    print('sonoma_stand.py: building rosetun-helper-privileged and rosetun inside Sonoma...')
+    build_cmd = (
+        'set -euo pipefail; '
+        'cd ~/rosetun; '
+        '"$HOME/.cargo/bin/cargo" build --release --locked -p rosetun-helper-privileged -p rosetun; '
+        'sudo /bin/launchctl bootout system/io.github.eoftgge.rosetun.helper >/dev/null 2>&1 || true; '
+        'for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do '
+        '  sudo /bin/launchctl print system/io.github.eoftgge.rosetun.helper >/dev/null 2>&1 || break; '
+        '  /bin/sleep 0.2; '
+        'done; '
+        'sudo /usr/bin/install -o root -g wheel -m 0755 '
+        '~/rosetun/target/release/rosetun-helper-privileged '
+        '/usr/local/libexec/rosetun/rosetun-helper-privileged; '
+        'sudo /usr/bin/install -o root -g wheel -m 0755 '
+        '~/rosetun/target/release/rosetun /usr/local/bin/rosetun; '
+        'sudo /bin/launchctl enable system/io.github.eoftgge.rosetun.helper >/dev/null 2>&1 || true; '
+        'sudo /bin/launchctl bootstrap system /Library/LaunchDaemons/io.github.eoftgge.rosetun.helper.plist'
+    )
+    subprocess.run(
+        ['ssh', *ssh_base_args(cfg), target, build_cmd],
+        check=True,
+    )
+
+
 def run_suite(
     cfg: SonomaConfig,
     *,
@@ -273,11 +360,17 @@ def run_suite(
     keep_overlay: bool = False,
     headless: bool = True,
     connect_running: bool = False,
+    reboot_check: bool = True,
+    skip_pkg: bool = False,
+    build: bool = False,
 ) -> int:
+    install_pkg = not skip_pkg and not build
     if connect_running:
-        if cfg.pkg_path is not None and not cfg.pkg_path.is_file():
+        if install_pkg and cfg.pkg_path is not None and not cfg.pkg_path.is_file():
             raise FileNotFoundError(f'missing macOS stand file (pkg_path): {cfg.pkg_path}')
-        return run_guest_checks(cfg)
+        if build:
+            sync_and_build_in_guest(cfg)
+        return run_guest_checks(cfg, phase='all', install_pkg=install_pkg)
 
     validate_paths(cfg)
     if dry_run:
@@ -286,6 +379,8 @@ def run_suite(
         print('Overlay command:', ' '.join(build_overlay_command(cfg, fake_overlay)))
         print('QEMU command:', ' '.join(build_qemu_command(cfg, fake_overlay, fake_vars, headless=headless)))
         print('Guest script:', GUEST_SCRIPT)
+        print('Reboot check:', reboot_check)
+        print('Build in guest:', build)
         return 0
 
     work_dir = Path(tempfile.mkdtemp(prefix='rosetun-sonoma-'))
@@ -311,8 +406,27 @@ def run_suite(
                 send_monitor_keys(monitor_socket, cfg.boot_keys)
         wait_for_ssh(cfg, proc)
 
-        rc = run_guest_checks(cfg)
+        if build:
+            sync_and_build_in_guest(cfg)
+
         target = f'{cfg.ssh_user}@127.0.0.1'
+        if reboot_check:
+            rc = run_guest_checks(cfg, phase='pre-reboot', install_pkg=install_pkg)
+            # Enabling pf + shutdown -r now inside pre-reboot terminates the pre-pf
+            # SSH TCP state (rc=255); any actual test failure exits with rc=1, and
+            # post-reboot verifies the on-disk pre-reboot marker.
+            if rc in (0, 255):
+                print('sonoma_stand.py: waiting for macOS reboot to verify boot-time Lockdown LaunchDaemon...')
+                wait_for_ssh_down(cfg, proc)
+                if cfg.boot_keys:
+                    time.sleep(cfg.boot_keys_delay_seconds)
+                    if proc.poll() is None:
+                        send_monitor_keys(monitor_socket, cfg.boot_keys)
+                wait_for_ssh(cfg, proc)
+                rc = run_guest_checks(cfg, phase='post-reboot', install_pkg=False)
+        else:
+            rc = run_guest_checks(cfg, phase='all', install_pkg=install_pkg)
+
         subprocess.run(
             ['ssh', *ssh_base_args(cfg), target, 'sudo', 'shutdown', '-h', 'now'],
             stdout=subprocess.DEVNULL,
@@ -349,6 +463,21 @@ def main(argv: list[str] | None = None) -> int:
         action='store_true',
         help='Skip launching QEMU and run checks against an already-running macOS VM on ssh_port',
     )
+    parser.add_argument(
+        '--skip-reboot',
+        action='store_true',
+        help='Skip the real macOS reboot persistence check for the boot-time Lockdown LaunchDaemon',
+    )
+    parser.add_argument(
+        '--skip-pkg',
+        action='store_true',
+        help='Skip installing pkg_path and test the binaries already present in the macOS image',
+    )
+    parser.add_argument(
+        '--build',
+        action='store_true',
+        help='Sync local workspace sources into Sonoma, build rosetun-helper-privileged + rosetun, and install them before running checks',
+    )
     args = parser.parse_args(argv)
 
     if not args.stand.is_file():
@@ -362,6 +491,9 @@ def main(argv: list[str] | None = None) -> int:
             keep_overlay=args.keep_overlay,
             headless=not args.gui,
             connect_running=args.connect_running,
+            reboot_check=not args.skip_reboot,
+            skip_pkg=args.skip_pkg,
+            build=args.build,
         )
     except (FileNotFoundError, ValueError) as error:
         raise SystemExit(f'sonoma_stand.py: {error}') from error

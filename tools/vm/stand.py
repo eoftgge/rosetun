@@ -522,6 +522,8 @@ def main(argv: list[str] | None = None) -> int:
         cmd = [sys.executable, '-B', str(repo_root / 'tools' / 'vm' / 'macos' / 'sonoma_stand.py'), '--stand', str(args.stand)]
         if args.dry_run:
             cmd.append('--dry-run')
+        if args.build:
+            cmd.append('--build')
         return subprocess.run(cmd, cwd=repo_root, check=False).returncode
 
     state_dir = Path(stand['state_root']) / args.suite
