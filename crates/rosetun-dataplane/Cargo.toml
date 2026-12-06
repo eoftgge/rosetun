@@ -17,6 +17,7 @@ rosetun-config.workspace = true
 rosetun-engine.workspace = true
 rustls.workspace = true
 rustls-native-certs = "0.8"
+webpki-roots.workspace = true
 serde_json.workspace = true
 socket2 = { version = "0.6", features = ["all"] }
 thiserror.workspace = true

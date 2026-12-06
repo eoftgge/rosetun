@@ -63,6 +63,17 @@ if [ -x /usr/local/libexec/rosetun/rosetun-helper-privileged ]; then
     /usr/local/libexec/rosetun/rosetun-helper-privileged --reset-firewall >/dev/null 2>&1 || true
 fi
 
+# Remove Rosetun's anchor hook from /etc/pf.conf so pf.conf remains valid even
+# after --purge removes /Library/Application Support/Rosetun/pf-anchor.conf.
+if [ -f /etc/pf.conf ] && /usr/bin/grep -q 'io.github.eoftgge.rosetun' /etc/pf.conf; then
+    PF_TMP=$(/usr/bin/mktemp /etc/pf.conf.rosetun-uninstall.XXXXXX)
+    /usr/bin/grep -v 'io.github.eoftgge.rosetun' /etc/pf.conf >"$PF_TMP" || true
+    /bin/chmod 0644 "$PF_TMP"
+    /usr/sbin/chown root:wheel "$PF_TMP"
+    /bin/mv "$PF_TMP" /etc/pf.conf
+    /sbin/pfctl -f /etc/pf.conf >/dev/null 2>&1 || true
+fi
+
 /bin/rm -f -- "$PLIST" "$LOCKDOWN_PLIST"
 /bin/rm -rf -- /Applications/Rosetun.app
 /bin/rm -f -- /usr/local/bin/rosetun

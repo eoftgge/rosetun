@@ -272,9 +272,13 @@ fn render_all_traffic(text: &mut String, rules: &PfRules<'_>) {
         );
     }
 
-    // Phase 2: once the tunnel interface exists, all outbound traffic through it passes.
+    // Phase 2: once the tunnel interface exists, all traffic through it passes
+    // statelessly in both directions (`no state`). macOS `pf` otherwise implies
+    // `flags S/SA keep state`, which drops `MixedTcp`'s outbound `SYN-ACK`
+    // replies on `utun*`, and Lockdown's `block drop in quick all` would drop
+    // `MixedTcp`'s injected inbound `SYN` packets.
     if let Some(tunnel) = rules.tunnel {
-        let _ = writeln!(text, "pass out quick on {} all keep state", tunnel.as_str());
+        let _ = writeln!(text, "pass quick on {} all no state", tunnel.as_str());
     }
 
     // Outbound engine workers and native dataplane / SystemProxy helper.
@@ -594,7 +598,7 @@ mod tests {
             lockdown: None,
         });
         assert!(rules.contains("pass quick on lo0 all\n"));
-        assert!(rules.contains("pass out quick on utun4 all keep state\n"));
+        assert!(rules.contains("pass quick on utun4 all no state\n"));
         assert!(rules.contains("pass out quick proto { tcp, udp } all user _rosetun keep state\n"));
         assert!(rules.ends_with("block drop out quick all\n"));
         assert!(!rules.contains("block drop in quick all"));

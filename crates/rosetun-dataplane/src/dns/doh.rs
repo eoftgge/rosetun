@@ -67,6 +67,12 @@ impl DohClient {
         let mut roots = RootCertStore::empty();
         roots.add_parsable_certificates(rustls_native_certs::load_native_certs().certs);
         if roots.is_empty() {
+            tracing::warn!(
+                "native root certificate store returned empty; falling back to bundled webpki roots"
+            );
+            roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+        }
+        if roots.is_empty() {
             return Err(DnsError::InvalidRootCertificate);
         }
         Self::with_root_store(settings, dialer, timeout, roots)
