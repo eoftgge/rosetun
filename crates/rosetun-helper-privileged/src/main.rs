@@ -413,7 +413,7 @@ fn raise_macos_file_limit() -> std::io::Result<()> {
     }
 
     let mut kernel_limit: libc::c_int = 0;
-    let mut size = std::mem::size_of_val(&kernel_limit);
+    let mut size = size_of_val(&kernel_limit);
     // SAFETY: the name is NUL-terminated, the output buffer is writable for
     // size bytes, and a null input pointer makes this a read-only request.
     if unsafe {

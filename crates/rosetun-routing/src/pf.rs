@@ -524,6 +524,10 @@ pub(crate) fn ensure_pf_conf_anchor(existing: &str) -> Option<String> {
 
 /// Removes Rosetun's anchor lines from `/etc/pf.conf`, or returns `None` if
 /// neither line was present.
+#[cfg_attr(
+    all(target_os = "macos", not(test)),
+    expect(dead_code, reason = "reserved for pf.conf cleanup")
+)]
 pub(crate) fn remove_pf_conf_anchor(existing: &str) -> Option<String> {
     let anchor_line = format!("anchor \"{ANCHOR}\"");
     let load_line = format!("load anchor \"{ANCHOR}\" from \"{ANCHOR_FILE}\"");

@@ -357,9 +357,9 @@ impl RoutingBackend for Stub {
 mod tests {
     use crate::ProtectionCapabilities;
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     #[test]
-    fn the_windows_backend_has_the_kill_switch_and_lockdown() {
+    fn the_platform_backend_has_the_kill_switch_and_lockdown() {
         assert_eq!(
             super::backend().capabilities(),
             ProtectionCapabilities {
@@ -369,7 +369,7 @@ mod tests {
         );
     }
 
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "macos")))]
     #[test]
     fn a_platform_without_routing_or_outside_the_service_has_no_protection() {
         assert_eq!(
