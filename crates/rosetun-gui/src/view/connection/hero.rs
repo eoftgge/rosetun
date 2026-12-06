@@ -433,8 +433,13 @@ pub(super) fn hero_card(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Acti
                     } else {
                         BUTTON_TEXT_GAP
                     });
-                    ui.vertical(|ui| {
-                        ui.set_min_width(ui.available_width());
+                    let right_width = ui.available_width().max(0.0);
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(right_width, 0.0),
+                        egui::Layout::top_down(egui::Align::Min),
+                        |ui| {
+                        ui.set_min_width(right_width);
+                        ui.set_max_width(right_width);
                         ui.spacing_mut().item_spacing.y = theme::space::M;
                         ui.vertical(|ui| {
                             ui.spacing_mut().item_spacing.y = theme::space::XS;

@@ -54,7 +54,7 @@ pub(crate) fn resize_edges(ui: &mut egui::Ui) {
     if !CUSTOM_FRAME || ui.input(|input| input.viewport().maximized.unwrap_or(false)) {
         return;
     }
-    for (index, (rect, direction)) in grab_areas(ui.max_rect()).into_iter().enumerate() {
+    for (index, (rect, direction)) in grab_areas(ui.ctx().content_rect()).into_iter().enumerate() {
         let response = ui.interact(rect, Id::unique(("window_resize", index)), Sense::drag());
         if response.hovered() {
             let cursor = match direction {
@@ -108,5 +108,64 @@ mod tests {
             areas[7].0,
             Rect::from_min_max(egui::pos2(1200.0 - CORNER, 780.0 - CORNER), window.max)
         );
+    }
+
+    #[test]
+    fn resize_edges_stay_reachable_on_every_screen() {
+        let mut state = crate::state::State::default();
+        state.config_ready = true;
+        state.helper_available = true;
+        state.status.state = rosetun_config::ConnectionState::Connected;
+        let window = egui::vec2(1200.0, 780.0);
+        for screen in [
+            crate::state::Screen::Connection,
+            crate::state::Screen::Traffic,
+            crate::state::Screen::Rules,
+            crate::state::Screen::Settings,
+        ] {
+            state.screen = screen;
+            let ctx = egui::Context::default();
+            crate::theme::apply(&ctx);
+            for (name, pos, expected) in [
+                ("west", egui::pos2(2.0, 390.0), egui::CursorIcon::ResizeWest),
+                (
+                    "east",
+                    egui::pos2(window.x - 2.0, 390.0),
+                    egui::CursorIcon::ResizeEast,
+                ),
+                (
+                    "north",
+                    egui::pos2(600.0, 2.0),
+                    egui::CursorIcon::ResizeNorth,
+                ),
+                (
+                    "south",
+                    egui::pos2(600.0, window.y - 2.0),
+                    egui::CursorIcon::ResizeSouth,
+                ),
+            ] {
+                let mut cursor = egui::CursorIcon::Default;
+                for _ in 0..2 {
+                    let mut output = ctx.run_ui(
+                        egui::RawInput {
+                            screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, window)),
+                            events: vec![egui::Event::PointerMoved(pos)],
+                            ..Default::default()
+                        },
+                        |ui| {
+                            crate::view::show(ui, &mut state);
+                        },
+                    );
+                    cursor = output.platform_output.cursor_icon;
+                    output.textures_delta.clear();
+                }
+                if super::CUSTOM_FRAME {
+                    assert_eq!(
+                        cursor, expected,
+                        "screen={screen:?} {name}: resize edge must match viewport bounds"
+                    );
+                }
+            }
+        }
     }
 }
