@@ -11,11 +11,15 @@ use crate::pf::{ANCHOR, ANCHOR_FILE, ensure_pf_conf_anchor, parse_enable_token};
 
 const PFCTL: &str = "/sbin/pfctl";
 const PF_CONF: &str = "/etc/pf.conf";
-const TOKEN_FILE: &str = "/Library/Application Support/Rosetun/pf.token";
+// Runtime-only enable token: lives under `/private/var/run` so a reboot
+// cannot leave a stale token that tricks `ensure_pf_enabled` into skipping
+// `pfctl -E`.
+const TOKEN_FILE: &str = "/private/var/run/rosetun/pf.token";
 const INACTIVE_ANCHOR_COMMENT: &[u8] = b"# Rosetun pf anchor inactive\n";
 
 pub(super) trait Pf: Send + Sync {
     fn preflight(&self) -> Result<(), RoutingError>;
+    fn is_enabled(&self) -> bool;
     fn apply(&self, rules: &str) -> Result<(), RoutingError>;
     fn flush(&self) -> Result<(), RoutingError>;
     fn list_anchor(&self) -> Result<Option<String>, RoutingError>;
@@ -39,6 +43,10 @@ impl Pf for SystemPf {
                 stderr.trim()
             )))
         }
+    }
+
+    fn is_enabled(&self) -> bool {
+        pf_is_enabled()
     }
 
     fn apply(&self, rules: &str) -> Result<(), RoutingError> {
@@ -161,8 +169,18 @@ fn anchor_hook_loaded_in_kernel() -> bool {
     String::from_utf8_lossy(&output.stdout).contains(&needle)
 }
 
+fn pf_is_enabled() -> bool {
+    let Ok(output) = Command::new(PFCTL).args(["-s", "info"]).output() else {
+        return false;
+    };
+    if !output.status.success() {
+        return false;
+    }
+    String::from_utf8_lossy(&output.stdout).contains("Status: Enabled")
+}
+
 fn ensure_pf_enabled() -> Result<(), RoutingError> {
-    if Path::new(TOKEN_FILE).is_file() {
+    if Path::new(TOKEN_FILE).is_file() && pf_is_enabled() {
         return Ok(());
     }
     let output = Command::new(PFCTL)

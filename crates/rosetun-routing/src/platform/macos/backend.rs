@@ -168,6 +168,10 @@ impl Anchor {
                 allow_lan: saved.allow_lan,
                 private_networks: saved.private_networks,
             });
+            shared.lockdown_lan = LanAccess {
+                private_networks: saved.private_networks,
+                ..LanAccess::default()
+            };
             shared.loaded = true;
             // Re-apply Lockdown with helper DNS permit now that the service is up.
             let rendered = render_shared(shared, &self.helper_user);
@@ -594,17 +598,24 @@ fn restore_record(path: &Path, before: Option<LockdownRules>) {
 /// record before any network is used.
 pub(crate) fn restore_at_boot() -> Result<BootRestore, RoutingError> {
     let pf = SystemPf;
-    if pf.list_anchor()?.is_some() {
+    // At macOS startup `com.apple.pfctl` loads `/etc/pf.conf` (and therefore
+    // `pf-anchor.conf`) while leaving `pf` disabled. Only treat the anchor as
+    // already in place when `pf` is actually enabled in the kernel.
+    if pf.is_enabled() && pf.list_anchor()?.is_some() {
         return Ok(BootRestore::AlreadyInPlace);
     }
     let stored = state::read(Path::new(state::STATE_FILE));
     match stored {
         Stored::Missing => Ok(BootRestore::Off),
         Stored::Saved(saved) => {
+            let boot_lan = LanAccess {
+                private_networks: saved.private_networks,
+                ..LanAccess::default()
+            };
             let rules = pf::render(&PfRules {
                 scope: ProtectionScope::AllTraffic,
                 allow_lan: saved.allow_lan,
-                lan: None,
+                lan: saved.allow_lan.then_some(&boot_lan),
                 engines: None,
                 proxy_helper: None,
                 hold: None,

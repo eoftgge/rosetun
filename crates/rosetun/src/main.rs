@@ -889,7 +889,11 @@ const LOCKDOWN_HELP: &str = "Only root changes it (sudo rosetun lockdown on|off)
 the desktop asks for an administrator password through polkit.
 reset-firewall removes it without the service, also for the next boot:
 sudo rosetun reset-firewall.";
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(target_os = "macos")]
+const LOCKDOWN_HELP: &str = "Only an administrator changes it (sudo rosetun lockdown on|off).
+reset-firewall removes it without the service, also for the next boot:
+sudo rosetun reset-firewall.";
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 const LOCKDOWN_HELP: &str = "Lockdown is not available on this system.";
 
 /// `rosetun-helper-privileged --reset-firewall` from this program's folder.
