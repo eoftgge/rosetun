@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Rosetun boot-time Lockdown LaunchDaemon for macOS.
+  Install as /Library/LaunchDaemons/io.github.eoftgge.rosetun.lockdown.plist
+  owned by root:wheel with mode 0644.
+
+  Runs once at boot (`RunAtLoad = true`, `KeepAlive = false`) to restore
+  Lockdown's `pf` anchor from `/Library/Application Support/Rosetun/lockdown`
+  before user logins. If Lockdown is off, it exits immediately with status 0.
+-->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>io.github.eoftgge.rosetun.lockdown</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/usr/local/libexec/rosetun/rosetun-helper-privileged</string>
+		<string>--restore-lockdown</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<false/>
+	<key>StandardErrorPath</key>
+	<string>/private/var/log/rosetun-lockdown.log</string>
+</dict>
+</plist>

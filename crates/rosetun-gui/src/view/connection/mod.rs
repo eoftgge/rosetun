@@ -96,7 +96,7 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) 
         ui.add_space(theme::SECTION_GAP);
     }
     if cfg!(target_os = "macos") {
-        experimental_macos_strip(ui);
+        experimental_macos_strip(ui, state);
         ui.add_space(theme::SECTION_GAP);
     } else if state.kill_switch_unavailable() && state.lockdown_unavailable() {
         protection_strip(ui, tr!("protection-unavailable-direct-traffic"));
@@ -272,10 +272,9 @@ fn protection_strip(ui: &mut egui::Ui, text: String) {
         });
 }
 
-/// Experimental macOS notice: identifies the Apple Silicon build and warns
-/// that Kill switch and Lockdown are unavailable so traffic may go direct if
-/// the tunnel drops.
-fn experimental_macos_strip(ui: &mut egui::Ui) {
+/// Experimental macOS notice: identifies the build and warns if Kill switch
+/// and Lockdown are unavailable so traffic may go direct if the tunnel drops.
+fn experimental_macos_strip(ui: &mut egui::Ui, state: &State) {
     egui::Frame::new()
         .fill(theme::palette().input)
         .stroke(egui::Stroke::new(
@@ -295,14 +294,16 @@ fn experimental_macos_strip(ui: &mut egui::Ui) {
                     )
                     .wrap(),
                 );
-                ui.add(
-                    egui::Label::new(
-                        RichText::new(tr!("protection-unavailable-direct-traffic"))
-                            .small()
-                            .color(theme::palette().text_dim),
-                    )
-                    .wrap(),
-                );
+                if state.kill_switch_unavailable() && state.lockdown_unavailable() {
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(tr!("protection-unavailable-direct-traffic"))
+                                .small()
+                                .color(theme::palette().text_dim),
+                        )
+                        .wrap(),
+                    );
+                }
             });
         });
 }
@@ -964,11 +965,10 @@ mod update_strip_tests {
                 state.protection = Some(crate::worker::FULL_PROTECTION);
                 let mut screen = crate::test_ui::TestScreen::new(egui::vec2(960.0, 640.0));
                 let texts = screen.settle(|ui| show(ui, &state, &mut Vec::new()));
-                assert_eq!(
-                    texts
+                assert!(
+                    !texts
                         .iter()
                         .any(|(text, _)| *text == tr!("protection-unavailable-direct-traffic")),
-                    cfg!(target_os = "macos"),
                     "{language:?}"
                 );
             });

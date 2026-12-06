@@ -237,6 +237,9 @@ place 0755 packaging/macos/uninstall.sh "$libexec/uninstall.sh"
 plutil -lint packaging/macos/io.github.eoftgge.rosetun.helper.plist >/dev/null
 place 0644 packaging/macos/io.github.eoftgge.rosetun.helper.plist \
     Library/LaunchDaemons/io.github.eoftgge.rosetun.helper.plist
+plutil -lint packaging/macos/io.github.eoftgge.rosetun.lockdown.plist >/dev/null
+place 0644 packaging/macos/io.github.eoftgge.rosetun.lockdown.plist \
+    Library/LaunchDaemons/io.github.eoftgge.rosetun.lockdown.plist
 
 tar -xzf "$cache/$sing_box_archive" -C "$work" "$sing_box_name/sing-box" "$sing_box_name/LICENSE"
 place 0755 "$work/$sing_box_name/sing-box" "$libexec/sing-box"

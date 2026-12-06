@@ -15,6 +15,8 @@ mod install_dir;
 mod list_store;
 #[cfg(target_os = "linux")]
 mod lockdown_linux;
+#[cfg(target_os = "macos")]
+mod lockdown_macos;
 #[cfg(windows)]
 mod log_file;
 mod log_gate;
@@ -102,10 +104,13 @@ fn runs_on_linux(mode: &Mode) -> bool {
     )
 }
 
-/// The console helper and the launchd daemon on macOS.
+/// The console helper, the launchd daemon and Lockdown's commands on macOS.
 #[cfg(target_os = "macos")]
 fn runs_on_macos(mode: &Mode) -> bool {
-    matches!(mode, Mode::Console | Mode::Service)
+    matches!(
+        mode,
+        Mode::Console | Mode::Service | Mode::ResetFirewall | Mode::RestoreLockdown
+    )
 }
 
 fn log_filter() -> tracing_subscriber::EnvFilter {
@@ -163,7 +168,7 @@ fn main() -> std::process::ExitCode {
     #[cfg(target_os = "macos")]
     if !runs_on_macos(&mode) {
         eprintln!(
-            "this command is not supported on macOS; run the helper without arguments or with --service"
+            "this command is not supported on macOS; run the helper without arguments, with --service, --reset-firewall or --restore-lockdown"
         );
         return std::process::ExitCode::from(2);
     }
@@ -236,6 +241,16 @@ fn main() -> std::process::ExitCode {
     return match mode {
         Mode::Console => run_macos(signals, false),
         Mode::Service => run_macos(signals, true),
+        Mode::ResetFirewall => lockdown_macos::reset_firewall(),
+        Mode::RestoreLockdown => {
+            tracing_subscriber::fmt()
+                .with_env_filter(tracing_subscriber::EnvFilter::new("warn"))
+                .with_writer(std::io::stderr)
+                .with_ansi(false)
+                .without_time()
+                .init();
+            lockdown_macos::restore_at_boot()
+        }
         _ => unreachable!("unsupported modes were rejected above"),
     };
 }

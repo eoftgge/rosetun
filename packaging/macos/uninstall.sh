@@ -8,6 +8,8 @@ set -euo pipefail
 
 LABEL='io.github.eoftgge.rosetun.helper'
 PLIST="/Library/LaunchDaemons/$LABEL.plist"
+LOCKDOWN_LABEL='io.github.eoftgge.rosetun.lockdown'
+LOCKDOWN_PLIST="/Library/LaunchDaemons/$LOCKDOWN_LABEL.plist"
 PKG_ID='io.github.eoftgge.rosetun'
 
 purge=false
@@ -52,12 +54,21 @@ if /bin/launchctl print "system/$LABEL" >/dev/null 2>&1; then
     done
 fi
 
-/bin/rm -f -- "$PLIST"
+if /bin/launchctl print "system/$LOCKDOWN_LABEL" >/dev/null 2>&1; then
+    /bin/launchctl bootout "system/$LOCKDOWN_LABEL" >/dev/null 2>&1 ||
+        /bin/launchctl bootout system "$LOCKDOWN_PLIST" >/dev/null 2>&1 || true
+fi
+
+if [ -x /usr/local/libexec/rosetun/rosetun-helper-privileged ]; then
+    /usr/local/libexec/rosetun/rosetun-helper-privileged --reset-firewall >/dev/null 2>&1 || true
+fi
+
+/bin/rm -f -- "$PLIST" "$LOCKDOWN_PLIST"
 /bin/rm -rf -- /Applications/Rosetun.app
 /bin/rm -f -- /usr/local/bin/rosetun
 /bin/rm -rf -- /usr/local/libexec/rosetun
 /bin/rm -rf -- /private/var/run/rosetun
-/bin/rm -f -- /private/var/log/rosetun-helper.log
+/bin/rm -f -- /private/var/log/rosetun-helper.log /private/var/log/rosetun-lockdown.log
 
 if $purge; then
     /bin/rm -rf -- '/Library/Application Support/Rosetun'
