@@ -43,6 +43,7 @@ SUITES = (
     'windows-upgrade',
     'windows-protocols',
     'windows-twohop',
+    'macos-pf',
 )
 LINUX_LAB_SUITES = {'linux-l3', 'linux-l4', 'linux-l5', 'linux-proxy'}
 LINUX_CONTENT_KEYS = {
@@ -517,6 +518,12 @@ def main(argv: list[str] | None = None) -> int:
     stand = tomllib.loads(args.stand.read_text(encoding='utf-8'))
 
     repo_root = Path(__file__).resolve().parents[2]
+    if args.suite == 'macos-pf':
+        cmd = [sys.executable, '-B', str(repo_root / 'tools' / 'vm' / 'macos' / 'sonoma_stand.py'), '--stand', str(args.stand)]
+        if args.dry_run:
+            cmd.append('--dry-run')
+        return subprocess.run(cmd, cwd=repo_root, check=False).returncode
+
     state_dir = Path(stand['state_root']) / args.suite
 
     if args.recover:

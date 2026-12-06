@@ -58,3 +58,13 @@ sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
 identifier = "lab-v5o"
 path = "/home/user/qual-images/lab-v5o.qcow2"
 sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+
+# Needed for macos-pf (existing OSX-KVM Sonoma image, run on a disposable CoW overlay):
+[macos]
+osx_kvm_dir = "/home/user/OSX-KVM"
+ssh_user = "user"
+ssh_port = 2222
+memory_mib = 4096
+vcpus = 4
+# Optional: path to a built macOS x86_64 .pkg to install before running checks.
+# pkg_path = "/home/user/rosetun-0.9.0-beta.1-macos-x86_64-experimental.pkg"

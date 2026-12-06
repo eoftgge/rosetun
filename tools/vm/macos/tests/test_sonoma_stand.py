@@ -1,0 +1,76 @@
+"""Unit tests for tools/vm/macos/sonoma_stand.py."""
+
+from __future__ import annotations
+
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+
+MACOS_DIR = Path(__file__).resolve().parents[1]
+if str(MACOS_DIR) not in sys.path:
+    sys.path.insert(0, str(MACOS_DIR))
+
+import sonoma_stand
+
+
+class SonomaStandTests(unittest.TestCase):
+    def _make_stand(self, root: Path) -> dict:
+        osx = root / 'OSX-KVM'
+        (osx / 'OpenCore').mkdir(parents=True)
+        for rel in (
+            'mac_hdd_ng.img',
+            'OpenCore/OpenCore.qcow2',
+            'OVMF_CODE_4M.fd',
+            'OVMF_VARS-1920x1080.fd',
+        ):
+            (osx / rel).write_bytes(b'stub')
+        return {
+            'macos': {
+                'osx_kvm_dir': str(osx),
+                'ssh_user': 'sandaar',
+                'ssh_port': 2222,
+                'memory_mib': 4096,
+                'vcpus': 4,
+            }
+        }
+
+    def test_loads_defaults_from_osx_kvm_dir_and_validates(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = sonoma_stand.load_macos_config(self._make_stand(Path(tmp)))
+            sonoma_stand.validate_paths(cfg)
+            self.assertEqual(cfg.hdd_image.name, 'mac_hdd_ng.img')
+            self.assertEqual(cfg.opencore_image.name, 'OpenCore.qcow2')
+            self.assertEqual(cfg.ssh_port, 2222)
+
+    def test_missing_macos_section_raises_value_error(self) -> None:
+        with self.assertRaises(ValueError):
+            sonoma_stand.load_macos_config({})
+
+    def test_builds_cow_overlay_and_headless_qemu_command(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cfg = sonoma_stand.load_macos_config(self._make_stand(root))
+            overlay = root / 'overlay.qcow2'
+            vars_copy = root / 'OVMF_VARS.fd'
+
+            ov_cmd = sonoma_stand.build_overlay_command(cfg, overlay)
+            self.assertEqual(ov_cmd[:6], ['/usr/bin/qemu-img', 'create', '-f', 'qcow2', '-F', 'qcow2'])
+            self.assertIn(str(cfg.hdd_image), ov_cmd)
+            self.assertEqual(ov_cmd[-1], str(overlay))
+
+            q_cmd = sonoma_stand.build_qemu_command(cfg, overlay, vars_copy, headless=True)
+            self.assertIn('-enable-kvm', q_cmd)
+            self.assertIn('q35', q_cmd)
+            self.assertIn('user,id=net0,hostfwd=tcp:127.0.0.1:2222-:22', q_cmd)
+            self.assertIn(f'id=MacHDD,if=none,format=qcow2,file={overlay}', q_cmd)
+            self.assertIn(f'if=pflash,format=raw,file={vars_copy}', q_cmd)
+            self.assertIn('-display', q_cmd)
+            self.assertIn('none', q_cmd)
+
+    def test_guest_script_exists(self) -> None:
+        self.assertTrue(sonoma_stand.GUEST_SCRIPT.is_file())
+
+
+if __name__ == '__main__':
+    unittest.main()
