@@ -14,7 +14,7 @@ toc_labels = { "debian-13" = "Debian 13", "macos" = "macOS" }
 
 **Linux:** amd64 with systemd, nftables and cgroup v2. Tested on Debian 13. With polkit (`pkexec`, `polkitd`) you can change Lockdown in the app; without it use `sudo rosetun lockdown on` or `sudo rosetun lockdown off`.
 
-**macOS · experimental builds:** macOS 14 Sonoma or later on Apple Silicon (`arm64`) or Intel (`x86_64`). Kill switch and Lockdown are unavailable.
+**macOS · experimental builds:** macOS 14 Sonoma or later on Apple Silicon (`arm64`) or Intel (`x86_64`). Kill switch and Lockdown work through `pf` and a boot-time `LaunchDaemon`.
 
 ## Windows {#windows}
 
@@ -99,7 +99,7 @@ The tunnel’s DNS should appear under **DNS Servers**. If it does but the looku
 
 ## macOS · experimental builds {#macos}
 
-**macOS has no kill switch or Lockdown.** If the tunnel drops, traffic goes direct. More in [macOS support](../macos/).
+Kill switch and Lockdown work through `pf` (`io.github.eoftgge.rosetun` anchor) and a boot-time `LaunchDaemon`. More in [macOS support](../macos/).
 
 {% if r?.macos_url or r?.macos_x86_64_url %}
 

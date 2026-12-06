@@ -7,12 +7,13 @@ group = "Reference"
 overview = "macOS support"
 +++
 
-**macOS · experimental builds.** Separate `.pkg` installers are available for Apple Silicon (`arm64`) and Intel (`x86_64`). Both require macOS 14 Sonoma or later. CI builds both packages. Automated failure tests on real Macs are still pending. Report problems in [Issues](https://github.com/eoftgge/rosetun/issues).
+**macOS · experimental builds.** Separate `.pkg` installers are available for Apple Silicon (`arm64`) and Intel (`x86_64`). Both require macOS 14 Sonoma or later. CI builds both packages, and automated checks for `pf` Kill Switch, Lockdown (including reboot persistence), Native TUN (`utun`), `ProcessMatch`, SystemProxy and uninstall run in a macOS Sonoma virtual machine. Testing on physical Macs and Developer ID notarization are still pending. Report problems in [Issues](https://github.com/eoftgge/rosetun/issues).
 
 ## What works {#what-works}
 
 - **Native TUN tunnel (`utun`)** inside the Rosetun service with bundled Xray and sing-box outbound workers (VLESS, VMess, Trojan, Shadowsocks, Hysteria2, TUIC v5, AnyTLS, WireGuard, REALITY, XHTTP, Xray balancers and TCP `finalmask`, TLS fragmentation, two-hop exits).
-- **`launchd` system daemon** (`io.github.eoftgge.rosetun.helper` in `/Library/LaunchDaemons/`) managing the tunnel, routes, system DNS (`SCDynamicStore`) and workers as `root`.
+- **`launchd` system daemon** (`io.github.eoftgge.rosetun.helper` in `/Library/LaunchDaemons/`) managing the tunnel, routes, system DNS (`SCDynamicStore`), the `pf` anchor and workers as `root`.
+- **Kill switch, DNS lock and Lockdown (`pf`):** enforced through a dedicated `pf` anchor (`io.github.eoftgge.rosetun`) wired into `/etc/pf.conf`, plus a boot-time `LaunchDaemon` (`io.github.eoftgge.rosetun.lockdown`) that arms Lockdown at startup before sign-in. Emergency reset without the service: `sudo rosetun reset-firewall`.
 - **Desktop app and CLI:** `Rosetun.app` in `/Applications/` and `rosetun` in `/usr/local/bin/rosetun`, including in-app `.pkg` updates verified with `minisign` and SHA-256.
 - **Routing rules:** by domain, IP, GeoIP/GeoSite, lists, rule groups and running programs.
 - **Reconnect:** automatic tunnel reconnect when the active physical interface changes (for example, between Wi-Fi and Ethernet).
@@ -20,9 +21,8 @@ overview = "macOS support"
 
 ## Protection limits {#protection-limits}
 
-- **Kill switch and Lockdown are unavailable on macOS.** Rosetun does not configure `pf` or another host firewall on macOS.
-- **If the tunnel drops or an engine restarts, traffic may go direct.** The connection screen, Settings and `rosetun status` state this explicitly.
-- If you need leak blocking when the tunnel drops or before sign-in, use Rosetun on Windows or Linux. See [Protection guarantees](../guarantees/).
+- **`pf` user-based permits:** macOS `pf` filters local sockets by POSIX user rather than by executable path (WFP) or cgroup (`nftables`), so outbound workers and the service are permitted under `root`.
+- **Third-party firewalls:** coexistence with other software managing `/etc/pf.conf` or Network Extension filters (such as Little Snitch or LuLu) has not been tested. See [Protection guarantees](../guarantees/).
 
 ## Platform notes {#platform-notes}
 

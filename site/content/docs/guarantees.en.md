@@ -45,7 +45,7 @@ The main difference: **on Windows a service crash opens the network**, because t
 
 ## macOS {#macos}
 
-In the experimental macOS builds, **kill switch and Lockdown are unavailable**. Rosetun does not configure `pf` or another host firewall. The network remains **open** in every state, so traffic may go direct if the tunnel drops or an engine restarts. [macOS support](../macos/)
+In the experimental macOS builds, **kill switch, DNS lock and Lockdown work through `pf`** (dedicated anchor `io.github.eoftgge.rosetun` in `/etc/pf.conf` and boot-time daemon `io.github.eoftgge.rosetun.lockdown`). As on Linux, the `pf` anchor outlives a service crash, and Lockdown survives restarts to block inbound and outbound traffic before sign-in. Worker permits on macOS are scoped by POSIX user (`root`) rather than by cgroup or executable path. [macOS support](../macos/)
 
 **Not tested:**
 
@@ -56,6 +56,6 @@ In the experimental macOS builds, **kill switch and Lockdown are unavailable**. 
 - going back to 0.4;
 - on Linux, **Local network** from a program that does not pick the interface itself;
 - on Linux, the window, the tray and the polkit prompt in an automated run: no matrix drives a desktop. GNOME was checked by hand; KDE Plasma was not, on Wayland or X11;
-- automated failure tests on real Macs (experimental builds).
+- automated checks on physical Mac hardware and Apple Silicon (`macos-pf` and `macos-tunnel` automated suites run in a macOS Sonoma `x86_64` virtual machine).
 
 Lockdown protects against accidental leaks: the VPN drops, the service stops, the computer boots. It does not protect against malware you run yourself. The main protection is still the kill switch.

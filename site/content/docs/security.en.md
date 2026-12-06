@@ -39,8 +39,8 @@ This page says what Rosetun protects, what counts as a vulnerability and what do
 
 - **The service socket** (`/private/var/run/rosetun/helper.sock`, `root:staff`, mode 0660): one account controlling another account's tunnel, or a program posing as the service (the client verifies the service runs as `root`).
 - **Installation and engine verification:** `/usr/local/libexec/rosetun` or installed engines writable without `root`, or the service launching an engine that fails ownership and permission verification.
-- **`/Library/Application Support/Rosetun`:** the folder or lists readable or writable without `root`.
-- Kill switch and Lockdown are not implemented on macOS; traffic going direct if the tunnel drops is a known limitation (see [macOS support](../macos/)).
+- **`/Library/Application Support/Rosetun`:** the folder, Lockdown's record, `pf-anchor.conf` or lists readable or writable without `root`; a damaged Lockdown record leaving the network open.
+- **The `pf` anchor `io.github.eoftgge.rosetun` and Lockdown `LaunchDaemon`:** traffic from a non-`root` process leaving outside the tunnel under kill switch or Lockdown, or `io.github.eoftgge.rosetun.lockdown` failing to enable `pf` at boot (see [macOS support](../macos/)).
 
 In your message, give the Rosetun version, system, connection mode, protection settings and steps to reproduce. **Collect report** (Settings → Service and log) makes a redacted report. Review it before attaching and leave out subscription links, server links, credentials and raw logs.
 

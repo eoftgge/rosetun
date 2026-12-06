@@ -8,12 +8,13 @@ group = "Справка"
 overview = "Поддержка macOS"
 +++
 
-**macOS · экспериментальные сборки.** Для Apple Silicon (`arm64`) и Intel (`x86_64`) есть отдельные пакеты `.pkg`. Оба требуют macOS 14 Sonoma или новее. CI собирает оба пакета. Автоматические проверки сбоев на реальных Mac ещё впереди. Сообщайте о проблемах в [Issues](https://github.com/eoftgge/rosetun/issues).
+**macOS · экспериментальные сборки.** Для Apple Silicon (`arm64`) и Intel (`x86_64`) есть отдельные пакеты `.pkg`. Оба требуют macOS 14 Sonoma или новее. CI собирает оба пакета, а автоматические проверки `pf` Kill Switch, Lockdown (включая перезагрузку), Native TUN (`utun`), `ProcessMatch`, SystemProxy и удаления выполняются в виртуальной машине macOS Sonoma. Проверка на реальных Mac и нотаризация Developer ID ещё впереди. Сообщайте о проблемах в [Issues](https://github.com/eoftgge/rosetun/issues).
 
 ## Что работает {#what-works}
 
 - **Нативный туннель TUN (`utun`)** в системной службе Rosetun с выходными воркерами Xray и sing-box (VLESS, VMess, Trojan, Shadowsocks, Hysteria2, TUIC v5, AnyTLS, WireGuard, REALITY, XHTTP, балансировщики Xray и TCP `finalmask`, фрагментация TLS, двухзвенные направления).
-- **Системная служба `launchd`** (`io.github.eoftgge.rosetun.helper` в `/Library/LaunchDaemons/`) управляет туннелем, маршрутами, системным DNS (`SCDynamicStore`) и воркерами от имени `root`.
+- **Системная служба `launchd`** (`io.github.eoftgge.rosetun.helper` в `/Library/LaunchDaemons/`) управляет туннелем, маршрутами, системным DNS (`SCDynamicStore`), якорем `pf` и воркерами от имени `root`.
+- **Kill switch, замок DNS и Lockdown (`pf`):** работают через выделенный якорь `pf` (`io.github.eoftgge.rosetun`), подключённый в `/etc/pf.conf`, и boot-time демон `io.github.eoftgge.rosetun.lockdown`, который поднимает Lockdown при старте macOS до входа в систему. Аварийный сброс без службы: `sudo rosetun reset-firewall`.
 - **Графическое приложение и CLI:** `Rosetun.app` в `/Applications/` и команда `rosetun` в `/usr/local/bin/rosetun`, включая обновление `.pkg` из приложения с проверкой подписи `minisign` и SHA-256.
 - **Правила маршрутизации:** по доменам, IP, GeoIP/GeoSite, спискам, группам правил и запущенным программам.
 - **Переподключение:** автоматический перезапуск туннеля при смене активного физического интерфейса (например, Wi-Fi и Ethernet).
@@ -21,9 +22,8 @@ overview = "Поддержка macOS"
 
 ## Ограничения защиты {#protection-limits}
 
-- **Kill switch и Lockdown на macOS недоступны.** Rosetun не настраивает `pf` или другой системный файрвол на macOS.
-- **При обрыве туннеля или перезапуске ядра трафик может пойти напрямую.** Экран подключения, окно настроек и `rosetun status` показывают это явно.
-- Если вам нужна защита от утечек при падении туннеля или до входа в систему, используйте Rosetun на Windows или Linux. См. [Гарантии защиты](../guarantees/).
+- **Модель разрешений `pf`:** на macOS `pf` фильтрует локальные сокеты по POSIX-пользователю, а не по пути исполняемого файла (как WFP) и не по cgroup (как `nftables`). Поэтому выходные воркеры и системная служба разрешаются по учётной записи `root`.
+- **Сторонние брандмауэры:** взаимодействие с другими программами, управляющими `/etc/pf.conf` или фильтрами Network Extension (например, Little Snitch, LuLu), не проверялось. См. [Гарантии защиты](../guarantees/).
 
 ## Особенности платформы {#platform-notes}
 

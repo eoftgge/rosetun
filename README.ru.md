@@ -37,7 +37,7 @@
 - Windows 11 (x64 / ARM64): скачайте установщик `-setup.exe` со страницы выпуска по кнопке выше. [Установка на Windows](https://eoftgge.github.io/rosetun/docs/install/#windows)
 - Debian 13 (amd64 / arm64): установите пакет `.deb`, добавьте свою учётную запись в группу `rosetun` и перезагрузите компьютер. Требования для Ubuntu и Linux Mint перечислены в руководстве. [Установка на Debian](https://eoftgge.github.io/rosetun/docs/install/#debian-13)
 - Arch Linux: соберите `rosetun-bin` по рецепту в этом репозитории. [Установка на Arch](https://eoftgge.github.io/rosetun/docs/install/#arch-linux)
-- macOS, экспериментальные сборки: выберите `.pkg` для Apple Silicon (`arm64`) или Intel (`x86_64`). Нужна macOS 14 или новее. Kill switch и Lockdown недоступны. При обрыве туннеля трафик может пойти напрямую. [Установка на macOS](https://eoftgge.github.io/rosetun/docs/install/#macos) · [Поддержка macOS](https://eoftgge.github.io/rosetun/docs/macos/)
+- macOS, экспериментальные сборки: выберите `.pkg` для Apple Silicon (`arm64`) или Intel (`x86_64`). Нужна macOS 14 или новее. Kill Switch и Lockdown работают через `pf` (якорь `io.github.eoftgge.rosetun`) и boot-time `LaunchDaemon`. [Установка на macOS](https://eoftgge.github.io/rosetun/docs/install/#macos) · [Поддержка macOS](https://eoftgge.github.io/rosetun/docs/macos/)
 
 ## Документация
 

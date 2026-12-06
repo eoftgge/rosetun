@@ -15,7 +15,7 @@ toc_labels = { "debian-13" = "Debian 13", "macos" = "macOS" }
 
 **Linux:** amd64 с systemd, nftables и cgroup v2. Проверено на Debian 13. С polkit (`pkexec`, `polkitd`) Lockdown можно менять в приложении, без него командами `sudo rosetun lockdown on` и `sudo rosetun lockdown off`.
 
-**macOS · экспериментальные сборки:** macOS 14 Sonoma или новее на Mac с Apple Silicon (`arm64`) или Intel (`x86_64`). Kill switch и Lockdown недоступны.
+**macOS · экспериментальные сборки:** macOS 14 Sonoma или новее на Mac с Apple Silicon (`arm64`) или Intel (`x86_64`). Kill switch и Lockdown работают через `pf` и boot-time `LaunchDaemon`.
 
 ## Windows {#windows}
 
@@ -100,7 +100,7 @@ timeout 5s getent ahosts example.org
 
 ## macOS · экспериментальные сборки {#macos}
 
-**На macOS нет kill switch и Lockdown.** Если туннель упадёт, трафик пойдёт напрямую. Подробнее: [Поддержка macOS](../macos/).
+Kill switch и Lockdown работают через `pf` (якорь `io.github.eoftgge.rosetun`) и boot-time `LaunchDaemon`. Подробнее: [Поддержка macOS](../macos/).
 
 {% if r?.macos_url or r?.macos_x86_64_url %}
 
