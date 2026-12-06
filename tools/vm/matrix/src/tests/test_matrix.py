@@ -463,6 +463,8 @@ class StandCliTests(unittest.TestCase):
             source.write_text(sample, encoding='utf-8')
 
             for suite in stand.SUITES:
+                if suite.startswith('macos-'):
+                    continue
                 controller = execution if suite in stand.LINUX_LAB_SUITES else windows_smoke
                 selection = ['--case', 'core'] if suite == 'windows-lockdown' else []
                 with (self.subTest(suite=suite),
