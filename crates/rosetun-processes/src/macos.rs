@@ -133,7 +133,7 @@ fn list_all_pids() -> io::Result<Vec<i32>> {
     let mut capacity = estimated.cast_unsigned() as usize + 128;
     for _ in 0..3 {
         let mut pids = vec![0i32; capacity];
-        let byte_len = c_int::try_from(pids.len().saturating_mul(std::mem::size_of::<i32>()))
+        let byte_len = c_int::try_from(pids.len().saturating_mul(size_of::<i32>()))
             .map_err(|_| io::Error::other("PID buffer exceeds c_int::MAX"))?;
         // SAFETY: `pids` is writable for `byte_len` bytes and aligned for `i32`.
         let actual = unsafe { proc_listallpids(pids.as_mut_ptr().cast(), byte_len) };
@@ -149,7 +149,7 @@ fn list_all_pids() -> io::Result<Vec<i32>> {
     }
 
     let mut pids = vec![0i32; capacity];
-    let byte_len = c_int::try_from(pids.len().saturating_mul(std::mem::size_of::<i32>()))
+    let byte_len = c_int::try_from(pids.len().saturating_mul(size_of::<i32>()))
         .map_err(|_| io::Error::other("PID buffer exceeds c_int::MAX"))?;
     // SAFETY: `pids` is writable for `byte_len` bytes and aligned for `i32`.
     let actual = unsafe { proc_listallpids(pids.as_mut_ptr().cast(), byte_len) };

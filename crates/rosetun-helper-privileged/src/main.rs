@@ -938,15 +938,19 @@ mod tests {
 
     #[cfg(target_os = "macos")]
     #[test]
-    fn macos_runs_only_the_console_and_the_service() {
+    fn macos_runs_the_console_service_and_lockdown_commands() {
         let mode = |args: &[&str]| parse_mode(args.iter().map(OsString::from)).unwrap();
-        assert!(runs_on_macos(&mode(&[])));
-        assert!(runs_on_macos(&mode(&["--service"])));
+        for args in [
+            &[][..],
+            &["--service"],
+            &["--reset-firewall"],
+            &["--restore-lockdown"],
+        ] {
+            assert!(runs_on_macos(&mode(args)), "{args:?}");
+        }
         for args in [
             &["--install-service"][..],
             &["--uninstall-service"],
-            &["--reset-firewall"],
-            &["--restore-lockdown"],
             &["--restart-for-upgrade"],
             &["--verify-install-dir", "/opt/example"],
             &["--secure-install-dir", "/opt/example"],

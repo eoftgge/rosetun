@@ -486,8 +486,8 @@ fn status_exchange_and_shutdown_policy_over_real_unix_socket() {
         panic!("expected hello response");
     };
     if cfg!(target_os = "macos") {
-        assert!(!protection.kill_switch);
-        assert!(!protection.lockdown);
+        assert!(protection.kill_switch);
+        assert!(protection.lockdown);
     }
     assert!(matches!(
         exchange(&mut service_client, 2, Request::Status),

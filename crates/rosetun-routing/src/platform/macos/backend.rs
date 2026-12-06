@@ -252,12 +252,12 @@ fn render_shared(shared: &Shared, helper_user: &PfUser) -> String {
 }
 
 #[derive(Debug)]
-pub struct PfBackend {
+pub(crate) struct PfBackend {
     anchor: Anchor,
 }
 
 impl PfBackend {
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             anchor: Anchor {
                 pf: Arc::new(SystemPf),
