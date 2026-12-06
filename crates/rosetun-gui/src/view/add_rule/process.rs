@@ -27,16 +27,6 @@ pub(super) fn process_input(
     } else if cfg!(target_os = "macos") {
         destination_note(ui, tr!("rule-app-macos-helpers"));
     }
-    let folder_id = egui::Id::unique("rule_folder_choice");
-    let folder_shown = widgets::reveal_progress(
-        ui.ctx(),
-        folder_id,
-        !dialog.chosen.is_empty(),
-        motion::reduced(),
-    );
-    widgets::reveal(ui, folder_id, folder_shown, |ui| {
-        widgets::appear(ui, folder_shown, |ui| match_mode_choice(ui, dialog));
-    });
     chosen_header(ui, dialog);
     process_list(ui, dialog, actions);
     dialog.process_rules().is_some()
@@ -67,42 +57,6 @@ fn chosen_header(ui: &mut egui::Ui, dialog: &mut AddRuleDialog) {
             );
         },
     );
-}
-
-/// "Any folder" or "Only this folder", one for every ticked program. A file chosen by its
-/// path is always for that folder, so the choice shows "Only this folder" and is unavailable
-/// while only files are ticked.
-fn match_mode_choice(ui: &mut egui::Ui, dialog: &mut AddRuleDialog) {
-    let applies = dialog.folder_setting_applies();
-    let available = applies && dialog.full_path_available();
-    let shown = if applies {
-        dialog.match_mode
-    } else {
-        ProcessMatchMode::Path
-    };
-    let choice = ui.scope(|ui| {
-        widgets::segmented(
-            ui,
-            "process_match_mode",
-            shown,
-            &[
-                (ProcessMatchMode::Name, tr!("match-any-folder")),
-                (ProcessMatchMode::Path, tr!("match-this-folder")),
-            ],
-            true,
-            available && !dialog.busy,
-        )
-    });
-    choice.response.on_hover_text(if !applies {
-        tr!("match-file-detail")
-    } else if available {
-        tr!("full-path-detail")
-    } else {
-        tr!("path-unavailable")
-    });
-    if let Some(mode) = choice.inner {
-        dialog.set_process_match_mode(mode);
-    }
 }
 
 /// The ticked programs the list does not show, then the running programs with windows, then

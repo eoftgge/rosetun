@@ -213,7 +213,7 @@ fn the_title_stands_alone_and_the_destination_says_only_through_vpn() {
         tr!("rule-kind-list"),
         tr!("where-to-route"),
         target_label(RuleTarget::Proxy),
-        tr!("temporary-only"),
+        tr!("section-advanced"),
         tr!("add"),
         tr!("cancel"),
     ] {
@@ -226,10 +226,12 @@ fn the_title_stands_alone_and_the_destination_says_only_through_vpn() {
         "{texts:?}"
     );
     dialog.editing = Some(RuleId::new("1"));
+    dialog.kind = RuleInputKind::Address;
     let (_, texts) = shown(&mut dialog, &AppConfig::default(), true, REGULAR);
     let texts: Vec<_> = texts.into_iter().map(|(text, _)| text).collect();
     assert!(texts.contains(&tr!("edit-rule")));
     assert!(texts.contains(&tr!("save")));
+    assert!(!texts.contains(&tr!("section-advanced")));
     assert!(!texts.contains(&tr!("temporary-only")));
 }
 
@@ -276,7 +278,7 @@ fn a_click_on_a_program_row_ticks_it_and_clear_selection_unticks_all() {
                         ui.ctx(),
                         &mut dialog,
                         &config,
-                        false,
+                        true,
                         0,
                         &[],
                         &mut Vec::new(),
@@ -295,15 +297,28 @@ fn a_click_on_a_program_row_ticks_it_and_clear_selection_unticks_all() {
         let texts = screen.click_text("Program0.exe", frame!());
         assert_eq!(dialog.chosen.len(), 1);
         assert!(
-            texts
+            !texts
                 .iter()
-                .any(|(text, _)| *text == tr!("match-any-folder"))
+                .any(|(text, _)| *text == tr!("match-any-folder")),
+            "folder match lives in the Advanced popover, not inline above the list"
         );
         assert!(
             texts
                 .iter()
                 .any(|(text, _)| *text == tr!("rule-list-selected", n = "1"))
         );
+        let texts = screen.click_text(&tr!("section-advanced"), frame!());
+        assert!(
+            texts
+                .iter()
+                .any(|(text, _)| *text == tr!("match-this-folder"))
+        );
+        assert!(texts.iter().any(|(text, _)| *text == tr!("temporary-only")));
+        screen.click_text(&tr!("match-this-folder"), frame!());
+        assert_eq!(dialog.match_mode, ProcessMatchMode::Path);
+        screen.click_text(&tr!("temporary-only"), frame!());
+        assert!(dialog.temporary_only);
+        screen.click_text(&tr!("section-advanced"), frame!());
         let second = i18n::process_copies("Program2.exe", 3);
         screen.click_text(&second, frame!());
         assert_eq!(dialog.chosen.len(), 2);
@@ -436,8 +451,9 @@ fn one_program_list_shows_running_programs_first_and_a_path_only_for_namesakes()
     dialog.toggle_listed(0);
     let (_, texts) = shown(&mut dialog, &AppConfig::default(), true, REGULAR);
     let texts: Vec<_> = texts.into_iter().map(|(text, _)| text).collect();
-    assert!(texts.contains(&tr!("match-any-folder")));
-    assert!(texts.contains(&tr!("match-this-folder")));
+    assert!(texts.contains(&tr!("section-advanced")));
+    assert!(!texts.contains(&tr!("match-any-folder")));
+    assert!(!texts.contains(&tr!("match-this-folder")));
     assert_eq!(
         texts.iter().filter(|text| *text == "Program0.exe").count(),
         1,

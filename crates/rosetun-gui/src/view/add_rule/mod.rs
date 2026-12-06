@@ -274,30 +274,22 @@ fn scrolled(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> bool) -> bool 
         .inner
 }
 
-/// "Send to", the destination and, for a new rule, "Temporary" at the right edge.
+/// "Send to", the destination picker, and the advanced options popover at the right edge.
 fn destination_row(
     ui: &mut egui::Ui,
     dialog: &mut AddRuleDialog,
     config: &AppConfig,
     can_temporary: bool,
 ) {
+    let show_folder = dialog.kind == RuleInputKind::Process;
+    let show_temporary = dialog.editing.is_none();
     ui.allocate_ui_with_layout(
         egui::vec2(ui.available_width(), widgets::field_height(ui)),
         egui::Layout::right_to_left(egui::Align::Center),
         |ui| {
-            if dialog.editing.is_none() {
-                let response = widgets::checkbox(
-                    ui,
-                    &mut dialog.temporary_only,
-                    tr!("temporary-only"),
-                    can_temporary && !dialog.busy,
-                );
-                if can_temporary {
-                    response.on_hover_text(tr!("temporary-dialog-hint"));
-                } else {
-                    response.on_disabled_hover_text(tr!("temporary-needs-connection"));
-                }
-                ui.add_space(theme::space::L);
+            if show_folder || show_temporary {
+                advanced_options_button(ui, dialog, can_temporary, show_folder, show_temporary);
+                ui.add_space(theme::space::M);
             }
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 ui.label(RichText::new(tr!("where-to-route")).color(theme::palette().text_muted));
@@ -306,6 +298,95 @@ fn destination_row(
             });
         },
     );
+}
+
+/// Popover panel for less-frequent rule options (folder match mode and temporary rule).
+fn advanced_options_button(
+    ui: &mut egui::Ui,
+    dialog: &mut AddRuleDialog,
+    can_temporary: bool,
+    show_folder: bool,
+    show_temporary: bool,
+) {
+    let label = tr!("section-advanced");
+    let button = widgets::outline_button_menu(ui, &label, !dialog.busy);
+    let folder_non_default = show_folder
+        && (dialog.match_mode == ProcessMatchMode::Path
+            || (!dialog.chosen.is_empty() && !dialog.folder_setting_applies()));
+    if dialog.temporary_only || folder_non_default {
+        ui.painter().circle_filled(
+            egui::pos2(button.rect.right() - 7.0, button.rect.top() + 7.0),
+            3.0,
+            theme::palette().accent_base,
+        );
+    }
+    if dialog.busy {
+        return;
+    }
+    widgets::menu_popup(&button)
+        .align(egui::RectAlign::BOTTOM_END)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .show(|ui| {
+            egui::Frame::NONE
+                .inner_margin(theme::margin::symmetric(theme::space::S, theme::space::XS))
+                .show(ui, |ui| {
+                    ui.set_width(280.0);
+                    ui.spacing_mut().item_spacing.y = theme::space::XS;
+                    if show_folder {
+                        let applies = dialog.chosen.is_empty() || dialog.folder_setting_applies();
+                        let available =
+                            applies && (dialog.chosen.is_empty() || dialog.full_path_available());
+                        let mut this_folder = if applies {
+                            dialog.match_mode == ProcessMatchMode::Path
+                        } else {
+                            true
+                        };
+                        let detail = if !applies {
+                            tr!("match-file-detail")
+                        } else if available {
+                            tr!("full-path-detail")
+                        } else {
+                            tr!("path-unavailable")
+                        };
+                        if widgets::toggle_row(
+                            ui,
+                            tr!("match-this-folder"),
+                            None,
+                            detail,
+                            &mut this_folder,
+                            available && !dialog.busy,
+                        )
+                        .changed()
+                        {
+                            dialog.set_process_match_mode(if this_folder {
+                                ProcessMatchMode::Path
+                            } else {
+                                ProcessMatchMode::Name
+                            });
+                        }
+                        if show_temporary {
+                            ui.add_space(theme::space::XS);
+                            ui.separator();
+                            ui.add_space(theme::space::XS);
+                        }
+                    }
+                    if show_temporary {
+                        let detail = if can_temporary {
+                            tr!("temporary-dialog-hint")
+                        } else {
+                            tr!("temporary-needs-connection")
+                        };
+                        widgets::toggle_row(
+                            ui,
+                            tr!("temporary-only"),
+                            None,
+                            detail,
+                            &mut dialog.temporary_only,
+                            can_temporary && !dialog.busy,
+                        );
+                    }
+                });
+        });
 }
 
 fn sentence(text: String) -> String {
