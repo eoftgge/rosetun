@@ -1,10 +1,13 @@
 use eframe::egui::{self, RichText, Stroke};
 use rosetun_config::{AppConfig, CountryCode, Exit, ExitTarget, Selection};
+use rosetun_ipc::ExitOutcome;
 
 use crate::destinations::{self, ExitNow};
 use crate::display;
 use crate::icons::{self, Icon};
-use crate::state::{Action, ExitDialog, ExitKind, State};
+use crate::state::{Action, ExitDialog, ExitKind, State, TunnelDelay};
+use crate::view::connection::exit_status;
+use crate::view::settings::delay_mode_hint;
 use crate::{i18n, theme, widgets};
 
 const CARD_HEIGHT: f32 = theme::RULE_ROW;
@@ -71,17 +74,33 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) 
             });
         },
         |ui| {
-            if header_has_add_button(state) {
-                let button = widgets::button_fill(ui, tr!("new-exit-button"), can_add);
-                if destinations::exits_full(&state.config) {
-                    button.on_disabled_hover_text(tr!(
-                        "where-exits-full",
-                        count = rosetun_ipc::MAX_EXTRA_NODES.to_string()
-                    ));
-                } else if button.clicked() {
-                    actions.push(Action::Exits(crate::state::ExitsAction::OpenNewExit));
+            let session_exits_active = state
+                .visible_status()
+                .is_some_and(|status| status.state.is_active())
+                && !state.session_exit_rows().is_empty();
+            ui.horizontal(|ui| {
+                if session_exits_active {
+                    let can_measure = !matches!(state.tunnel_delay, TunnelDelay::Measuring);
+                    let measure = widgets::outline_button_compact(ui, &tr!("delay"), can_measure)
+                        .on_hover_text(delay_mode_hint(state.config.interface.delay_mode));
+                    if measure.clicked() {
+                        actions.push(Action::Connection(
+                            crate::state::ConnectionAction::MeasureDelay,
+                        ));
+                    }
                 }
-            }
+                if header_has_add_button(state) {
+                    let button = widgets::button_fill(ui, tr!("new-exit-button"), can_add);
+                    if destinations::exits_full(&state.config) {
+                        button.on_disabled_hover_text(tr!(
+                            "where-exits-full",
+                            count = rosetun_ipc::MAX_EXTRA_NODES.to_string()
+                        ));
+                    } else if button.clicked() {
+                        actions.push(Action::Exits(crate::state::ExitsAction::OpenNewExit));
+                    }
+                }
+            });
         },
     );
     ui.add_space(theme::space::L);
@@ -109,6 +128,7 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) 
     }
     ui.add_space(theme::space::M);
     let resolved = state.resolved_exits();
+    let session_exits = state.session_exit_rows();
     egui::ScrollArea::vertical()
         .id_salt("exit_cards")
         .max_height(ui.available_height().max(320.0))
@@ -119,8 +139,12 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) 
                     .iter()
                     .find(|(id, _)| id == &exit.id)
                     .and_then(|(_, node)| node.as_ref());
+                let session_outcome = session_exits
+                    .iter()
+                    .find(|row| row.exit.is_some_and(|item| item.id == exit.id))
+                    .map(|row| row.outcome);
                 ui.push_id(&exit.id, |ui| {
-                    exit_row(ui, state, exit, node, actions);
+                    exit_row(ui, state, exit, node, session_outcome, actions);
                 });
             }
         });
@@ -131,6 +155,7 @@ fn exit_row(
     state: &State,
     exit: &Exit,
     resolved: Option<&Selection>,
+    session_outcome: Option<Option<ExitOutcome>>,
     actions: &mut Vec<Action>,
 ) -> egui::Response {
     let title = destinations::exit_path_label(&state.config, exit);
@@ -182,7 +207,12 @@ fn exit_row(
                             theme::exit(),
                         );
                     }
-                    let width = (ui.available_width() - RIGHT_WIDTH).max(100.0);
+                    let right_width = if session_outcome.is_some() {
+                        RIGHT_WIDTH + theme::space::XXL + theme::space::XXL
+                    } else {
+                        RIGHT_WIDTH
+                    };
+                    let width = (ui.available_width() - right_width).max(100.0);
                     ui.allocate_ui_with_layout(
                         egui::vec2(width, 40.0),
                         egui::Layout::top_down(egui::Align::Min),
@@ -227,6 +257,12 @@ fn exit_row(
                                     crate::state::ExitsAction::ShowExitRules(exit.id.clone()),
                                 ));
                             }
+                        }
+                        if let Some(outcome) = session_outcome {
+                            let (status, color) = exit_status(outcome);
+                            ui.add_space(theme::space::XS);
+                            ui.label(RichText::new(status).small().color(color))
+                                .on_hover_text(delay_mode_hint(state.config.interface.delay_mode));
                         }
                     });
                 },
@@ -1019,7 +1055,7 @@ mod tests {
                 egui::CentralPanel::default().show(ctx, |ui| {
                     ui.allocate_ui(egui::vec2(width, 200.0), |ui| {
                         let exit = &state.config.exits[2];
-                        rect = exit_row(ui, &state, exit, None, &mut Vec::new()).rect;
+                        rect = exit_row(ui, &state, exit, None, None, &mut Vec::new()).rect;
                     });
                 });
             });

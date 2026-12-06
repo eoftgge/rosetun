@@ -18,6 +18,7 @@ mod exits;
 mod hero;
 
 use controls::control_cards;
+pub(crate) use exits::exit_status;
 use exits::exits_card;
 use hero::hero_card;
 

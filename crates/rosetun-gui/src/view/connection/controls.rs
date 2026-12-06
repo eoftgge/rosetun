@@ -11,7 +11,7 @@ pub(super) fn control_cards(ui: &mut egui::Ui, state: &State, actions: &mut Vec<
         protection_card(ui, state, actions, 0.0);
         ui.add_space(theme::SECTION_GAP);
         rules_card(ui, state, actions, 0.0, 2);
-        exits_card(ui, state);
+        exits_card(ui, state, actions);
         return;
     }
     ui.scope(|ui| {
@@ -23,7 +23,7 @@ pub(super) fn control_cards(ui: &mut egui::Ui, state: &State, actions: &mut Vec<
                     .sizing_pass(),
             );
             protection_card(&mut left, state, &mut Vec::new(), 0.0);
-            exits_card(&mut left, state);
+            exits_card(&mut left, state, &mut Vec::new());
             let left_height = left.min_rect().height();
             let mut right = columns[1].new_child(
                 egui::UiBuilder::new()
@@ -35,7 +35,7 @@ pub(super) fn control_cards(ui: &mut egui::Ui, state: &State, actions: &mut Vec<
             let height = left_height.max(right_height);
             if has_exits {
                 protection_card(&mut columns[0], state, actions, 0.0);
-                exits_card(&mut columns[0], state);
+                exits_card(&mut columns[0], state, actions);
             } else {
                 protection_card(&mut columns[0], state, actions, height);
             }

@@ -5,14 +5,20 @@ use crate::destinations::exit_country;
 use crate::state::SessionExitRow;
 use crate::view::settings::delay_mode_hint;
 
-/// "Rules through other servers", with the gap above it: one row per exit of
-/// the running session. Returns whether the card was shown.
-pub(super) fn exits_card(ui: &mut egui::Ui, state: &State) -> bool {
+const MAX_VISIBLE_EXITS: usize = 2;
+
+/// "Rules through other servers", with the gap above it: up to
+/// `MAX_VISIBLE_EXITS` rows of the running session, with a clickable "and N
+/// more" link to the Exits list when more exits are active. Returns whether
+/// the card was shown.
+pub(super) fn exits_card(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) -> bool {
     let rows = state.session_exit_rows();
     if rows.is_empty() {
         return false;
     }
-    let country_column = rows.iter().any(|row| {
+    let visible = &rows[..rows.len().min(MAX_VISIBLE_EXITS)];
+    let remaining = rows.len().saturating_sub(MAX_VISIBLE_EXITS);
+    let country_column = visible.iter().any(|row| {
         row.exit.and_then(exit_country).is_some() || display::leading_flag(row.node).0.is_some()
     });
     ui.add_space(theme::SECTION_GAP);
@@ -21,8 +27,23 @@ pub(super) fn exits_card(ui: &mut egui::Ui, state: &State) -> bool {
         ui.colored_label(theme::palette().text_dim, tr!("connection-exits"));
         ui.add_space(theme::space::XS);
         ui.spacing_mut().item_spacing.y = theme::space::S;
-        for row in &rows {
+        for row in visible {
             exit_row(ui, state, row, country_column);
+        }
+        if remaining > 0
+            && ui
+                .add(
+                    egui::Label::new(
+                        RichText::new(i18n::more_rules(remaining))
+                            .small()
+                            .color(theme::palette().accent_light),
+                    )
+                    .sense(egui::Sense::click()),
+                )
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .clicked()
+        {
+            actions.push(Action::Exits(crate::state::ExitsAction::ShowExits));
         }
     });
     true
@@ -39,76 +60,88 @@ fn exit_row(ui: &mut egui::Ui, state: &State, row: &SessionExitRow<'_>, country_
     let actual_country = node_country
         .as_deref()
         .filter(|&code| Some(code) != country);
-    egui::Sides::new().shrink_left().spacing(16.0).show(
-        ui,
-        |ui| {
-            ui.horizontal(|ui| {
-                let badge_size = egui::Vec2::from(theme::country_badge::ROW_SIZE);
-                let slot = country_column.then(|| ui.allocate_space(egui::vec2(badge_size.x, 0.0)));
-                let text = ui.vertical(|ui| {
-                    ui.spacing_mut().item_spacing.y = 0.0;
-                    let title = row.exit.map_or_else(
-                        || tr!("connection-exit-removed"),
-                        |exit| state.text(&exit.name),
-                    );
-                    ui.add(
-                        egui::Label::new(RichText::new(title).color(theme::palette().text))
-                            .truncate(),
-                    );
-                    let flags = state.config.interface.show_country_flags;
-                    let detail_text =
-                        |name| RichText::new(name).small().color(theme::palette().text_dim);
-                    let node = widgets::country_label(
-                        detail_text(state.text(node_name)),
-                        actual_country,
-                        flags,
-                        false,
-                    );
-                    let (parent_country, parent_name) =
-                        row.via_node.map_or((None, None), |parent| {
-                            let (code, name) = display::leading_flag(parent);
-                            (code, Some(name))
-                        });
-                    let detail = if let Some(parent) = parent_name {
-                        let mut path = widgets::country_label(
-                            detail_text(format!("{} →", state.text(parent))),
-                            parent_country.as_deref(),
+    egui::Sides::new()
+        .shrink_left()
+        .spacing(theme::space::L)
+        .show(
+            ui,
+            |ui| {
+                ui.horizontal(|ui| {
+                    let badge_size = egui::Vec2::from(theme::country_badge::ROW_SIZE);
+                    let slot =
+                        country_column.then(|| ui.allocate_space(egui::vec2(badge_size.x, 0.0)));
+                    let text = ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 0.0;
+                        let title = row.exit.map_or_else(
+                            || tr!("connection-exit-removed"),
+                            |exit| state.text(&exit.name),
+                        );
+                        ui.add(
+                            egui::Label::new(RichText::new(title).color(theme::palette().text))
+                                .truncate(),
+                        );
+                        let flags = state.config.interface.show_country_flags;
+                        let detail_text =
+                            |name| RichText::new(name).small().color(theme::palette().text_dim);
+                        let node = widgets::country_label(
+                            detail_text(state.text(node_name)),
+                            actual_country,
                             flags,
                             false,
                         );
-                        path.extend_right(node);
-                        path
-                    } else {
-                        node
-                    };
-                    ui.add(egui::WidgetAtom::new(detail).wrap_mode(egui::TextWrapMode::Truncate));
+                        let (parent_country, parent_name) =
+                            row.via_node.map_or((None, None), |parent| {
+                                let (code, name) = display::leading_flag(parent);
+                                (code, Some(name))
+                            });
+                        let detail = if let Some(parent) = parent_name {
+                            let mut path = widgets::country_label(
+                                detail_text(format!("{} →", state.text(parent))),
+                                parent_country.as_deref(),
+                                flags,
+                                false,
+                            );
+                            path.extend_right(node);
+                            path
+                        } else {
+                            node
+                        };
+                        ui.add(
+                            egui::WidgetAtom::new(detail).wrap_mode(egui::TextWrapMode::Truncate),
+                        );
+                    });
+                    if let (Some((id, slot)), Some(code)) = (slot, country) {
+                        let badge = egui::Rect::from_center_size(
+                            egui::pos2(slot.center().x, text.response.rect.center().y),
+                            badge_size,
+                        );
+                        widgets::country_badge(
+                            ui,
+                            badge,
+                            code,
+                            state.config.interface.show_country_flags,
+                            false,
+                        );
+                        ui.interact(badge, id, egui::Sense::hover())
+                            .on_hover_text(code);
+                    }
                 });
-                if let (Some((id, slot)), Some(code)) = (slot, country) {
-                    let badge = egui::Rect::from_center_size(
-                        egui::pos2(slot.center().x, text.response.rect.center().y),
-                        badge_size,
-                    );
-                    widgets::country_badge(
-                        ui,
-                        badge,
-                        code,
-                        state.config.interface.show_country_flags,
-                        false,
-                    );
-                    ui.interact(badge, id, egui::Sense::hover())
-                        .on_hover_text(code);
-                }
-            });
-        },
-        |ui| {
-            ui.label(RichText::new(status).color(color))
-                .on_hover_text(delay_mode_hint(state.config.interface.delay_mode));
-        },
-    );
+            },
+            |ui| {
+                // Offset the single-line status by half the second (small) line's
+                // height so it centers vertically against the two-line left block.
+                let top_pad = ui.text_style_height(&egui::TextStyle::Small) / 2.0;
+                ui.vertical(|ui| {
+                    ui.add_space(top_pad);
+                    ui.label(RichText::new(status).color(color))
+                        .on_hover_text(delay_mode_hint(state.config.interface.delay_mode));
+                });
+            },
+        );
 }
 
 /// The delay column of a row and its colour.
-fn exit_status(outcome: Option<ExitOutcome>) -> (String, Color32) {
+pub(crate) fn exit_status(outcome: Option<ExitOutcome>) -> (String, Color32) {
     match outcome {
         Some(ExitOutcome::Probed(ProbeOutcome::Works { millis })) => (
             tr!("ping-ms", ms = millis.max(1).to_string()),
@@ -217,7 +250,7 @@ mod tests {
         let mut rect = egui::Rect::NOTHING;
         let mut output = ctx.run_ui(input(width, 640.0), |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
-                shown = exits_card(ui, state);
+                shown = exits_card(ui, state, &mut Vec::new());
                 rect = ui.min_rect();
             });
         });
@@ -254,8 +287,9 @@ mod tests {
                 .filter(|(text, color)| text == &tr!("ping-pending")
                     && *color == theme::palette().text_dim)
                 .count(),
-            3
+            MAX_VISIBLE_EXITS
         );
+        assert!(texts.iter().any(|(text, _)| text == &i18n::more_rules(1)));
     }
 
     #[test]
@@ -267,7 +301,7 @@ mod tests {
             ("DE One".to_owned(), theme::palette().text_dim),
             (tr!("ping-ms", ms = "84"), theme::palette().text),
             (tr!("connection-exit-no-answer"), theme::warning()),
-            (tr!("connection-exit-no-address"), theme::warning()),
+            (i18n::more_rules(1), theme::palette().accent_light),
         ] {
             assert!(
                 texts
@@ -292,7 +326,8 @@ mod tests {
             let ctx = egui::Context::default();
             theme::apply(&ctx);
             let mut output = ctx.run_ui(input(960.0, 640.0), |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| exits_card(ui, &state));
+                egui::CentralPanel::default()
+                    .show(ctx, |ui| exits_card(ui, &state, &mut Vec::new()));
             });
             output.textures_delta.clear();
             let line = |name: &str| {
@@ -327,21 +362,41 @@ mod tests {
                 (badge.center().y - text.center().y).abs() <= 0.5,
                 "{badge:?} {text:?}"
             );
+            let ping = line(&tr!("ping-ms", ms = "84"));
+            assert!(
+                (ping.center().y - text.center().y).abs() <= 1.0,
+                "ping not centered on exit row: {ping:?} {text:?}"
+            );
         }
     }
 
     #[test]
     fn card_fits_a_small_window() {
         let mut state = state(true, Some(delays()));
-        state.config.exits[2].name = "A very long exit name that cannot fit a narrow card".into();
+        state.config.exits[1].name = "A very long exit name that cannot fit a narrow card".into();
         for width in [360.0, 520.0] {
             let (_, texts, rect) = render(&state, width);
             assert!(rect.right() <= width + 0.5, "{rect:?} in {width}");
             assert!(
                 texts
                     .iter()
-                    .any(|(text, _)| text == &tr!("connection-exit-no-address"))
+                    .any(|(text, _)| text == &tr!("connection-exit-no-answer"))
             );
+            assert!(texts.iter().any(|(text, _)| text == &i18n::more_rules(1)));
         }
+    }
+
+    #[test]
+    fn clicking_more_exits_opens_exits_tab() {
+        let state = state(true, Some(delays()));
+        let mut actions = Vec::new();
+        let mut screen = crate::test_ui::TestScreen::new(egui::vec2(600.0, 400.0));
+        screen.click_text(&i18n::more_rules(1), |ui| {
+            exits_card(ui, &state, &mut actions);
+        });
+        assert!(matches!(
+            actions.as_slice(),
+            [Action::Exits(crate::state::ExitsAction::ShowExits)]
+        ));
     }
 }
