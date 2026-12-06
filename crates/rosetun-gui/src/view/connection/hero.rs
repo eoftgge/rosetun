@@ -438,479 +438,493 @@ pub(super) fn hero_card(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Acti
                         egui::vec2(right_width, 0.0),
                         egui::Layout::top_down(egui::Align::Min),
                         |ui| {
-                        ui.set_min_width(right_width);
-                        ui.set_max_width(right_width);
-                        ui.spacing_mut().item_spacing.y = theme::space::M;
-                        ui.vertical(|ui| {
-                            ui.spacing_mut().item_spacing.y = theme::space::XS;
-                            ui.label(
-                                RichText::new(label)
-                                    .size(theme::font::STATE_LINE)
-                                    .color(color),
-                            );
-                            let session = visible_status
-                                .and_then(|status| status.since_unix)
-                                .map_or_else(
-                                    || tr!("no-session").to_owned(),
-                                    |since| display::session_text(Some(since), display::now_unix()),
+                            ui.set_min_width(right_width);
+                            ui.set_max_width(right_width);
+                            ui.spacing_mut().item_spacing.y = theme::space::M;
+                            ui.vertical(|ui| {
+                                ui.spacing_mut().item_spacing.y = theme::space::XS;
+                                ui.label(
+                                    RichText::new(label)
+                                        .size(theme::font::STATE_LINE)
+                                        .color(color),
                                 );
-                            ui.colored_label(
-                                theme::palette().text_muted,
-                                i18n::plain_link(&tr!("session"), &session),
-                            );
-                        });
-                        if state.xhttp_without_xray() {
-                            ui.add(
-                                egui::Label::new(
-                                    RichText::new(tr!("xhttp-needs-xray")).color(theme::error()),
-                                )
-                                .wrap(),
-                            );
-                            if widgets::button_fill(
-                                ui,
-                                tr!("xhttp-connect-through-xray"),
-                                state.can_edit_settings()
-                                    && state.helper_available
-                                    && !state.operations.helper,
-                            )
-                            .clicked()
-                            {
-                                actions.push(Action::Settings(
-                                    crate::state::SettingsAction::EnableXrayAutoAndConnect,
-                                ));
-                            }
-                        }
-                        if let Some(status) = visible_status {
-                            if matches!(status.state, ConnectionState::Reconnecting)
-                                && status.reconnect_failure_kind == Some(FailureKind::NoNetwork)
-                            {
-                                ui.add(
-                                    egui::Label::new(
-                                        RichText::new(tr!("no-network-waiting-hint"))
-                                            .small()
-                                            .color(theme::palette().text_muted),
-                                    )
-                                    .wrap(),
-                                );
-                                if state.running_session_protected() {
-                                    ui.colored_label(theme::error(), tr!("no-network-protected"));
-                                }
-                            } else if status.xray_stopped
-                                && matches!(status.state, ConnectionState::Reconnecting)
-                            {
-                                ui.add(
-                                    egui::Label::new(
-                                        RichText::new(tr!("xray-reconnecting-detail"))
-                                            .small()
-                                            .color(theme::palette().text_muted),
-                                    )
-                                    .wrap(),
-                                );
-                            }
-                            if status.state.is_transitional() {
-                                if let Some(stage) = state.stage_line(display::now_unix()) {
-                                    ui.label(
-                                        RichText::new(stage.text)
-                                            .small()
-                                            .color(theme::palette().text_muted),
+                                let session = visible_status
+                                    .and_then(|status| status.since_unix)
+                                    .map_or_else(
+                                        || tr!("no-session").to_owned(),
+                                        |since| {
+                                            display::session_text(Some(since), display::now_unix())
+                                        },
                                     );
-                                    if let Some(hint) = stage.hint {
-                                        ui.add(
-                                            egui::Label::new(
-                                                RichText::new(hint)
-                                                    .small()
-                                                    .color(theme::palette().text_muted),
-                                            )
-                                            .wrap(),
-                                        );
-                                    }
-                                    ui.ctx()
-                                        .request_repaint_after(std::time::Duration::from_secs(1));
-                                }
-                                if widgets::outline_button(
+                                ui.colored_label(
+                                    theme::palette().text_muted,
+                                    i18n::plain_link(&tr!("session"), &session),
+                                );
+                            });
+                            if state.xhttp_without_xray() {
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(tr!("xhttp-needs-xray"))
+                                            .color(theme::error()),
+                                    )
+                                    .wrap(),
+                                );
+                                if widgets::button_fill(
                                     ui,
-                                    if state.cancel_in_flight {
-                                        tr!("cancelling")
-                                    } else {
-                                        tr!("cancel-connection")
-                                    },
-                                    !state.cancel_in_flight,
+                                    tr!("xhttp-connect-through-xray"),
+                                    state.can_edit_settings()
+                                        && state.helper_available
+                                        && !state.operations.helper,
                                 )
                                 .clicked()
                                 {
-                                    actions.push(Action::Connection(
-                                        crate::state::ConnectionAction::CancelConnection,
+                                    actions.push(Action::Settings(
+                                        crate::state::SettingsAction::EnableXrayAutoAndConnect,
                                     ));
                                 }
                             }
-                            if let ConnectionState::Failed { failure_kind, .. }
-                            | ConnectionState::FailedProtected { failure_kind, .. } =
-                                &status.state
-                            {
-                                ui.vertical(|ui| {
-                                    ui.spacing_mut().item_spacing.y = theme::space::M;
-                                    if let Some(kind) = failure_kind {
-                                        let (title, hint) = i18n::connection_failure(
-                                            *kind,
-                                            state.config.active_node().map(|(_, node)| node),
-                                            status.xray_use.unwrap_or(state.config.settings.xray),
-                                            state.lockdown_active(),
+                            if let Some(status) = visible_status {
+                                if matches!(status.state, ConnectionState::Reconnecting)
+                                    && status.reconnect_failure_kind == Some(FailureKind::NoNetwork)
+                                {
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new(tr!("no-network-waiting-hint"))
+                                                .small()
+                                                .color(theme::palette().text_muted),
+                                        )
+                                        .wrap(),
+                                    );
+                                    if state.running_session_protected() {
+                                        ui.colored_label(
+                                            theme::error(),
+                                            tr!("no-network-protected"),
                                         );
-                                        let response = ui.colored_label(theme::error(), title);
-                                        if let Some(details) = state.failure_details() {
-                                            response.on_hover_text(details);
-                                        }
-                                        if *kind == FailureKind::NoNetwork
-                                            && matches!(
-                                                status.state,
-                                                ConnectionState::FailedProtected { .. }
-                                            )
-                                        {
-                                            ui.colored_label(
-                                                theme::error(),
-                                                tr!("no-network-protected"),
+                                    }
+                                } else if status.xray_stopped
+                                    && matches!(status.state, ConnectionState::Reconnecting)
+                                {
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new(tr!("xray-reconnecting-detail"))
+                                                .small()
+                                                .color(theme::palette().text_muted),
+                                        )
+                                        .wrap(),
+                                    );
+                                }
+                                if status.state.is_transitional() {
+                                    if let Some(stage) = state.stage_line(display::now_unix()) {
+                                        ui.label(
+                                            RichText::new(stage.text)
+                                                .small()
+                                                .color(theme::palette().text_muted),
+                                        );
+                                        if let Some(hint) = stage.hint {
+                                            ui.add(
+                                                egui::Label::new(
+                                                    RichText::new(hint)
+                                                        .small()
+                                                        .color(theme::palette().text_muted),
+                                                )
+                                                .wrap(),
                                             );
                                         }
-                                        ui.add(
-                                            egui::Label::new(
-                                                RichText::new(hint)
-                                                    .small()
-                                                    .color(theme::palette().text_muted),
-                                            )
-                                            .wrap(),
+                                        ui.ctx().request_repaint_after(
+                                            std::time::Duration::from_secs(1),
                                         );
-                                        failure_details(ui, state, actions);
-                                        if let Some(conflicts) = &state.failure_interference {
-                                            if !conflicts.other_vpns.is_empty() {
-                                                ui.add(
-                                                    egui::Label::new(i18n::other_vpn(
-                                                        &conflict_names(
-                                                            state,
-                                                            &conflicts.other_vpns,
-                                                        ),
-                                                    ))
-                                                    .wrap(),
-                                                );
-                                            }
-                                            if !conflicts.traffic_tools.is_empty() {
-                                                ui.add(
-                                                    egui::Label::new(i18n::traffic_tool(
-                                                        &conflict_names(
-                                                            state,
-                                                            &conflicts.traffic_tools,
-                                                        ),
-                                                    ))
-                                                    .wrap(),
-                                                );
-                                            }
-                                        }
-                                    } else {
-                                        let text = if state.tunnel_held_by_windows() {
-                                            tr!("error-tunnel-held-by-windows")
+                                    }
+                                    if widgets::outline_button(
+                                        ui,
+                                        if state.cancel_in_flight {
+                                            tr!("cancelling")
                                         } else {
-                                            state.failure_details().unwrap_or_default()
-                                        };
-                                        ui.add(
-                                            egui::Label::new(
-                                                RichText::new(text).small().color(theme::error()),
-                                            )
-                                            .wrap(),
-                                        );
-                                        failure_details(ui, state, actions);
-                                    }
-                                    if let Some(warning) = &state.system_checks.failure_warning {
-                                        ui.horizontal_wrapped(|ui| {
-                                            ui.colored_label(
-                                                theme::warning(),
-                                                tr!(
-                                                    "system-check-found",
-                                                    issue = i18n::check_issue(warning)
-                                                ),
-                                            );
-                                            if ui.link(tr!("system-check-more")).clicked() {
-                                                actions.push(Action::ShowSystemChecks);
-                                            }
-                                        });
-                                    }
-                                    if state.dns_hint_for_failure() {
-                                        crate::view::settings::dns_hint(ui, actions);
-                                    }
-                                    failure_actions(ui, state, actions);
-                                });
-                            }
-                        }
-                        match server_button(ui, state) {
-                            ServerCardAction::Reveal => actions.push(Action::Subscriptions(
-                                crate::state::SubscriptionsAction::RevealServer,
-                            )),
-                            ServerCardAction::Reconnect => actions.push(Action::Connection(
-                                crate::state::ConnectionAction::Reconnect,
-                            )),
-                            ServerCardAction::None => {}
-                        }
-                        if selection_changed.is_some() {
-                            let applying = server_pending && state.operations.helper;
-                            let can_apply = server_pending && state.can_apply();
-                            let (message, country) = state.config.active_node().map_or_else(
-                                || (tr!("selection-cleared"), None),
-                                |(_, node)| {
-                                    let (country, name) = display::leading_flag(&node.name);
-                                    let name = display::drop_missing_glyphs(
-                                        ui.ctx(),
-                                        &egui::TextStyle::Body.resolve(ui.style()),
-                                        &state.text(name),
-                                    );
-                                    let message = if applying {
-                                        i18n::switching_to(&name)
-                                    } else if can_apply {
-                                        i18n::selected_not_applied(&name)
-                                    } else {
-                                        i18n::selected_pending(&name)
-                                    };
-                                    (message, country)
-                                },
-                            );
-                            ui.horizontal_wrapped(|ui| {
-                                ui.spacing_mut().item_spacing.x = 0.0;
-                                ui.add(
-                                    egui::WidgetAtom::new(widgets::country_label(
-                                        RichText::new(message)
-                                            .small()
-                                            .color(theme::palette().accent_light),
-                                        country.as_deref(),
-                                        state.config.interface.show_country_flags,
-                                        false,
-                                    ))
-                                    .wrap_mode(egui::TextWrapMode::Wrap),
-                                );
-                                if can_apply {
-                                    ui.label(
-                                        RichText::new(tr!("apply-separator"))
-                                            .small()
-                                            .color(theme::palette().accent_light),
-                                    );
-                                    let hint = tr!("apply-hint-live");
-                                    if widgets::link(ui, &tr!("apply"), true)
-                                        .on_hover_text(hint)
-                                        .clicked()
+                                            tr!("cancel-connection")
+                                        },
+                                        !state.cancel_in_flight,
+                                    )
+                                    .clicked()
                                     {
-                                        actions.push(Action::Session(
-                                            crate::state::SessionAction::Apply,
+                                        actions.push(Action::Connection(
+                                            crate::state::ConnectionAction::CancelConnection,
                                         ));
                                     }
                                 }
-                            });
-                        }
-                        let protocol = state.config.active_node().map_or_else(
-                            || tr!("ping-pending").to_owned(),
-                            |(_, node)| {
-                                i18n::node_details(
-                                    rosetun_core::node_protocol(node),
-                                    rosetun_core::node_tls(node),
-                                    rosetun_core::node_transport(node),
-                                )
-                            },
-                        );
-                        let engine = visible_status
-                            .and_then(|status| status.engine)
-                            .unwrap_or(state.config.settings.engine);
-                        let (ip, ip_color, toggle) = exit_line(&state.exit, state.exit_revealed);
-                        let is_connected = visible_status.is_some_and(|status| {
-                            matches!(status.state, ConnectionState::Connected)
-                        });
-                        let traffic_status = visible_status.filter(|status| {
-                            matches!(
-                                status.state,
-                                ConnectionState::Connected | ConnectionState::Reconnecting
-                            )
-                        });
-                        let show_ip = |ui: &mut egui::Ui, actions: &mut Vec<Action>| {
-                            metric_cell(ui, &tr!("external-ip"), |ui| {
-                                ui.horizontal(|ui| {
-                                    ui.spacing_mut().item_spacing.x = theme::space::S;
-                                    ui.add(
-                                        egui::Label::new(RichText::new(&ip).color(ip_color))
-                                            .selectable(state.exit_revealed)
-                                            .truncate(),
-                                    );
-                                    if let Some(toggle) = &toggle
-                                        && ui
-                                            .add(
-                                                egui::Label::new(
-                                                    RichText::new(toggle)
-                                                        .color(theme::palette().accent_light),
+                                if let ConnectionState::Failed { failure_kind, .. }
+                                | ConnectionState::FailedProtected { failure_kind, .. } =
+                                    &status.state
+                                {
+                                    ui.vertical(|ui| {
+                                        ui.spacing_mut().item_spacing.y = theme::space::M;
+                                        if let Some(kind) = failure_kind {
+                                            let (title, hint) = i18n::connection_failure(
+                                                *kind,
+                                                state.config.active_node().map(|(_, node)| node),
+                                                status
+                                                    .xray_use
+                                                    .unwrap_or(state.config.settings.xray),
+                                                state.lockdown_active(),
+                                            );
+                                            let response = ui.colored_label(theme::error(), title);
+                                            if let Some(details) = state.failure_details() {
+                                                response.on_hover_text(details);
+                                            }
+                                            if *kind == FailureKind::NoNetwork
+                                                && matches!(
+                                                    status.state,
+                                                    ConnectionState::FailedProtected { .. }
                                                 )
-                                                .sense(egui::Sense::click()),
-                                            )
-                                            .on_hover_cursor(egui::CursorIcon::PointingHand)
-                                            .clicked()
-                                    {
-                                        actions.push(Action::Connection(
-                                            crate::state::ConnectionAction::ToggleExitReveal,
-                                        ));
-                                    }
-                                });
-                            });
-                        };
-                        let show_delay = |ui: &mut egui::Ui, actions: &mut Vec<Action>| {
-                            metric_cell(ui, &tr!("delay"), |ui| {
-                                ui.horizontal(|ui| {
-                                    ui.spacing_mut().item_spacing.x = theme::space::XS;
-                                    let (text, color) = match state.tunnel_delay.proxy() {
-                                        Some(ProbeOutcome::Works { millis }) => (
-                                            tr!("ping-ms", ms = millis.max(1).to_string()),
-                                            theme::palette().text,
-                                        ),
-                                        Some(_) => {
-                                            (tr!("ping-no-answer").to_owned(), theme::error())
+                                            {
+                                                ui.colored_label(
+                                                    theme::error(),
+                                                    tr!("no-network-protected"),
+                                                );
+                                            }
+                                            ui.add(
+                                                egui::Label::new(
+                                                    RichText::new(hint)
+                                                        .small()
+                                                        .color(theme::palette().text_muted),
+                                                )
+                                                .wrap(),
+                                            );
+                                            failure_details(ui, state, actions);
+                                            if let Some(conflicts) = &state.failure_interference {
+                                                if !conflicts.other_vpns.is_empty() {
+                                                    ui.add(
+                                                        egui::Label::new(i18n::other_vpn(
+                                                            &conflict_names(
+                                                                state,
+                                                                &conflicts.other_vpns,
+                                                            ),
+                                                        ))
+                                                        .wrap(),
+                                                    );
+                                                }
+                                                if !conflicts.traffic_tools.is_empty() {
+                                                    ui.add(
+                                                        egui::Label::new(i18n::traffic_tool(
+                                                            &conflict_names(
+                                                                state,
+                                                                &conflicts.traffic_tools,
+                                                            ),
+                                                        ))
+                                                        .wrap(),
+                                                    );
+                                                }
+                                            }
+                                        } else {
+                                            let text = if state.tunnel_held_by_windows() {
+                                                tr!("error-tunnel-held-by-windows")
+                                            } else {
+                                                state.failure_details().unwrap_or_default()
+                                            };
+                                            ui.add(
+                                                egui::Label::new(
+                                                    RichText::new(text)
+                                                        .small()
+                                                        .color(theme::error()),
+                                                )
+                                                .wrap(),
+                                            );
+                                            failure_details(ui, state, actions);
                                         }
-                                        None => (
-                                            tr!("ping-pending").to_owned(),
-                                            theme::palette().text_dim,
-                                        ),
-                                    };
-                                    let enabled =
-                                        !matches!(state.tunnel_delay, TunnelDelay::Measuring);
-                                    let hint = crate::view::settings::delay_mode_hint(
-                                        state.config.interface.delay_mode,
+                                        if let Some(warning) = &state.system_checks.failure_warning
+                                        {
+                                            ui.horizontal_wrapped(|ui| {
+                                                ui.colored_label(
+                                                    theme::warning(),
+                                                    tr!(
+                                                        "system-check-found",
+                                                        issue = i18n::check_issue(warning)
+                                                    ),
+                                                );
+                                                if ui.link(tr!("system-check-more")).clicked() {
+                                                    actions.push(Action::ShowSystemChecks);
+                                                }
+                                            });
+                                        }
+                                        if state.dns_hint_for_failure() {
+                                            crate::view::settings::dns_hint(ui, actions);
+                                        }
+                                        failure_actions(ui, state, actions);
+                                    });
+                                }
+                            }
+                            match server_button(ui, state) {
+                                ServerCardAction::Reveal => actions.push(Action::Subscriptions(
+                                    crate::state::SubscriptionsAction::RevealServer,
+                                )),
+                                ServerCardAction::Reconnect => actions.push(Action::Connection(
+                                    crate::state::ConnectionAction::Reconnect,
+                                )),
+                                ServerCardAction::None => {}
+                            }
+                            if selection_changed.is_some() {
+                                let applying = server_pending && state.operations.helper;
+                                let can_apply = server_pending && state.can_apply();
+                                let (message, country) = state.config.active_node().map_or_else(
+                                    || (tr!("selection-cleared"), None),
+                                    |(_, node)| {
+                                        let (country, name) = display::leading_flag(&node.name);
+                                        let name = display::drop_missing_glyphs(
+                                            ui.ctx(),
+                                            &egui::TextStyle::Body.resolve(ui.style()),
+                                            &state.text(name),
+                                        );
+                                        let message = if applying {
+                                            i18n::switching_to(&name)
+                                        } else if can_apply {
+                                            i18n::selected_not_applied(&name)
+                                        } else {
+                                            i18n::selected_pending(&name)
+                                        };
+                                        (message, country)
+                                    },
+                                );
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 0.0;
+                                    ui.add(
+                                        egui::WidgetAtom::new(widgets::country_label(
+                                            RichText::new(message)
+                                                .small()
+                                                .color(theme::palette().accent_light),
+                                            country.as_deref(),
+                                            state.config.interface.show_country_flags,
+                                            false,
+                                        ))
+                                        .wrap_mode(egui::TextWrapMode::Wrap),
                                     );
-                                    let response = ui
-                                        .add(
-                                            egui::Label::new(RichText::new(text).color(color))
-                                                .sense(if enabled {
-                                                    egui::Sense::click()
-                                                } else {
-                                                    egui::Sense::hover()
-                                                }),
-                                        )
-                                        .on_hover_text(&hint);
-                                    let refresh =
-                                        if matches!(state.tunnel_delay, TunnelDelay::Done(_)) {
-                                            icons::icon_button_sized(
-                                                ui,
-                                                Icon::Refresh,
-                                                enabled,
-                                                18.0,
-                                            )
-                                            .on_hover_text(&hint)
+                                    if can_apply {
+                                        ui.label(
+                                            RichText::new(tr!("apply-separator"))
+                                                .small()
+                                                .color(theme::palette().accent_light),
+                                        );
+                                        let hint = tr!("apply-hint-live");
+                                        if widgets::link(ui, &tr!("apply"), true)
+                                            .on_hover_text(hint)
                                             .clicked()
-                                        } else {
-                                            false
-                                        };
-                                    if response.clicked() || refresh {
-                                        actions.push(Action::Connection(
-                                            crate::state::ConnectionAction::MeasureDelay,
-                                        ));
+                                        {
+                                            actions.push(Action::Session(
+                                                crate::state::SessionAction::Apply,
+                                            ));
+                                        }
                                     }
                                 });
+                            }
+                            let protocol = state.config.active_node().map_or_else(
+                                || tr!("ping-pending").to_owned(),
+                                |(_, node)| {
+                                    i18n::node_details(
+                                        rosetun_core::node_protocol(node),
+                                        rosetun_core::node_tls(node),
+                                        rosetun_core::node_transport(node),
+                                    )
+                                },
+                            );
+                            let engine = visible_status
+                                .and_then(|status| status.engine)
+                                .unwrap_or(state.config.settings.engine);
+                            let (ip, ip_color, toggle) =
+                                exit_line(&state.exit, state.exit_revealed);
+                            let is_connected = visible_status.is_some_and(|status| {
+                                matches!(status.state, ConnectionState::Connected)
                             });
-                        };
-                        let show_traffic =
-                            |ui: &mut egui::Ui,
-                             status: &rosetun_config::Status,
-                             actions: &mut Vec<Action>| {
-                                metric_cell(ui, &tr!("traffic"), |ui| {
-                                    let rates = i18n::traffic_rates(
-                                        &i18n::rate(status.traffic.down_bps),
-                                        &i18n::rate(status.traffic.up_bps),
-                                    );
-                                    if ui
-                                        .add(
-                                            egui::Label::new(rates)
-                                                .truncate()
-                                                .sense(egui::Sense::click()),
-                                        )
-                                        .on_hover_text(tr!("traffic-open-hint"))
-                                        .on_hover_cursor(egui::CursorIcon::PointingHand)
-                                        .clicked()
-                                    {
-                                        actions.push(Action::Traffic(
-                                            crate::state::TrafficAction::OpenTraffic,
-                                        ));
-                                    }
-                                });
-                            };
-                        let show_protocol_and_engine = |ui: &mut egui::Ui| {
-                            metric_cell(ui, &tr!("protocol"), |ui| {
-                                ui.vertical(|ui| {
-                                    ui.spacing_mut().item_spacing.y = theme::space::XXS;
-                                    ui.add(egui::Label::new(&protocol).truncate())
-                                        .on_hover_text(&protocol);
-                                    if visible_status.is_some_and(|status| status.xray) {
-                                        let fragmented =
-                                            visible_status.is_some_and(|status| status.fragmented);
-                                        let label = if fragmented {
-                                            tr!("fragment-engine-direct")
-                                        } else {
-                                            tr!("xray-engine-direct")
-                                        };
-                                        ui.add(
-                                            egui::Label::new(
-                                                RichText::new(label)
-                                                    .small()
-                                                    .color(theme::palette().text_dim),
-                                            )
-                                            .truncate(),
-                                        )
-                                        .on_hover_text(tr!("xray-engine-detail"));
-                                    } else {
-                                        ui.add(
-                                            egui::Label::new(
-                                                RichText::new(engine.as_str())
-                                                    .small()
-                                                    .color(theme::palette().text_dim),
-                                            )
-                                            .truncate(),
-                                        )
-                                        .on_hover_text(i18n::engine_detail(engine.as_str()));
-                                    }
-                                    if let Some(status) = visible_status {
-                                        unfragmented_note(ui, status);
-                                    }
-                                });
+                            let traffic_status = visible_status.filter(|status| {
+                                matches!(
+                                    status.state,
+                                    ConnectionState::Connected | ConnectionState::Reconnecting
+                                )
                             });
-                        };
-
-                        ui.vertical(|ui| {
-                            ui.spacing_mut().item_spacing.y = theme::space::M;
-                            let two_cols = ui.available_width() >= 300.0;
-                            if two_cols {
-                                ui.scope(|ui| {
-                                    ui.spacing_mut().item_spacing.x = theme::space::L;
-                                    ui.columns(2, |cols| {
-                                        show_ip(&mut cols[0], actions);
-                                        if is_connected {
-                                            show_delay(&mut cols[1], actions);
-                                        } else {
-                                            show_protocol_and_engine(&mut cols[1]);
+                            let show_ip = |ui: &mut egui::Ui, actions: &mut Vec<Action>| {
+                                metric_cell(ui, &tr!("external-ip"), |ui| {
+                                    ui.horizontal(|ui| {
+                                        ui.spacing_mut().item_spacing.x = theme::space::S;
+                                        ui.add(
+                                            egui::Label::new(RichText::new(&ip).color(ip_color))
+                                                .selectable(state.exit_revealed)
+                                                .truncate(),
+                                        );
+                                        if let Some(toggle) = &toggle
+                                            && ui
+                                                .add(
+                                                    egui::Label::new(
+                                                        RichText::new(toggle)
+                                                            .color(theme::palette().accent_light),
+                                                    )
+                                                    .sense(egui::Sense::click()),
+                                                )
+                                                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                                .clicked()
+                                        {
+                                            actions.push(Action::Connection(
+                                                crate::state::ConnectionAction::ToggleExitReveal,
+                                            ));
                                         }
                                     });
                                 });
-                                if is_connected {
+                            };
+                            let show_delay = |ui: &mut egui::Ui, actions: &mut Vec<Action>| {
+                                metric_cell(ui, &tr!("delay"), |ui| {
+                                    ui.horizontal(|ui| {
+                                        ui.spacing_mut().item_spacing.x = theme::space::XS;
+                                        let (text, color) = match state.tunnel_delay.proxy() {
+                                            Some(ProbeOutcome::Works { millis }) => (
+                                                tr!("ping-ms", ms = millis.max(1).to_string()),
+                                                theme::palette().text,
+                                            ),
+                                            Some(_) => {
+                                                (tr!("ping-no-answer").to_owned(), theme::error())
+                                            }
+                                            None => (
+                                                tr!("ping-pending").to_owned(),
+                                                theme::palette().text_dim,
+                                            ),
+                                        };
+                                        let enabled =
+                                            !matches!(state.tunnel_delay, TunnelDelay::Measuring);
+                                        let hint = crate::view::settings::delay_mode_hint(
+                                            state.config.interface.delay_mode,
+                                        );
+                                        let response = ui
+                                            .add(
+                                                egui::Label::new(RichText::new(text).color(color))
+                                                    .sense(if enabled {
+                                                        egui::Sense::click()
+                                                    } else {
+                                                        egui::Sense::hover()
+                                                    }),
+                                            )
+                                            .on_hover_text(&hint);
+                                        let refresh =
+                                            if matches!(state.tunnel_delay, TunnelDelay::Done(_)) {
+                                                icons::icon_button_sized(
+                                                    ui,
+                                                    Icon::Refresh,
+                                                    enabled,
+                                                    18.0,
+                                                )
+                                                .on_hover_text(&hint)
+                                                .clicked()
+                                            } else {
+                                                false
+                                            };
+                                        if response.clicked() || refresh {
+                                            actions.push(Action::Connection(
+                                                crate::state::ConnectionAction::MeasureDelay,
+                                            ));
+                                        }
+                                    });
+                                });
+                            };
+                            let show_traffic =
+                                |ui: &mut egui::Ui,
+                                 status: &rosetun_config::Status,
+                                 actions: &mut Vec<Action>| {
+                                    metric_cell(ui, &tr!("traffic"), |ui| {
+                                        let rates = i18n::traffic_rates(
+                                            &i18n::rate(status.traffic.down_bps),
+                                            &i18n::rate(status.traffic.up_bps),
+                                        );
+                                        if ui
+                                            .add(
+                                                egui::Label::new(rates)
+                                                    .truncate()
+                                                    .sense(egui::Sense::click()),
+                                            )
+                                            .on_hover_text(tr!("traffic-open-hint"))
+                                            .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                            .clicked()
+                                        {
+                                            actions.push(Action::Traffic(
+                                                crate::state::TrafficAction::OpenTraffic,
+                                            ));
+                                        }
+                                    });
+                                };
+                            let show_protocol_and_engine = |ui: &mut egui::Ui| {
+                                metric_cell(ui, &tr!("protocol"), |ui| {
+                                    ui.vertical(|ui| {
+                                        ui.spacing_mut().item_spacing.y = theme::space::XXS;
+                                        ui.add(egui::Label::new(&protocol).truncate())
+                                            .on_hover_text(&protocol);
+                                        if visible_status.is_some_and(|status| status.xray) {
+                                            let fragmented = visible_status
+                                                .is_some_and(|status| status.fragmented);
+                                            let label = if fragmented {
+                                                tr!("fragment-engine-direct")
+                                            } else {
+                                                tr!("xray-engine-direct")
+                                            };
+                                            ui.add(
+                                                egui::Label::new(
+                                                    RichText::new(label)
+                                                        .small()
+                                                        .color(theme::palette().text_dim),
+                                                )
+                                                .truncate(),
+                                            )
+                                            .on_hover_text(tr!("xray-engine-detail"));
+                                        } else {
+                                            ui.add(
+                                                egui::Label::new(
+                                                    RichText::new(engine.as_str())
+                                                        .small()
+                                                        .color(theme::palette().text_dim),
+                                                )
+                                                .truncate(),
+                                            )
+                                            .on_hover_text(i18n::engine_detail(engine.as_str()));
+                                        }
+                                        if let Some(status) = visible_status {
+                                            unfragmented_note(ui, status);
+                                        }
+                                    });
+                                });
+                            };
+
+                            ui.vertical(|ui| {
+                                ui.spacing_mut().item_spacing.y = theme::space::M;
+                                let two_cols = ui.available_width() >= 300.0;
+                                if two_cols {
                                     ui.scope(|ui| {
                                         ui.spacing_mut().item_spacing.x = theme::space::L;
                                         ui.columns(2, |cols| {
-                                            if let Some(status) = traffic_status {
-                                                show_traffic(&mut cols[0], status, actions);
+                                            show_ip(&mut cols[0], actions);
+                                            if is_connected {
+                                                show_delay(&mut cols[1], actions);
+                                            } else {
+                                                show_protocol_and_engine(&mut cols[1]);
                                             }
-                                            show_protocol_and_engine(&mut cols[1]);
                                         });
                                     });
-                                } else if let Some(status) = traffic_status {
-                                    show_traffic(ui, status, actions);
+                                    if is_connected {
+                                        ui.scope(|ui| {
+                                            ui.spacing_mut().item_spacing.x = theme::space::L;
+                                            ui.columns(2, |cols| {
+                                                if let Some(status) = traffic_status {
+                                                    show_traffic(&mut cols[0], status, actions);
+                                                }
+                                                show_protocol_and_engine(&mut cols[1]);
+                                            });
+                                        });
+                                    } else if let Some(status) = traffic_status {
+                                        show_traffic(ui, status, actions);
+                                    }
+                                } else {
+                                    show_ip(ui, actions);
+                                    if is_connected {
+                                        show_delay(ui, actions);
+                                    }
+                                    if let Some(status) = traffic_status {
+                                        show_traffic(ui, status, actions);
+                                    }
+                                    show_protocol_and_engine(ui);
                                 }
-                            } else {
-                                show_ip(ui, actions);
-                                if is_connected {
-                                    show_delay(ui, actions);
-                                }
-                                if let Some(status) = traffic_status {
-                                    show_traffic(ui, status, actions);
-                                }
-                                show_protocol_and_engine(ui);
-                            }
-                        });
-                    });
+                            });
+                        },
+                    );
                 },
             );
         });

@@ -45,7 +45,11 @@ pub(crate) fn pending_notice(
 /// Measures the inner content size of a bottom notice so its `Area` can be
 /// centered on the very first frame after appearing or changing text without
 /// waiting a frame for `Area`'s cached size to catch up.
-fn measure_notice_size(ctx: &egui::Context, text: &str, actions: &[NoticeAction<'_>]) -> egui::Vec2 {
+fn measure_notice_size(
+    ctx: &egui::Context,
+    text: &str,
+    actions: &[NoticeAction<'_>],
+) -> egui::Vec2 {
     let body_font = egui::FontId::proportional(theme::font::BODY);
     let link_font = theme::font::semibold(theme::font::BODY);
     let min_height = ctx.global_style().spacing.interact_size.y.max(14.0);

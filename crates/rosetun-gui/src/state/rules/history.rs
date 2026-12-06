@@ -283,7 +283,12 @@ impl State {
     pub(crate) fn rule_history_transition_pending(&self) -> bool {
         matches!(
             self.rules.history.pending,
-            Some(Pending::Edit { notice: Some(_), .. } | Pending::Restore { .. })
+            Some(
+                Pending::Edit {
+                    notice: Some(_),
+                    ..
+                } | Pending::Restore { .. }
+            )
         )
     }
 
