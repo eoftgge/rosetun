@@ -163,19 +163,11 @@ impl LanSegment {
     }
 
     /// The physical adapters that are up, in a stable order.
-    #[cfg_attr(
-        not(any(windows, target_os = "linux", test)),
-        expect(dead_code, reason = "only WFP and nftables use it")
-    )]
     pub(crate) fn interfaces(&self) -> &[InterfaceId] {
         &self.interfaces
     }
 
     /// The name of one of the segment's adapters, where the platform gave one.
-    #[cfg_attr(
-        not(target_os = "linux"),
-        expect(dead_code, reason = "only nftables matches by name")
-    )]
     pub(crate) fn interface_name(&self, interface: InterfaceId) -> Option<&str> {
         self.names
             .iter()

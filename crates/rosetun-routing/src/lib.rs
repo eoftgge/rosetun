@@ -4,6 +4,7 @@ pub mod errors;
 pub mod lan;
 #[cfg(target_os = "linux")]
 mod nftables;
+pub mod pf;
 pub mod platform;
 mod route;
 pub mod upgrade_hold;
@@ -46,14 +47,14 @@ pub mod lockdown {
         crate::platform::lockdown_disable()
     }
 
-    /// Linux, at boot: Lockdown's set from its record, before any network.
-    #[cfg(target_os = "linux")]
+    /// Linux/macOS, at boot: Lockdown's firewall rules from its record, before any network.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     pub fn restore_at_boot() -> Result<crate::BootRestore, RoutingError> {
         crate::platform::restore_at_boot()
     }
 
-    /// Linux, `reset-firewall`: removes the table and Lockdown's record.
-    #[cfg(target_os = "linux")]
+    /// Linux/macOS, `reset-firewall`: removes Rosetun's firewall rules and Lockdown's record.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     pub fn reset_firewall() -> Result<crate::FirewallReset, RoutingError> {
         crate::platform::reset_firewall()
     }
@@ -67,8 +68,8 @@ pub struct RouteRelease {
     pub failure: Option<u32>,
 }
 
-/// What the boot unit did (Linux).
-#[cfg(target_os = "linux")]
+/// What the boot unit did (Linux/macOS).
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BootRestore {
     /// No record: Lockdown is off.
@@ -85,8 +86,8 @@ pub enum BootRestore {
     AlreadyInPlace,
 }
 
-/// What `reset-firewall` removed (Linux).
-#[cfg(target_os = "linux")]
+/// What `reset-firewall` removed (Linux/macOS).
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FirewallReset {
     pub table: bool,

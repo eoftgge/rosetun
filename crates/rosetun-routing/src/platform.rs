@@ -7,7 +7,7 @@ mod windows;
 #[cfg(windows)]
 pub use windows::NativeTunGuard;
 
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 use crate::{ProtectionCapabilities, RoutingBackend, RoutingError, RoutingGuard, RoutingPlan};
 
 /// The platform's backend. On Linux it offers no protection: only the
@@ -23,7 +23,12 @@ pub fn backend() -> Box<dyn crate::RoutingBackend> {
         backend_with_cgroups(Err(linux::NOT_THE_SERVICE.to_owned()))
     }
 
-    #[cfg(not(any(windows, target_os = "linux")))]
+    #[cfg(target_os = "macos")]
+    {
+        Box::new(macos::PfBackend::new())
+    }
+
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
     {
         Box::new(Stub {
             name: PLATFORM_NAME,
@@ -40,14 +45,28 @@ pub fn backend_with_cgroups(
     Box::new(linux::NftBackend::new(leaves))
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(super) fn restore_at_boot() -> Result<crate::BootRestore, crate::RoutingError> {
-    linux::restore_at_boot()
+    #[cfg(target_os = "linux")]
+    {
+        linux::restore_at_boot()
+    }
+    #[cfg(target_os = "macos")]
+    {
+        macos::restore_at_boot()
+    }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(super) fn reset_firewall() -> Result<crate::FirewallReset, crate::RoutingError> {
-    linux::reset_firewall()
+    #[cfg(target_os = "linux")]
+    {
+        linux::reset_firewall()
+    }
+    #[cfg(target_os = "macos")]
+    {
+        macos::reset_firewall()
+    }
 }
 
 /// Whether Windows still has the adapter with this alias.
@@ -220,7 +239,11 @@ pub(super) fn lockdown_status() -> Result<crate::LockdownStatus, crate::RoutingE
     {
         windows::lockdown::status()
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        macos::lockdown_status()
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         Err(crate::RoutingError::Unsupported)
     }
@@ -234,7 +257,11 @@ pub(super) fn lockdown_enable(
     {
         windows::lockdown::enable(lan, apps)
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        macos::lockdown_enable(lan, apps)
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         let _ = (lan, apps);
         Err(crate::RoutingError::Unsupported)
@@ -246,7 +273,11 @@ pub(super) fn lockdown_disable() -> Result<bool, crate::RoutingError> {
     {
         windows::lockdown::disable()
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        macos::lockdown_disable()
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         Err(crate::RoutingError::Unsupported)
     }
@@ -290,16 +321,16 @@ pub(super) fn hold_end() -> Result<(), crate::RoutingError> {
     }
 }
 
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 const PLATFORM_NAME: &str = "unsupported";
 
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 #[derive(Debug)]
 struct Stub {
     name: &'static str,
 }
 
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 impl RoutingBackend for Stub {
     fn name(&self) -> &'static str {
         self.name
