@@ -666,12 +666,14 @@ fn pending_apply_notice_shows_apply_before_revert_in_bottom_pill() {
     let shown = screen.settle(|ui| {
         show_apply_notice(
             ui.ctx(),
-            true,
-            true,
-            true,
-            true,
-            "hint",
-            false,
+            ApplyNoticeOptions {
+                show_apply: true,
+                apply_enabled: true,
+                show_revert: true,
+                revert_enabled: true,
+                apply_hint: "hint",
+                reduce_motion: false,
+            },
             &mut actions,
         );
     });
@@ -689,12 +691,14 @@ fn pending_apply_notice_shows_apply_before_revert_in_bottom_pill() {
     screen.click_text(&tr!("apply-now"), |ui| {
         show_apply_notice(
             ui.ctx(),
-            true,
-            true,
-            true,
-            true,
-            "hint",
-            false,
+            ApplyNoticeOptions {
+                show_apply: true,
+                apply_enabled: true,
+                show_revert: true,
+                revert_enabled: true,
+                apply_hint: "hint",
+                reduce_motion: false,
+            },
             &mut actions,
         );
     });
@@ -707,12 +711,14 @@ fn pending_apply_notice_shows_apply_before_revert_in_bottom_pill() {
     let shown = screen.settle(|ui| {
         show_apply_notice(
             ui.ctx(),
-            false,
-            false,
-            false,
-            false,
-            "hint",
-            false,
+            ApplyNoticeOptions {
+                show_apply: false,
+                apply_enabled: false,
+                show_revert: false,
+                revert_enabled: false,
+                apply_hint: "hint",
+                reduce_motion: false,
+            },
             &mut actions,
         );
     });

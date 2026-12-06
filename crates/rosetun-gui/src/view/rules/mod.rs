@@ -215,28 +215,34 @@ fn pending_apply_notice(ctx: &egui::Context, state: &State, actions: &mut Vec<Ac
     let apply_hint = tr!("apply-hint-live");
     show_apply_notice(
         ctx,
-        state.can_show_apply(),
-        state.can_apply(),
-        state.can_show_revert_rules(),
-        state.can_revert_rules(),
-        &apply_hint,
-        state.config.interface.reduce_motion,
+        ApplyNoticeOptions {
+            show_apply: state.can_show_apply(),
+            apply_enabled: state.can_apply(),
+            show_revert: state.can_show_revert_rules(),
+            revert_enabled: state.can_revert_rules(),
+            apply_hint: &apply_hint,
+            reduce_motion: state.config.interface.reduce_motion,
+        },
         actions,
     );
     true
 }
 
-fn show_apply_notice(
-    ctx: &egui::Context,
+struct ApplyNoticeOptions<'a> {
     show_apply: bool,
     apply_enabled: bool,
     show_revert: bool,
     revert_enabled: bool,
-    apply_hint: &str,
+    apply_hint: &'a str,
     reduce_motion: bool,
+}
+
+fn show_apply_notice(
+    ctx: &egui::Context,
+    options: ApplyNoticeOptions<'_>,
     actions: &mut Vec<Action>,
 ) {
-    let text = if show_apply {
+    let text = if options.show_apply {
         tr!("apply-on-leave")
     } else {
         tr!("next-connect")
@@ -244,15 +250,15 @@ fn show_apply_notice(
     let apply_now = tr!("apply-now");
     let revert = tr!("revert-rules");
     let revert_hint = tr!("revert-rules-hint");
-    let apply = show_apply.then_some(widgets::NoticeAction {
+    let apply = options.show_apply.then_some(widgets::NoticeAction {
         label: &apply_now,
-        hint: Some(apply_hint),
-        enabled: apply_enabled,
+        hint: Some(options.apply_hint),
+        enabled: options.apply_enabled,
     });
-    let secondary = show_revert.then_some(widgets::NoticeAction {
+    let secondary = options.show_revert.then_some(widgets::NoticeAction {
         label: &revert,
         hint: Some(&revert_hint),
-        enabled: revert_enabled,
+        enabled: options.revert_enabled,
     });
     match widgets::pending_notice(
         ctx,
@@ -261,7 +267,7 @@ fn show_apply_notice(
             apply,
             secondary,
         }),
-        reduce_motion,
+        options.reduce_motion,
     ) {
         Some(widgets::PendingNoticeClick::Apply) => {
             actions.push(Action::Session(crate::state::SessionAction::Apply));
