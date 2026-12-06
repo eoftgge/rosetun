@@ -62,13 +62,14 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &mut State, actions: &mut Vec<Actio
 }
 
 fn settings_pending_notice(ctx: &egui::Context, state: &State, actions: &mut Vec<Action>) {
+    let reduce_motion = state.config.interface.reduce_motion;
     if state.settings_have_live_apply() {
         let text = tr!("apply-on-leave");
         let apply_now = tr!("apply-now");
         let apply_hint = tr!("apply-hint-live");
         if widgets::pending_notice(
             ctx,
-            widgets::PendingNotice {
+            Some(widgets::PendingNotice {
                 text: &text,
                 apply: Some(widgets::NoticeAction {
                     label: &apply_now,
@@ -76,25 +77,39 @@ fn settings_pending_notice(ctx: &egui::Context, state: &State, actions: &mut Vec
                     enabled: true,
                 }),
                 secondary: None,
-            },
+            }),
+            reduce_motion,
         ) == Some(widgets::PendingNoticeClick::Apply)
         {
             actions.push(Action::Session(crate::state::SessionAction::Apply));
         }
         return;
     }
-    if !state.settings_need_reconnect() {
+    if state.settings_need_reconnect() {
+        let text = tr!("next-connect");
+        let reconnect_label = tr!("reconnect");
+        let reconnect_hint = tr!("reconnect-hint");
+        if widgets::pending_notice(
+            ctx,
+            Some(widgets::PendingNotice {
+                text: &text,
+                apply: Some(widgets::NoticeAction {
+                    label: &reconnect_label,
+                    hint: Some(&reconnect_hint),
+                    enabled: state.can_reconnect(),
+                }),
+                secondary: None,
+            }),
+            reduce_motion,
+        ) == Some(widgets::PendingNoticeClick::Apply)
+        {
+            actions.push(Action::Connection(
+                crate::state::ConnectionAction::Reconnect,
+            ));
+        }
         return;
     }
-    let text = tr!("next-connect");
-    widgets::pending_notice(
-        ctx,
-        widgets::PendingNotice {
-            text: &text,
-            apply: None,
-            secondary: None,
-        },
-    );
+    widgets::pending_notice(ctx, None, reduce_motion);
 }
 
 fn general(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) {

@@ -664,7 +664,16 @@ fn pending_apply_notice_shows_apply_before_revert_in_bottom_pill() {
     let mut screen = crate::test_ui::TestScreen::new(egui::vec2(960.0, 640.0));
     let mut actions = Vec::new();
     let shown = screen.settle(|ui| {
-        show_apply_notice(ui.ctx(), true, true, true, true, "hint", &mut actions);
+        show_apply_notice(
+            ui.ctx(),
+            true,
+            true,
+            true,
+            true,
+            "hint",
+            false,
+            &mut actions,
+        );
     });
     let left = |label: String| {
         shown
@@ -678,7 +687,16 @@ fn pending_apply_notice_shows_apply_before_revert_in_bottom_pill() {
     assert!(left(tr!("apply-now")) < left(tr!("revert-rules")));
 
     screen.click_text(&tr!("apply-now"), |ui| {
-        show_apply_notice(ui.ctx(), true, true, true, true, "hint", &mut actions);
+        show_apply_notice(
+            ui.ctx(),
+            true,
+            true,
+            true,
+            true,
+            "hint",
+            false,
+            &mut actions,
+        );
     });
     assert!(matches!(
         actions.as_slice(),
@@ -687,7 +705,16 @@ fn pending_apply_notice_shows_apply_before_revert_in_bottom_pill() {
 
     actions.clear();
     let shown = screen.settle(|ui| {
-        show_apply_notice(ui.ctx(), false, false, false, false, "hint", &mut actions);
+        show_apply_notice(
+            ui.ctx(),
+            false,
+            false,
+            false,
+            false,
+            "hint",
+            false,
+            &mut actions,
+        );
     });
     assert!(shown.iter().any(|(text, _)| *text == tr!("next-connect")));
     assert!(!shown.iter().any(|(text, _)| *text == tr!("apply-now")));

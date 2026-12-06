@@ -1,7 +1,7 @@
 use eframe::egui::{self, RichText};
 
 use super::{link_body, modal_frame};
-use crate::theme;
+use crate::{motion, theme};
 
 pub(crate) struct NoticeAction<'a> {
     pub(crate) label: &'a str,
@@ -24,11 +24,30 @@ pub(crate) struct PendingNotice<'a> {
 }
 
 const BOTTOM_NOTICE_ID: &str = "bottom_action_notice";
+const NOTICE_SLIDE_OFFSET: f32 = theme::space::M;
+
+#[derive(Clone)]
+struct CachedAction {
+    label: String,
+    hint: Option<String>,
+}
+
+#[derive(Clone)]
+struct CachedNotice {
+    text: String,
+    actions: Vec<CachedAction>,
+    last_frame: u64,
+}
 
 pub(crate) fn pending_notice(
     ctx: &egui::Context,
-    notice: PendingNotice<'_>,
+    notice: Option<PendingNotice<'_>>,
+    reduce_motion: bool,
 ) -> Option<PendingNoticeClick> {
+    let Some(notice) = notice else {
+        let _ = action_notice(ctx, BOTTOM_NOTICE_ID, None, reduce_motion);
+        return None;
+    };
     let mut actions = Vec::with_capacity(2);
     let mut slots = Vec::with_capacity(2);
     if let Some(apply) = notice.apply {
@@ -39,7 +58,13 @@ pub(crate) fn pending_notice(
         actions.push(secondary);
         slots.push(PendingNoticeClick::Secondary);
     }
-    action_notice(ctx, BOTTOM_NOTICE_ID, notice.text, &actions).map(|index| slots[index])
+    action_notice(
+        ctx,
+        BOTTOM_NOTICE_ID,
+        Some((notice.text, &actions)),
+        reduce_motion,
+    )
+    .map(|index| slots[index])
 }
 
 /// Measures the inner content size of a bottom notice so its `Area` can be
@@ -75,28 +100,109 @@ fn measure_notice_size(
 }
 
 /// A short notice at the bottom of the window with actions after it, as
-/// "Rule deleted · Undo · Apply". Returns the index of the clicked action.
+/// "Rule deleted · Undo · Apply". Smoothly fades and slides in on appear and
+/// out when `content` becomes `None`. Returns the index of the clicked action.
 fn action_notice(
     ctx: &egui::Context,
     id: &str,
-    text: &str,
-    actions: &[NoticeAction<'_>],
+    content: Option<(&str, &[NoticeAction<'_>])>,
+    reduce_motion: bool,
 ) -> Option<usize> {
+    let base_id = egui::Id::unique(id);
+    let anim_id = base_id.with("visibility");
+    let cache_id = base_id.with("cache");
+    let frame_nr = ctx.cumulative_frame_nr();
+    let duration = motion::duration(motion::NORMAL, reduce_motion);
+
+    let (visible, cached_fallback) = match content {
+        Some((text, actions)) => {
+            let snapshot = CachedNotice {
+                text: text.to_owned(),
+                actions: actions
+                    .iter()
+                    .map(|action| CachedAction {
+                        label: action.label.to_owned(),
+                        hint: action.hint.map(str::to_owned),
+                    })
+                    .collect(),
+                last_frame: frame_nr,
+            };
+            ctx.data_mut(|data| data.insert_temp(cache_id, snapshot));
+            (true, None)
+        }
+        None => {
+            let stored = ctx.data(|data| data.get_temp::<CachedNotice>(cache_id));
+            match stored {
+                Some(mut cached) if frame_nr <= cached.last_frame.saturating_add(1) => {
+                    cached.last_frame = frame_nr;
+                    ctx.data_mut(|data| data.insert_temp(cache_id, cached.clone()));
+                    (false, Some(cached))
+                }
+                _ => {
+                    ctx.data_mut(|data| data.remove::<CachedNotice>(cache_id));
+                    let _ = ctx.animate_bool_with_time_and_easing(
+                        anim_id,
+                        false,
+                        0.0,
+                        motion::ease_out,
+                    );
+                    return None;
+                }
+            }
+        }
+    };
+
+    let progress =
+        ctx.animate_bool_with_time_and_easing(anim_id, visible, duration, motion::ease_out);
+    if progress <= 0.0 {
+        if !visible {
+            ctx.data_mut(|data| data.remove::<CachedNotice>(cache_id));
+        }
+        return None;
+    }
+
+    let borrowed_actions: Vec<NoticeAction<'_>>;
+    let (text, actions): (&str, &[NoticeAction<'_>]) = match content {
+        Some((text, actions)) => (text, actions),
+        None => {
+            let cached = cached_fallback.as_ref()?;
+            borrowed_actions = cached
+                .actions
+                .iter()
+                .map(|action| NoticeAction {
+                    label: &action.label,
+                    hint: action.hint.as_deref(),
+                    enabled: false,
+                })
+                .collect();
+            (&cached.text, &borrowed_actions)
+        }
+    };
+
     let frame =
         modal_frame().inner_margin(theme::margin::symmetric(theme::space::XL, theme::space::L));
     let total_size = measure_notice_size(ctx, text, actions) + frame.total_margin().sum();
     let viewport = ctx.content_rect();
+    let slide_y = if reduce_motion {
+        0.0
+    } else {
+        (1.0 - progress) * NOTICE_SLIDE_OFFSET
+    };
     let pos = egui::pos2(
         (viewport.center().x - total_size.x / 2.0).max(viewport.left() + theme::space::L),
-        viewport.bottom() - theme::space::XL - total_size.y,
+        viewport.bottom() - theme::space::XL - total_size.y + slide_y,
     );
-    egui::Area::new(egui::Id::unique(id))
+    let clicked = egui::Area::new(base_id)
         .fixed_pos(pos)
         .default_size(total_size)
         .order(egui::Order::Foreground)
         .movable(false)
+        .interactable(visible)
         .fade_in(false)
         .show(ctx, |ui| {
+            if progress < 1.0 {
+                ui.multiply_opacity(progress);
+            }
             frame
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
@@ -136,7 +242,8 @@ fn action_notice(
                 })
                 .inner
         })
-        .inner
+        .inner;
+    visible.then_some(clicked).flatten()
 }
 
 #[cfg(test)]
@@ -161,7 +268,12 @@ mod tests {
                     enabled: true,
                 },
             ];
-            if let Some(index) = action_notice(ui.ctx(), "test_notice", "Rule deleted", &actions) {
+            if let Some(index) = action_notice(
+                ui.ctx(),
+                "test_notice",
+                Some(("Rule deleted", &actions)),
+                false,
+            ) {
                 clicked.push(index);
             }
         };
@@ -207,7 +319,7 @@ mod tests {
         let mut short_rect = egui::Rect::NOTHING;
         for _ in 0..2 {
             let mut output = ctx.run_ui(input(), |ctx| {
-                action_notice(ctx, "same_pill", "Short", &[]);
+                action_notice(ctx, "same_pill", Some(("Short", &[])), false);
             });
             output.textures_delta.clear();
             if let Some(rect) = output
@@ -243,8 +355,8 @@ mod tests {
             action_notice(
                 ctx,
                 "same_pill",
-                "Changes apply when you leave this tab",
-                &actions,
+                Some(("Changes apply when you leave this tab", &actions)),
+                false,
             );
         });
         output.textures_delta.clear();
@@ -256,6 +368,73 @@ mod tests {
         assert!(
             (long_rect.center().x - screen_size.x / 2.0).abs() <= 1.5,
             "long pill jumped off-center on first frame: {long_rect:?}"
+        );
+    }
+
+    #[test]
+    fn notice_fades_and_slides_out_when_dismissed() {
+        fn find_pill_rect(shape: &egui::Shape) -> Option<egui::Rect> {
+            match shape {
+                egui::Shape::Rect(rect) if rect.fill.a() > 0 && rect.rect.width() > 40.0 => {
+                    Some(rect.rect)
+                }
+                egui::Shape::Vec(shapes) => shapes.iter().find_map(find_pill_rect),
+                _ => None,
+            }
+        }
+
+        let ctx = egui::Context::default();
+        theme::apply(&ctx);
+        let screen_size = egui::vec2(800.0, 600.0);
+        let input_at = |time: f64| egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, screen_size)),
+            time: Some(time),
+            ..egui::RawInput::default()
+        };
+
+        // Settle initial visible state at t=0.0 and t=0.016.
+        let mut visible_rect = egui::Rect::NOTHING;
+        for t in [0.0, 0.016] {
+            let mut out = ctx.run_ui(input_at(t), |ctx| {
+                action_notice(ctx, "fade_pill", Some(("Saved", &[])), false);
+            });
+            out.textures_delta.clear();
+            if let Some(rect) = out.shapes.iter().find_map(|s| find_pill_rect(&s.shape)) {
+                visible_rect = rect;
+            }
+        }
+        assert!(
+            visible_rect != egui::Rect::NOTHING,
+            "visible pill should be drawn"
+        );
+
+        // Dismiss at t=0.05 (mid-animation) — still drawn, slid downward.
+        let mut out_mid = ctx.run_ui(input_at(0.05), |ctx| {
+            action_notice(ctx, "fade_pill", None, false);
+        });
+        out_mid.textures_delta.clear();
+        let mid_rect = out_mid
+            .shapes
+            .iter()
+            .find_map(|s| find_pill_rect(&s.shape))
+            .expect("fading-out pill should still be drawn mid-transition");
+        assert!(
+            mid_rect.top() >= visible_rect.top(),
+            "dismissed pill should slide down: visible={visible_rect:?}, mid={mid_rect:?}"
+        );
+
+        // Past motion::NORMAL at t=1.0 — completely gone.
+        let mut out_done = ctx.run_ui(input_at(1.0), |ctx| {
+            action_notice(ctx, "fade_pill", None, false);
+        });
+        out_done.textures_delta.clear();
+        assert!(
+            out_done
+                .shapes
+                .iter()
+                .find_map(|s| find_pill_rect(&s.shape))
+                .is_none(),
+            "pill should be gone after fade-out completes"
         );
     }
 }

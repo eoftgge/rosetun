@@ -119,11 +119,12 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &mut State, actions: &mut Vec<Actio
 }
 
 fn rules_bottom_notice(ctx: &egui::Context, state: &State, actions: &mut Vec<Action>) {
+    let reduce_motion = state.config.interface.reduce_motion;
     if let Some(notice) = &state.rules.exchange.notice {
         let done = tr!("done");
         if widgets::pending_notice(
             ctx,
-            widgets::PendingNotice {
+            Some(widgets::PendingNotice {
                 text: notice,
                 apply: Some(widgets::NoticeAction {
                     label: &done,
@@ -131,7 +132,8 @@ fn rules_bottom_notice(ctx: &egui::Context, state: &State, actions: &mut Vec<Act
                     enabled: true,
                 }),
                 secondary: None,
-            },
+            }),
+            reduce_motion,
         )
         .is_some()
         {
@@ -141,8 +143,8 @@ fn rules_bottom_notice(ctx: &egui::Context, state: &State, actions: &mut Vec<Act
         }
         return;
     }
-    if !undo_notice(ctx, state, actions) {
-        pending_apply_notice(ctx, state, actions);
+    if !undo_notice(ctx, state, actions) && !pending_apply_notice(ctx, state, actions) {
+        widgets::pending_notice(ctx, None, reduce_motion);
     }
 }
 
@@ -179,11 +181,12 @@ fn undo_notice(ctx: &egui::Context, state: &State, actions: &mut Vec<Action>) ->
     });
     match widgets::pending_notice(
         ctx,
-        widgets::PendingNotice {
+        Some(widgets::PendingNotice {
             text: &text,
             apply,
             secondary,
-        },
+        }),
+        state.config.interface.reduce_motion,
     ) {
         Some(widgets::PendingNoticeClick::Apply) => {
             actions.push(Action::Session(crate::state::SessionAction::Apply));
@@ -196,7 +199,7 @@ fn undo_notice(ctx: &egui::Context, state: &State, actions: &mut Vec<Action>) ->
     true
 }
 
-fn pending_apply_notice(ctx: &egui::Context, state: &State, actions: &mut Vec<Action>) {
+fn pending_apply_notice(ctx: &egui::Context, state: &State, actions: &mut Vec<Action>) -> bool {
     let pending_apply = state.lists.tab == RulesTab::Rules
         && state.config_ready
         && !state.rule_history_transition_pending()
@@ -207,7 +210,7 @@ fn pending_apply_notice(ctx: &egui::Context, state: &State, actions: &mut Vec<Ac
         && state.config.active_rule_set == state.rules.screen.selected_set
         && state.pending_reconnect(SessionPart::Rules);
     if !pending_apply {
-        return;
+        return false;
     }
     let apply_hint = tr!("apply-hint-live");
     show_apply_notice(
@@ -217,8 +220,10 @@ fn pending_apply_notice(ctx: &egui::Context, state: &State, actions: &mut Vec<Ac
         state.can_show_revert_rules(),
         state.can_revert_rules(),
         &apply_hint,
+        state.config.interface.reduce_motion,
         actions,
     );
+    true
 }
 
 fn show_apply_notice(
@@ -228,6 +233,7 @@ fn show_apply_notice(
     show_revert: bool,
     revert_enabled: bool,
     apply_hint: &str,
+    reduce_motion: bool,
     actions: &mut Vec<Action>,
 ) {
     let text = if show_apply {
@@ -250,11 +256,12 @@ fn show_apply_notice(
     });
     match widgets::pending_notice(
         ctx,
-        widgets::PendingNotice {
+        Some(widgets::PendingNotice {
             text: &text,
             apply,
             secondary,
-        },
+        }),
+        reduce_motion,
     ) {
         Some(widgets::PendingNoticeClick::Apply) => {
             actions.push(Action::Session(crate::state::SessionAction::Apply));
