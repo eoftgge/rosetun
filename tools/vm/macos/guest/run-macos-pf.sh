@@ -27,6 +27,15 @@ ANCHOR='io.github.eoftgge.rosetun'
 pass() { printf '[PASS] %s\n' "$1"; }
 fail() { printf '[FAIL] %s\n' "$1" >&2; exit 1; }
 
+LOCKDOWN_ARMED=false
+cleanup_on_exit() {
+    if [ "$LOCKDOWN_ARMED" = "true" ] && [ -x "$HELPER" ]; then
+        "$HELPER" --reset-firewall >/dev/null
+LOCKDOWN_ARMED=false 2>&1 || true
+    fi
+}
+trap cleanup_on_exit EXIT
+
 if [ -n "$PKG_PATH" ]; then
     /usr/sbin/installer -pkg "$PKG_PATH" -target /
     pass "installed package $PKG_PATH"
@@ -38,15 +47,24 @@ fi
 [ -f "$LOCKDOWN_PLIST" ] || fail "missing lockdown LaunchDaemon plist"
 pass "installed files and LaunchDaemons present"
 
-# 1. Helper daemon answers IPC status.
+# 1. Helper daemon answers IPC status (wait up to 30s after fresh pkg install).
 /bin/launchctl print system/io.github.eoftgge.rosetun.helper >/dev/null 2>&1 ||
     fail "helper LaunchDaemon is not loaded"
-"$CLI" status >/dev/null || fail "rosetun status failed"
+status_ok=false
+for _ in $(seq 1 30); do
+    if "$CLI" status >/dev/null 2>&1; then
+        status_ok=true
+        break
+    fi
+    /bin/sleep 1
+done
+$status_ok || fail "rosetun status failed after waiting 30s"
 pass "helper LaunchDaemon and IPC socket healthy"
 
 # 2. pf is reachable and clean before Lockdown.
 /sbin/pfctl -s info >/dev/null 2>&1 || fail "pfctl -s info failed"
 "$HELPER" --reset-firewall >/dev/null
+LOCKDOWN_ARMED=false
 [ ! -f "$LOCKDOWN_RECORD" ] || fail "lockdown record remained after reset"
 pass "pfctl reachable and clean baseline established"
 
@@ -65,6 +83,7 @@ EOF
 /bin/chmod 0600 "$LOCKDOWN_RECORD"
 /usr/sbin/chown root:wheel "$LOCKDOWN_RECORD"
 
+LOCKDOWN_ARMED=true
 "$HELPER" --restore-lockdown | grep -q "Lockdown is on" ||
     fail "--restore-lockdown failed to arm pf"
 ANCHOR_RULES=$(/sbin/pfctl -a "$ANCHOR" -sr 2>/dev/null || true)
@@ -81,6 +100,7 @@ pass "--restore-lockdown is idempotent"
 
 # 6. --reset-firewall removes pf anchor and record and keeps helper running.
 "$HELPER" --reset-firewall >/dev/null
+LOCKDOWN_ARMED=false
 [ ! -f "$LOCKDOWN_RECORD" ] || fail "lockdown record survived --reset-firewall"
 AFTER_RESET=$(/sbin/pfctl -a "$ANCHOR" -sr 2>/dev/null || true)
 [ -z "$AFTER_RESET" ] || fail "pf anchor still has rules after reset: $AFTER_RESET"

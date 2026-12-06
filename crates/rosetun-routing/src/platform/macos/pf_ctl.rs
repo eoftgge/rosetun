@@ -12,6 +12,7 @@ use crate::pf::{ANCHOR, ANCHOR_FILE, ensure_pf_conf_anchor, parse_enable_token};
 const PFCTL: &str = "/sbin/pfctl";
 const PF_CONF: &str = "/etc/pf.conf";
 const TOKEN_FILE: &str = "/Library/Application Support/Rosetun/pf.token";
+const INACTIVE_ANCHOR_COMMENT: &[u8] = b"# Rosetun pf anchor inactive\n";
 
 pub(super) trait Pf: Send + Sync {
     fn preflight(&self) -> Result<(), RoutingError>;
@@ -41,8 +42,11 @@ impl Pf for SystemPf {
     }
 
     fn apply(&self, rules: &str) -> Result<(), RoutingError> {
+        // Write the anchor file BEFORE reloading `/etc/pf.conf`, because the
+        // `load anchor ... from "..."` directive in `/etc/pf.conf` requires
+        // the file to exist when `pfctl -f /etc/pf.conf` parses it.
+        write_root_file(Path::new(ANCHOR_FILE), rules.as_bytes(), 0o600)?;
         ensure_anchor_hook()?;
-        write_root_file(Path::new(ANCHOR_FILE), rules.as_bytes())?;
         ensure_pf_enabled()?;
         let mut child = Command::new(PFCTL)
             .args(["-a", ANCHOR, "-f", "-"])
@@ -71,7 +75,9 @@ impl Pf for SystemPf {
     }
 
     fn flush(&self) -> Result<(), RoutingError> {
-        let _ = fs::remove_file(ANCHOR_FILE);
+        // Keep the anchor file present (empty comment) rather than deleting it
+        // so `/etc/pf.conf` remains valid across reloads and reboots.
+        let _ = write_root_file(Path::new(ANCHOR_FILE), INACTIVE_ANCHOR_COMMENT, 0o600);
         let output = Command::new(PFCTL)
             .args(["-a", ANCHOR, "-F", "all"])
             .output()
@@ -120,8 +126,14 @@ impl Pf for SystemPf {
 fn ensure_anchor_hook() -> Result<(), RoutingError> {
     let existing = fs::read_to_string(PF_CONF)
         .map_err(|error| RoutingError::Route(format!("cannot read {PF_CONF}: {error}")))?;
+    let mut needs_reload = false;
     if let Some(updated) = ensure_pf_conf_anchor(&existing) {
-        write_root_file(Path::new(PF_CONF), updated.as_bytes())?;
+        write_root_file(Path::new(PF_CONF), updated.as_bytes(), 0o644)?;
+        needs_reload = true;
+    } else if !anchor_hook_loaded_in_kernel() {
+        needs_reload = true;
+    }
+    if needs_reload {
         // Reload main pf.conf so the kernel registers the anchor reference.
         let output = Command::new(PFCTL)
             .args(["-f", PF_CONF])
@@ -136,6 +148,17 @@ fn ensure_anchor_hook() -> Result<(), RoutingError> {
         }
     }
     Ok(())
+}
+
+fn anchor_hook_loaded_in_kernel() -> bool {
+    let Ok(output) = Command::new(PFCTL).args(["-sr"]).output() else {
+        return false;
+    };
+    if !output.status.success() {
+        return false;
+    }
+    let needle = format!("anchor \"{ANCHOR}\"");
+    String::from_utf8_lossy(&output.stdout).contains(&needle)
 }
 
 fn ensure_pf_enabled() -> Result<(), RoutingError> {
@@ -159,7 +182,7 @@ fn ensure_pf_enabled() -> Result<(), RoutingError> {
         String::from_utf8_lossy(&output.stderr)
     );
     if let Some(token) = parse_enable_token(&combined) {
-        let _ = write_root_file(Path::new(TOKEN_FILE), token.as_bytes());
+        let _ = write_root_file(Path::new(TOKEN_FILE), token.as_bytes(), 0o600);
     }
     Ok(())
 }
@@ -175,7 +198,7 @@ fn release_pf_token() {
     let _ = fs::remove_file(TOKEN_FILE);
 }
 
-fn write_root_file(path: &Path, bytes: &[u8]) -> Result<(), RoutingError> {
+fn write_root_file(path: &Path, bytes: &[u8], mode: u32) -> Result<(), RoutingError> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|error| {
             RoutingError::Route(format!("cannot create {}: {error}", parent.display()))
@@ -187,7 +210,7 @@ fn write_root_file(path: &Path, bytes: &[u8]) -> Result<(), RoutingError> {
             .write(true)
             .create(true)
             .truncate(true)
-            .mode(0o600)
+            .mode(mode)
             .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
             .open(&tmp)?;
         file.write_all(bytes)?;
