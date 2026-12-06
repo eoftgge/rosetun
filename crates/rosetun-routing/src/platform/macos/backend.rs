@@ -201,7 +201,10 @@ fn render_shared(shared: &Shared, helper_user: &PfUser) -> String {
             lan: rules.allow_lan,
             helper: Some(helper_user),
         });
-        let lan = if session.allow_lan || lockdown.is_some_and(|item| item.lan) || session.shared_proxy.is_some() {
+        let lan = if session.allow_lan
+            || lockdown.is_some_and(|item| item.lan)
+            || session.shared_proxy.is_some()
+        {
             Some(&session.lan)
         } else {
             None

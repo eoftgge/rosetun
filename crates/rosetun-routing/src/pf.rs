@@ -16,7 +16,10 @@
 
 #![cfg_attr(
     not(target_os = "macos"),
-    allow(dead_code, reason = "pf backend runs on macOS; pure module is compiled everywhere for tests")
+    allow(
+        dead_code,
+        reason = "pf backend runs on macOS; pure module is compiled everywhere for tests"
+    )
 )]
 
 use std::fmt::Write as _;
@@ -611,11 +614,9 @@ mod tests {
         });
         assert!(rules.contains("pass out quick on lo0 all\n"));
         assert!(rules.contains("pass out quick on utun2 all\n"));
-        assert!(
-            rules.contains(
-                "pass out quick proto { tcp, udp } to any port 53 user _rosetun keep state\n"
-            )
-        );
+        assert!(rules.contains(
+            "pass out quick proto { tcp, udp } to any port 53 user _rosetun keep state\n"
+        ));
         assert!(rules.contains("block drop out quick proto { tcp, udp } to any port 53\n"));
         assert!(!rules.contains("block drop out quick all"));
         let pfctl_listing =
@@ -706,11 +707,9 @@ mod tests {
             shared_proxy: Some(10808),
             lockdown: None,
         });
-        assert!(
-            rules.contains(
-                "pass in quick on en0 inet proto tcp from 192.168.50.0/24 to any port 10808 keep state"
-            )
-        );
+        assert!(rules.contains(
+            "pass in quick on en0 inet proto tcp from 192.168.50.0/24 to any port 10808 keep state"
+        ));
         assert!(rules.contains("block drop in quick proto tcp to any port 10808\n"));
         assert!(!rules.contains("block drop out quick all"));
     }
