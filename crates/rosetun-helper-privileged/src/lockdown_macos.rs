@@ -3,12 +3,18 @@
 //! the way out when the service cannot be reached.
 
 use std::process::{Command, ExitCode, Stdio};
+use std::thread;
+use std::time::{Duration, Instant};
 
 use rosetun_routing::{BootRestore, RoutingError};
 
 const LAUNCHCTL: &str = "/bin/launchctl";
 const SERVICE_LABEL: &str = "io.github.eoftgge.rosetun.helper";
 const SERVICE_PLIST: &str = "/Library/LaunchDaemons/io.github.eoftgge.rosetun.helper.plist";
+const BOOTOUT_WAIT: Duration = Duration::from_secs(5);
+const LAUNCHCTL_POLL: Duration = Duration::from_millis(100);
+const BOOTSTRAP_ATTEMPTS: usize = 5;
+const BOOTSTRAP_RETRY_DELAY: Duration = Duration::from_millis(200);
 
 /// Exit codes of `--restore-lockdown` (matching Linux).
 pub(crate) mod restore_exit {
@@ -83,6 +89,7 @@ pub(crate) fn reset_firewall() -> ExitCode {
         let stopped = launchctl(&["bootout", &service_target]).unwrap_or(false)
             || launchctl(&["bootout", "system", SERVICE_PLIST]).unwrap_or(false);
         if stopped {
+            wait_for_bootout(&service_target);
             println!("Rosetun service stopped");
         } else {
             eprintln!("cannot stop the Rosetun service");
@@ -103,13 +110,40 @@ pub(crate) fn reset_firewall() -> ExitCode {
             ExitCode::from(reset_exit::RULES_REMAIN)
         }
     };
-    if was_running && !matches!(launchctl(&["bootstrap", "system", SERVICE_PLIST]), Ok(true)) {
+    if was_running && !bootstrap_with_retry(&service_target) {
         eprintln!("cannot start the Rosetun service again");
         if code == ExitCode::SUCCESS {
             return ExitCode::from(reset_exit::SERVICE_DID_NOT_START);
         }
     }
     code
+}
+
+/// `launchctl bootout` returns asynchronously while `launchd` is still tearing
+/// down the daemon; wait until `launchctl print` confirms the job is gone so a
+/// subsequent `bootstrap` does not race with `Operation already in progress`.
+fn wait_for_bootout(service_target: &str) {
+    let deadline = Instant::now() + BOOTOUT_WAIT;
+    while Instant::now() < deadline {
+        if !launchctl(&["print", service_target]).unwrap_or(false) {
+            return;
+        }
+        thread::sleep(LAUNCHCTL_POLL);
+    }
+}
+
+fn bootstrap_with_retry(service_target: &str) -> bool {
+    for attempt in 0..BOOTSTRAP_ATTEMPTS {
+        if matches!(launchctl(&["bootstrap", "system", SERVICE_PLIST]), Ok(true))
+            || launchctl(&["print", service_target]).unwrap_or(false)
+        {
+            return true;
+        }
+        if attempt + 1 < BOOTSTRAP_ATTEMPTS {
+            thread::sleep(BOOTSTRAP_RETRY_DELAY);
+        }
+    }
+    false
 }
 
 fn launchctl(arguments: &[&str]) -> std::io::Result<bool> {

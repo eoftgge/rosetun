@@ -428,7 +428,7 @@ fn raise_macos_file_limit() -> std::io::Result<()> {
     {
         return Err(std::io::Error::last_os_error());
     }
-    if size != std::mem::size_of_val(&kernel_limit) || kernel_limit < 1 {
+    if size != size_of_val(&kernel_limit) || kernel_limit < 1 {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidData,
             "invalid kernel open file limit",

@@ -62,6 +62,10 @@ if [ -f "$LOCKDOWN_PLIST" ]; then
 fi
 
 /bin/launchctl bootout "system/$LABEL" >/dev/null 2>&1 || true
+for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+    /bin/launchctl print "system/$LABEL" >/dev/null 2>&1 || break
+    /bin/sleep 0.2
+done
 /bin/launchctl enable "system/$LABEL" >/dev/null 2>&1 || true
 /bin/launchctl bootstrap system "$PLIST"
 /bin/launchctl kickstart -k "system/$LABEL" >/dev/null 2>&1 || true
