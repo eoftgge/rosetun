@@ -173,7 +173,18 @@ pub(super) fn delay_mode(ui: &mut egui::Ui, state: &mut State, actions: &mut Vec
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = theme::space::XXS;
                     ui.label(RichText::new(tr!("delay-url")).color(theme::palette().text));
-                    widgets::row_detail(ui, &detail, invalid);
+                    if invalid {
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(&detail)
+                                    .small()
+                                    .color(theme::palette().warning()),
+                            )
+                            .wrap(),
+                        );
+                    } else {
+                        widgets::row_detail(ui, &detail, false);
+                    }
                 });
             },
             None,

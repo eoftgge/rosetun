@@ -952,6 +952,22 @@ mod pending_notice_tests {
     }
 
     #[test]
+    fn invalid_delay_url_does_not_append_next_connect_note() {
+        let mut state = connected(ConnectionState::Connected);
+        state.settings.screen.delay_url = "https:/".to_owned();
+        state.settings.screen.delay_url_dirty = true;
+        let shown = TestScreen::new(egui::vec2(960.0, 900.0)).settle(|ui| {
+            page(ui, 200.0, |ui| delay_mode(ui, &mut state, &mut Vec::new()));
+        });
+        assert!(
+            shown
+                .iter()
+                .any(|(text, _)| text.contains(&tr!("delay-url-invalid")))
+        );
+        assert!(with_note(&shown).is_empty());
+    }
+
+    #[test]
     fn private_networks_step_in_under_the_local_network() {
         let (size, nav) = WINDOWS[0];
         let state = connected(ConnectionState::Disconnected);
