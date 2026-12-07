@@ -476,6 +476,11 @@ def build_and_stage(suite: str, stand: dict[str, Any], repo_root: Path) -> None:
             head = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=repo_root, text=True).strip()
             data = json.loads(provenance.read_text(encoding='utf-8'))
             data['commit'] = head
+            artifacts_meta = data.get('artifacts')
+            if isinstance(artifacts_meta, dict):
+                for name in ('rosetun', 'rosetun-helper-privileged'):
+                    if isinstance(artifacts_meta.get(name), dict) and (artifacts_dir / name).is_file():
+                        artifacts_meta[name]['sha256'] = sha256_file(artifacts_dir / name)
             provenance.write_text(json.dumps(data, indent=2) + '\n', encoding='utf-8')
         return
 
