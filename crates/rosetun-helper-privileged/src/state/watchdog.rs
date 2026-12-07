@@ -473,22 +473,28 @@ mod tests {
         let status = connected();
         let (entered, receiver) = channel();
         let mut timing = timing();
-        timing.interval = Duration::from_millis(150);
+        timing.interval = Duration::from_millis(200);
+        let started = Instant::now();
         let watchdog = DnsWatchdog::start_with_probes(
             Arc::clone(&status),
             timing,
             move |_| {
-                entered.send(()).expect("test observes DNS probe");
+                entered
+                    .send(Instant::now())
+                    .expect("test observes DNS probe");
                 thread::sleep(Duration::from_millis(100));
                 true
             },
             |_| panic!("healthy DNS does not need an HTTP probe"),
         )
         .expect("start watchdog");
-        assert!(receiver.recv_timeout(Duration::from_millis(50)).is_err());
-        receiver
+        let probed_at = receiver
             .recv_timeout(Duration::from_secs(2))
             .expect("first probe after interval");
+        assert!(
+            probed_at.saturating_duration_since(started) >= Duration::from_millis(150),
+            "first probe fired before interval elapsed"
+        );
         assert!(status.try_lock().is_ok(), "probe does not hold status lock");
         watchdog.stop();
     }
