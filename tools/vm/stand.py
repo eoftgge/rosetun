@@ -480,8 +480,6 @@ def build_and_stage(suite: str, stand: dict[str, Any], repo_root: Path) -> None:
             identity = source_identity(repo_root)
             data = json.loads(provenance.read_text(encoding='utf-8'))
             data.update(identity)
-            if not identity['source_dirty']:
-                data.pop('source_dirty_digest', None)
             data['commit'] = identity['source_sha']
             artifacts_meta = data.get('artifacts')
             if isinstance(artifacts_meta, dict):
