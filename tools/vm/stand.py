@@ -473,9 +473,16 @@ def build_and_stage(suite: str, stand: dict[str, Any], repo_root: Path) -> None:
                     shutil.copy2(script, guest_dst / script.name)
         provenance = artifacts_dir / 'provenance.json'
         if provenance.is_file():
-            head = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=repo_root, text=True).strip()
+            if str(repo_root) not in sys.path:
+                sys.path.insert(0, str(repo_root))
+            from tools.vm.matrix.linux_l2 import source_identity
+
+            identity = source_identity(repo_root)
             data = json.loads(provenance.read_text(encoding='utf-8'))
-            data['commit'] = head
+            data.update(identity)
+            if not identity['source_dirty']:
+                data.pop('source_dirty_digest', None)
+            data['commit'] = identity['source_sha']
             artifacts_meta = data.get('artifacts')
             if isinstance(artifacts_meta, dict):
                 for name in ('rosetun', 'rosetun-helper-privileged'):
