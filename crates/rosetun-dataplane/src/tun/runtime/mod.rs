@@ -629,6 +629,9 @@ impl Pump {
             source: parsed.source(),
             destination: parsed.destination(),
         };
+        if is_non_routable_udp_destination(flow.destination.ip()) {
+            return;
+        }
         if flow.destination.port() == 53 {
             let _ = self.dns.try_push(Datagram {
                 flow,
@@ -656,6 +659,12 @@ impl Pump {
             self.udp_pool.put(dropped.payload);
         }
     }
+}
+
+fn is_non_routable_udp_destination(ip: IpAddr) -> bool {
+    ip.is_multicast()
+        || ip.is_unspecified()
+        || matches!(ip, IpAddr::V4(addr) if addr.is_broadcast())
 }
 
 fn run_tcp_spawner(

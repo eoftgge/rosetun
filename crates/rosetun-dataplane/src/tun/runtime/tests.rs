@@ -662,3 +662,28 @@ fn multi_queue_runtime_spawns_and_interrupts_every_queue_on_shutdown() {
     }
     assert_eq!(interrupts.load(Ordering::Acquire), 3);
 }
+
+#[test]
+fn non_routable_udp_destinations_are_dropped() {
+    assert!(is_non_routable_udp_destination(IpAddr::V4(Ipv4Addr::new(
+        224, 0, 0, 252
+    ))));
+    assert!(is_non_routable_udp_destination(IpAddr::V4(Ipv4Addr::new(
+        239, 255, 255, 250
+    ))));
+    assert!(is_non_routable_udp_destination(IpAddr::V4(
+        Ipv4Addr::BROADCAST
+    )));
+    assert!(is_non_routable_udp_destination(IpAddr::V4(
+        Ipv4Addr::UNSPECIFIED
+    )));
+    assert!(is_non_routable_udp_destination(
+        "ff02::1:3".parse().unwrap()
+    ));
+    assert!(!is_non_routable_udp_destination(IpAddr::V4(Ipv4Addr::new(
+        1, 1, 1, 1
+    ))));
+    assert!(!is_non_routable_udp_destination(
+        "2001:db8::1".parse().unwrap()
+    ));
+}
