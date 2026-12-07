@@ -24,7 +24,7 @@ overview = "Subscriptions and servers"
   The server list marks servers that go through Xray.
 - **TLS fragmentation** (Settings → Advanced) splits the first packets to the server. This helps when a provider cuts the connection by its first packet. Servers that Xray carries (without TCP `finalmask`) go through Xray while it is on. The connection screen says whether it applies to the current server.
 - **DNS through the tunnel** via a configurable DNS-over-HTTPS resolver.
-- **Server checks:** a TCP ping and a URL test that sends a request through each server, even while connected, through the same chain as the connection.
+- **Server checks:** **Quick check** (TCP ping to the server) and **Full check** (an HTTPS request through each server, even while connected, through the same chain as the connection).
 
 ## Updates through VPN {#updates}
 

@@ -7,7 +7,7 @@ group = "Setup"
 +++
 
 - **Rules** for programs, websites, IP addresses, subnets, lists and **rule groups**. Actions: **Through VPN**, **Direct**, **Block**. There is a **Templates** catalog.
-- **Exits.** A rule can send its traffic through another country or a specific server while the rest goes through the server on the main screen. The chosen country or server appears on the **Exits** tab. There you can change the server and turn on a fallback to any server of the same country. If an exit’s server disappears, its rules block traffic and never go direct.
+- **Exits.** A rule can send its traffic through another country or a specific server while the rest goes through the server on the main screen. The chosen country or server appears on the **Exits** tab. There you can change the server, turn on a fallback (any server of the same country) and check exit delay while connected. If an exit’s server disappears, its rules block traffic and never go direct.
 - **Lists.** GeoIP and GeoSite (Xray `.dat` files), sing-box rule sets (`.srs`), a base list catalog (`v2fly`, `Runetfreedom`; download with confirmation) and your own text lists from a file or a link. A list from a link is downloaded again only when it has changed. Auto-update is on or off for all lists at once, or per list in **List settings**.
 - **Subscription routing import.** If a provider sends a `routing` header or a `happ://routing/...` link, Rosetun offers to import the rules into a separate set.
 - **Undo.** Ctrl+Z steps back through your edits, **Revert** returns to the rules applied to the connection, Del removes the selected rule without asking.
