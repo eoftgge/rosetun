@@ -10,7 +10,7 @@ This page says what Rosetun protects, what counts as a vulnerability and what do
 
 ## What to report {#what-to-report}
 
-**On both systems:**
+**On all systems:**
 
 - **Traffic outside the tunnel:** a way around the kill switch, the DNS lock or Lockdown, including from another account on the same computer while connected. Name the moment and the mode, as in the table of [Protection guarantees](../guarantees/), in a cell where the network should be closed.
 - **Leaks:** subscription links, credentials, server addresses or visited sites in logs, in **Collect report**, in notifications or in the interface where they should be hidden.
