@@ -152,11 +152,7 @@ fn rules_card(
         egui::Sides::new().shrink_left().show(
             ui,
             |ui| {
-                ui.label(
-                    RichText::new(tr!("rules-title"))
-                        .small()
-                        .color(theme::palette().text_dim),
-                );
+                ui.colored_label(theme::palette().text_dim, tr!("rules-title"));
             },
             |ui| {
                 if ui

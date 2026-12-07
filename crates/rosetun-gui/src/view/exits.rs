@@ -78,17 +78,11 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) 
                 .visible_status()
                 .is_some_and(|status| status.state.is_active())
                 && !state.session_exit_rows().is_empty();
-            ui.horizontal(|ui| {
-                if session_exits_active {
-                    let can_measure = !matches!(state.tunnel_delay, TunnelDelay::Measuring);
-                    let measure = widgets::outline_button_compact(ui, &tr!("delay"), can_measure)
-                        .on_hover_text(delay_mode_hint(state.config.interface.delay_mode));
-                    if measure.clicked() {
-                        actions.push(Action::Connection(
-                            crate::state::ConnectionAction::MeasureDelay,
-                        ));
-                    }
-                }
+            // Right side of `egui::Sides` uses right-to-left layout, so adding
+            // the primary CTA first places it on the far right with the
+            // secondary delay check button cleanly to its left.
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = theme::space::S;
                 if header_has_add_button(state) {
                     let button = widgets::button_fill(ui, tr!("new-exit-button"), can_add);
                     if destinations::exits_full(&state.config) {
@@ -98,6 +92,21 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) 
                         ));
                     } else if button.clicked() {
                         actions.push(Action::Exits(crate::state::ExitsAction::OpenNewExit));
+                    }
+                }
+                if session_exits_active {
+                    let can_measure = !matches!(state.tunnel_delay, TunnelDelay::Measuring);
+                    let measure = widgets::outline_button_icon(
+                        ui,
+                        Icon::Refresh,
+                        &tr!("check-delay"),
+                        can_measure,
+                    )
+                    .on_hover_text(delay_mode_hint(state.config.interface.delay_mode));
+                    if measure.clicked() {
+                        actions.push(Action::Connection(
+                            crate::state::ConnectionAction::MeasureDelay,
+                        ));
                     }
                 }
             });

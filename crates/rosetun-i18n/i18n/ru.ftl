@@ -607,6 +607,7 @@ server-change = Сменить ›
 protocol = Протокол
 external-ip = Внешний IP
 delay = Задержка
+check-delay = Проверить задержку
 delay-mode-repeated = Повторный запрос
 delay-mode-full = Полный запрос
 delay-mode-repeated-hint = Отклик по уже открытому соединению

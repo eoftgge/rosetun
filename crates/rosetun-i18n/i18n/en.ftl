@@ -594,6 +594,7 @@ server-change = Change ›
 protocol = Protocol
 external-ip = External IP
 delay = Delay
+check-delay = Check delay
 delay-mode-repeated = Repeated request
 delay-mode-full = Full request
 delay-mode-repeated-hint = Measures response time on an open connection
