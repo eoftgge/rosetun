@@ -914,6 +914,11 @@ mod pending_notice_tests {
         let none = TestScreen::new(size).settle(|ui| {
             settings_pending_notice(ui.ctx(), &clean, &mut actions);
         });
+        assert!(
+            !none
+                .iter()
+                .any(|(text, _)| *text == tr!("reconnect-needed"))
+        );
         assert!(!none.iter().any(|(text, _)| *text == tr!("next-connect")));
         assert!(!none.iter().any(|(text, _)| *text == tr!("apply-on-leave")));
 
@@ -922,8 +927,28 @@ mod pending_notice_tests {
         let shown = TestScreen::new(size).settle(|ui| {
             settings_pending_notice(ui.ctx(), &clean, &mut actions);
         });
-        assert!(shown.iter().any(|(text, _)| *text == tr!("next-connect")));
+        assert!(
+            shown
+                .iter()
+                .any(|(text, _)| *text == tr!("reconnect-needed"))
+        );
+        assert!(shown.iter().any(|(text, _)| *text == tr!("reconnect")));
         assert!(!shown.iter().any(|(text, _)| *text == tr!("apply-now")));
+
+        clean.status.state = ConnectionState::Connecting;
+        let while_connecting = TestScreen::new(size).settle(|ui| {
+            settings_pending_notice(ui.ctx(), &clean, &mut actions);
+        });
+        assert!(
+            while_connecting
+                .iter()
+                .any(|(text, _)| *text == tr!("next-connect"))
+        );
+        assert!(
+            !while_connecting
+                .iter()
+                .any(|(text, _)| *text == tr!("reconnect"))
+        );
     }
 
     #[test]

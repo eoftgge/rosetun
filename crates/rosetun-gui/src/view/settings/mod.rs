@@ -50,10 +50,12 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &mut State, actions: &mut Vec<Actio
             connection_mode(ui, state, actions);
             ui.add_space(theme::space::M);
             connection(ui, state, actions);
+        }
+        SettingsSection::Network => {
+            dns(ui, state, actions);
             ui.add_space(theme::space::M);
             delay_mode(ui, state, actions);
         }
-        SettingsSection::Network => dns(ui, state, actions),
         SettingsSection::Advanced => advanced(ui, state, actions),
         SettingsSection::Service => service(ui, state, actions),
         SettingsSection::About => about(ui, state, actions),
@@ -86,17 +88,22 @@ fn settings_pending_notice(ctx: &egui::Context, state: &State, actions: &mut Vec
         return;
     }
     if state.settings_need_reconnect() {
-        let text = tr!("next-connect");
+        let can_reconnect = state.can_reconnect();
+        let text = if can_reconnect {
+            tr!("reconnect-needed")
+        } else {
+            tr!("next-connect")
+        };
         let reconnect_label = tr!("reconnect");
         let reconnect_hint = tr!("reconnect-hint");
         if widgets::pending_notice(
             ctx,
             Some(widgets::PendingNotice {
                 text: &text,
-                apply: Some(widgets::NoticeAction {
+                apply: can_reconnect.then_some(widgets::NoticeAction {
                     label: &reconnect_label,
                     hint: Some(&reconnect_hint),
-                    enabled: state.can_reconnect(),
+                    enabled: true,
                 }),
                 secondary: None,
             }),
