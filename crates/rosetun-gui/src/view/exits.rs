@@ -96,13 +96,8 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) 
                 }
                 if session_exits_active {
                     let can_measure = !matches!(state.tunnel_delay, TunnelDelay::Measuring);
-                    let measure = widgets::outline_button_icon(
-                        ui,
-                        Icon::Refresh,
-                        &tr!("check-delay"),
-                        can_measure,
-                    )
-                    .on_hover_text(delay_mode_hint(state.config.interface.delay_mode));
+                    let measure = widgets::outline_button(ui, tr!("check-delay"), can_measure)
+                        .on_hover_text(delay_mode_hint(state.config.interface.delay_mode));
                     if measure.clicked() {
                         actions.push(Action::Connection(
                             crate::state::ConnectionAction::MeasureDelay,
