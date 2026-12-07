@@ -686,6 +686,7 @@ pub(crate) fn apply_style(ctx: &egui::Context) {
     visuals.widgets.open.corner_radius = CornerRadius::same(2);
 
     let mut style = Style::default();
+    style.interaction.selectable_labels = false;
     style.spacing.item_spacing = egui::vec2(10.0, 8.0);
     style.spacing.button_padding = egui::vec2(14.0, 8.0);
     style.spacing.interact_size = egui::vec2(40.0, 18.0);
@@ -947,5 +948,12 @@ mod tests {
             output.textures_delta.clear();
             assert!(has_color, "{font:?}");
         }
+    }
+
+    #[test]
+    fn labels_are_not_selectable_by_default() {
+        let ctx = egui::Context::default();
+        apply_style(&ctx);
+        assert!(!ctx.global_style().interaction.selectable_labels);
     }
 }

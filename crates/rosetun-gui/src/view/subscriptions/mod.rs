@@ -21,7 +21,6 @@ use card::subscription_card;
 pub(crate) fn show(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) {
     const FOOTER_HEIGHT: f32 = 92.0;
 
-    ui.style_mut().interaction.selectable_labels = false;
     egui::Panel::bottom("subscriptions_footer")
         .exact_size(FOOTER_HEIGHT)
         .frame(egui::Frame::new())
