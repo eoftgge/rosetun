@@ -8,6 +8,8 @@
 - Faster data plane. Parallel TUN queues on Linux.
 - Traffic counters separate VPN and Direct.
 - Lockdown keeps direct traffic working on an active TUN session.
+- Kill switch and Lockdown on macOS (`pf` firewall with boot-time protection).
+- Configurable HTTPS delay check URL (**Settings → Network & DNS**, `rosetun delay --url`) and delay checks on the **Exits** tab.
 - 10 colour themes and a refreshed connection screen.
 - Configurable list auto-update interval.
 - Quieter logs unless **Verbose log** is on.
