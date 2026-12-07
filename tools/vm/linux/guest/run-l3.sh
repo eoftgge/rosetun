@@ -1113,6 +1113,7 @@ scenario_dns_lock() {
             rc=1
         fi
         restore_guest_resolv
+        lab_mark close
         return "$rc"
     }
     check dnslock.foreign-crash-recovery "restarted helper restored orphaned foreign /etc/resolv.conf symlink after SIGKILL" foreign_crash_recovery
