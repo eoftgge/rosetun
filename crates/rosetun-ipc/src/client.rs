@@ -188,8 +188,12 @@ impl HelperClient {
         }
     }
 
-    pub fn tunnel_delay(&mut self, mode: DelayMode) -> Result<TunnelDelays, ClientError> {
-        match self.request(Request::TunnelDelay { mode })? {
+    pub fn tunnel_delay(
+        &mut self,
+        mode: DelayMode,
+        url: Option<String>,
+    ) -> Result<TunnelDelays, ClientError> {
+        match self.request(Request::TunnelDelay { mode, url })? {
             Response::Delay(delays) => Ok(delays),
             _ => Err(ClientError::Unexpected),
         }

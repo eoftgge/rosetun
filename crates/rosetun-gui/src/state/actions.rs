@@ -242,6 +242,7 @@ pub(crate) enum SettingsAction {
     SetShowCountryFlags(bool),
     /// How the main screen measures the delay.
     SetDelayMode(DelayMode),
+    SetDelayUrl(Option<String>),
     #[cfg(any(windows, target_os = "linux"))]
     SetAutostart(bool),
     #[cfg(any(windows, target_os = "linux"))]

@@ -795,7 +795,7 @@ fn session_owner_controls_connected_operations_and_releases_it_on_disconnect() {
     );
     helper.apply_as(&owner, &request).expect("owner applies");
     assert!(!matches!(
-        helper.tunnel_delay_as(&owner, DelayMode::Full),
+        helper.tunnel_delay_as(&owner, DelayMode::Full, None),
         Err(HelperError {
             code: ErrorCode::AccessDenied,
             ..
@@ -867,7 +867,9 @@ fn another_account_cannot_change_or_read_an_active_session() {
         helper.apply_as(&other, &request),
         helper.temporary_rules_as(&other).map(|_| ()),
         helper.session_exits_as(&other).map(|_| ()),
-        helper.tunnel_delay_as(&other, DelayMode::Full).map(|_| ()),
+        helper
+            .tunnel_delay_as(&other, DelayMode::Full, None)
+            .map(|_| ()),
         helper.disconnect_as(&other),
     ] {
         assert_eq!(result.unwrap_err().code, ErrorCode::AccessDenied);
@@ -887,7 +889,7 @@ fn another_account_cannot_change_or_read_an_active_session() {
         request.temporary_rules
     );
     assert!(!matches!(
-        helper.tunnel_delay_as(&admin, DelayMode::Full),
+        helper.tunnel_delay_as(&admin, DelayMode::Full, None),
         Err(HelperError {
             code: ErrorCode::AccessDenied,
             ..
@@ -941,7 +943,7 @@ fn another_account_cannot_cancel_a_connect_holding_the_session() {
     );
     assert_eq!(
         helper
-            .tunnel_delay_as(&other, DelayMode::Full)
+            .tunnel_delay_as(&other, DelayMode::Full, None)
             .unwrap_err()
             .code,
         ErrorCode::AccessDenied

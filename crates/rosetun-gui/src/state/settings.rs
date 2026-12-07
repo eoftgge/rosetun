@@ -45,6 +45,8 @@ pub(crate) struct SettingsScreen {
     /// The port field while it is being typed in.
     pub(crate) local_proxy_port: String,
     pub(crate) local_proxy_port_dirty: bool,
+    pub(crate) delay_url: String,
+    pub(crate) delay_url_dirty: bool,
     pub(crate) connect_after_xray_change: bool,
     pub(crate) xray_connect_ready: bool,
     pub(crate) config_folder: Option<PathBuf>,
@@ -142,6 +144,7 @@ fn waits_for_save(action: &Action) -> bool {
             | crate::state::SettingsAction::SetReduceMotion(_)
             | crate::state::SettingsAction::SetShowCountryFlags(_)
             | crate::state::SettingsAction::SetDelayMode(_)
+            | crate::state::SettingsAction::SetDelayUrl(_)
             | crate::state::SettingsAction::SetConnectOnStart(_)
             | crate::state::SettingsAction::SetAutoReconnect(_)
             | crate::state::SettingsAction::SetAllowLan(_)
@@ -654,6 +657,13 @@ impl State {
                 if self.can_edit_settings() && self.config.interface.delay_mode != mode {
                     return self.start_settings(Job::Settings(crate::state::SettingsJob::Setting(
                         SettingChange::DelayMode(mode),
+                    )));
+                }
+            }
+            Action::Settings(crate::state::SettingsAction::SetDelayUrl(url)) => {
+                if self.can_edit_settings() && self.config.interface.delay_url != url {
+                    return self.start_settings(Job::Settings(crate::state::SettingsJob::Setting(
+                        SettingChange::DelayUrl(url),
                     )));
                 }
             }

@@ -23,10 +23,8 @@ impl WorkerDispatcher {
 
     pub(crate) fn change_setting(&self, change: SettingChange) {
         self.spawn_complete("rosetun-change-setting", move |store| {
-            WorkerEvent::Settings(SettingsEvent::Setting(
-                change,
-                rosetun_core::change_setting(store, change),
-            ))
+            let result = rosetun_core::change_setting(store, change.clone());
+            WorkerEvent::Settings(SettingsEvent::Setting(change, result))
         });
     }
 

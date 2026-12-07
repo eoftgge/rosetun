@@ -174,6 +174,7 @@ impl WorkerDispatcher {
                     let request = ProbeRequest {
                         nodes,
                         settings: config.settings.clone(),
+                        url: config.interface.delay_url.clone(),
                     };
                     if request.nodes.is_empty() {
                         return Ok(Vec::new());

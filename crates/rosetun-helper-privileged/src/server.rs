@@ -449,8 +449,8 @@ fn dispatch(
             Ok(results) => Response::Probe(results),
             Err(error) => Response::Error(error),
         },
-        Request::TunnelDelay { mode } => {
-            match helper.tunnel_delay_as(caller.expect("caller checked"), *mode) {
+        Request::TunnelDelay { mode, url } => {
+            match helper.tunnel_delay_as(caller.expect("caller checked"), *mode, url.as_deref()) {
                 Ok(delays) => Response::Delay(delays),
                 Err(error) => Response::Error(error),
             }
@@ -651,6 +651,7 @@ mod tests {
             Request::CloseConnection { id: "a".to_owned() },
             Request::TunnelDelay {
                 mode: DelayMode::Repeated,
+                url: None,
             },
             Request::Disconnect,
             Request::Reconnect,
@@ -672,6 +673,7 @@ mod tests {
             Request::ProbeNodes(Box::new(rosetun_ipc::ProbeRequest {
                 nodes: Vec::new(),
                 settings: rosetun_config::Settings::default(),
+                url: None,
             })),
             Request::Subscribe,
         ] {
@@ -706,6 +708,7 @@ mod tests {
             Request::ProbeNodes(Box::new(rosetun_ipc::ProbeRequest {
                 nodes: Vec::new(),
                 settings: rosetun_config::Settings::default(),
+                url: None,
             })),
         ] {
             assert!(!matches!(
@@ -730,6 +733,7 @@ mod tests {
         let probe = Request::ProbeNodes(Box::new(rosetun_ipc::ProbeRequest {
             nodes: Vec::new(),
             settings: rosetun_config::Settings::default(),
+            url: None,
         }));
         assert!(matches!(
             dispatch(&probe, &helper, &mut greeted, Some(&caller), false, 0),
@@ -742,6 +746,7 @@ mod tests {
             dispatch(
                 &Request::TunnelDelay {
                     mode: DelayMode::Full,
+                    url: None,
                 },
                 &helper,
                 &mut greeted,

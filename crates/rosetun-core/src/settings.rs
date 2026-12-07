@@ -50,7 +50,7 @@ pub enum SettingsError {
     UnsupportedScale,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SettingChange {
     Xray(XrayUse),
     TlsFragment(TlsFragment),
@@ -73,6 +73,7 @@ pub enum SettingChange {
     CheckUpdates(bool),
     QuitAction(QuitAction),
     DelayMode(DelayMode),
+    DelayUrl(Option<String>),
 }
 
 pub fn change_setting(store: &Store, change: SettingChange) -> Result<(), SettingsError> {
@@ -113,6 +114,7 @@ pub fn change_setting(store: &Store, change: SettingChange) -> Result<(), Settin
             SettingChange::CheckUpdates(enabled) => config.interface.check_updates = enabled,
             SettingChange::QuitAction(action) => config.interface.quit_action = action,
             SettingChange::DelayMode(mode) => config.interface.delay_mode = mode,
+            SettingChange::DelayUrl(url) => config.interface.delay_url = url,
         }
         Ok(())
     })

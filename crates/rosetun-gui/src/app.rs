@@ -731,7 +731,8 @@ impl App {
                 self.workers.full_check(id, Some(node));
             }
             Job::Connection(crate::state::ConnectionJob::TunnelDelay(mode)) => {
-                self.workers.tunnel_delay(mode);
+                self.workers
+                    .tunnel_delay(mode, self.state.config.interface.delay_url.clone());
             }
             Job::Traffic(crate::state::TrafficJob::Connections) => self.workers.connections(),
             Job::Traffic(crate::state::TrafficJob::ProgramNames(paths)) => {

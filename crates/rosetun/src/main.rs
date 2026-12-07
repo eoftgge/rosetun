@@ -287,9 +287,14 @@ fn limit_to_protection(
 }
 
 fn probe(client: &mut HelperClient, request: ConnectRequest) -> ExitCode {
+    let url = rosetun_core::Store::open_default()
+        .and_then(|store| store.load())
+        .ok()
+        .and_then(|config| config.interface.delay_url);
     match client.probe_nodes(ProbeRequest {
         nodes: vec![request.node],
         settings: request.settings,
+        url,
     }) {
         Ok(results) if results.len() == 1 => {
             print_probe_outcome(results[0].outcome);
@@ -313,7 +318,10 @@ fn delay(client: &mut HelperClient, mode: Option<DelayMode>) -> ExitCode {
     let mode = mode
         .or_else(|| config.as_ref().map(|config| config.interface.delay_mode))
         .unwrap_or_default();
-    match client.tunnel_delay(mode) {
+    let url = config
+        .as_ref()
+        .and_then(|config| config.interface.delay_url.clone());
+    match client.tunnel_delay(mode, url) {
         Ok(delays) => {
             match delays.proxy {
                 ProbeOutcome::Works { millis } => println!("works {millis} ms"),

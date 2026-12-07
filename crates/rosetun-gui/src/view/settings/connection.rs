@@ -1,5 +1,7 @@
 use super::*;
 
+const DELAY_URL_WIDTH: f32 = 260.0;
+
 pub(super) fn connection_mode(ui: &mut egui::Ui, state: &mut State, actions: &mut Vec<Action>) {
     let editable = state.can_edit_settings();
     let mode = state.config.settings.connection_mode;
@@ -131,8 +133,10 @@ pub(super) fn connection_mode(ui: &mut egui::Ui, state: &mut State, actions: &mu
 
 /// How the delay on the connection screen is measured. A choice is saved at
 /// once and a running session measures again.
-pub(super) fn delay_mode(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) {
+pub(super) fn delay_mode(ui: &mut egui::Ui, state: &mut State, actions: &mut Vec<Action>) {
     let mode = state.config.interface.delay_mode;
+    let editable = state.can_edit_settings();
+    let saved_url = state.config.interface.delay_url.clone();
     widgets::settings_card(ui, |card| {
         card.row_with_title(
             |ui| {
@@ -145,17 +149,55 @@ pub(super) fn delay_mode(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Act
             None,
             |ui| {
                 let options = DelayMode::ALL.map(|choice| (choice, delay_mode_label(choice)));
-                if let Some(chosen) = widgets::segmented(
-                    ui,
-                    "delay_mode",
-                    mode,
-                    &options,
-                    false,
-                    state.can_edit_settings(),
-                ) {
+                if let Some(chosen) =
+                    widgets::segmented(ui, "delay_mode", mode, &options, false, editable)
+                {
                     actions.push(Action::Settings(
                         crate::state::SettingsAction::SetDelayMode(chosen),
                     ));
+                }
+            },
+        );
+        let form = &mut state.settings.screen;
+        if !form.delay_url_dirty {
+            form.delay_url = saved_url.clone().unwrap_or_default();
+        }
+        let parsed = rosetun_config::validate_delay_url(&form.delay_url);
+        let detail = match &parsed {
+            Ok(_) => tr!("delay-url-hint"),
+            Err(_) => tr!("delay-url-invalid"),
+        };
+        let invalid = parsed.is_err();
+        card.row_with_title(
+            |ui| {
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = theme::space::XXS;
+                    ui.label(RichText::new(tr!("delay-url")).color(theme::palette().text));
+                    widgets::row_detail(ui, &detail, invalid);
+                });
+            },
+            None,
+            |ui| {
+                let response = ui.add(
+                    widgets::TextField::new(&mut form.delay_url)
+                        .hint("https://cp.cloudflare.com/generate_204")
+                        .width(DELAY_URL_WIDTH)
+                        .enabled(editable)
+                        .invalid(invalid),
+                );
+                if response.changed() {
+                    form.delay_url_dirty = true;
+                }
+                let committed = response.lost_focus()
+                    || (response.has_focus()
+                        && ui.input(|input| input.key_pressed(egui::Key::Enter)));
+                if committed && let Ok(valid_url) = parsed {
+                    form.delay_url_dirty = false;
+                    if valid_url != saved_url {
+                        actions.push(Action::Settings(crate::state::SettingsAction::SetDelayUrl(
+                            valid_url,
+                        )));
+                    }
                 }
             },
         );

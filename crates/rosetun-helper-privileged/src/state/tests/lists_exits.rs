@@ -684,6 +684,7 @@ fn probes_exclude_the_actual_utun_after_a_live_apply() {
     let _ = helper.probe_nodes(&rosetun_ipc::ProbeRequest {
         nodes: vec![request.node.clone()],
         settings: request.settings.clone(),
+        url: None,
     });
     assert_eq!(
         SEEN_ALIASES.lock().unwrap().first().map(String::as_str),
@@ -845,6 +846,7 @@ fn xray_balancer_endpoints_preserve_sni_failover_on_partial_dns_and_cache_for_re
         .probe_nodes(&rosetun_ipc::ProbeRequest {
             nodes: vec![balanced],
             settings: off_settings,
+            url: None,
         })
         .unwrap();
     assert_eq!(probe.len(), 1);

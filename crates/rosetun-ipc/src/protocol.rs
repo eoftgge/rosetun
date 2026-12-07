@@ -69,6 +69,8 @@ pub enum Request {
     /// request names how).
     TunnelDelay {
         mode: DelayMode,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        url: Option<String>,
     },
     Disconnect,
     /// Restarts the running session as it is, under its protection (protocol 18).
@@ -129,7 +131,7 @@ impl std::fmt::Debug for Request {
             Self::ForeignRules => f.write_str("ForeignRules"),
             Self::Connections => f.write_str("Connections"),
             Self::CloseConnection { .. } => f.write_str("CloseConnection"),
-            Self::TunnelDelay { mode } => {
+            Self::TunnelDelay { mode, .. } => {
                 f.debug_struct("TunnelDelay").field("mode", mode).finish()
             }
             Self::Disconnect => f.write_str("Disconnect"),
@@ -481,6 +483,8 @@ fn warn_blocked_exits(count: usize) {
 pub struct ProbeRequest {
     pub nodes: Vec<Node>,
     pub settings: Settings,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
 }
 
 impl std::fmt::Debug for ProbeRequest {
@@ -1593,6 +1597,7 @@ mod tests {
         let request = ProbeRequest {
             nodes: vec![node.clone()],
             settings: config.settings,
+            url: None,
         };
         let debug = format!("{:?}", Request::ProbeNodes(Box::new(request)));
 

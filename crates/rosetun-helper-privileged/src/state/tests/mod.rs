@@ -1783,6 +1783,7 @@ fn probe_request() -> rosetun_ipc::ProbeRequest {
     rosetun_ipc::ProbeRequest {
         nodes: vec![node],
         settings,
+        url: None,
     }
 }
 

@@ -174,7 +174,7 @@ mod tests {
     fn a_delay_request_names_its_mode_and_an_unknown_mode_is_refused() {
         for (mode, name) in [(DelayMode::Full, "full"), (DelayMode::Repeated, "repeated")] {
             assert_eq!(
-                serde_json::to_string(&Request::TunnelDelay { mode }).unwrap(),
+                serde_json::to_string(&Request::TunnelDelay { mode, url: None }).unwrap(),
                 format!(r#"{{"tunnel_delay":{{"mode":"{name}"}}}}"#)
             );
         }
@@ -208,13 +208,14 @@ mod tests {
                     raw: None,
                 }],
                 settings: Settings::default(),
+                url: None,
             })),
         };
         assert_eq!(roundtrip(&request), request);
         for mode in DelayMode::ALL {
             let delay_request = Frame::Request {
                 id: 10,
-                body: Request::TunnelDelay { mode },
+                body: Request::TunnelDelay { mode, url: None },
             };
             assert_eq!(roundtrip(&delay_request), delay_request);
         }

@@ -552,16 +552,31 @@ pub enum UrlTestTarget<'a> {
 
 /// Tests independent providers without waiting for a slower request after success.
 /// The backend's URL test timeout bounds any worker left after the result returns.
+/// Tests `target` against every default URL in [`PROBE_URLS`] at once and
+/// returns the first delay that comes back.
 pub fn url_test_any(
     backend: Arc<dyn EngineBackend>,
     control: &ControlEndpoint,
     target: UrlTestTarget<'_>,
     timeout: Duration,
 ) -> Result<Duration, EngineError> {
+    url_test_any_of(backend, control, target, &PROBE_URLS, timeout)
+}
+
+/// Tests `target` against every URL in `urls` at once and returns the first
+/// delay that comes back.
+pub fn url_test_any_of(
+    backend: Arc<dyn EngineBackend>,
+    control: &ControlEndpoint,
+    target: UrlTestTarget<'_>,
+    urls: &[&str],
+    timeout: Duration,
+) -> Result<Duration, EngineError> {
     let (tx, rx) = mpsc::channel();
-    for url in PROBE_URLS {
+    for &url in urls {
         let backend = Arc::clone(&backend);
         let control = control.clone();
+        let url = url.to_owned();
         let target = match target {
             UrlTestTarget::Session => None,
             UrlTestTarget::SessionExit(tag) => Some((true, tag.to_owned())),
@@ -576,13 +591,13 @@ pub fn url_test_any(
                     Some((false, tag)) => UrlTestTarget::Probe(tag),
                     None => UrlTestTarget::Session,
                 };
-                let _ = tx.send(backend.url_test(&control, target, url, timeout));
+                let _ = tx.send(backend.url_test(&control, target, &url, timeout));
             })?;
     }
     drop(tx);
 
     let mut last_error = None;
-    for result in rx.into_iter().take(PROBE_URLS.len()) {
+    for result in rx.into_iter().take(urls.len()) {
         match result {
             Ok(delay) => return Ok(delay),
             Err(error @ EngineError::Unsupported(_)) => return Err(error),

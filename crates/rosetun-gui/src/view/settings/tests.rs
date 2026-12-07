@@ -544,17 +544,23 @@ mod pending_notice_tests {
     fn the_delay_mode_is_chosen_in_the_connection_settings() {
         for language in LANGUAGES {
             i18n::in_language(language, || {
-                let state = connected(ConnectionState::Connected);
+                let mut state = connected(ConnectionState::Connected);
                 let (size, nav) = WINDOWS[0];
                 let mut actions = Vec::new();
                 let mut screen = TestScreen::new(size);
                 let mut show = |ui: &mut egui::Ui| {
-                    page(ui, nav, |ui| delay_mode(ui, &state, &mut actions));
+                    page(ui, nav, |ui| delay_mode(ui, &mut state, &mut actions));
                 };
                 let shown = screen.settle(&mut show);
                 let other = DelayMode::ALL
                     .into_iter()
-                    .find(|mode| *mode != state.config.interface.delay_mode)
+                    .find(|mode| {
+                        *mode
+                            != connected(ConnectionState::Connected)
+                                .config
+                                .interface
+                                .delay_mode
+                    })
                     .unwrap();
                 for mode in DelayMode::ALL {
                     let (_, rect) = shown

@@ -256,6 +256,52 @@ pub struct InterfaceSettings {
     /// release does not know reads as repeated.
     #[serde(default, deserialize_with = "known_delay_mode")]
     pub delay_mode: DelayMode,
+    /// Format 15 field: optional custom HTTPS URL for delay probes; `None`
+    /// races the built-in Cloudflare and Google endpoints.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delay_url: Option<String>,
+}
+
+pub const MAX_DELAY_URL_LEN: usize = 256;
+
+/// Validates an optional custom HTTPS delay probe URL. Empty or whitespace-only
+/// input resets to `None` (built-in defaults).
+pub fn validate_delay_url(raw: &str) -> Result<Option<String>, &'static str> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    if trimmed.len() > MAX_DELAY_URL_LEN {
+        return Err("URL is too long");
+    }
+    if trimmed
+        .bytes()
+        .any(|byte| byte.is_ascii_control() || byte.is_ascii_whitespace())
+    {
+        return Err("URL must not contain spaces or control characters");
+    }
+    let Some(rest) = trimmed.strip_prefix("https://") else {
+        return Err("URL must start with https://");
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if authority.is_empty() || authority.contains('@') {
+        return Err("URL must contain a valid host");
+    }
+    let host = if let Some(bracketed) = authority.strip_prefix('[') {
+        let Some((ipv6, after)) = bracketed.split_once(']') else {
+            return Err("URL has an unclosed IPv6 host");
+        };
+        if !after.is_empty() && !after.starts_with(':') {
+            return Err("URL has an invalid host");
+        }
+        ipv6
+    } else {
+        authority.split(':').next().unwrap_or("")
+    };
+    if host.is_empty() {
+        return Err("URL must contain a host");
+    }
+    Ok(Some(trimmed.to_owned()))
 }
 
 fn known_accent<'de, D>(deserializer: D) -> Result<AccentPreset, D::Error>
@@ -335,6 +381,7 @@ impl Default for InterfaceSettings {
             announced_update: None,
             quit_action: QuitAction::Ask,
             delay_mode: DelayMode::Repeated,
+            delay_url: None,
         }
     }
 }

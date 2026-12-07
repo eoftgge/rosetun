@@ -229,10 +229,10 @@ impl WorkerDispatcher {
         });
     }
 
-    pub(crate) fn tunnel_delay(&self, mode: DelayMode) {
+    pub(crate) fn tunnel_delay(&self, mode: DelayMode, url: Option<String>) {
         self.spawn_helper(
             "rosetun-tunnel-delay",
-            move |client| client.tunnel_delay(mode),
+            move |client| client.tunnel_delay(mode, url),
             move |publisher, result| {
                 publisher.complete(WorkerEvent::Connection(ConnectionEvent::TunnelDelay(
                     mode, result,

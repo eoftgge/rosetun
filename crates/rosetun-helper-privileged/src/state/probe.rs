@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use rosetun_config::{ConnectionState, DelayMode, Node, uses_xray};
 use rosetun_engine::{
     ControlEndpoint, DelayInbound, EngineBackend, EngineProcess, PROBE_TIMEOUT, PROBE_URLS,
-    ProbeRenderRequest, SocksProxy, UrlTestTarget, url_test_any,
+    ProbeRenderRequest, SocksProxy, UrlTestTarget, url_test_any_of,
 };
 use rosetun_engine_xray::SocksEndpoint;
 use rosetun_ipc::{
@@ -542,6 +542,11 @@ impl Helper {
             )
         })?;
 
+        let custom_url = resolve_custom_delay_url(request.url.as_deref())?;
+        let probe_urls: Vec<&str> = match custom_url.as_deref() {
+            Some(url) => vec![url],
+            None => PROBE_URLS.to_vec(),
+        };
         for &(item_index, _) in &supported {
             item_outcomes[item_index] = ProbeOutcome::Fails;
         }
@@ -552,16 +557,18 @@ impl Helper {
                     let next = &next;
                     let supported = &supported;
                     let control = &control;
+                    let probe_urls = &probe_urls;
                     let backend = Arc::clone(&backend);
                     scope.spawn(move || {
                         let mut outcomes = Vec::new();
                         while let Some(&(item_index, tag)) =
                             supported.get(next.fetch_add(1, Ordering::Relaxed))
                         {
-                            let outcome = probe_outcome(url_test_any(
+                            let outcome = probe_outcome(url_test_any_of(
                                 Arc::clone(&backend),
                                 control,
                                 UrlTestTarget::Probe(tag),
+                                probe_urls,
                                 PROBE_TIMEOUT,
                             ));
                             outcomes.push((item_index, outcome));
@@ -593,8 +600,14 @@ impl Helper {
         &self,
         caller: &Caller,
         mode: DelayMode,
+        url: Option<&str>,
     ) -> Result<TunnelDelays, HelperError> {
         self.check_owner(caller)?;
+        let custom_url = resolve_custom_delay_url(url)?;
+        let probe_urls: Vec<&str> = match custom_url.as_deref() {
+            Some(url) => vec![url],
+            None => PROBE_URLS.to_vec(),
+        };
         let session = self.session_for(SessionHolder::Probe)?;
         self.check_owner(caller)?;
         if self.with_status(|status| status.state != ConnectionState::Connected) {
@@ -619,11 +632,11 @@ impl Helper {
                 DelayMode::Full => super::repeated::full_delay_any(
                     entry.address,
                     account,
-                    &PROBE_URLS,
+                    &probe_urls,
                     PROBE_TIMEOUT,
                 ),
                 DelayMode::Repeated => {
-                    repeated_delay_any(entry.address, account, &PROBE_URLS, PROBE_TIMEOUT)
+                    repeated_delay_any(entry.address, account, &probe_urls, PROBE_TIMEOUT)
                 }
             })
         };
@@ -679,7 +692,7 @@ impl Helper {
 
     #[cfg(test)]
     pub fn tunnel_delay(&self, mode: DelayMode) -> Result<TunnelDelays, HelperError> {
-        self.tunnel_delay_as(&super::test_caller(), mode)
+        self.tunnel_delay_as(&super::test_caller(), mode, None)
     }
 }
 
@@ -892,4 +905,16 @@ fn resolve_with_workers<S: Send + 'static>(
         }
     }
     endpoints
+}
+
+fn resolve_custom_delay_url(raw: Option<&str>) -> Result<Option<String>, HelperError> {
+    let Some(raw) = raw else {
+        return Ok(None);
+    };
+    rosetun_config::validate_delay_url(raw).map_err(|reason| {
+        HelperError::new(
+            ErrorCode::InvalidRequest,
+            format!("invalid delay check URL: {reason}"),
+        )
+    })
 }
