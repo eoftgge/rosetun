@@ -20,4 +20,5 @@ makepkg --nodeps --noconfirm
 namcap PKGBUILD ./*.pkg.tar.zst
 [ "$(vercmp 0.6.0beta1 0.6.0)" -lt 0 ]
 [ "$(vercmp 0.6.0beta2 0.6.0beta10)" -lt 0 ]
-tar -tf ./*.pkg.tar.zst | grep -q '^usr/share/libalpm/hooks/10-rosetun-remove.hook$'
+entries=$(tar -tf ./*.pkg.tar.zst)
+grep -qx 'usr/share/libalpm/hooks/10-rosetun-remove.hook' <<<"$entries"
