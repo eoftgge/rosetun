@@ -544,8 +544,8 @@ mod tests {
     fn fake_engine(dir: &Path) -> Command {
         let script = r#"
             trap 'echo term > "$1/term"; exit 0' TERM
-            sh -c 'trap "echo term > \"$1/child-term\"; exit 0" TERM; echo $$ > "$1/child"; while :; do sleep 1; done' inner "$1" &
-            echo $$ > "$1/ready"
+            sh -c 'trap "echo term > \"$1/child-term\"; exit 0" TERM; echo $$ > "$1/child.tmp" && mv "$1/child.tmp" "$1/child"; while :; do sleep 1; done' inner "$1" &
+            echo $$ > "$1/ready.tmp" && mv "$1/ready.tmp" "$1/ready"
             while :; do sleep 1; done
         "#;
         let mut command = Command::new("/bin/sh");
