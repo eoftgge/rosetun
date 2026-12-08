@@ -947,10 +947,17 @@ mod tests {
             Reply::ok(gzip_repeated(b'a', MAX_LIST_BYTES as usize + 1))
                 .header("Content-Encoding", "gzip"),
         ]);
+        let large_timeouts = Timeouts {
+            connect: Duration::from_secs(5),
+            global: Duration::from_secs(30),
+        };
 
-        let error = fetch_list_bytes(&server.url, timeouts(), None).unwrap_err();
+        let error = fetch_list_bytes(&server.url, large_timeouts, None).unwrap_err();
 
-        assert!(matches!(error, FetchError::ResponseTooLarge));
+        assert!(
+            matches!(error, FetchError::ResponseTooLarge),
+            "unexpected error: {error:?}"
+        );
         assert_eq!(error.to_string(), "response too large");
         assert_redacted(&error);
     }
