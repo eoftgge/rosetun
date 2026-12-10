@@ -1231,38 +1231,37 @@ fn server_choice_during_reconnect_does_not_apply() {
 }
 
 #[test]
-fn choosing_rule_set_applies_but_editing_a_rule_waits_for_apply() {
-    let mut state = connected_state_for_apply();
-    state.config.rule_sets.push(rule_set("2"));
-    assert!(matches!(
-        state.act(Action::Connection(ConnectionAction::SelectRuleSet(Some(
-            RuleSetId::new("2")
-        )))),
-        Some(Job::Connection(ConnectionJob::SelectRuleSet(_)))
-    ));
-    state.config.active_rule_set = Some(RuleSetId::new("2"));
-    state.reduce(WorkerEvent::Connection(
-        crate::worker::ConnectionEvent::SelectRuleSet(Ok(())),
-    ));
-    let Some(Job::Session(SessionJob::Apply(request))) = state.take_apply() else {
-        panic!("rule-set choice must apply");
-    };
-    state.reduce(WorkerEvent::Session(crate::worker::SessionEvent::Apply(
-        Ok(*request),
-    )));
-
-    state.config.rule_sets[1].rules[0].target = RuleTarget::Direct;
-    assert!(state.pending_reconnect(SessionPart::Rules));
-    assert!(state.take_apply().is_none());
-    assert!(matches!(
-        state.act(Action::Session(SessionAction::Apply)),
-        Some(Job::Session(SessionJob::Apply(_)))
-    ));
-    assert!(state.act(Action::Session(SessionAction::Apply)).is_none());
+fn choosing_named_or_default_rule_set_waits_for_explicit_apply() {
+    for (selected, expected) in [(Some(RuleSetId::new("2")), "2"), (None, "default")] {
+        let mut state = connected_state_for_apply();
+        state.config.rule_sets.push(rule_set("2"));
+        let previous_request = state.session.session_request.clone();
+        assert!(matches!(
+            state.act(Action::Connection(ConnectionAction::SelectRuleSet(
+                selected.clone()
+            ))),
+            Some(Job::Connection(ConnectionJob::SelectRuleSet(id))) if id == selected
+        ));
+        state.config.active_rule_set = selected;
+        state.reduce(WorkerEvent::Connection(
+            crate::worker::ConnectionEvent::SelectRuleSet(Ok(())),
+        ));
+        assert!(state.pending_reconnect(SessionPart::Rules));
+        assert!(state.can_apply());
+        assert!(state.take_apply().is_none());
+        assert_eq!(state.session.session_request, previous_request);
+        assert!(!state.operations.helper);
+        assert!(matches!(
+            state.act(Action::Session(SessionAction::Apply)),
+            Some(Job::Session(SessionJob::Apply(request)))
+                if request.rule_set.id == RuleSetId::new(expected)
+        ));
+        assert!(state.act(Action::Session(SessionAction::Apply)).is_none());
+    }
 }
 
 #[test]
-fn selected_rule_set_waits_for_the_helper_overlay_before_applying() {
+fn explicit_rule_set_apply_preserves_the_helper_overlay() {
     let mut state = connected_state_for_apply();
     state.session.temporary_rules_loaded = false;
     state.config.rule_sets.push(rule_set("2"));
@@ -1271,7 +1270,7 @@ fn selected_rule_set_waits_for_the_helper_overlay_before_applying() {
         crate::worker::ConnectionEvent::SelectRuleSet(Ok(())),
     ));
     assert!(state.take_apply().is_none());
-    assert!(state.session.apply_after_choice());
+    assert!(!state.can_apply());
     state.session.temporary_load = Some(1);
     let temporary = temporary_rule("t1", "session.example");
     state.reduce(WorkerEvent::Session(
@@ -1280,8 +1279,11 @@ fn selected_rule_set_waits_for_the_helper_overlay_before_applying() {
             result: Ok(vec![temporary.clone()]),
         },
     ));
-    let Some(Job::Session(SessionJob::Apply(request))) = state.take_apply() else {
-        panic!("rule-set choice must apply after loading temporary rules");
+    assert!(state.take_apply().is_none());
+    let Some(Job::Session(SessionJob::Apply(request))) =
+        state.act(Action::Session(SessionAction::Apply))
+    else {
+        panic!("explicit apply must be available after loading temporary rules");
     };
     assert_eq!(request.temporary_rules, vec![temporary]);
     assert_eq!(request.rule_set.id, RuleSetId::new("2"));

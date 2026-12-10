@@ -696,13 +696,6 @@ impl State {
             }
             WorkerEvent::Connection(crate::worker::ConnectionEvent::SelectRuleSet(result)) => {
                 self.operations.rules = false;
-                self.session.set_apply_after_choice(
-                    result.is_ok()
-                        && matches!(
-                            self.visible_status().map(|status| &status.state),
-                            Some(ConnectionState::Connected)
-                        ),
-                );
                 self.operation_error = result.err().map(|error| {
                     self.text(&errors::select_rule_set(crate::i18n::language(), &error))
                 });
