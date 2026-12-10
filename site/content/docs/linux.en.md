@@ -28,4 +28,5 @@ Linux behaves as Windows does wherever the system allows it. Local network, file
 - the service log in the report comes from the system journal and needs an account in the `systemd-journal` or `adm` group; otherwise the report says so;
 - the firewall check sees nftables, including iptables-nft, and not legacy iptables;
 - a QR code is read from a file or the clipboard; there is no screen capture;
+- time synchronization (`systemd-timesyncd`, `chronyd`) is intentionally blocked under **Lockdown** while disconnected so DNS and NTP do not leak outside the VPN; once connected in TUN mode, it runs through the tunnel (when the VPN server carries UDP);
 - multicast from a program that picks no interface: on Windows it goes into the tunnel; on Linux this has not been measured.
