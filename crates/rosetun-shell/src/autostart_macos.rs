@@ -2,9 +2,9 @@ use std::io;
 use std::path::Path;
 use std::ptr;
 
-use objc2::msg_send;
 use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::{AnyClass, AnyObject, Bool};
+use objc2::{msg_send, sel};
 
 #[link(name = "ServiceManagement", kind = "framework")]
 unsafe extern "C" {}
@@ -19,10 +19,22 @@ fn app_class() -> io::Result<&'static AnyClass> {
         .ok_or_else(|| io::Error::new(io::ErrorKind::Unsupported, "SMAppService is unavailable"))
 }
 
-fn login_item() -> io::Result<Retained<AnyObject>> {
+fn login_item_class() -> io::Result<&'static AnyClass> {
     let class = app_class()?;
-    // SAFETY: SMAppService.mainApp returns an autoreleased SMAppService; objc2 retains it.
-    let service: Option<Retained<AnyObject>> = unsafe { msg_send![class, mainApp] };
+    if class.class_method(sel!(mainAppService)).is_none() {
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "the macOS main app login item is unavailable",
+        ));
+    }
+    Ok(class)
+}
+
+fn login_item() -> io::Result<Retained<AnyObject>> {
+    let class = login_item_class()?;
+    // SAFETY: The class implements +mainAppService, which returns an autoreleased SMAppService.
+    // objc2 retains the result.
+    let service: Option<Retained<AnyObject>> = unsafe { msg_send![class, mainAppService] };
     service.ok_or_else(|| io::Error::other("could not obtain the macOS login item"))
 }
 
@@ -106,4 +118,14 @@ fn open_login_items() -> io::Result<()> {
     // SAFETY: This SMAppService class method takes no arguments and returns void.
     let () = unsafe { msg_send![class, openSystemSettingsLoginItems] };
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::login_item_class;
+
+    #[test]
+    fn macos_exports_the_login_item_constructor_for_the_main_app() {
+        assert!(login_item_class().is_ok());
+    }
 }
