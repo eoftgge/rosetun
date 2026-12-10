@@ -55,7 +55,7 @@ pub(crate) enum HelperCommandError {
     Client(#[from] ClientError),
     #[error("could not start the Lockdown command: {0}")]
     LockdownLaunch(std::io::Error),
-    #[cfg(any(windows, target_os = "linux", test))]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos", test))]
     #[error("the Lockdown command exited with code {0}")]
     LockdownCommand(u32),
 }
@@ -80,8 +80,8 @@ pub(crate) enum ServiceGroupResult {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LockdownChange {
     Done,
-    /// The user declined the UAC or polkit prompt.
-    #[cfg(any(windows, target_os = "linux", test))]
+    /// The user declined the system authorization prompt.
+    #[cfg(any(windows, target_os = "linux", target_os = "macos", test))]
     Declined,
 }
 

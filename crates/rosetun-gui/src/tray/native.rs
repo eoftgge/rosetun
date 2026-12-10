@@ -7,13 +7,18 @@ use std::time::Instant;
 use eframe::egui;
 use rosetun_config::Selection;
 use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
-use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tray_icon::{Icon, TrayIconBuilder};
+#[cfg(windows)]
+use tray_icon::{MouseButton, MouseButtonState, TrayIconEvent};
 
 use super::{IconSlot, TrayView};
 use crate::app::ShellEvent;
+#[cfg(windows)]
+use crate::i18n;
+#[cfg(windows)]
 use crate::notices::Notice;
 use crate::rose_icon::{self, RoseIcon, TrayState};
-use crate::{constants, i18n, theme};
+use crate::{constants, theme};
 
 const STATUS_ID: &str = "rosetun.tray.status";
 const WINDOW_ID: &str = "rosetun.tray.window";
@@ -29,9 +34,11 @@ const UPDATE_ID: &str = "rosetun.tray.update";
 /// The `uID` the icon was added with: tray-icon numbers its icons from 1 in
 /// the order they are made (its `COUNTER`, 0.26) and hides the number, and
 /// Rosetun makes one. Were it wrong, a notice fails with a warning only.
+#[cfg(windows)]
 const TRAY_ICON_ID: u32 = 1;
 const QUIT_ID: &str = "rosetun.tray.quit";
 
+#[cfg(any(windows, test))]
 fn icon_size(metric: i32) -> u32 {
     if metric <= 0 {
         return 32;
@@ -41,8 +48,14 @@ fn icon_size(metric: i32) -> u32 {
 
 /// The taskbar's own icon size: Windows scales any other size with a plain
 /// filter, which blurs the petals.
-fn taskbar_icon_size() -> u32 {
+#[cfg(windows)]
+fn desktop_icon_size() -> u32 {
     icon_size(rosetun_shell::taskbar_small_icon_size())
+}
+
+#[cfg(target_os = "macos")]
+fn desktop_icon_size() -> u32 {
+    36
 }
 
 fn rose(state: TrayState, size: u32) -> Result<Icon, tray_icon::BadIcon> {
@@ -108,19 +121,22 @@ impl Tray {
             &quit,
         ])?;
         let now = Instant::now();
-        let mut slot = IconSlot::new(taskbar_icon_size(), now);
+        let mut slot = IconSlot::new(desktop_icon_size(), now);
         let initial_icon = slot
             .update(TrayState::Disconnected, now, || 32, rose)?
             .expect("a new slot shows nothing yet");
         let icon = TrayIconBuilder::new()
             .with_menu(Box::new(menu.clone()))
-            .with_menu_on_left_click(false)
+            .with_menu_on_left_click(cfg!(target_os = "macos"))
             .with_tooltip(constants::TITLE)
             .with_icon(initial_icon)
             .build()?;
 
+        #[cfg(windows)]
         let click_events = events.clone();
+        #[cfg(windows)]
         let click_ctx = ctx.clone();
+        #[cfg(windows)]
         TrayIconEvent::set_event_handler(Some(move |event| {
             if matches!(
                 event,
@@ -193,7 +209,7 @@ impl Tray {
     pub(crate) fn sync(&mut self, view: &TrayView) {
         match self
             .slot
-            .update(view.icon, Instant::now(), taskbar_icon_size, rose)
+            .update(view.icon, Instant::now(), desktop_icon_size, rose)
         {
             Ok(Some(icon)) => {
                 if let Err(error) = self.icon.set_icon(Some(icon)) {
@@ -295,6 +311,7 @@ impl Tray {
         self.shown = Some(view.clone());
     }
 
+    #[cfg(windows)]
     pub(crate) fn notify(&self, notice: Notice) {
         if let Err(error) = rosetun_shell::tray_notice(
             self.icon.window_handle(),
@@ -306,6 +323,7 @@ impl Tray {
         }
     }
 
+    #[cfg(windows)]
     pub(crate) fn notify_update(&self, version: &str) {
         if let Err(error) = rosetun_shell::tray_notice(
             self.icon.window_handle(),

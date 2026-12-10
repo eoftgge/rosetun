@@ -3234,6 +3234,7 @@ version = "0.9.0-beta.1"
 dependencies = [
  "libc",
  "memmap2",
+ "objc2 0.6.5",
  "serde",
  "serde_json",
  "tracing",

@@ -28,7 +28,7 @@ impl WorkerDispatcher {
         });
     }
 
-    #[cfg(any(windows, target_os = "linux"))]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     pub(crate) fn load_autostart(&self) {
         self.spawn_task("rosetun-load-autostart", move |publisher| {
             let result = std::env::current_exe()
@@ -44,14 +44,19 @@ impl WorkerDispatcher {
         });
     }
 
-    #[cfg(any(windows, target_os = "linux"))]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     pub(crate) fn set_autostart(&self, enabled: bool) {
         self.spawn_task("rosetun-set-autostart", move |publisher| {
             let result = (|| {
                 let exe = std::env::current_exe()?;
                 if enabled {
-                    let description = tr!("autostart-task-description");
-                    rosetun_shell::enable_autostart(&autostart(&exe, &description))?;
+                    #[cfg(any(windows, target_os = "linux"))]
+                    {
+                        let description = tr!("autostart-task-description");
+                        rosetun_shell::enable_autostart(&autostart(&exe, &description))?;
+                    }
+                    #[cfg(target_os = "macos")]
+                    rosetun_shell::enable_autostart(&exe)?;
                 } else {
                     rosetun_shell::disable_autostart()?;
                 }

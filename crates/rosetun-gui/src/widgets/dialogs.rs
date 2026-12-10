@@ -228,7 +228,7 @@ pub(crate) fn confirm_modal(
     }
 }
 
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ThreeWayChoice {
     None,
@@ -238,7 +238,7 @@ pub(crate) enum ThreeWayChoice {
 }
 
 /// A confirmation with a second way forward between Cancel and the main button.
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 pub(crate) struct ThreeWayModal {
     pub(crate) id: &'static str,
     pub(crate) title: String,
@@ -247,7 +247,7 @@ pub(crate) struct ThreeWayModal {
     pub(crate) confirm: String,
 }
 
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 pub(crate) fn three_way_modal(
     ctx: &egui::Context,
     options: ThreeWayModal,

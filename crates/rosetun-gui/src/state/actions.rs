@@ -22,7 +22,7 @@ pub(crate) enum Action {
     Subscriptions(SubscriptionsAction),
     Settings(SettingsAction),
     Updates(UpdatesAction),
-    #[cfg(any(windows, target_os = "linux"))]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     Quit(QuitUiAction),
     CheckSystem,
     ShowSystemChecks,
@@ -45,7 +45,7 @@ pub(crate) enum ConnectionAction {
     /// Restarts the active tunnel (and applies pending settings) without dropping direct flows when possible.
     Reconnect,
     /// The tray's server list: as `SelectNode`, and a disconnected tunnel connects.
-    #[cfg(any(windows, target_os = "linux", test))]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos", test))]
     SelectNodeFromTray(SubscriptionId, NodeId),
     ToggleExitReveal,
     ToggleFailureDetails,
@@ -243,11 +243,11 @@ pub(crate) enum SettingsAction {
     /// How the main screen measures the delay.
     SetDelayMode(DelayMode),
     SetDelayUrl(Option<String>),
-    #[cfg(any(windows, target_os = "linux"))]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     SetAutostart(bool),
-    #[cfg(any(windows, target_os = "linux"))]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     SetCloseToTray(bool),
-    #[cfg(any(windows, target_os = "linux"))]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     SetOnQuit(rosetun_config::QuitAction),
     #[cfg(any(windows, target_os = "linux"))]
     SetNotifications(bool),
@@ -296,7 +296,7 @@ pub(crate) enum UpdatesAction {
     Announce(String),
 }
 
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 pub(crate) enum QuitUiAction {
     SetRemember(bool),
     Cancel,

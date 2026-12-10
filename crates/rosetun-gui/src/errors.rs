@@ -935,7 +935,7 @@ pub(crate) fn helper_command(language: Language, error: &HelperCommandError) -> 
             tr_in(language, "lockdown-no-polkit", &FluentArgs::new())
         }
         HelperCommandError::LockdownLaunch(_) => lockdown_command_failed(language),
-        #[cfg(any(windows, target_os = "linux", test))]
+        #[cfg(any(windows, target_os = "linux", target_os = "macos", test))]
         HelperCommandError::LockdownCommand(_) => lockdown_command_failed(language),
     }
 }

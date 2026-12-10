@@ -5,7 +5,7 @@ mod connection;
 mod tests;
 
 use eframe::egui::{self, RichText};
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 use rosetun_config::QuitAction;
 use rosetun_config::{
     AccentPreset, ConnectionMode, ConnectionState, DelayMode, LanguageSetting, LocalProxySettings,
@@ -235,7 +235,7 @@ fn general(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) {
             ));
         }
     });
-    #[cfg(any(windows, target_os = "linux"))]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     {
         ui.add_space(theme::space::L);
         desktop(ui, state, actions);
@@ -264,7 +264,7 @@ fn accent_label(accent: AccentPreset) -> String {
     }
 }
 
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 fn quit_action_label(action: QuitAction) -> String {
     match action {
         QuitAction::Ask => tr!("quit-action-ask"),
@@ -273,7 +273,7 @@ fn quit_action_label(action: QuitAction) -> String {
     }
 }
 
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 fn desktop(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) {
     widgets::settings_card(ui, |card| {
         let editable = state.can_edit_settings();
@@ -286,7 +286,11 @@ fn desktop(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) {
                     tr!("start-at-sign-in")
                 },
                 None,
-                tr!("start-with-windows-detail"),
+                if cfg!(target_os = "macos") {
+                    tr!("start-at-sign-in-macos-detail")
+                } else {
+                    tr!("start-with-windows-detail")
+                },
                 &mut autostart,
                 editable && state.settings.screen.autostart.is_some(),
             )
@@ -299,9 +303,17 @@ fn desktop(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) {
         let mut close_to_tray = state.config.interface.close_to_tray;
         if card
             .toggle(
-                tr!("keep-in-tray"),
+                if cfg!(target_os = "macos") {
+                    tr!("keep-in-menu-bar")
+                } else {
+                    tr!("keep-in-tray")
+                },
                 None,
-                tr!("keep-in-tray-detail"),
+                if cfg!(target_os = "macos") {
+                    tr!("keep-in-menu-bar-detail")
+                } else {
+                    tr!("keep-in-tray-detail")
+                },
                 &mut close_to_tray,
                 editable,
             )
@@ -337,7 +349,9 @@ fn desktop(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) {
                 )));
             }
         });
+        #[cfg(any(windows, target_os = "linux"))]
         let mut notifications = state.config.interface.notifications;
+        #[cfg(any(windows, target_os = "linux"))]
         if card
             .toggle(
                 tr!("notifications"),

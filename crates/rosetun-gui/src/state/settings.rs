@@ -51,7 +51,7 @@ pub(crate) struct SettingsScreen {
     pub(crate) xray_connect_ready: bool,
     pub(crate) config_folder: Option<PathBuf>,
     pub(crate) licenses_folder: Option<PathBuf>,
-    #[cfg(any(windows, target_os = "linux"))]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     pub(crate) autostart: Option<bool>,
     #[cfg(any(windows, target_os = "linux"))]
     pub(crate) report_running: bool,
@@ -173,13 +173,14 @@ fn waits_for_save(action: &Action) -> bool {
         ) => true,
         #[cfg(any(windows, target_os = "linux", test))]
         Action::Updates(crate::state::UpdatesAction::Announce(_)) => true,
-        #[cfg(any(windows, target_os = "linux"))]
+        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
         Action::Settings(
             crate::state::SettingsAction::SetAutostart(_)
             | crate::state::SettingsAction::SetCloseToTray(_)
-            | crate::state::SettingsAction::SetOnQuit(_)
-            | crate::state::SettingsAction::SetNotifications(_),
+            | crate::state::SettingsAction::SetOnQuit(_),
         ) => true,
+        #[cfg(any(windows, target_os = "linux"))]
+        Action::Settings(crate::state::SettingsAction::SetNotifications(_)) => true,
         #[cfg(any(windows, target_os = "linux"))]
         Action::Settings(crate::state::SettingsAction::ShowReportFolder) => true,
         #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
@@ -412,7 +413,7 @@ impl State {
 
     /// Whether closing the window hides it to the tray. With unreadable
     /// settings there is nothing to keep running, so closing quits.
-    #[cfg(any(windows, target_os = "linux", test))]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos", test))]
     pub(crate) fn close_hides_window(&self) -> bool {
         if self.config_ready {
             self.config.interface.close_to_tray
@@ -457,7 +458,7 @@ impl State {
             WorkerEvent::Settings(crate::worker::SettingsEvent::SetAccent(result)) => {
                 self.finish_settings(result);
             }
-            #[cfg(any(windows, target_os = "linux"))]
+            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
             WorkerEvent::Settings(crate::worker::SettingsEvent::AutostartLoaded(result)) => {
                 match result {
                     Ok(enabled) => self.settings.screen.autostart = Some(enabled),
@@ -468,7 +469,7 @@ impl State {
                     }
                 }
             }
-            #[cfg(any(windows, target_os = "linux"))]
+            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
             WorkerEvent::Settings(crate::worker::SettingsEvent::SetAutostart(result)) => {
                 self.settings.screen.autostart = result.as_ref().ok().copied();
                 let error = result.err().map(|error| {
@@ -583,13 +584,13 @@ impl State {
                     }
                 }
                 let job = self.show_screen(Screen::Settings);
-                #[cfg(any(windows, target_os = "linux"))]
+                #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
                 {
                     self.session.queued_leave_apply = job;
                     self.settings.screen.autostart = None;
                     return Some(Job::Settings(crate::state::SettingsJob::LoadAutostart));
                 }
-                #[cfg(not(any(windows, target_os = "linux")))]
+                #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
                 return job;
             }
             Action::Settings(crate::state::SettingsAction::OpenSettingsSection(section)) => {
@@ -667,7 +668,7 @@ impl State {
                     )));
                 }
             }
-            #[cfg(any(windows, target_os = "linux"))]
+            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
             Action::Settings(crate::state::SettingsAction::SetAutostart(enabled)) => {
                 if self.can_edit_settings()
                     && self.settings.screen.autostart.is_some()
@@ -678,7 +679,7 @@ impl State {
                     ));
                 }
             }
-            #[cfg(any(windows, target_os = "linux"))]
+            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
             Action::Settings(crate::state::SettingsAction::SetCloseToTray(enabled)) => {
                 if self.can_edit_settings() && self.config.interface.close_to_tray != enabled {
                     return self.start_settings(Job::Settings(crate::state::SettingsJob::Setting(
@@ -686,7 +687,7 @@ impl State {
                     )));
                 }
             }
-            #[cfg(any(windows, target_os = "linux"))]
+            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
             Action::Settings(crate::state::SettingsAction::SetOnQuit(action)) => {
                 if self.can_edit_settings() && self.config.interface.quit_action != action {
                     return self.start_settings(Job::Settings(crate::state::SettingsJob::Setting(

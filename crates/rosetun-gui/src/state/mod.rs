@@ -25,7 +25,7 @@ mod connection;
 mod exits;
 mod jobs;
 mod lists;
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 mod quit;
 mod route_reason;
 mod rules;
@@ -48,9 +48,9 @@ pub(crate) use lists::{
 };
 #[cfg(test)]
 pub(crate) use lists::{RemoveListDialog, RenameListDialog};
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 pub(crate) use quit::QuitDecision;
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 use quit::QuitState;
 #[cfg(test)]
 pub(crate) use rules::NameDialog;
@@ -210,7 +210,7 @@ pub(crate) struct State {
     /// The GUI runs outside the scope Lockdown permits (Linux): under Lockdown
     /// it has no network without a session.
     pub(crate) outside_scope: bool,
-    #[cfg(any(windows, target_os = "linux"))]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     pub(crate) quit: QuitState,
 }
 
@@ -274,13 +274,13 @@ impl Default for State {
             lockdown_lan_sync: false,
             lockdown_lan_kept: false,
             outside_scope: false,
-            #[cfg(any(windows, target_os = "linux"))]
+            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
             quit: QuitState::default(),
         }
     }
 }
 
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 pub(crate) use actions::QuitUiAction;
 pub(crate) use actions::{
     Action, ConnectionAction, ExitsAction, ListsAction, RulesAction, SessionAction, SettingsAction,
@@ -420,7 +420,7 @@ impl State {
             action @ Action::Connection(_) => self.act_connection(action),
             action @ Action::Session(_) => self.act_session(action),
             action @ Action::Traffic(_) => self.act_traffic(action),
-            #[cfg(any(windows, target_os = "linux"))]
+            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
             action @ Action::Quit(_) => self.act_quit(action),
             action @ Action::Settings(_) => self.act_settings(action),
             action @ Action::Updates(_) => self.act_updates(action),

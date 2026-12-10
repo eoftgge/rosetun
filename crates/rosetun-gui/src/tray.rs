@@ -1,7 +1,7 @@
 #[cfg(target_os = "linux")]
 mod linux;
-#[cfg(windows)]
-mod windows;
+#[cfg(any(windows, target_os = "macos"))]
+mod native;
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -16,8 +16,8 @@ use crate::{i18n, view};
 
 #[cfg(target_os = "linux")]
 pub(crate) use linux::Tray;
-#[cfg(windows)]
-pub(crate) use windows::Tray;
+#[cfg(any(windows, target_os = "macos"))]
+pub(crate) use native::Tray;
 
 /// The taskbar's icon size changes with its monitor's scale; reading it on
 /// every frame would cost a window lookup per frame.
@@ -155,6 +155,11 @@ fn menu_label(text: &str) -> String {
 #[cfg(target_os = "linux")]
 fn menu_label(text: &str) -> String {
     text.replace('_', "__")
+}
+
+#[cfg(target_os = "macos")]
+fn menu_label(text: &str) -> String {
+    text.to_owned()
 }
 
 /// A subscription's text on one line: Windows draws a line break or a tab in

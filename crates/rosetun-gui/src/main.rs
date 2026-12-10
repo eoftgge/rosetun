@@ -45,7 +45,7 @@ mod system_fonts;
 #[cfg(test)]
 mod test_ui;
 mod theme;
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 mod tray;
 mod view;
 mod widgets;
@@ -216,6 +216,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             );
             #[cfg(windows)]
             let app = app.after_upgrade(after_upgrade);
+            #[cfg(target_os = "macos")]
+            let app = app.with_menu_bar(&cc.egui_ctx);
             Ok(Box::new(app))
         }),
     )?;

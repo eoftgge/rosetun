@@ -6,7 +6,7 @@ use rosetun_config::{
 
 use super::{Language, tr_in};
 
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 pub(crate) fn tray_tooltip(status: &str, server: Option<&str>, warning: Option<&str>) -> String {
     let title = crate::constants::TITLE;
     let mut tooltip = match server {

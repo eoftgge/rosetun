@@ -166,9 +166,9 @@ pub(crate) enum SettingsEvent {
     SetLanguage(Result<(), SettingsError>),
     SetAccent(Result<(), SettingsError>),
     Setting(SettingChange, Result<(), SettingsError>),
-    #[cfg(any(windows, target_os = "linux"))]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     AutostartLoaded(std::io::Result<bool>),
-    #[cfg(any(windows, target_os = "linux"))]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     SetAutostart(std::io::Result<bool>),
     SkipVersion(Result<(), SettingsError>),
     #[cfg(any(windows, target_os = "linux", test))]

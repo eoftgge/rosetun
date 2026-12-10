@@ -215,7 +215,7 @@ impl WorkerDispatcher {
                 });
             match &result {
                 Ok(LockdownChange::Done) => tracing::info!(enabled, "Lockdown command succeeded"),
-                #[cfg(any(windows, target_os = "linux", test))]
+                #[cfg(any(windows, target_os = "linux", target_os = "macos", test))]
                 Ok(LockdownChange::Declined) => {
                     tracing::info!("Lockdown command cancelled at the administrator prompt");
                 }

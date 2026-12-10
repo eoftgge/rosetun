@@ -172,9 +172,9 @@ pub(crate) enum SettingsJob {
     SetLanguage(LanguageSetting),
     SetAccent(AccentPreset),
     Setting(SettingChange),
-    #[cfg(any(windows, target_os = "linux"))]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     LoadAutostart,
-    #[cfg(any(windows, target_os = "linux"))]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     SetAutostart(bool),
     SetDns(DnsSettings),
     ResetSettings,

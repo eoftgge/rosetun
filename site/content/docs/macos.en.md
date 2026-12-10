@@ -28,6 +28,8 @@ overview = "macOS support"
 ## Platform notes {#platform-notes}
 
 - **Rules by program:** running processes are read through `libproc`. On macOS, applications often send network traffic from helper or XPC subprocesses with a different executable name than the main app. You may need to match that helper process directly; path matching on macOS is case-sensitive.
-- **Menu bar and deep links:** a menu bar icon, native notifications and the `rosetun://` URL handler are not implemented in this experimental build yet. Add subscriptions by link, from the clipboard or from a QR code image.
+- **Menu bar:** check the VPN status, connect or disconnect, reopen the window, or quit Rosetun. Settings → Interface lets you keep Rosetun in the menu bar when you close the window.
+- **Start at sign-in:** enable it in Settings → Interface. Approve it in macOS Login Items if prompted. It opens the app after sign-in; whether the VPN connects is controlled separately.
+- **Notifications and deep links:** native notifications and `rosetun://` links are not supported yet. Add subscriptions by link, from the clipboard or from a QR code image.
 - **Files and paths:** user settings live in `~/.config/rosetun`, helper state and lists in `/Library/Application Support/Rosetun`, the service socket in `/private/var/run/rosetun/helper.sock`, and the service log in `/private/var/log/rosetun-helper.log`.
 - **Install and uninstall:** see [macOS installation](../install/#macos). To remove Rosetun, run `sudo /usr/local/libexec/rosetun/uninstall.sh`.

@@ -132,7 +132,7 @@ impl State {
 
     /// The tray says what a connect waits for only while it checks the
     /// engine, the one stage that can take a minute without a fault.
-    #[cfg(any(windows, target_os = "linux", test))]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos", test))]
     pub(crate) fn tray_stage_label(&self) -> Option<String> {
         let status = self
             .visible_status()
@@ -952,7 +952,7 @@ impl State {
                     )));
                 }
             }
-            #[cfg(any(windows, target_os = "linux", test))]
+            #[cfg(any(windows, target_os = "linux", target_os = "macos", test))]
             Action::Connection(crate::state::ConnectionAction::SelectNodeFromTray(
                 subscription,
                 node,

@@ -3,7 +3,7 @@ pub(crate) mod host;
 
 use std::sync::mpsc::{self, Receiver};
 use std::time::Duration;
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 use std::time::Instant;
 
 use eframe::egui;
@@ -14,9 +14,11 @@ use crate::notices::{Notice, Notices};
 use crate::repaint::Repaint;
 use crate::repaint_trace::RepaintTrace;
 #[cfg(any(windows, target_os = "linux"))]
-use crate::state::{Action, OpenedLink, QuitDecision};
+use crate::state::OpenedLink;
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+use crate::state::{Action, QuitDecision};
 use crate::state::{Job, State};
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 use crate::tray;
 #[cfg(windows)]
 use crate::window_memory::WindowMemory;
@@ -32,10 +34,6 @@ pub(crate) const OFFSCREEN: egui::Pos2 = egui::pos2(-32000.0, -32000.0);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Leave {
     /// Out of sight, still running (the tray, or a quit waiting for the service).
-    #[cfg_attr(
-        target_os = "macos",
-        expect(dead_code, reason = "macOS closes directly without hiding to tray")
-    )]
     Hide,
     Close,
 }
@@ -60,10 +58,11 @@ fn centered_position(monitor: Option<egui::Vec2>, window: egui::Vec2) -> egui::P
     })
 }
 
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 #[derive(Debug)]
 pub(crate) enum ShellEvent {
     Show,
+    #[cfg(any(windows, target_os = "linux"))]
     OpenLink(OpenedLink),
     Hide,
     Primary,
@@ -93,9 +92,9 @@ pub(crate) struct App {
     /// Frames reach the screen through DirectComposition, above the window's own surface.
     #[cfg(windows)]
     composited: bool,
-    #[cfg(any(windows, target_os = "linux"))]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     shell_events: Option<Receiver<ShellEvent>>,
-    #[cfg(any(windows, target_os = "linux"))]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     tray: Option<tray::Tray>,
     #[cfg(any(windows, target_os = "linux"))]
     notices: Notices,
@@ -110,20 +109,22 @@ pub(crate) struct App {
     cloaked_frame: Option<egui::Vec2>,
     #[cfg(windows)]
     maximize_in: Option<u8>,
-    #[cfg(any(windows, target_os = "linux"))]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     window_minimized: bool,
+    #[cfg(target_os = "macos")]
+    window_focused: bool,
     /// eframe on Windows cannot tell a window hidden in the tray from a shown one.
-    #[cfg(any(windows, target_os = "linux"))]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     window_hidden: bool,
     /// Where the window's shape is kept between runs.
     #[cfg(target_os = "linux")]
     window_file: Option<std::path::PathBuf>,
-    #[cfg(any(windows, target_os = "linux"))]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     quitting: bool,
-    #[cfg(any(windows, target_os = "linux"))]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     quit_apply_deadline: Option<Instant>,
     /// The quit waits for the tunnel to go down, not only for the service's answer.
-    #[cfg(any(windows, target_os = "linux"))]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     quit_disconnecting: bool,
 }
 
@@ -186,9 +187,9 @@ impl App {
             frame_stats: crate::frame_stats::FrameStats::default(),
             #[cfg(windows)]
             composited: false,
-            #[cfg(any(windows, target_os = "linux"))]
+            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
             shell_events: None,
-            #[cfg(any(windows, target_os = "linux"))]
+            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
             tray: None,
             #[cfg(any(windows, target_os = "linux"))]
             notices: Notices::default(),
@@ -202,15 +203,17 @@ impl App {
             cloaked_frame: None,
             #[cfg(windows)]
             maximize_in: None,
-            #[cfg(any(windows, target_os = "linux"))]
+            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
             window_minimized: false,
-            #[cfg(any(windows, target_os = "linux"))]
+            #[cfg(target_os = "macos")]
+            window_focused: false,
+            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
             window_hidden: false,
-            #[cfg(any(windows, target_os = "linux"))]
+            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
             quitting: false,
-            #[cfg(any(windows, target_os = "linux"))]
+            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
             quit_apply_deadline: None,
-            #[cfg(any(windows, target_os = "linux"))]
+            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
             quit_disconnecting: false,
         }
     }
@@ -312,8 +315,36 @@ impl App {
         self
     }
 
-    #[cfg(windows)]
+    #[cfg(target_os = "macos")]
+    pub(crate) fn with_menu_bar(mut self, ctx: &egui::Context) -> Self {
+        let (sender, events) = mpsc::channel();
+        match tray::Tray::new(sender, ctx.clone()) {
+            Ok(tray) => {
+                self.tray = Some(tray);
+                self.shell_events = Some(events);
+            }
+            Err(error) => tracing::warn!(%error, "could not create menu bar item"),
+        }
+        self
+    }
+
+    #[cfg(target_os = "macos")]
+    fn refresh_autostart_on_focus(&mut self, focused: bool) {
+        let was_focused = std::mem::replace(&mut self.window_focused, focused);
+        if focused
+            && !was_focused
+            && self.state.screen == crate::state::Screen::Settings
+            && self.state.operations.settings.is_none()
+            && self.state.can_edit_settings()
+            && self.state.settings.screen.autostart.take().is_some()
+        {
+            self.workers.load_autostart();
+        }
+    }
+
+    #[cfg(any(windows, target_os = "macos"))]
     fn show_window(&mut self, ctx: &egui::Context) {
+        #[cfg(windows)]
         if std::mem::take(&mut self.place_on_show) {
             if let Some(window) = &mut self.window {
                 if window.place() {
@@ -340,7 +371,7 @@ impl App {
         ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
     }
 
-    #[cfg(any(windows, target_os = "linux"))]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     fn hide_window(&mut self, ctx: &egui::Context) {
         #[cfg(windows)]
         if let Some(window) = &self.window {
@@ -390,9 +421,10 @@ impl App {
 
     /// Hides the window and closes it once the service has the last request,
     /// at most 10 s later. Without one it closes at once.
-    #[cfg(any(windows, target_os = "linux"))]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     fn quit(&mut self, ctx: &egui::Context, disconnect: bool) {
         self.quitting = true;
+        #[cfg(any(windows, target_os = "linux"))]
         self.workers.restore_system_proxy();
         // A disconnect leaves no session for pending edits to go to.
         let job = if disconnect {
@@ -452,22 +484,22 @@ impl App {
         }
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     fn hides_on_close(&self) -> bool {
         self.tray.is_some() && !self.quitting && self.state.close_hides_window()
     }
 
-    #[cfg(not(any(windows, target_os = "linux")))]
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
     fn hides_on_close(&self) -> bool {
         false
     }
 
-    #[cfg(any(windows, target_os = "linux"))]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     fn window_hidden(&self) -> bool {
         self.window_hidden
     }
 
-    #[cfg(not(any(windows, target_os = "linux")))]
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
     fn window_hidden(&self) -> bool {
         false
     }
@@ -526,11 +558,11 @@ impl App {
             Job::Settings(crate::state::SettingsJob::Setting(change)) => {
                 self.workers.change_setting(change);
             }
-            #[cfg(any(windows, target_os = "linux"))]
+            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
             Job::Settings(crate::state::SettingsJob::LoadAutostart) => {
                 self.workers.load_autostart();
             }
-            #[cfg(any(windows, target_os = "linux"))]
+            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
             Job::Settings(crate::state::SettingsJob::SetAutostart(enabled)) => {
                 self.workers.set_autostart(enabled);
             }
@@ -777,7 +809,7 @@ fn session_ending() -> bool {
     rosetun_shell::session_ending()
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn session_ending() -> bool {
     false
 }
@@ -903,7 +935,10 @@ impl App {
         #[cfg(target_os = "macos")]
         if self.state.take_update_installed() {
             match rosetun_shell::relaunch_installed_app() {
-                Ok(()) => self.leave_window(ctx, Leave::Close),
+                Ok(()) => {
+                    self.quitting = true;
+                    self.leave_window(ctx, Leave::Close);
+                }
                 Err(error) => tracing::warn!(%error, "could not start the upgraded macOS app"),
             }
         }
@@ -1017,13 +1052,13 @@ impl App {
             ))));
             #[cfg(windows)]
             self.paint_window_surface();
-            #[cfg(any(windows, target_os = "linux"))]
+            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
             if let Some(tray) = &mut self.tray {
                 tray.forget_icons();
             }
             ctx.request_repaint();
         }
-        #[cfg(any(windows, target_os = "linux"))]
+        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
         {
             #[cfg(windows)]
             if std::mem::take(&mut self.hide_on_start) && !self.quitting {
@@ -1045,6 +1080,7 @@ impl App {
                 ctx.request_repaint();
                 match event {
                     ShellEvent::Show => self.show_window(ctx),
+                    #[cfg(any(windows, target_os = "linux"))]
                     ShellEvent::OpenLink(link) => {
                         if let Some(job) = self.state.act(Action::Subscriptions(
                             crate::state::SubscriptionsAction::OpenLink(link),
@@ -1087,8 +1123,10 @@ impl App {
                         self.show_window(ctx);
                     }
                     ShellEvent::OpenUpdate => {
+                        #[cfg(target_os = "macos")]
+                        self.show_window(ctx);
                         if let Some(release) = self.state.available_update() {
-                            #[cfg(windows)]
+                            #[cfg(any(windows, target_os = "macos"))]
                             display::open_web_link(ctx, &release.url);
                             #[cfg(target_os = "linux")]
                             {
@@ -1137,53 +1175,58 @@ impl App {
             if let Some(tray) = &mut self.tray {
                 tray.sync(&tray::tray_view(&self.state, window_shown));
             }
-            let notice = self.notices.observe(
-                self.state.visible_status().map(|status| &status.state),
-                self.state.operations.helper,
-                window_shown && focused,
-                Instant::now(),
-            );
-            if let Some(notice) = notice
-                && self.state.config.interface.notifications
-                && let Some(tray) = &self.tray
+            #[cfg(any(windows, target_os = "linux"))]
             {
-                tray.notify(notice);
-            }
-            let interface = &self.state.config.interface;
-            let bypass_notice = self.notices.observe_bypass(
-                self.state
-                    .visible_status()
-                    .is_some_and(|status| status.bypass_detected),
-                window_shown && focused,
-            );
-            if let Some(notice) = bypass_notice
-                && interface.notifications
-                && let Some(tray) = &self.tray
-            {
-                tray.notify(notice);
-            }
-            let announce = self.notices.observe_update(
-                self.state
-                    .available_update()
-                    .map(|release| release.version.as_str()),
-                interface.announced_update.as_deref(),
-                interface.skipped_version.as_deref(),
-                interface.notifications && self.tray.is_some(),
-                window_shown && focused,
-            );
-            if let Some(version) = announce {
-                if let Some(tray) = &self.tray {
-                    tray.notify_update(&version);
-                }
-                if let Some(job) =
-                    self.state
-                        .act(Action::Updates(crate::state::UpdatesAction::Announce(
-                            version,
-                        )))
+                let notice = self.notices.observe(
+                    self.state.visible_status().map(|status| &status.state),
+                    self.state.operations.helper,
+                    window_shown && focused,
+                    Instant::now(),
+                );
+                if let Some(notice) = notice
+                    && self.state.config.interface.notifications
+                    && let Some(tray) = &self.tray
                 {
-                    self.dispatch(job);
+                    tray.notify(notice);
+                }
+                let interface = &self.state.config.interface;
+                let bypass_notice = self.notices.observe_bypass(
+                    self.state
+                        .visible_status()
+                        .is_some_and(|status| status.bypass_detected),
+                    window_shown && focused,
+                );
+                if let Some(notice) = bypass_notice
+                    && interface.notifications
+                    && let Some(tray) = &self.tray
+                {
+                    tray.notify(notice);
+                }
+                let announce = self.notices.observe_update(
+                    self.state
+                        .available_update()
+                        .map(|release| release.version.as_str()),
+                    interface.announced_update.as_deref(),
+                    interface.skipped_version.as_deref(),
+                    interface.notifications && self.tray.is_some(),
+                    window_shown && focused,
+                );
+                if let Some(version) = announce {
+                    if let Some(tray) = &self.tray {
+                        tray.notify_update(&version);
+                    }
+                    if let Some(job) =
+                        self.state
+                            .act(Action::Updates(crate::state::UpdatesAction::Announce(
+                                version,
+                            )))
+                    {
+                        self.dispatch(job);
+                    }
                 }
             }
+            #[cfg(target_os = "macos")]
+            self.refresh_autostart_on_focus(focused);
             if minimized
                 && !self.window_minimized
                 && !self.quitting
@@ -1198,36 +1241,44 @@ impl App {
             if self.life.leaving() {
                 return;
             }
-            #[cfg(any(windows, target_os = "linux"))]
+            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
             if self.quit_apply_deadline.is_some() {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
                 return;
             }
             if self.hides_on_close() {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-                #[cfg(any(windows, target_os = "linux"))]
+                #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
                 self.hide_window(ctx);
             } else {
-                #[cfg(any(windows, target_os = "linux"))]
-                if !self.quitting {
-                    match self.state.quit_decision(session_ending()) {
+                #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+                {
+                    let decision = if self.quitting {
+                        QuitDecision::Leave
+                    } else {
+                        self.state.quit_decision(session_ending())
+                    };
+                    match decision {
                         QuitDecision::Ask => {
                             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
                             self.state.open_quit_dialog();
-                            return;
                         }
                         QuitDecision::Disconnect => {
                             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
                             self.quit(ctx, true);
-                            return;
                         }
-                        QuitDecision::Leave => self.workers.restore_system_proxy(),
+                        QuitDecision::Leave => {
+                            #[cfg(any(windows, target_os = "linux"))]
+                            if !self.quitting {
+                                self.workers.restore_system_proxy();
+                            }
+                            #[cfg(windows)]
+                            self.closing_for_good();
+                            #[cfg(target_os = "linux")]
+                            self.remember_shape(ctx);
+                        }
                     }
                 }
-                #[cfg(windows)]
-                self.closing_for_good();
-                #[cfg(target_os = "linux")]
-                self.remember_shape(ctx);
             }
         }
     }

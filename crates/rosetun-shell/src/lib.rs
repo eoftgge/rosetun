@@ -8,6 +8,12 @@
 mod autostart;
 #[cfg(target_os = "linux")]
 mod autostart_linux;
+#[cfg(target_os = "macos")]
+#[expect(
+    unsafe_code,
+    reason = "ServiceManagement FFI; every unsafe block carries a SAFETY comment"
+)]
+mod autostart_macos;
 #[cfg(target_os = "linux")]
 mod desktop_linux;
 #[cfg(target_os = "macos")]
@@ -139,6 +145,8 @@ pub use autostart::{
 };
 #[cfg(target_os = "linux")]
 pub use autostart_linux::{Autostart, autostart_enabled, disable_autostart, enable_autostart};
+#[cfg(target_os = "macos")]
+pub use autostart_macos::{autostart_enabled, disable_autostart, enable_autostart};
 #[cfg(target_os = "linux")]
 pub use desktop_linux::{tray_notice, user_language};
 #[cfg(target_os = "macos")]
