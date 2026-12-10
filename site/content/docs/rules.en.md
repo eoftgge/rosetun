@@ -12,7 +12,7 @@ group = "Setup"
 - **Subscription routing import.** If a provider sends a `routing` header or a `happ://routing/...` link, Rosetun offers to import the rules into a separate set.
 - **Undo.** Ctrl+Z steps back through your edits, **Revert** returns to the rules applied to the connection, Del removes the selected rule without asking.
 - **Temporary rules** last until you disconnect. They apply at once, show beside the active set on the connection screen and are never saved.
-- **Switch rule sets** on the Connection screen. Selecting a set does not change the running connection. Use **Apply** in the routing rules card, or leave the selection for the next connection.
+- **Switch rule sets** on the Connection screen. Selecting a set does not change the running connection. Choose **Apply now** in the notice at the bottom of the window, **Revert** to keep the applied rules, or leave the selection for the next connection.
 - **Connections** on the Traffic tab: what your programs are connected to right now, which route each connection took and why (rule, list or default). You can create a rule or close a connection from there. The list stays in memory, is visible only to the account that connected and is cleared on disconnect. It never goes to disk or to the log.
 
 ## Groups and templates {#groups}

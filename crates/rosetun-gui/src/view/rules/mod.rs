@@ -212,6 +212,16 @@ fn pending_apply_notice(ctx: &egui::Context, state: &State, actions: &mut Vec<Ac
     if !pending_apply {
         return false;
     }
+    rule_apply_notice(ctx, state, &tr!("apply-on-leave"), actions);
+    true
+}
+
+pub(super) fn rule_apply_notice(
+    ctx: &egui::Context,
+    state: &State,
+    live_text: &str,
+    actions: &mut Vec<Action>,
+) {
     let apply_hint = tr!("apply-hint-live");
     show_apply_notice(
         ctx,
@@ -220,12 +230,12 @@ fn pending_apply_notice(ctx: &egui::Context, state: &State, actions: &mut Vec<Ac
             apply_enabled: state.can_apply(),
             show_revert: state.can_show_revert_rules(),
             revert_enabled: state.can_revert_rules(),
+            live_text,
             apply_hint: &apply_hint,
             reduce_motion: state.config.interface.reduce_motion,
         },
         actions,
     );
-    true
 }
 
 struct ApplyNoticeOptions<'a> {
@@ -233,6 +243,7 @@ struct ApplyNoticeOptions<'a> {
     apply_enabled: bool,
     show_revert: bool,
     revert_enabled: bool,
+    live_text: &'a str,
     apply_hint: &'a str,
     reduce_motion: bool,
 }
@@ -242,10 +253,11 @@ fn show_apply_notice(
     options: ApplyNoticeOptions<'_>,
     actions: &mut Vec<Action>,
 ) {
+    let next_connect = tr!("next-connect");
     let text = if options.show_apply {
-        tr!("apply-on-leave")
+        options.live_text
     } else {
-        tr!("next-connect")
+        &next_connect
     };
     let apply_now = tr!("apply-now");
     let revert = tr!("revert-rules");
@@ -263,7 +275,7 @@ fn show_apply_notice(
     match widgets::pending_notice(
         ctx,
         Some(widgets::PendingNotice {
-            text: &text,
+            text,
             apply,
             secondary,
         }),

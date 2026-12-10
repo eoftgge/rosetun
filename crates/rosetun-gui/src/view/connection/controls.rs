@@ -20,7 +20,8 @@ pub(super) fn control_cards(ui: &mut egui::Ui, state: &State, actions: &mut Vec<
             let mut left = columns[0].new_child(
                 egui::UiBuilder::new()
                     .max_rect(columns[0].available_rect_before_wrap())
-                    .sizing_pass(),
+                    .sizing_pass()
+                    .invisible(),
             );
             protection_card(&mut left, state, &mut Vec::new(), 0.0);
             exits_card(&mut left, state, &mut Vec::new());
@@ -28,7 +29,8 @@ pub(super) fn control_cards(ui: &mut egui::Ui, state: &State, actions: &mut Vec<
             let mut right = columns[1].new_child(
                 egui::UiBuilder::new()
                     .max_rect(columns[1].available_rect_before_wrap())
-                    .sizing_pass(),
+                    .sizing_pass()
+                    .invisible(),
             );
             rules_card(&mut right, state, &mut Vec::new(), 0.0, max_rules);
             let right_height = right.min_rect().height();
@@ -187,32 +189,31 @@ fn rules_card(
                 .on_hover_text(tr!("temporary-hint"));
             },
         );
-        if let Some(rules) = state.config.active_rules() {
-            let mut enabled = rules.rules.iter().filter(|rule| rule.enabled);
-            let mut shown = 0;
-            for rule in enabled.by_ref().take(max_rules) {
-                shown += 1;
-                rule_row(ui, state, rule);
-            }
-            if shown == 0 {
-                ui.add(
-                    egui::Label::new(
-                        RichText::new(tr!("no-rules-yet"))
-                            .small()
-                            .color(theme::palette().text_dim),
-                    )
-                    .wrap(),
-                );
-            }
-            let remaining = enabled.count();
-            if remaining > 0 {
-                ui.label(
-                    RichText::new(i18n::more_rules(remaining))
-                        .small()
-                        .color(theme::palette().text_dim),
-                );
-            }
+        let progress = if ui.is_sizing_pass() {
+            1.0
         } else {
+            widgets::appear_progress(
+                ui.ctx(),
+                egui::Id::unique("connection_rule_set_preview"),
+                &state.config.active_rule_set,
+                state.config.interface.reduce_motion,
+            )
+        };
+        widgets::appear(ui, progress, |ui| {
+            rule_preview(ui, state, actions, max_rules);
+        });
+    });
+}
+
+fn rule_preview(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>, max_rules: usize) {
+    if let Some(rules) = state.config.active_rules() {
+        let mut enabled = rules.rules.iter().filter(|rule| rule.enabled);
+        let mut shown = 0;
+        for rule in enabled.by_ref().take(max_rules) {
+            shown += 1;
+            rule_row(ui, state, rule);
+        }
+        if shown == 0 {
             ui.add(
                 egui::Label::new(
                     RichText::new(tr!("no-rules-yet"))
@@ -222,49 +223,52 @@ fn rules_card(
                 .wrap(),
             );
         }
-        let missing = state.active_missing_categories();
-        if missing > 0 {
-            ui.horizontal(|ui| {
-                ui.colored_label(
-                    theme::error(),
-                    tr!("list-missing-summary", n = missing.to_string()),
-                );
-                if widgets::link(ui, &tr!("rules"), true).clicked() {
-                    actions.push(Action::Rules(crate::state::RulesAction::OpenActiveRules));
-                }
-            });
+        let remaining = enabled.count();
+        if remaining > 0 {
+            ui.label(
+                RichText::new(i18n::more_rules(remaining))
+                    .small()
+                    .color(theme::palette().text_dim),
+            );
         }
-        if tunnel_up(state) && state.pending_reconnect(SessionPart::Rules) {
-            if state.can_show_apply() {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 0.0;
-                    ui.label(
-                        RichText::new(tr!("not-applied"))
-                            .small()
-                            .color(theme::palette().text_dim),
-                    );
-                    ui.label(
-                        RichText::new(tr!("apply-separator"))
-                            .small()
-                            .color(theme::palette().text_dim),
-                    );
-                    let hint = tr!("apply-hint-live");
-                    if widgets::link(ui, &tr!("apply"), state.can_apply())
-                        .on_hover_text(hint)
-                        .clicked()
-                    {
-                        actions.push(Action::Session(crate::state::SessionAction::Apply));
-                    }
-                });
-            } else {
-                ui.label(
-                    RichText::new(tr!("next-connect"))
-                        .small()
-                        .color(theme::palette().text_dim),
-                );
+    } else {
+        ui.add(
+            egui::Label::new(
+                RichText::new(tr!("no-rules-yet"))
+                    .small()
+                    .color(theme::palette().text_dim),
+            )
+            .wrap(),
+        );
+    }
+    let missing = state.active_missing_categories();
+    if missing > 0 {
+        ui.horizontal(|ui| {
+            ui.colored_label(
+                theme::error(),
+                tr!("list-missing-summary", n = missing.to_string()),
+            );
+            if widgets::link(ui, &tr!("rules"), true).clicked() {
+                actions.push(Action::Rules(crate::state::RulesAction::OpenActiveRules));
             }
-        }
-    });
+        });
+    }
+}
+
+pub(super) fn routing_pending_notice(
+    ctx: &egui::Context,
+    state: &State,
+    actions: &mut Vec<Action>,
+) {
+    if state.config_ready
+        && !state.rule_history_transition_pending()
+        && tunnel_up(state)
+        && state.pending_reconnect(SessionPart::Rules)
+    {
+        crate::view::rules::rule_apply_notice(ctx, state, &tr!("not-applied"), actions);
+    } else {
+        widgets::pending_notice(ctx, None, state.config.interface.reduce_motion);
+    }
 }
 
 /// Fewest characters of a rule's value kept before its target gives way.
@@ -649,6 +653,91 @@ mod tests {
             vec![egui::Event::PointerMoved(pos), button(true)],
         );
         run(&ctx, state, window, 944.0, vec![button(false)]).actions
+    }
+
+    #[test]
+    fn switching_rule_sets_shows_actions_in_the_bottom_notice() {
+        use rosetun_ipc::ConnectRequest;
+
+        use crate::worker::{ConnectionEvent, WorkerEvent};
+
+        let mut state = state(EXIT_NAME);
+        state.config.active = Some(rosetun_config::Selection {
+            subscription: rosetun_config::SubscriptionId::new("sub"),
+            node: rosetun_config::NodeId::new("main"),
+        });
+        let request = ConnectRequest::from_config(&state.config).unwrap();
+        state.reduce(WorkerEvent::Connection(ConnectionEvent::Connect(Ok(
+            request,
+        ))));
+        state.reduce(WorkerEvent::Connection(ConnectionEvent::Status(
+            rosetun_config::Status {
+                state: ConnectionState::Connected,
+                ..rosetun_config::Status::default()
+            },
+        )));
+        let mut screen = crate::test_ui::TestScreen::new(egui::vec2(960.0, 640.0));
+        let mut actions = Vec::new();
+        let before = screen.settle(|ui| routing_pending_notice(ui.ctx(), &state, &mut actions));
+        assert!(!before.iter().any(|(text, _)| *text == tr!("apply-now")));
+
+        let mut config = state.config.clone();
+        config.active_rule_set = None;
+        state.reduce(WorkerEvent::Config {
+            generation: 1,
+            config,
+        });
+        let shown = screen.settle(|ui| routing_pending_notice(ui.ctx(), &state, &mut actions));
+        let bottom = |label: String| {
+            shown
+                .iter()
+                .find(|(text, _)| *text == label)
+                .unwrap_or_else(|| panic!("missing {label:?}"))
+                .1
+                .bottom()
+        };
+        assert!(bottom(tr!("not-applied")) > 590.0);
+        assert!(bottom(tr!("apply-now")) > 590.0);
+        assert!(bottom(tr!("revert-rules")) > 590.0);
+        assert!(actions.is_empty());
+
+        screen.click_text(&tr!("apply-now"), |ui| {
+            routing_pending_notice(ui.ctx(), &state, &mut actions);
+        });
+        assert!(matches!(
+            actions.as_slice(),
+            [Action::Session(crate::state::SessionAction::Apply)]
+        ));
+        actions.clear();
+        screen.click_text(&tr!("revert-rules"), |ui| {
+            routing_pending_notice(ui.ctx(), &state, &mut actions);
+        });
+        assert!(matches!(
+            actions.as_slice(),
+            [Action::Rules(crate::state::RulesAction::RevertRules)]
+        ));
+    }
+
+    #[test]
+    fn rule_preview_fades_after_a_set_change_unless_motion_is_reduced() {
+        for reduced in [false, true] {
+            let mut state = state(EXIT_NAME);
+            state.config.interface.reduce_motion = reduced;
+            let mut screen = crate::test_ui::TestScreen::new(egui::vec2(960.0, 640.0));
+            let before = screen.settle(|ui| control_cards(ui, &state, &mut Vec::new()));
+            assert!(before.iter().any(|(text, _)| text == "example.com"));
+
+            state.config.active_rule_set = None;
+            let first = screen.run(Vec::new(), |ui| {
+                control_cards(ui, &state, &mut Vec::new());
+            });
+            let shows_empty_preview = |texts: &crate::test_ui::Texts| {
+                texts.iter().any(|(text, _)| *text == tr!("no-rules-yet"))
+            };
+            assert_eq!(shows_empty_preview(&first), reduced);
+            let after = screen.settle(|ui| control_cards(ui, &state, &mut Vec::new()));
+            assert!(shows_empty_preview(&after));
+        }
     }
 
     #[test]

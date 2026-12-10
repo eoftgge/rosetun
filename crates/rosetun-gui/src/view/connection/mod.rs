@@ -108,6 +108,7 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) 
     // scrolling; when session exits exist, they tuck under Protection in the
     // left column so ping values stay close to their server names.
     control_cards(ui, state, actions);
+    controls::routing_pending_notice(ui.ctx(), state, actions);
 }
 
 fn group_access_banner(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) {
