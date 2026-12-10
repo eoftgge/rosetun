@@ -904,8 +904,49 @@ sudo rosetun reset-firewall.";
 #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 const LOCKDOWN_HELP: &str = "Lockdown is not available on this system.";
 
-/// `rosetun-helper-privileged --reset-firewall` from this program's folder.
+#[cfg(any(target_os = "macos", test))]
+const MACOS_RESET_HELPER: &str = "/usr/local/libexec/rosetun/rosetun-helper-privileged";
+
+#[cfg(target_os = "macos")]
+fn check_macos_reset_helper() -> std::io::Result<()> {
+    use std::io::{Error, ErrorKind};
+    use std::os::unix::fs::MetadataExt;
+
+    let helper = Path::new(MACOS_RESET_HELPER);
+    let chain: Vec<_> = helper.ancestors().collect();
+    for path in chain.into_iter().rev() {
+        let metadata = std::fs::symlink_metadata(path).map_err(|error| {
+            Error::new(
+                error.kind(),
+                format!("cannot inspect {}: {error}", path.display()),
+            )
+        })?;
+        let expected_type = if path == helper {
+            metadata.is_file()
+        } else {
+            metadata.is_dir()
+        };
+        if !expected_type || metadata.uid() != 0 || metadata.mode() & 0o022 != 0 {
+            return Err(Error::new(
+                ErrorKind::PermissionDenied,
+                format!("untrusted helper path component: {}", path.display()),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Runs the installed helper directly so a stopped service does not prevent a reset.
 fn reset_firewall() -> ExitCode {
+    #[cfg(target_os = "macos")]
+    let helper = {
+        if let Err(error) = check_macos_reset_helper() {
+            eprintln!("cannot use the installed Rosetun helper: {error}");
+            return ExitCode::FAILURE;
+        }
+        Path::new(MACOS_RESET_HELPER)
+    };
+    #[cfg(not(target_os = "macos"))]
     let helper = match std::env::current_exe() {
         Ok(exe) => exe.with_file_name(format!(
             "rosetun-helper-privileged{}",
@@ -916,7 +957,7 @@ fn reset_firewall() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    match std::process::Command::new(&helper)
+    match std::process::Command::new(helper.as_os_str())
         .arg("--reset-firewall")
         .status()
     {
@@ -1101,6 +1142,17 @@ mod tests {
             .map(|argument| (*argument).to_owned())
             .collect();
         parse_command_arguments(&arguments)
+    }
+
+    #[test]
+    fn macos_reset_uses_the_helper_installed_for_both_launch_daemons() {
+        let executable = format!("<string>{}</string>", super::MACOS_RESET_HELPER);
+        for plist in [
+            include_str!("../../../packaging/macos/io.github.eoftgge.rosetun.helper.plist"),
+            include_str!("../../../packaging/macos/io.github.eoftgge.rosetun.lockdown.plist"),
+        ] {
+            assert!(plist.lines().any(|line| line.trim() == executable));
+        }
     }
 
     #[test]
