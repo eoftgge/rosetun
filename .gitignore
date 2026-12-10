@@ -11,6 +11,7 @@
 /tools/vm/linux/logs/
 /tools/vm/linux/stand.local.psd1
 /tools/docs/
+AGENTS.md
 
 # Binary
 *.exe
