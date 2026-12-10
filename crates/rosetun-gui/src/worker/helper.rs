@@ -375,7 +375,49 @@ fn run_lockdown_command(
     }
 }
 
-#[cfg(not(any(windows, target_os = "linux")))]
+/// Elevate the packaged CLI, not a binary resolved from the user's PATH.
+#[cfg(target_os = "macos")]
+fn run_lockdown_command(
+    enabled: bool,
+    allow_lan: bool,
+    private_networks: bool,
+) -> Result<LockdownChange, HelperCommandError> {
+    let arguments = lockdown_arguments(enabled, allow_lan, private_networks);
+    let script = format!(
+        "do shell script \"/usr/bin/env -i HOME=/var/root PATH=/usr/bin:/bin:/usr/sbin:/sbin \
+         /Library/PrivilegedHelperTools/io.github.eoftgge.rosetun.cli {arguments}\" \
+         with administrator privileges"
+    );
+    let output = std::process::Command::new("/usr/bin/osascript")
+        .args(["-e", &script])
+        .stdin(std::process::Stdio::null())
+        .output()
+        .map_err(HelperCommandError::LockdownLaunch)?;
+    macos_lockdown_result(output.status.code(), &output.stderr)
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn macos_lockdown_result(
+    code: Option<i32>,
+    stderr: &[u8],
+) -> Result<LockdownChange, HelperCommandError> {
+    match code {
+        Some(0) => Ok(LockdownChange::Done),
+        Some(1)
+            if String::from_utf8_lossy(stderr)
+                .trim_end()
+                .ends_with("(-128)") =>
+        {
+            Ok(LockdownChange::Declined)
+        }
+        _ => Err(HelperCommandError::LockdownCommand(
+            code.and_then(|code| u32::try_from(code).ok())
+                .unwrap_or(u32::MAX),
+        )),
+    }
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 fn run_lockdown_command(
     _enabled: bool,
     _allow_lan: bool,
@@ -387,7 +429,7 @@ fn run_lockdown_command(
     )))
 }
 
-#[cfg(any(windows, target_os = "linux", test))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos", test))]
 fn lockdown_arguments(enabled: bool, allow_lan: bool, private_networks: bool) -> String {
     if enabled {
         let lan = match (allow_lan, private_networks) {
@@ -475,7 +517,27 @@ mod lockdown_command_tests {
         assert_eq!(lockdown_arguments(false, true, false), "lockdown off");
     }
 
-    #[cfg(not(any(windows, target_os = "linux")))]
+    #[test]
+    fn macos_lockdown_distinguishes_success_cancellation_and_failure() {
+        assert!(matches!(
+            super::macos_lockdown_result(Some(0), b""),
+            Ok(super::LockdownChange::Done)
+        ));
+        assert!(matches!(
+            super::macos_lockdown_result(Some(1), b"execution error: User canceled. (-128)\n"),
+            Ok(super::LockdownChange::Declined)
+        ));
+        assert!(matches!(
+            super::macos_lockdown_result(Some(1), b"execution error: command failed (1)\n"),
+            Err(super::HelperCommandError::LockdownCommand(1))
+        ));
+        assert!(matches!(
+            super::macos_lockdown_result(None, b""),
+            Err(super::HelperCommandError::LockdownCommand(u32::MAX))
+        ));
+    }
+
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
     #[test]
     fn lockdown_is_unsupported_for_every_lan_and_enabled_value() {
         for enabled in [false, true] {

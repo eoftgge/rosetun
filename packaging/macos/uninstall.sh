@@ -77,6 +77,7 @@ fi
 /bin/rm -f -- "$PLIST" "$LOCKDOWN_PLIST"
 /bin/rm -rf -- /Applications/Rosetun.app
 /bin/rm -f -- /usr/local/bin/rosetun
+/bin/rm -f -- /Library/PrivilegedHelperTools/io.github.eoftgge.rosetun.cli
 /bin/rm -rf -- /usr/local/libexec/rosetun
 /bin/rm -rf -- /private/var/run/rosetun
 /bin/rm -f -- /private/var/log/rosetun-helper.log /private/var/log/rosetun-lockdown.log

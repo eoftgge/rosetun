@@ -206,6 +206,7 @@ app=Applications/Rosetun.app
 app_contents=$app/Contents
 app_licenses=$app_contents/Resources/licenses
 libexec=usr/local/libexec/rosetun
+privileged_cli=Library/PrivilegedHelperTools/io.github.eoftgge.rosetun.cli
 
 # Build Rosetun.icns from the repository's rendered PNG icons.
 iconset=$work/Rosetun.iconset
@@ -233,6 +234,7 @@ place 0644 "$work/Info.plist" "$app_contents/Info.plist"
 # Populate helper, bundled engines, CLI, LaunchDaemon plist and uninstall script.
 place 0755 "$release_dir/rosetun-helper-privileged" "$libexec/rosetun-helper-privileged"
 place 0755 "$release_dir/rosetun" usr/local/bin/rosetun
+place 0755 "$release_dir/rosetun" "$privileged_cli"
 place 0755 packaging/macos/uninstall.sh "$libexec/uninstall.sh"
 plutil -lint packaging/macos/io.github.eoftgge.rosetun.helper.plist >/dev/null
 place 0644 packaging/macos/io.github.eoftgge.rosetun.helper.plist \
@@ -296,12 +298,13 @@ if $signing_enabled; then
     sign_binary "$root/$libexec/xray"
     sign_binary "$root/$libexec/rosetun-helper-privileged"
     sign_binary "$root/usr/local/bin/rosetun"
+    sign_binary "$root/$privileged_cli"
     sign_binary "$root/$app_contents/MacOS/rosetun-gui"
     codesign --force --options runtime --timestamp --sign "$APPLE_DEVELOPER_ID_APP" "$root/$app"
 
     codesign --verify --deep --strict --verbose=2 "$root/$app"
     for bin in "$root/$libexec/rosetun-helper-privileged" "$root/$libexec/sing-box" \
-        "$root/$libexec/xray" "$root/usr/local/bin/rosetun"; do
+        "$root/$libexec/xray" "$root/usr/local/bin/rosetun" "$root/$privileged_cli"; do
         codesign --verify --strict --verbose=2 "$bin"
     done
 fi
