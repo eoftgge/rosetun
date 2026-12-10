@@ -47,6 +47,8 @@ The main difference: **on Windows a service crash opens the network**, because t
 
 In the experimental macOS builds, **kill switch, DNS lock and Lockdown work through `pf`** (dedicated anchor `io.github.eoftgge.rosetun` in `/etc/pf.conf` and boot-time daemon `io.github.eoftgge.rosetun.lockdown`). As on Linux, the `pf` anchor outlives a service crash, and Lockdown survives restarts to block inbound and outbound traffic before sign-in. Worker permits on macOS are scoped by POSIX user (`root`) rather than by cgroup or executable path. [macOS support](../macos/)
 
+On Linux and macOS, boot-time restore needs the installed helper binary. Deleting it is not an uninstall: rules already in the firewall can remain active until reboot, but Rosetun cannot restore them at the next boot. On Windows, the system firewall restores persistent Lockdown rules even if the helper is missing. See [recovery](../troubleshooting/).
+
 **Not tested:**
 
 - Windows 10 in the failure tests: it is only known to run on one tester's computer;

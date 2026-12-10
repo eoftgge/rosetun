@@ -14,7 +14,7 @@ overview = "Поддержка macOS"
 
 - **Нативный туннель TUN (`utun`)** в системной службе Rosetun с выходными воркерами Xray и sing-box (VLESS, VMess, Trojan, Shadowsocks, Hysteria2, TUIC v5, AnyTLS, WireGuard, REALITY, XHTTP, балансировщики Xray и TCP `finalmask`, фрагментация TLS, двухзвенные направления).
 - **Системная служба `launchd`** (`io.github.eoftgge.rosetun.helper` в `/Library/LaunchDaemons/`) управляет туннелем, маршрутами, системным DNS (`SCDynamicStore`), якорем `pf` и воркерами от имени `root`.
-- **Kill switch, замок DNS и Lockdown (`pf`):** работают через выделенный якорь `pf` (`io.github.eoftgge.rosetun`), подключённый в `/etc/pf.conf`, и boot-time демон `io.github.eoftgge.rosetun.lockdown`, который поднимает Lockdown при старте macOS до входа в систему. Аварийный сброс без службы: `sudo rosetun reset-firewall`.
+- **Kill switch, замок DNS и Lockdown (`pf`):** работают через выделенный якорь `pf` (`io.github.eoftgge.rosetun`), подключённый в `/etc/pf.conf`, и boot-time демон `io.github.eoftgge.rosetun.lockdown`, который поднимает Lockdown при старте macOS до входа в систему. Если служба не запускается, см. [аварийный сброс](../troubleshooting/).
 - **Графическое приложение и CLI:** `Rosetun.app` в `/Applications/` и команда `rosetun` в `/usr/local/bin/rosetun`, включая обновление `.pkg` из приложения с проверкой подписи `minisign` и SHA-256.
 - **Управление Lockdown:** переключатель в разделе «Настройки → Подключение» запрашивает права администратора через системный диалог macOS. Отмена запроса не меняет состояние защиты.
 - **Правила маршрутизации:** по доменам, IP, GeoIP/GeoSite, спискам, группам правил и запущенным программам.

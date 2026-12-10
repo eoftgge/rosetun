@@ -2,17 +2,12 @@
 
 ## What’s new
 
-- **Reconnect** button on the connection screen. Direct connections stay alive.
-- Live rule changes close only the connections whose route changed.
-- Faster DNS with stale-answer fallback.
-- Faster data plane. Parallel TUN queues on Linux.
-- Traffic counters separate VPN and Direct.
-- Lockdown keeps direct traffic working on an active TUN session.
-- Kill switch and Lockdown on macOS (`pf` firewall with boot-time protection).
-- Configurable HTTPS delay check URL (**Settings → Network & DNS**, `rosetun delay --url`) and delay checks on the **Exits** tab.
-- 10 colour themes and a refreshed connection screen.
-- Configurable list auto-update interval.
-- Quieter logs unless **Verbose log** is on.
+- **macOS desktop:** check VPN status, connect, disconnect, or reopen Rosetun from the menu bar. Enable **Start at sign-in** under **Settings → Interface**. VPN auto-connect is a separate setting.
+- **macOS protection:** the kill switch, DNS lock and boot-time Lockdown use `pf`. Change Lockdown in **Settings → Connection** with macOS administrator approval. If the service cannot start, use the [macOS emergency reset](https://eoftgge.github.io/rosetun/en/docs/troubleshooting/).
+- **Reconnect and live rules:** reconnecting preserves direct connections. Changing rules closes only connections whose routes changed. With Lockdown on, direct routes still work during an active TUN session.
+- **Performance and traffic:** faster data plane, parallel TUN queues on Linux, faster DNS with stale-answer fallback, and separate counters for VPN and direct traffic.
+- **Interface and diagnostics:** 10 colour themes, a refreshed connection screen, a configurable HTTPS delay-check URL (**Settings → Network & DNS** or `rosetun delay --url`), and delay checks on the **Exits** tab.
+- **Maintenance:** choose how often lists update. Logs are quieter unless **Verbose log** is on.
 
 sing-box {{sing_box_version}}, [Xray-core {{xray_version}}](https://github.com/XTLS/Xray-core/releases/tag/v{{xray_version}}). Rust 1.99+ to build. Settings upgrade to format 15 with a `config.v14.json` backup; older versions cannot open them.
 

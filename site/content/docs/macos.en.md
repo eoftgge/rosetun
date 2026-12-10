@@ -13,7 +13,7 @@ overview = "macOS support"
 
 - **Native TUN tunnel (`utun`)** inside the Rosetun service with bundled Xray and sing-box outbound workers (VLESS, VMess, Trojan, Shadowsocks, Hysteria2, TUIC v5, AnyTLS, WireGuard, REALITY, XHTTP, Xray balancers and TCP `finalmask`, TLS fragmentation, two-hop exits).
 - **`launchd` system daemon** (`io.github.eoftgge.rosetun.helper` in `/Library/LaunchDaemons/`) managing the tunnel, routes, system DNS (`SCDynamicStore`), the `pf` anchor and workers as `root`.
-- **Kill switch, DNS lock and Lockdown (`pf`):** enforced through a dedicated `pf` anchor (`io.github.eoftgge.rosetun`) wired into `/etc/pf.conf`, plus a boot-time `LaunchDaemon` (`io.github.eoftgge.rosetun.lockdown`) that arms Lockdown at startup before sign-in. Emergency reset without the service: `sudo rosetun reset-firewall`.
+- **Kill switch, DNS lock and Lockdown (`pf`):** enforced through a dedicated `pf` anchor (`io.github.eoftgge.rosetun`) wired into `/etc/pf.conf`, plus a boot-time `LaunchDaemon` (`io.github.eoftgge.rosetun.lockdown`) that arms Lockdown at startup before sign-in. See [emergency reset](../troubleshooting/) if the service does not start.
 - **Changing Lockdown:** the switch under Settings → Connection opens the macOS administrator prompt. Canceling the prompt leaves protection unchanged.
 - **Desktop app and CLI:** `Rosetun.app` in `/Applications/` and `rosetun` in `/usr/local/bin/rosetun`, including in-app `.pkg` updates verified with `minisign` and SHA-256.
 - **Routing rules:** by domain, IP, GeoIP/GeoSite, lists, rule groups and running programs.

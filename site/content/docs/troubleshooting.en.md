@@ -16,7 +16,11 @@ overview = "Troubleshooting"
   ```
   sudo rosetun reset-firewall
   ```
-  Uninstalling Rosetun removes Lockdown too.
+  On macOS:
+  ```
+  sudo /usr/local/bin/rosetun reset-firewall
+  ```
+  The helper binary must still be installed. If it was deleted, reinstall Rosetun over the existing installation from a verified package, then retry the command if needed. Do not delete the helper to uninstall Rosetun; use the platform's [uninstall instructions](../install/).
 - **The network is closed after an update or a crash**, and `rosetun status` says `network: held closed`. Connect, or open it: **Open network** on the connection screen or `rosetun open-network`. If the service is not working, run `reset-firewall` as above.
 - **A site does not open right after connecting.** Browsers keep their own DNS cache. Rosetun clears the Windows DNS cache when it connects and disconnects, but not the browser’s. Restart the browser.
 - **Another VPN client** in TUN mode can stop the tunnel from starting. Disconnect it and retry. A program that changes traffic, such as zapret, can break the connection to the server. Exclude the server addresses in its settings.
