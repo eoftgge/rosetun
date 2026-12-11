@@ -62,10 +62,28 @@ wait_for_helper_status() {
 }
 
 assert_pf_enabled_and_hooked() {
-    /sbin/pfctl -s info 2>/dev/null | grep -q "Status: Enabled" ||
+    local status main
+    status=$(/sbin/pfctl -s info 2>&1) || fail "cannot read pf status: $status"
+    main=$(/sbin/pfctl -sr 2>&1) || fail "cannot read main pf rules: $main"
+    grep -Fq "Status: Enabled" <<<"$status" ||
         fail "pf is not Enabled in kernel"
-    /sbin/pfctl -sr 2>/dev/null | grep -q "anchor \"$ANCHOR\"" ||
+    grep -Fq "anchor \"$ANCHOR\"" <<<"$main" ||
         fail "main pf ruleset is missing anchor $ANCHOR"
+}
+
+read_anchor_rules() {
+    local rules
+    rules=$(/sbin/pfctl -a "$ANCHOR" -sr 2>&1) ||
+        fail "cannot read pf anchor: $(printf '%q' "$rules")"
+    printf '%s\n' "$rules"
+}
+
+assert_lockdown_drops() {
+    local context=$1 rules=$2
+    grep -Fq 'block drop out quick all' <<<"$rules" ||
+        fail "$context: pf anchor missing outbound drop rule: $(printf '%q' "$rules")"
+    grep -Fq 'block drop in quick all' <<<"$rules" ||
+        fail "$context: pf anchor missing inbound drop rule: $(printf '%q' "$rules")"
 }
 
 assert_outbound_blocked_loopback_open() {
@@ -83,11 +101,8 @@ if [ "$PHASE" = "post-reboot" ]; then
     pass "post-reboot: pre-reboot marker verified and helper IPC socket healthy"
 
     assert_pf_enabled_and_hooked
-    ANCHOR_RULES=$(/sbin/pfctl -a "$ANCHOR" -sr 2>/dev/null || true)
-    printf '%s\n' "$ANCHOR_RULES" | grep -q "block drop out quick all" ||
-        fail "post-reboot: pf anchor missing outbound drop rule: $ANCHOR_RULES"
-    printf '%s\n' "$ANCHOR_RULES" | grep -q "block drop in quick all" ||
-        fail "post-reboot: pf anchor missing inbound drop rule: $ANCHOR_RULES"
+    ANCHOR_RULES=$(read_anchor_rules)
+    assert_lockdown_drops post-reboot "$ANCHOR_RULES"
     assert_outbound_blocked_loopback_open
     pass "post-reboot: boot LaunchDaemon armed pf Lockdown and blocked public outbound traffic"
 
@@ -130,6 +145,7 @@ pass "helper LaunchDaemon and IPC socket healthy"
 # 2. pf is reachable and clean before Lockdown.
 /sbin/pfctl -s info >/dev/null 2>&1 || fail "pfctl -s info failed"
 "$HELPER" --reset-firewall >/dev/null
+wait_for_helper_status
 [ ! -f "$LOCKDOWN_RECORD" ] || fail "lockdown record remained after reset"
 pass "pfctl reachable and clean baseline established"
 
@@ -152,11 +168,8 @@ LOCKDOWN_ARMED=true
 "$HELPER" --restore-lockdown | grep -q "Lockdown is on" ||
     fail "--restore-lockdown failed to arm pf"
 assert_pf_enabled_and_hooked
-ANCHOR_RULES=$(/sbin/pfctl -a "$ANCHOR" -sr 2>/dev/null || true)
-printf '%s\n' "$ANCHOR_RULES" | grep -q "block drop out quick all" ||
-    fail "pf anchor missing outbound drop rule: $ANCHOR_RULES"
-printf '%s\n' "$ANCHOR_RULES" | grep -q "block drop in quick all" ||
-    fail "pf anchor missing inbound drop rule: $ANCHOR_RULES"
+ANCHOR_RULES=$(read_anchor_rules)
+assert_lockdown_drops "boot restore" "$ANCHOR_RULES"
 assert_outbound_blocked_loopback_open
 pass "--restore-lockdown armed pf anchor and blocked public outbound traffic"
 
@@ -168,6 +181,7 @@ pass "--restore-lockdown is idempotent"
 # 6. Corrupt Lockdown record fails closed (exit 4, strict outbound+inbound drop, no LAN permits).
 "$HELPER" --reset-firewall >/dev/null
 LOCKDOWN_ARMED=false
+wait_for_helper_status
 printf 'corrupt-lockdown-record\n' >"$LOCKDOWN_RECORD"
 /bin/chmod 0600 "$LOCKDOWN_RECORD"
 /usr/sbin/chown root:wheel "$LOCKDOWN_RECORD"
@@ -177,12 +191,9 @@ set +e
 CORRUPT_RC=$?
 set -e
 [ "$CORRUPT_RC" -eq 4 ] || fail "corrupt lockdown record exited with $CORRUPT_RC (expected 4)"
-CORRUPT_RULES=$(/sbin/pfctl -a "$ANCHOR" -sr 2>/dev/null || true)
-printf '%s\n' "$CORRUPT_RULES" | grep -q "block drop out quick all" ||
-    fail "corrupt lockdown missing outbound drop: $CORRUPT_RULES"
-printf '%s\n' "$CORRUPT_RULES" | grep -q "block drop in quick all" ||
-    fail "corrupt lockdown missing inbound drop: $CORRUPT_RULES"
-if printf '%s\n' "$CORRUPT_RULES" | grep -q "10.0.0.0/8"; then
+CORRUPT_RULES=$(read_anchor_rules)
+assert_lockdown_drops "corrupt Lockdown" "$CORRUPT_RULES"
+if grep -Fq "10.0.0.0/8" <<<"$CORRUPT_RULES"; then
     fail "corrupt lockdown unexpectedly allowed private LAN: $CORRUPT_RULES"
 fi
 pass "corrupt Lockdown record failed closed (exit 4, no LAN permits)"
@@ -204,15 +215,12 @@ if ! LOCKDOWN_ON_OUT=$("$CLI" lockdown on --lan private 2>&1); then
     fail "rosetun lockdown on --lan private failed: $LOCKDOWN_ON_OUT"
 fi
 assert_pf_enabled_and_hooked
-LAN_RULES=$(/sbin/pfctl -a "$ANCHOR" -sr 2>/dev/null || true)
-printf '%s\n' "$LAN_RULES" | grep -q "port = 53" ||
+LAN_RULES=$(read_anchor_rules)
+grep -Fq "port = 53" <<<"$LAN_RULES" ||
     fail "LAN Lockdown missing DNS port 53 drop rule: $LAN_RULES"
-printf '%s\n' "$LAN_RULES" | grep -q "10.0.0.0/8" ||
+grep -Fq "10.0.0.0/8" <<<"$LAN_RULES" ||
     fail "LAN Lockdown missing private 10.0.0.0/8 permit: $LAN_RULES"
-printf '%s\n' "$LAN_RULES" | grep -q "block drop out quick all" ||
-    fail "LAN Lockdown missing outbound drop: $LAN_RULES"
-printf '%s\n' "$LAN_RULES" | grep -q "block drop in quick all" ||
-    fail "LAN Lockdown missing inbound drop: $LAN_RULES"
+assert_lockdown_drops "LAN Lockdown" "$LAN_RULES"
 assert_outbound_blocked_loopback_open
 pass "IPC rosetun lockdown on --lan private armed pf with DNS drop, LAN permits, and internet block"
 
