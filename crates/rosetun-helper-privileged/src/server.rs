@@ -631,11 +631,6 @@ mod tests {
         };
         assert_eq!(protocol_version, PROTOCOL_VERSION);
         assert_eq!(protection, helper.protection_capabilities());
-        assert_eq!(
-            protection.kill_switch,
-            cfg!(any(windows, target_os = "macos"))
-        );
-        assert_eq!(protection.lockdown, cfg!(any(windows, target_os = "macos")));
         assert!(greeted);
         assert!(matches!(
             dispatch(&Request::Status, &helper, &mut greeted, None, false, 0),

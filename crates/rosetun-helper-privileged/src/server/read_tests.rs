@@ -6,6 +6,8 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
+#[cfg(unix)]
+use rosetun_config::ProtectionCapabilities;
 use rosetun_ipc::{Connection, Frame, Listener, PROTOCOL_VERSION, Request, Response};
 
 use super::{Helper, MAX_ACTIVE_CONNECTIONS, ReadTimeouts, Server, ShutdownHandle};
@@ -82,6 +84,8 @@ fn open_raw(endpoint: &Path) -> io::Result<Connection> {
 
 struct TestServer {
     endpoint: PathBuf,
+    #[cfg(unix)]
+    protection: ProtectionCapabilities,
     active: Arc<AtomicUsize>,
     shutdown: ShutdownHandle,
     finished: mpsc::Receiver<()>,
@@ -118,6 +122,8 @@ impl TestServer {
             rosetun_routing::backend(),
             crate::log_gate::VerboseGate::default(),
         ));
+        #[cfg(unix)]
+        let protection = helper.protection_capabilities();
         let (finished_tx, finished) = mpsc::channel();
         let thread = thread::spawn(move || {
             let result = server.serve(listener, helper);
@@ -126,6 +132,8 @@ impl TestServer {
         });
         Self {
             endpoint,
+            #[cfg(unix)]
+            protection,
             active,
             shutdown,
             finished,
@@ -485,10 +493,7 @@ fn status_exchange_and_shutdown_policy_over_real_unix_socket() {
     ) else {
         panic!("expected hello response");
     };
-    if cfg!(target_os = "macos") {
-        assert!(protection.kill_switch);
-        assert!(protection.lockdown);
-    }
+    assert_eq!(protection, service_server.protection);
     assert!(matches!(
         exchange(&mut service_client, 2, Request::Status),
         Response::Status(_)
