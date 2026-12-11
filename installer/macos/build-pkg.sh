@@ -303,12 +303,15 @@ if $signing_enabled; then
     sign_binary "$root/$app_contents/MacOS/rosetun-gui"
     codesign --force --options runtime --timestamp --sign "$APPLE_DEVELOPER_ID_APP" "$root/$app"
 
-    codesign --verify --deep --strict --verbose=2 "$root/$app"
     for bin in "$root/$libexec/rosetun-helper-privileged" "$root/$libexec/sing-box" \
         "$root/$libexec/xray" "$root/usr/local/bin/rosetun" "$root/$privileged_cli"; do
         codesign --verify --strict --verbose=2 "$bin"
     done
+else
+    # SMAppService requires a signed app bundle even when the installer is unsigned.
+    codesign --force --sign - "$root/$app"
 fi
+codesign --verify --deep --strict --verbose=2 "$root/$app"
 
 # Build non-relocatable component package and product archive.
 component_plist=$work/component.plist

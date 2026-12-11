@@ -34,6 +34,9 @@ impl WorkerDispatcher {
             let result = std::env::current_exe()
                 .and_then(|exe| rosetun_shell::autostart_enabled(&exe))
                 .inspect_err(|error| {
+                    #[cfg(target_os = "macos")]
+                    tracing::warn!(%error, "could not read autostart");
+                    #[cfg(not(target_os = "macos"))]
                     tracing::warn!(code = error.raw_os_error(), "could not read autostart");
                 });
             emit(
@@ -63,6 +66,9 @@ impl WorkerDispatcher {
                 rosetun_shell::autostart_enabled(&exe)
             })()
             .inspect_err(|error| {
+                #[cfg(target_os = "macos")]
+                tracing::warn!(%error, enabled, "could not change autostart");
+                #[cfg(not(target_os = "macos"))]
                 tracing::warn!(
                     code = error.raw_os_error(),
                     enabled,
