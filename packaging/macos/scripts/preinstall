@@ -2,6 +2,8 @@
 # Stops an existing Rosetun LaunchDaemon cleanly before replacing files on upgrade.
 set -euo pipefail
 
+/bin/bash "$(/usr/bin/dirname "$0")/check-install-path"
+
 LABEL='io.github.eoftgge.rosetun.helper'
 PLIST="/Library/LaunchDaemons/$LABEL.plist"
 SOCKET='/private/var/run/rosetun/helper.sock'

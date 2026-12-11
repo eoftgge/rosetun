@@ -20,6 +20,7 @@ const INACTIVE_ANCHOR_COMMENT: &[u8] = b"# Rosetun pf anchor inactive\n";
 pub(super) trait Pf: Send + Sync {
     fn preflight(&self) -> Result<(), RoutingError>;
     fn is_enabled(&self) -> bool;
+    fn has_anchor_hook(&self) -> bool;
     fn apply(&self, rules: &str) -> Result<(), RoutingError>;
     fn flush(&self) -> Result<(), RoutingError>;
     fn list_anchor(&self) -> Result<Option<String>, RoutingError>;
@@ -47,6 +48,10 @@ impl Pf for SystemPf {
 
     fn is_enabled(&self) -> bool {
         pf_is_enabled()
+    }
+
+    fn has_anchor_hook(&self) -> bool {
+        anchor_hook_loaded_in_kernel()
     }
 
     fn apply(&self, rules: &str) -> Result<(), RoutingError> {

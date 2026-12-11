@@ -267,9 +267,9 @@ const KILL_SWITCH_LEFT_OUT: &str =
 
 const LOCKDOWN_UNAVAILABLE: &str = "Lockdown is not available on this system";
 
-/// Why a Lockdown change is not even sent: the helper has no Lockdown.
-fn lockdown_refusal(protection: ProtectionCapabilities) -> Option<&'static str> {
-    (!protection.lockdown).then_some(LOCKDOWN_UNAVAILABLE)
+/// The helper can still turn off existing protection if it cannot arm it.
+fn lockdown_refusal(protection: ProtectionCapabilities, enabled: bool) -> Option<&'static str> {
+    (enabled && !protection.lockdown).then_some(LOCKDOWN_UNAVAILABLE)
 }
 
 /// A request built from the saved configuration, as the helper can serve it,
@@ -791,7 +791,7 @@ fn lockdown(
     allow_lan: bool,
     private_networks: bool,
 ) -> ExitCode {
-    if let Some(message) = lockdown_refusal(client.protection()) {
+    if let Some(message) = lockdown_refusal(client.protection(), enabled) {
         eprintln!("{message}");
         return ExitCode::FAILURE;
     }
@@ -1584,18 +1584,23 @@ mod tests {
     fn lockdown_is_refused_before_the_helper_is_asked_where_there_is_none() {
         use rosetun_config::ProtectionCapabilities;
 
+        let unavailable = ProtectionCapabilities {
+            kill_switch: true,
+            lockdown: false,
+        };
         assert_eq!(
-            super::lockdown_refusal(ProtectionCapabilities {
-                kill_switch: true,
-                lockdown: false,
-            }),
+            super::lockdown_refusal(unavailable, true),
             Some("Lockdown is not available on this system")
         );
+        assert_eq!(super::lockdown_refusal(unavailable, false), None);
         assert_eq!(
-            super::lockdown_refusal(ProtectionCapabilities {
-                kill_switch: true,
-                lockdown: true,
-            }),
+            super::lockdown_refusal(
+                ProtectionCapabilities {
+                    kill_switch: true,
+                    lockdown: true,
+                },
+                true,
+            ),
             None
         );
     }

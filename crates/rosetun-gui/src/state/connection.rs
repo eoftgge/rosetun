@@ -251,8 +251,12 @@ impl State {
     }
 
     pub(crate) fn can_change_lockdown(&self) -> bool {
+        self.can_set_lockdown(!self.lockdown_active())
+    }
+
+    fn can_set_lockdown(&self, enabled: bool) -> bool {
         self.config_ready
-            && !self.lockdown_unavailable()
+            && (!enabled || !self.lockdown_unavailable())
             && self.helper_available
             && self.status_received
             && !self.operations.helper
@@ -269,7 +273,7 @@ impl State {
             self.lockdown_lan_pending = false;
             return None;
         }
-        if !self.can_change_lockdown() {
+        if !self.can_set_lockdown(true) {
             return None;
         }
         self.lockdown_lan_pending = false;
@@ -1037,7 +1041,7 @@ impl State {
                 self.proxy_kill_switch_confirmation = false;
             }
             Action::Connection(crate::state::ConnectionAction::RequestLockdown(enabled)) => {
-                if self.can_change_lockdown() && enabled != self.lockdown_active() {
+                if self.can_set_lockdown(enabled) && enabled != self.lockdown_active() {
                     self.operation_error = None;
                     self.lockdown_confirmation = Some(enabled);
                 }
@@ -1049,7 +1053,7 @@ impl State {
             }
             Action::Connection(crate::state::ConnectionAction::ConfirmLockdown) => {
                 if let Some(enabled) = self.lockdown_confirmation
-                    && self.can_change_lockdown()
+                    && self.can_set_lockdown(enabled)
                 {
                     self.operations.lockdown = true;
                     self.lockdown_lan_sync = false;

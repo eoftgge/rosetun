@@ -1,0 +1,29 @@
+#!/bin/bash
+set -euo pipefail
+
+check() {
+    local kind=$1 path=$2 owner mode listing
+    if [ ! -L "$path" ] && [ ! -e "$path" ] && [ "${3:-}" != installed ]; then
+        return 0
+    fi
+    if [ ! -L "$path" ] &&
+        { { [ "$kind" = file ] && [ -f "$path" ] && [ -x "$path" ]; } ||
+            { [ "$kind" = directory ] && [ -d "$path" ]; }; } &&
+        owner=$(/usr/bin/stat -f '%u' "$path") &&
+        mode=$(/usr/bin/stat -f '%Lp' "$path") &&
+        listing=$(/bin/ls -lde "$path") &&
+        [ "$owner" = 0 ] &&
+        [ $((8#$mode & 022)) -eq 0 ] &&
+        [[ "$listing" != *$'\n'* ]]; then
+        return 0
+    fi
+    printf 'Rosetun: unsafe privileged install path: %s\n' "$path" >&2
+    exit 1
+}
+
+check directory /usr/local "${1:-}"
+check directory /usr/local/libexec "${1:-}"
+check directory /usr/local/libexec/rosetun "${1:-}"
+check directory /Library/PrivilegedHelperTools "${1:-}"
+check file /usr/local/libexec/rosetun/rosetun-helper-privileged "${1:-}"
+check file /Library/PrivilegedHelperTools/io.github.eoftgge.rosetun.cli "${1:-}"

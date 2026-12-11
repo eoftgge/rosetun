@@ -22,6 +22,7 @@ overview = "macOS support"
 
 ## Protection limits {#protection-limits}
 
+- **Boot-time Lockdown:** Rosetun only lets you arm Lockdown if its boot daemon is registered and enabled. If it becomes unavailable while Lockdown is on, you can still turn Lockdown off.
 - **`pf` user-based permits:** macOS `pf` filters local sockets by POSIX user rather than by executable path (WFP) or cgroup (`nftables`), so outbound workers and the service are permitted under `root`.
 - **Third-party firewalls:** coexistence with other software managing `/etc/pf.conf` or Network Extension filters (such as Little Snitch or LuLu) has not been tested. See [Protection guarantees](../guarantees/).
 

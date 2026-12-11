@@ -718,6 +718,7 @@ lockdown-detail = No internet without the tunnel, even after a restart or withou
 lockdown-lan-kept = Lockdown keeps the previous setting: changing it needs administrator rights.
 lockdown-command-failed = Lockdown did not change. Try again or run rosetun lockdown in a terminal as administrator.
 lockdown-unavailable = Lockdown is unavailable on this system.
+lockdown-boot-unavailable = Lockdown cannot be restored at startup.
 protection-unavailable-direct-traffic = Kill switch and Lockdown are unavailable on this system. If the tunnel drops, traffic may go direct.
 experimental = Experimental
 lockdown-virtual-machines = Virtual machines and WSL2 have no network while Lockdown is on.

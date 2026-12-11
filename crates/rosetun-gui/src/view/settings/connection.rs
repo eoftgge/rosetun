@@ -317,7 +317,9 @@ pub(super) fn connection(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Act
             .toggle_with(
                 tr!("lockdown"),
                 None,
-                if state.lockdown_unavailable() {
+                if lockdown && state.lockdown_unavailable() {
+                    tr!("lockdown-boot-unavailable")
+                } else if state.lockdown_unavailable() {
                     tr!("lockdown-unavailable")
                 } else {
                     tr!("lockdown-detail")

@@ -286,6 +286,7 @@ NOTICE
 chmod 0644 "$root/$app_licenses/xray-source.txt"
 
 # Stage installer scripts.
+install -m 0755 packaging/macos/scripts/check-install-path "$scripts/check-install-path"
 install -m 0755 packaging/macos/scripts/preinstall "$scripts/preinstall"
 install -m 0755 packaging/macos/scripts/postinstall "$scripts/postinstall"
 

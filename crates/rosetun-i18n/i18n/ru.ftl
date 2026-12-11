@@ -733,6 +733,7 @@ lockdown-detail = Без туннеля интернета нет, даже по
 lockdown-lan-kept = Lockdown оставил прежний доступ: для изменения нужны права администратора.
 lockdown-command-failed = Lockdown не изменился. Попробуйте ещё раз или выполните rosetun lockdown в терминале от имени администратора.
 lockdown-unavailable = Lockdown недоступен в этой системе.
+lockdown-boot-unavailable = Lockdown не восстановится при запуске системы.
 protection-unavailable-direct-traffic = Kill switch и Lockdown недоступны в этой системе. При разрыве туннеля трафик может пойти напрямую.
 experimental = Экспериментально
 lockdown-virtual-machines = Виртуальные машины и WSL2 останутся без сети, пока Lockdown включён.

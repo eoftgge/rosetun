@@ -126,6 +126,26 @@ fn a_lockdown_only_gap_still_connects_with_the_kill_switch() {
 }
 
 #[test]
+fn an_existing_lockdown_can_be_turned_off_without_boot_protection() {
+    let mut state = answered(Some(ProtectionCapabilities {
+        kill_switch: true,
+        lockdown: false,
+    }));
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::Status(Status {
+            lockdown: true,
+            ..Status::default()
+        }),
+    ));
+    assert!(state.can_change_lockdown());
+    state.act(Action::Connection(ConnectionAction::RequestLockdown(false)));
+    assert!(matches!(
+        state.act(Action::Connection(ConnectionAction::ConfirmLockdown)),
+        Some(Job::Connection(ConnectionJob::SetLockdown(false)))
+    ));
+}
+
+#[test]
 fn a_session_without_a_kill_switch_does_not_ask_to_reconnect_for_one() {
     let mut state = answered(Some(NONE));
     let request = connect_request(&mut state);

@@ -100,15 +100,18 @@ jobs:
       - name: Validate macOS packaging files
         run: |
           plutil -lint packaging/macos/io.github.eoftgge.rosetun.helper.plist
+          plutil -lint packaging/macos/io.github.eoftgge.rosetun.lockdown.plist
           sed -e 's/@SHORT_VERSION@/0.7.0/g' -e 's/@BUNDLE_VERSION@/0.7.0-beta.1/g' \
             packaging/macos/Info.plist.in | plutil -lint -
           sed -e 's/@VERSION@/0.7.0-beta.1/g' \
             packaging/macos/distribution.xml.in | xmllint --noout -
-          bash -n installer/macos/build-pkg.sh packaging/macos/uninstall.sh \
-            packaging/macos/scripts/preinstall packaging/macos/scripts/postinstall
+          scripts=(installer/macos/build-pkg.sh packaging/macos/uninstall.sh
+            packaging/macos/scripts/{check-install-path,preinstall,postinstall})
+          for script in "${scripts[@]}"; do
+            bash -n "$script"
+          done
           if command -v shellcheck >/dev/null 2>&1; then
-            shellcheck installer/macos/build-pkg.sh packaging/macos/uninstall.sh \
-              packaging/macos/scripts/preinstall packaging/macos/scripts/postinstall
+            shellcheck "${scripts[@]}"
           fi
       - name: Check workspace
         run: cargo check --workspace --all-targets --locked --target aarch64-apple-darwin

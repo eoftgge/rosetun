@@ -6,6 +6,7 @@
 //! and restored at boot by a LaunchDaemon before the user logs in.
 
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use crate::lan::LanAccess;
@@ -23,6 +24,8 @@ use super::state::{self, Saved, Stored};
 /// POSIX account that owns the privileged helper (`rosetun-helper-privileged`)
 /// and outbound proxy workers on macOS.
 const HELPER_USER: &str = "root";
+const LOCKDOWN_LABEL: &str = "io.github.eoftgge.rosetun.lockdown";
+const LOCKDOWN_PLIST: &str = "/Library/LaunchDaemons/io.github.eoftgge.rosetun.lockdown.plist";
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 struct LockdownRules {
@@ -172,11 +175,11 @@ impl Anchor {
                 private_networks: saved.private_networks,
                 ..LanAccess::default()
             };
-            shared.loaded = true;
             // Re-apply Lockdown with helper DNS permit now that the service is up.
             let rendered = render_shared(shared, &self.helper_user);
             self.pf.apply(&rendered)?;
             shared.written = self.read_back(shared);
+            shared.loaded = true;
             return Ok(());
         }
 
@@ -279,6 +282,38 @@ impl Default for PfBackend {
     }
 }
 
+fn boot_daemon_available() -> bool {
+    Path::new(LOCKDOWN_PLIST).is_file()
+        && Command::new("/bin/launchctl")
+            .args(["print", "system/io.github.eoftgge.rosetun.lockdown"])
+            .output()
+            .is_ok_and(|output| output.status.success())
+        && Command::new("/bin/launchctl")
+            .args(["print-disabled", "system"])
+            .output()
+            .is_ok_and(|output| {
+                output.status.success()
+                    && boot_daemon_enabled(&String::from_utf8_lossy(&output.stdout))
+            })
+}
+
+fn boot_daemon_enabled(disabled_overrides: &str) -> bool {
+    disabled_overrides.lines().all(|line| {
+        let Some((label, value)) = line.split_once("=>") else {
+            return true;
+        };
+        label.trim().trim_matches('"') != LOCKDOWN_LABEL
+            || matches!(value.trim(), "enabled" | "false")
+    })
+}
+
+fn active_anchor(pf: &dyn Pf) -> Result<Option<String>, RoutingError> {
+    if !pf.is_enabled() || !pf.has_anchor_hook() {
+        return Ok(None);
+    }
+    pf.list_anchor()
+}
+
 impl RoutingBackend for PfBackend {
     fn name(&self) -> &'static str {
         "macos-pf"
@@ -287,7 +322,7 @@ impl RoutingBackend for PfBackend {
     fn capabilities(&self) -> ProtectionCapabilities {
         ProtectionCapabilities {
             kill_switch: true,
-            lockdown: true,
+            lockdown: boot_daemon_available(),
         }
     }
 
@@ -300,13 +335,18 @@ impl RoutingBackend for PfBackend {
         if shared.frozen || !shared.expects_anchor() {
             return Ok(ProtectionCheck::Intact);
         }
-        let current = self.anchor.pf.list_anchor()?.as_deref().map(pf::normalized);
+        let current = active_anchor(self.anchor.pf.as_ref())?
+            .as_deref()
+            .map(pf::normalized);
         if current.is_some() && current == shared.written {
             return Ok(ProtectionCheck::Intact);
         }
         let rendered = render_shared(&shared, &self.anchor.helper_user);
         self.anchor.pf.apply(&rendered)?;
-        shared.written = self.anchor.read_back(&shared);
+        let listing = active_anchor(self.anchor.pf.as_ref())?.ok_or_else(|| {
+            RoutingError::Route("the pf anchor is not active after repair".into())
+        })?;
+        shared.written = Some(pf::normalized(&listing));
         Ok(ProtectionCheck::Restored)
     }
 
@@ -362,6 +402,11 @@ impl RoutingBackend for PfBackend {
     ) -> Result<LockdownStatus, RoutingError> {
         let mut shared = self.anchor.lock();
         self.anchor.ensure_loaded(&mut shared)?;
+        if shared.lockdown.is_none() && !boot_daemon_available() {
+            return Err(RoutingError::Route(
+                "the Lockdown boot daemon is not available".into(),
+            ));
+        }
         let rules = LockdownRules {
             allow_lan: lan.is_some(),
             private_networks: lan.is_some_and(|access| access.private_networks),
@@ -601,7 +646,7 @@ pub(crate) fn restore_at_boot() -> Result<BootRestore, RoutingError> {
     // At macOS startup `com.apple.pfctl` loads `/etc/pf.conf` (and therefore
     // `pf-anchor.conf`) while leaving `pf` disabled. Only treat the anchor as
     // already in place when `pf` is actually enabled in the kernel.
-    if pf.is_enabled() && pf.list_anchor()?.is_some() {
+    if active_anchor(&pf)?.is_some() {
         return Ok(BootRestore::AlreadyInPlace);
     }
     let stored = state::read(Path::new(state::STATE_FILE));
@@ -680,4 +725,67 @@ pub(crate) fn lockdown_enable(
 
 pub(crate) fn lockdown_disable() -> Result<bool, RoutingError> {
     PfBackend::new().disable_lockdown()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct PfState {
+        enabled: bool,
+        hook: bool,
+    }
+
+    impl Pf for PfState {
+        fn preflight(&self) -> Result<(), RoutingError> {
+            Ok(())
+        }
+
+        fn is_enabled(&self) -> bool {
+            self.enabled
+        }
+
+        fn has_anchor_hook(&self) -> bool {
+            self.hook
+        }
+
+        fn apply(&self, _rules: &str) -> Result<(), RoutingError> {
+            panic!("reading the active anchor must not apply rules");
+        }
+
+        fn flush(&self) -> Result<(), RoutingError> {
+            panic!("reading the active anchor must not flush rules");
+        }
+
+        fn list_anchor(&self) -> Result<Option<String>, RoutingError> {
+            Ok(Some("block drop all".into()))
+        }
+    }
+
+    #[test]
+    fn an_installed_anchor_is_only_active_with_pf_enabled_and_a_hook() {
+        for enabled in [false, true] {
+            for hook in [false, true] {
+                let pf = PfState { enabled, hook };
+                assert_eq!(active_anchor(&pf).unwrap().is_some(), enabled && hook);
+            }
+        }
+    }
+
+    #[test]
+    fn lockdown_requires_its_own_boot_daemon_not_to_be_disabled() {
+        assert!(boot_daemon_enabled("disabled services = {\n}"));
+        assert!(boot_daemon_enabled(&format!(
+            "\"{LOCKDOWN_LABEL}\" => enabled"
+        )));
+        assert!(!boot_daemon_enabled(&format!(
+            "\"{LOCKDOWN_LABEL}\" => disabled"
+        )));
+        assert!(!boot_daemon_enabled(&format!(
+            "\"{LOCKDOWN_LABEL}\" => true"
+        )));
+        assert!(boot_daemon_enabled(
+            "\"io.github.eoftgge.rosetun.helper\" => disabled"
+        ));
+    }
 }
