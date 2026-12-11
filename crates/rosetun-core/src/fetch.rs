@@ -1,6 +1,6 @@
 use std::fmt;
 use std::io::Read;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rosetun_config::{HwidScope, Subscription};
 use rosetun_hwid::{DeviceInfo, HwidError, HwidFor, sanitize_header_value};
@@ -10,6 +10,7 @@ use url::Url;
 
 pub(crate) const MAX_BODY_BYTES: u64 = 5 * 1024 * 1024;
 pub(crate) const MAX_LIST_BYTES: u64 = crate::MAX_LIST_BYTES as u64;
+const MAX_REDIRECTS: u32 = 5;
 pub const DEFAULT_USER_AGENT: &str = concat!("Rosetun/", env!("CARGO_PKG_VERSION"));
 pub const HAPP_USER_AGENT: &str = "Happ/4.0.0";
 
@@ -207,13 +208,15 @@ fn fetch_via_vpn_with(
     let url = parse_url(&subscription.url)?;
     let agent = agent_for_proxy(&url, timeouts, Some(proxy));
     let device = request_device(subscription, rosetun_hwid::device_info);
-    fetch_with_agent(subscription, device.as_ref(), agent).map_err(|error| match error {
-        FetchError::RequestFailed
-        | FetchError::Timeout
-        | FetchError::HostNotFound
-        | FetchError::ConnectionFailed
-        | FetchError::BodyReadFailed => FetchError::VpnRequestFailed,
-        other => other,
+    fetch_with_agent(subscription, device.as_ref(), agent, timeouts.global).map_err(|error| {
+        match error {
+            FetchError::RequestFailed
+            | FetchError::Timeout
+            | FetchError::HostNotFound
+            | FetchError::ConnectionFailed
+            | FetchError::BodyReadFailed => FetchError::VpnRequestFailed,
+            other => other,
+        }
     })
 }
 
@@ -300,7 +303,7 @@ fn agent_for_proxy(url: &Url, timeouts: Timeouts, proxy: Option<ureq::Proxy>) ->
             .tls_config(tls)
             .timeout_connect(Some(timeouts.connect))
             .timeout_global(Some(timeouts.global))
-            .max_redirects(5)
+            .max_redirects(MAX_REDIRECTS)
             .https_only(url.scheme() == "https")
             .http_status_as_error(false)
             .build(),
@@ -361,13 +364,74 @@ fn fetch_with_device(
     device: Option<&DeviceInfo>,
 ) -> Result<Parsed, FetchError> {
     let url = parse_url(&subscription.url)?;
-    fetch_with_agent(subscription, device, agent_for(&url, timeouts))
+    fetch_with_agent(
+        subscription,
+        device,
+        agent_for(&url, timeouts),
+        timeouts.global,
+    )
+}
+
+fn open_subscription(
+    agent: &ureq::Agent,
+    mut url: Url,
+    user_agent: &str,
+    mut device: Option<&DeviceInfo>,
+    timeout: Duration,
+) -> Result<(ureq::http::Response<ureq::Body>, bool), FetchError> {
+    let started = Instant::now();
+    for hop in 0..=MAX_REDIRECTS {
+        let remaining = timeout.saturating_sub(started.elapsed());
+        if remaining.is_zero() {
+            return Err(FetchError::Timeout);
+        }
+        let mut request = agent
+            .get(url.as_str())
+            .config()
+            .max_redirects(0)
+            .timeout_global(Some(remaining))
+            .build()
+            .header("User-Agent", user_agent)
+            .header("Accept", "*/*");
+        if let Some(device) = device {
+            request = request
+                .header("x-hwid", device.hwid.as_str())
+                .header("x-device-os", sanitize_header_value(device.os))
+                .header("x-ver-os", sanitize_header_value(&device.os_version))
+                .header("x-device-model", sanitize_header_value(&device.model));
+        }
+        let response = request.call().map_err(classify_request_error)?;
+        if !matches!(response.status().as_u16(), 301 | 302 | 303 | 307 | 308) {
+            return Ok((response, device.is_some()));
+        }
+        if hop == MAX_REDIRECTS {
+            return Err(FetchError::TooManyRedirects);
+        }
+        let location = response
+            .headers()
+            .get("location")
+            .and_then(|value| value.to_str().ok())
+            .ok_or(FetchError::TooManyRedirects)?;
+        let next = url
+            .join(location)
+            .map_err(|_| FetchError::TooManyRedirects)?;
+        let next = parse_url(next.as_str())?;
+        if url.scheme() == "https" && next.scheme() == "http" {
+            return Err(FetchError::InsecureRedirect);
+        }
+        if next.origin() != url.origin() {
+            device = None;
+        }
+        url = next;
+    }
+    Err(FetchError::TooManyRedirects)
 }
 
 fn fetch_with_agent(
     subscription: &Subscription,
     device: Option<&DeviceInfo>,
     agent: ureq::Agent,
+    timeout: Duration,
 ) -> Result<Parsed, FetchError> {
     let url = parse_url(&subscription.url)?;
 
@@ -381,11 +445,6 @@ fn fetch_with_agent(
     }
 
     let device = device.filter(|_| subscription.send_hwid);
-    let mut request = agent
-        .get(url.as_str())
-        .header("User-Agent", user_agent)
-        .header("Accept", "*/*");
-
     if let Some(device) = device {
         let hwid = device.hwid.as_str();
         if !(10..=64).contains(&hwid.len())
@@ -395,24 +454,14 @@ fn fetch_with_agent(
         {
             return Err(FetchError::InvalidDeviceId);
         }
-
-        request = request
-            .header("x-hwid", hwid)
-            .header("x-device-os", sanitize_header_value(device.os))
-            .header("x-ver-os", sanitize_header_value(&device.os_version))
-            .header("x-device-model", sanitize_header_value(&device.model));
     }
 
-    let mut response = request.call().map_err(classify_request_error)?;
+    let (mut response, sent_hwid) = open_subscription(&agent, url, user_agent, device, timeout)?;
 
     let status = response.status().as_u16();
     match status {
         200..=299 => {}
-        404 => {
-            return Err(FetchError::NotFound {
-                sent_hwid: device.is_some(),
-            });
-        }
+        404 => return Err(FetchError::NotFound { sent_hwid }),
         403 => return Err(FetchError::AccessDenied),
         status => return Err(FetchError::HttpStatus(status)),
     }
@@ -621,12 +670,12 @@ mod tests {
 
             let thread = thread::spawn(move || {
                 for reply in replies {
-                    let deadline = std::time::Instant::now() + Duration::from_secs(3);
+                    let deadline = Instant::now() + Duration::from_secs(3);
                     let mut stream = loop {
                         match listener.accept() {
                             Ok((stream, _)) => break stream,
                             Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                                if std::time::Instant::now() >= deadline {
+                                if Instant::now() >= deadline {
                                     return;
                                 }
                                 thread::sleep(Duration::from_millis(5));
@@ -1146,12 +1195,37 @@ mod tests {
             Reply::ok(NODE.as_bytes().to_vec()),
         ]);
 
-        let parsed = fetch_with_device(&subscription(&server.url), timeouts(), None).unwrap();
+        let parsed =
+            fetch_with_device(&subscription(&server.url), timeouts(), Some(&device())).unwrap();
 
         assert_eq!(parsed.nodes.len(), 1);
         let requests = server.requests.lock().unwrap();
         assert_eq!(requests.len(), 2);
         assert_eq!(requests[1].target, "/redirected");
+        assert_eq!(requests[1].headers["x-hwid"], requests[0].headers["x-hwid"]);
+    }
+
+    #[test]
+    fn cross_origin_redirect_drops_device_headers_but_keeps_the_user_agent() {
+        let target = Server::start(vec![Reply::ok(NODE.as_bytes().to_vec())]);
+        let source = Server::start(vec![Reply::status(302).header("Location", &target.url)]);
+
+        fetch_with_device(&subscription(&source.url), timeouts(), Some(&device())).unwrap();
+
+        assert!(
+            source.requests.lock().unwrap()[0]
+                .headers
+                .contains_key("x-hwid")
+        );
+        let requests = target.requests.lock().unwrap();
+        let headers = &requests[0].headers;
+        assert_eq!(headers["user-agent"], DEFAULT_USER_AGENT);
+        for name in ["x-hwid", "x-device-os", "x-ver-os", "x-device-model"] {
+            assert!(
+                !headers.contains_key(name),
+                "{name} left the subscription origin"
+            );
+        }
     }
 
     #[test]
