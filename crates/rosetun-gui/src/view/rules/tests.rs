@@ -1248,90 +1248,270 @@ fn catalog_dialog_places_destination_picker_to_the_left_of_add_button() {
 }
 
 #[test]
+fn destination_caption_is_centered_with_the_picker_in_both_editors() {
+    for language in [i18n::Language::English, i18n::Language::Russian] {
+        i18n::in_language(language, || {
+            for size in [egui::vec2(960.0, 640.0), egui::vec2(1229.0, 794.0)] {
+                let mut state = State::default();
+                state.config_ready = true;
+                state.config.rule_sets.push(drag_set());
+                let set = state.config.rule_sets[0].id.clone();
+                state.rules.screen.selected_set = Some(set.clone());
+                state.act(Action::Rules(crate::state::RulesAction::OpenNewGroup));
+                let mut rule = crate::state::AddRuleDialog::new(set);
+                let mut screen = crate::test_ui::TestScreen::new(size);
+                let group_texts = screen.settle(|ui| {
+                    group_editor_dialog(ui.ctx(), &mut state, &mut Vec::new());
+                });
+                let rule_texts = screen.settle(|ui| {
+                    crate::view::add_rule::show(
+                        ui.ctx(),
+                        &mut rule,
+                        &state.config,
+                        true,
+                        0,
+                        &[],
+                        &mut Vec::new(),
+                    );
+                });
+                for (editor, texts) in [("group", group_texts), ("rule", rule_texts)] {
+                    let center = |label: String| {
+                        texts
+                            .iter()
+                            .find(|(text, _)| *text == label)
+                            .unwrap()
+                            .1
+                            .center()
+                            .y
+                    };
+                    let offset =
+                        center(tr!("where-to-route")) - center(target_label(RuleTarget::Proxy));
+                    assert!(
+                        offset.abs() <= 1.5,
+                        "{editor} {language:?} {size:?}: {offset}"
+                    );
+                }
+            }
+        });
+    }
+}
+
+#[test]
+fn group_conditions_keep_the_same_frame_when_the_list_fills_and_clears() {
+    let mut state = State::default();
+    state.config_ready = true;
+    state.config.rule_sets.push(drag_set());
+    state.rules.screen.selected_set = Some(state.config.rule_sets[0].id.clone());
+    state.act(Action::Rules(crate::state::RulesAction::OpenNewGroup));
+    let ctx = egui::Context::default();
+    theme::apply(&ctx);
+    let mut initial = None;
+    for count in [0, 1, 12, 0] {
+        let dialog = state.rules.screen.group_editor.as_mut().unwrap();
+        dialog.set_item_kind(crate::state::GroupItemKind::Process);
+        dialog.items = (0..count)
+            .map(|i| RuleMatcher::Domain(DomainMatch::Exact(format!("site{i}.example.com"))))
+            .collect();
+        let mut frame = None;
+        for _ in 0..5 {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(960.0, 640.0),
+                    )),
+                    time: Some(ctx.cumulative_frame_nr() as f64 * 0.5),
+                    ..Default::default()
+                },
+                |ui| {
+                    group_editor_dialog(ui.ctx(), &mut state, &mut Vec::new());
+                },
+            );
+            output.textures_delta.clear();
+            frame = output.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::Rect(rect)
+                    if rect.fill == theme::palette().card
+                        && rect.stroke.color == theme::palette().border_strong
+                        && rect.rect.height() > 50.0 =>
+                {
+                    Some(rect.rect)
+                }
+                _ => None,
+            });
+        }
+        let frame = frame.expect("the conditions panel must be visible");
+        assert_eq!(*initial.get_or_insert(frame), frame, "{count} conditions");
+    }
+}
+
+#[test]
+fn group_program_row_adds_and_removes_a_condition() {
+    let mut state = State::default();
+    state.config_ready = true;
+    state.config.rule_sets.push(drag_set());
+    state.rules.screen.selected_set = Some(state.config.rule_sets[0].id.clone());
+    state.act(Action::Rules(crate::state::RulesAction::OpenNewGroup));
+    let group = state.rules.screen.group_editor.as_mut().unwrap();
+    group.set_item_kind(crate::state::GroupItemKind::Process);
+    group.programs.rows.push(crate::rules::ProcessGroup {
+        name: "tool.exe".into(),
+        count: 1,
+        windowed: true,
+        path: None,
+    });
+    let mut screen = crate::test_ui::TestScreen::new(egui::vec2(960.0, 640.0));
+    let mut footer = None;
+    let mut section = None;
+    for (step, expected) in [0, 1, 0].into_iter().enumerate() {
+        if step > 0 {
+            screen.click_text("tool.exe", |ui| {
+                group_editor_dialog(ui.ctx(), &mut state, &mut Vec::new());
+            });
+        }
+        let texts = screen.settle(|ui| {
+            group_editor_dialog(ui.ctx(), &mut state, &mut Vec::new());
+        });
+        let visible = |label: String| texts.iter().any(|(text, _)| *text == label);
+        assert_eq!(visible(tr!("group-empty-hint")), expected == 0);
+        let heading = texts
+            .iter()
+            .find(|(text, _)| *text == tr!("group-items-label"))
+            .unwrap()
+            .1;
+        let first = section.get_or_insert(heading);
+        assert_eq!(*first, heading, "the conditions section moved");
+        if expected > 0 {
+            assert!(visible(i18n::group_items_count(expected)));
+        }
+        assert!(!visible(i18n::group_items_count(0)));
+        assert!(!visible(tr!("group-empty-error")));
+        let y = texts
+            .iter()
+            .find(|(text, _)| *text == tr!("cancel"))
+            .unwrap()
+            .1
+            .center()
+            .y;
+        let initial = footer.get_or_insert(y);
+        assert!(
+            (y - *initial).abs() <= 1.0,
+            "footer moved from {initial} to {y}"
+        );
+        assert_eq!(
+            state
+                .rules
+                .screen
+                .group_editor
+                .as_ref()
+                .unwrap()
+                .items
+                .len(),
+            expected
+        );
+    }
+}
+
+#[test]
 fn group_editor_dialog_renders_all_item_kinds_in_both_languages() {
     for language in [i18n::Language::English, i18n::Language::Russian] {
         i18n::in_language(language, || {
-            let mut state = State::default();
-            state.config_ready = true;
-            state.config.rule_sets.push(drag_set());
-            state.config.lists.push(rosetun_config::List {
-                id: rosetun_config::ListId::new("geosite"),
-                name: "GeoSite".into(),
-                format: rosetun_config::ListFormat::GeoSite,
-                source: rosetun_config::ListSource::File {
-                    original_name: "geosite.dat".into(),
-                },
-                categories: vec!["youtube".into(), "ru".into()],
-                auto_update: true,
-                size: Some(100),
-                updated_at: None,
-                sha256: Some("abc".into()),
-            });
-            state.rules.screen.selected_set = Some(rosetun_config::RuleSetId::new("set"));
-            state.act(Action::Rules(crate::state::RulesAction::OpenNewGroup));
+            for size in [egui::vec2(960.0, 640.0), egui::vec2(1200.0, 800.0)] {
+                let mut first_height = None;
+                let mut state = State::default();
+                state.config_ready = true;
+                state.config.rule_sets.push(drag_set());
+                state.config.lists.push(rosetun_config::List {
+                    id: rosetun_config::ListId::new("geosite"),
+                    name: "GeoSite".into(),
+                    format: rosetun_config::ListFormat::GeoSite,
+                    source: rosetun_config::ListSource::File {
+                        original_name: "geosite.dat".into(),
+                    },
+                    categories: vec!["youtube".into(), "ru".into()],
+                    auto_update: true,
+                    size: Some(100),
+                    updated_at: None,
+                    sha256: Some("abc".into()),
+                });
+                state.rules.screen.selected_set = Some(rosetun_config::RuleSetId::new("set"));
+                state.act(Action::Rules(crate::state::RulesAction::OpenNewGroup));
 
-            let ctx = egui::Context::default();
-            theme::apply(&ctx);
-            for kind in [
-                crate::state::GroupItemKind::Address,
-                crate::state::GroupItemKind::Process,
-                crate::state::GroupItemKind::List,
-            ] {
-                state
-                    .rules
-                    .screen
-                    .group_editor
-                    .as_mut()
-                    .unwrap()
-                    .set_item_kind(kind);
-                let mut texts = Vec::new();
-                for _ in 0..3 {
-                    let mut actions = Vec::new();
-                    let mut output = ctx.run_ui(
-                        egui::RawInput {
-                            screen_rect: Some(egui::Rect::from_min_size(
-                                egui::Pos2::ZERO,
-                                egui::vec2(1200.0, 800.0),
-                            )),
-                            ..Default::default()
-                        },
-                        |ctx| {
-                            group_editor_dialog(ctx, &mut state, &mut actions);
-                        },
-                    );
-                    output.textures_delta.clear();
-                    texts = output
-                        .shapes
-                        .iter()
-                        .filter_map(|shape| match &shape.shape {
-                            egui::Shape::Text(text) => Some(text.galley.text().to_owned()),
-                            _ => None,
-                        })
-                        .collect();
-                }
-                assert!(
-                    texts.contains(&tr!("rule-kind-address")),
-                    "{language:?} {kind:?}: {texts:?}"
-                );
-                assert!(
-                    texts.contains(&tr!("rule-kind-app")),
-                    "{language:?} {kind:?}: {texts:?}"
-                );
-                assert!(
-                    texts.contains(&tr!("rule-kind-list")),
-                    "{language:?} {kind:?}: {texts:?}"
-                );
-                if kind == crate::state::GroupItemKind::Address {
+                let ctx = egui::Context::default();
+                theme::apply(&ctx);
+                for kind in [
+                    crate::state::GroupItemKind::Address,
+                    crate::state::GroupItemKind::Process,
+                    crate::state::GroupItemKind::List,
+                ] {
+                    state
+                        .rules
+                        .screen
+                        .group_editor
+                        .as_mut()
+                        .unwrap()
+                        .set_item_kind(kind);
+                    let mut texts = Vec::new();
+                    for _ in 0..3 {
+                        let mut actions = Vec::new();
+                        let mut output = ctx.run_ui(
+                            egui::RawInput {
+                                screen_rect: Some(egui::Rect::from_min_size(
+                                    egui::Pos2::ZERO,
+                                    size,
+                                )),
+                                ..Default::default()
+                            },
+                            |ctx| {
+                                group_editor_dialog(ctx, &mut state, &mut actions);
+                            },
+                        );
+                        output.textures_delta.clear();
+                        texts = output
+                            .shapes
+                            .iter()
+                            .filter_map(|shape| match &shape.shape {
+                                egui::Shape::Text(text) => Some(text.galley.text().to_owned()),
+                                _ => None,
+                            })
+                            .collect();
+                    }
+                    let area = ctx
+                        .memory(|memory| memory.area_rect(egui::Id::unique("group_editor")))
+                        .unwrap();
                     assert!(
-                        texts.contains(&tr!("include-subdomains")),
-                        "{language:?}: expected subdomains checkbox"
+                        area.top() >= 0.0 && area.bottom() <= size.y && area.width() <= size.x,
+                        "{language:?} {kind:?} {size:?}: {area:?}"
                     );
-                }
-                if kind == crate::state::GroupItemKind::List {
+                    let height = first_height.get_or_insert(area.height());
                     assert!(
-                        texts.iter().any(|t| t == "youtube"),
-                        "{language:?}: expected category suggestion chips"
+                        (area.height() - *height).abs() < 1.0,
+                        "{language:?} {kind:?} {size:?}: {area:?} vs {height}"
                     );
+                    assert!(texts.contains(&tr!("where-to-route")));
+                    assert!(
+                        texts.contains(&tr!("rule-kind-address")),
+                        "{language:?} {kind:?}: {texts:?}"
+                    );
+                    assert!(
+                        texts.contains(&tr!("rule-kind-app")),
+                        "{language:?} {kind:?}: {texts:?}"
+                    );
+                    assert!(
+                        texts.contains(&tr!("rule-kind-list")),
+                        "{language:?} {kind:?}: {texts:?}"
+                    );
+                    if kind == crate::state::GroupItemKind::Address {
+                        assert!(
+                            texts.contains(&tr!("include-subdomains")),
+                            "{language:?}: expected subdomains checkbox"
+                        );
+                    }
+                    if kind == crate::state::GroupItemKind::List {
+                        assert!(
+                            texts.iter().any(|t| t == "youtube"),
+                            "{language:?}: expected category checkboxes"
+                        );
+                    }
                 }
             }
         });

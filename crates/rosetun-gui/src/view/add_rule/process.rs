@@ -256,6 +256,24 @@ fn group_row(
     group: &ProcessGroup,
     same_name: bool,
 ) -> egui::Response {
+    let checked = dialog.is_chosen(&group.key());
+    let allowed = group.path.is_some() || dialog.match_mode == ProcessMatchMode::Name || checked;
+    program_row(
+        ui,
+        group,
+        same_name || !allowed,
+        checked,
+        !dialog.busy && allowed,
+    )
+}
+
+pub(in crate::view) fn program_row(
+    ui: &mut egui::Ui,
+    group: &ProcessGroup,
+    show_path: bool,
+    checked: bool,
+    enabled: bool,
+) -> egui::Response {
     let path = group.path.as_ref().map_or_else(
         || tr!("path-unavailable"),
         |path| display::safe_text(&path.to_string_lossy()),
@@ -266,14 +284,11 @@ fn group_row(
         display::safe_text(&group.name)
     };
     let letter = display::safe_text(&tile_letter(&group.name));
-    let checked = dialog.is_chosen(&group.key());
-    // Only this folder cannot take a program whose path is unknown.
-    let allowed = group.path.is_some() || dialog.match_mode == ProcessMatchMode::Name || checked;
     process_row(
         ui,
         ProcessRow {
             name: &name,
-            detail: (same_name || !allowed).then_some(path.as_str()),
+            detail: show_path.then_some(path.as_str()),
             hover: Some(&path),
             tile: ProcessTile {
                 letter: &letter,
@@ -282,7 +297,7 @@ fn group_row(
             },
             checked: Some(checked),
         },
-        !dialog.busy && allowed,
+        enabled,
     )
 }
 

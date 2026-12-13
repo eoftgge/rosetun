@@ -13,7 +13,7 @@ pub(crate) fn group_editor_dialog(
     let reduce_motion = state.config.interface.reduce_motion;
     let target_choices = table::rule_target_choices(&state.config);
     let exits = state.config.exits.clone();
-    let lists = state.config.lists.clone();
+    let lists = &state.config.lists;
     let list_names: std::collections::BTreeMap<rosetun_config::ListId, String> = lists
         .iter()
         .map(|list| (list.id.clone(), state.text(&list.name)))
@@ -25,12 +25,17 @@ pub(crate) fn group_editor_dialog(
     let mut choice = widgets::ModalChoice::None;
     let response =
         widgets::Dialog::new("group_editor", widgets::DialogWidth::Wide).show(ctx, |ui| {
-            ui.heading(if editing {
+            ui.spacing_mut().item_spacing.y = theme::space::XS;
+            let editor_height = (ctx.content_rect().height() - 480.0).clamp(150.0, 224.0);
+            let title = if editing {
                 tr!("group-edit")
             } else {
                 tr!("group-new")
-            });
-            ui.add_space(theme::space::M);
+            };
+            if crate::view::add_rule::editor_heading(ui, title, busy) {
+                actions.push(Action::Rules(crate::state::RulesAction::CancelGroupEditor));
+            }
+            ui.add_space(theme::space::S);
             ui.label(
                 RichText::new(tr!("group-name-label"))
                     .small()
@@ -53,48 +58,13 @@ pub(crate) fn group_editor_dialog(
             if std::mem::take(&mut dialog.focus) {
                 name_field.request_focus();
             }
-            ui.add_space(theme::space::M);
-            ui.label(
-                RichText::new(tr!("where-to-route"))
-                    .small()
-                    .color(theme::palette().text_muted),
-            );
-            ui.add_space(theme::space::XS);
-            if let Some(target) = table::target_field(
-                ui,
-                "group_editor_target",
-                &TargetChoice::of(dialog.target.clone(), &exits),
-                &target_choices,
-                !busy,
-            ) {
-                dialog.target = target;
-            }
-            ui.add_space(theme::space::L);
-            egui::Sides::new().shrink_left().show(
-                ui,
-                |ui| {
-                    ui.label(
-                        RichText::new(tr!("group-items-label"))
-                            .small()
-                            .color(theme::palette().text_muted),
-                    );
-                },
-                |ui| {
-                    ui.label(
-                        RichText::new(i18n::group_items_count(dialog.items.len()))
-                            .small()
-                            .color(theme::palette().text_dim),
-                    );
-                },
-            );
             ui.add_space(theme::space::S);
-
             let kinds = [
+                (crate::state::GroupItemKind::Process, tr!("rule-kind-app")),
                 (
                     crate::state::GroupItemKind::Address,
                     tr!("rule-kind-address"),
                 ),
-                (crate::state::GroupItemKind::Process, tr!("rule-kind-app")),
                 (crate::state::GroupItemKind::List, tr!("rule-kind-list")),
             ];
             if let Some(kind) = widgets::segmented(
@@ -106,6 +76,9 @@ pub(crate) fn group_editor_dialog(
                 !busy,
             ) {
                 dialog.set_item_kind(kind);
+                if kind == crate::state::GroupItemKind::Process {
+                    actions.push(Action::Rules(crate::state::RulesAction::RefreshProcesses));
+                }
             }
             ui.add_space(theme::space::S);
 
@@ -130,194 +103,256 @@ pub(crate) fn group_editor_dialog(
                 dialog.item_kind,
                 reduce_motion,
             );
-            widgets::appear(ui, kind_appear, |ui| match dialog.item_kind {
-                crate::state::GroupItemKind::Address => {
-                    let mut commit_item = false;
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = gap;
-                        let item_field = ui.add(
-                            widgets::TextField::new(&mut dialog.input)
-                                .id(ui.scope_id().with("group_address_input"))
-                                .hint(&tr!("group-address-hint"))
-                                .width(input_width)
-                                .invalid(dialog.input_error.is_some())
-                                .enabled(!busy),
-                        );
-                        if item_field.changed() {
-                            dialog.input_error = None;
+            let list_height = (ctx.content_rect().height() - 566.0).clamp(66.0, 144.0);
+            let content_height = editor_height + list_height;
+            let input_height = if dialog.item_kind == crate::state::GroupItemKind::Address {
+                widgets::field_height(ui) * 2.0 + theme::space::S
+            } else {
+                editor_height
+            };
+            let items_height = content_height - input_height;
+            ui.scope(|ui| {
+                ui.set_min_height(input_height);
+                ui.set_max_height(input_height);
+                widgets::appear(ui, kind_appear, |ui| match dialog.item_kind {
+                    crate::state::GroupItemKind::Address => {
+                        let mut commit_item = false;
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = gap;
+                            let item_field = ui.add(
+                                widgets::TextField::new(&mut dialog.input)
+                                    .id(ui.scope_id().with("group_address_input"))
+                                    .hint(&tr!("group-address-hint"))
+                                    .width(input_width)
+                                    .invalid(dialog.input_error.is_some())
+                                    .enabled(!busy),
+                            );
+                            if item_field.changed() {
+                                dialog.input_error = None;
+                            }
+                            if !busy
+                                && !dialog.input.trim().is_empty()
+                                && item_field.lost_focus()
+                                && ui.input(|input| input.key_pressed(egui::Key::Enter))
+                            {
+                                commit_item = true;
+                                item_field.request_focus();
+                            }
+                            if widgets::outline_button(
+                                ui,
+                                add_label.as_str(),
+                                !busy && !dialog.input.trim().is_empty(),
+                            )
+                            .clicked()
+                            {
+                                commit_item = true;
+                            }
+                        });
+                        if commit_item {
+                            dialog.commit_input();
                         }
-                        if !busy
-                            && !dialog.input.trim().is_empty()
-                            && item_field.lost_focus()
-                            && ui.input(|input| input.key_pressed(egui::Key::Enter))
-                        {
-                            commit_item = true;
-                            item_field.request_focus();
-                        }
-                        if widgets::outline_button(
+                        ui.add_space(theme::space::XS);
+                        egui::Sides::new().shrink_left().show(
                             ui,
-                            add_label.as_str(),
-                            !busy && !dialog.input.trim().is_empty(),
-                        )
-                        .clicked()
-                        {
-                            commit_item = true;
-                        }
-                    });
-                    if commit_item {
-                        dialog.commit_input();
+                            |ui| {
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(tr!("group-address-tip"))
+                                            .small()
+                                            .color(theme::palette().text_dim),
+                                    )
+                                    .wrap(),
+                                );
+                            },
+                            |ui| {
+                                widgets::checkbox(
+                                    ui,
+                                    &mut dialog.subdomains,
+                                    tr!("include-subdomains"),
+                                    !busy,
+                                )
+                                .on_hover_text(tr!("include-subdomains-detail"));
+                            },
+                        );
                     }
-                    ui.add_space(theme::space::XS);
-                    egui::Sides::new().shrink_left().show(
-                        ui,
-                        |ui| {
+                    crate::state::GroupItemKind::Process => {
+                        let width = ui.available_width();
+                        ui.horizontal(|ui| {
+                            #[cfg(windows)]
+                            let width = width
+                                - ui.painter()
+                                    .layout_no_wrap(
+                                        tr!("other-program"),
+                                        egui::TextStyle::Button.resolve(ui.style()),
+                                        theme::palette().text,
+                                    )
+                                    .size()
+                                    .x
+                                - 2.0 * ui.spacing().button_padding.x
+                                - gap
+                                - theme::space::L;
+                            let response = ui
+                                .add_enabled_ui(!busy, |ui| {
+                                    widgets::search_field(
+                                        ui,
+                                        &mut dialog.programs.filter,
+                                        &tr!("find-app"),
+                                        width,
+                                    )
+                                })
+                                .inner;
+                            if response.changed() {
+                                dialog.input_error = None;
+                            }
+                            let (tip, example) = if cfg!(windows) {
+                                (
+                                    tr!("group-process-tip-windows"),
+                                    tr!("group-process-hint-windows"),
+                                )
+                            } else {
+                                (
+                                    tr!("group-process-tip-unix"),
+                                    tr!("group-process-hint-unix"),
+                                )
+                            };
+                            response.on_hover_text(format!("{tip}\n{example}"));
+                            #[cfg(windows)]
+                            if widgets::outline_button(
+                                ui,
+                                tr!("other-program"),
+                                !busy && !dialog.programs.browsing,
+                            )
+                            .clicked()
+                            {
+                                actions.push(Action::Rules(
+                                    crate::state::RulesAction::BrowseExecutable,
+                                ));
+                            }
+                        });
+                        let mut picked = None;
+                        egui::ScrollArea::vertical()
+                            .id_salt("group_programs")
+                            .max_height(ui.available_height())
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| {
+                                if let Some(error) = &dialog.programs.error {
+                                    ui.colored_label(theme::error(), error);
+                                    if widgets::link(ui, &tr!("retry"), !busy).clicked() {
+                                        actions.push(Action::Rules(
+                                            crate::state::RulesAction::RefreshProcesses,
+                                        ));
+                                    }
+                                }
+                                if dialog.programs.request.is_some() {
+                                    ui.label(tr!("loading-processes"));
+                                }
+                                let filter = dialog.programs.filter.trim();
+                                if !filter.is_empty()
+                                    && let Ok(process) = rosetun_core::parse_process_input(filter)
+                                {
+                                    let matcher = RuleMatcher::Process(process);
+                                    let mut checked = dialog.contains_item(&matcher);
+                                    let label = format!(
+                                        "{} • {}",
+                                        crate::display::safe_text(filter),
+                                        tr!("typed-process")
+                                    );
+                                    if widgets::checkbox(ui, &mut checked, label, !busy).changed() {
+                                        picked = Some(matcher);
+                                    }
+                                }
+                                let (running, other): (Vec<_>, Vec<_>) = dialog
+                                    .programs
+                                    .rows
+                                    .iter()
+                                    .filter(|program| {
+                                        filter.is_empty()
+                                            || crate::rules::process_matches_filter(program, filter)
+                                    })
+                                    .partition(|program| program.windowed);
+                                if running.is_empty()
+                                    && other.is_empty()
+                                    && dialog.programs.request.is_none()
+                                    && dialog.programs.error.is_none()
+                                {
+                                    ui.label(if filter.is_empty() {
+                                        tr!("no-running-processes")
+                                    } else {
+                                        tr!("no-processes-match")
+                                    });
+                                }
+                                for (heading, rows) in [
+                                    (tr!("processes-running"), running),
+                                    (tr!("processes-other", n = other.len().to_string()), other),
+                                ] {
+                                    if rows.is_empty() {
+                                        continue;
+                                    }
+                                    ui.label(
+                                        RichText::new(heading)
+                                            .small()
+                                            .color(theme::palette().text_dim),
+                                    );
+                                    for program in rows {
+                                        let matcher = RuleMatcher::Process(
+                                            rosetun_config::ProcessMatch::Name(
+                                                program.name.clone(),
+                                            ),
+                                        );
+                                        let selected = dialog.contains_item(&matcher);
+                                        if crate::view::add_rule::process::program_row(
+                                            ui, program, false, selected, !busy,
+                                        )
+                                        .changed()
+                                        {
+                                            picked = Some(matcher);
+                                        }
+                                    }
+                                }
+                            });
+                        if let Some(matcher) = picked {
+                            dialog.toggle_item(matcher);
+                        }
+                    }
+                    crate::state::GroupItemKind::List => {
+                        if lists.is_empty() {
                             ui.add(
                                 egui::Label::new(
-                                    RichText::new(tr!("group-address-tip"))
+                                    RichText::new(tr!("rule-list-empty"))
                                         .small()
                                         .color(theme::palette().text_dim),
                                 )
                                 .wrap(),
                             );
-                        },
-                        |ui| {
-                            widgets::checkbox(
-                                ui,
-                                &mut dialog.subdomains,
-                                tr!("include-subdomains"),
-                                !busy,
-                            )
-                            .on_hover_text(tr!("include-subdomains-detail"));
-                        },
-                    );
-                }
-                crate::state::GroupItemKind::Process => {
-                    let hint = if cfg!(windows) {
-                        tr!("group-process-hint-windows")
-                    } else {
-                        tr!("group-process-hint-unix")
-                    };
-                    let tip = if cfg!(windows) {
-                        tr!("group-process-tip-windows")
-                    } else {
-                        tr!("group-process-tip-unix")
-                    };
-                    let mut commit_item = false;
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = gap;
-                        let item_field = ui.add(
-                            widgets::TextField::new(&mut dialog.input)
-                                .id(ui.scope_id().with("group_process_input"))
-                                .hint(&hint)
-                                .width(input_width)
-                                .invalid(dialog.input_error.is_some())
-                                .enabled(!busy),
-                        );
-                        if item_field.changed() {
-                            dialog.input_error = None;
-                        }
-                        if !busy
-                            && !dialog.input.trim().is_empty()
-                            && item_field.lost_focus()
-                            && ui.input(|input| input.key_pressed(egui::Key::Enter))
-                        {
-                            commit_item = true;
-                            item_field.request_focus();
-                        }
-                        if widgets::outline_button(
-                            ui,
-                            add_label.as_str(),
-                            !busy && !dialog.input.trim().is_empty(),
-                        )
-                        .clicked()
-                        {
-                            commit_item = true;
-                        }
-                    });
-                    if commit_item {
-                        dialog.commit_input();
-                    }
-                    ui.add_space(theme::space::XS);
-                    ui.add(
-                        egui::Label::new(
-                            RichText::new(tip).small().color(theme::palette().text_dim),
-                        )
-                        .wrap(),
-                    );
-                }
-                crate::state::GroupItemKind::List => {
-                    if lists.is_empty() {
-                        ui.add(
-                            egui::Label::new(
-                                RichText::new(tr!("rule-list-empty"))
-                                    .small()
-                                    .color(theme::palette().text_dim),
-                            )
-                            .wrap(),
-                        );
-                    } else {
-                        if dialog
-                            .list
-                            .as_ref()
-                            .is_none_or(|id| !lists.iter().any(|list| &list.id == id))
-                        {
-                            dialog.select_list(lists[0].id.clone());
-                        }
-                        let mut picked_list = None;
-                        let selected_index = lists
-                            .iter()
-                            .position(|list| Some(&list.id) == dialog.list.as_ref())
-                            .unwrap_or(0);
-                        let selected = &lists[selected_index];
-                        let selected_label = list_names
-                            .get(&selected.id)
-                            .cloned()
-                            .unwrap_or_else(|| selected.name.clone());
-                        let has_categories = selected.format.has_categories();
-
-                        if has_categories {
-                            ui.add_enabled_ui(!busy, |ui| {
-                                widgets::drop_down(
-                                    ui,
-                                    "group_editor_list",
-                                    None,
-                                    selected_label.as_str(),
-                                    |ui| {
-                                        for list in &lists {
-                                            let name = list_names
-                                                .get(&list.id)
-                                                .map_or(list.name.as_str(), String::as_str);
-                                            if widgets::menu_item(
-                                                ui,
-                                                widgets::MenuItem {
-                                                    label: name,
-                                                    enabled: true,
-                                                    selected: list.id == selected.id,
-                                                    danger: false,
-                                                    note: None,
-                                                },
-                                            )
-                                            .clicked()
-                                            {
-                                                picked_list = Some(list.id.clone());
-                                                ui.close();
-                                            }
-                                        }
-                                    },
-                                );
-                            });
                         } else {
-                            let mut commit_list = false;
-                            ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = gap;
+                            if dialog
+                                .list
+                                .as_ref()
+                                .is_none_or(|id| !lists.iter().any(|list| &list.id == id))
+                            {
+                                dialog.select_list(lists[0].id.clone());
+                            }
+                            let mut picked_list = None;
+                            let selected_index = lists
+                                .iter()
+                                .position(|list| Some(&list.id) == dialog.list.as_ref())
+                                .unwrap_or(0);
+                            let selected = &lists[selected_index];
+                            let selected_label = list_names
+                                .get(&selected.id)
+                                .cloned()
+                                .unwrap_or_else(|| selected.name.clone());
+                            let has_categories = selected.format.has_categories();
+
+                            if has_categories {
                                 ui.add_enabled_ui(!busy, |ui| {
                                     widgets::drop_down(
                                         ui,
                                         "group_editor_list",
-                                        Some(input_width),
+                                        None,
                                         selected_label.as_str(),
                                         |ui| {
-                                            for list in &lists {
+                                            for list in lists {
                                                 let name = list_names
                                                     .get(&list.id)
                                                     .map_or(list.name.as_str(), String::as_str);
@@ -340,102 +375,128 @@ pub(crate) fn group_editor_dialog(
                                         },
                                     );
                                 });
-                                if widgets::outline_button(ui, add_label.as_str(), !busy).clicked()
-                                {
-                                    commit_list = true;
-                                }
-                            });
-                            if commit_list {
-                                dialog.commit_list(selected);
-                            }
-                        }
-
-                        if let Some(id) = picked_list {
-                            dialog.select_list(id);
-                        }
-                        let selected = lists
-                            .iter()
-                            .find(|list| Some(&list.id) == dialog.list.as_ref())
-                            .unwrap_or(&lists[0]);
-                        if selected.format.has_categories() {
-                            ui.add_space(theme::space::XS);
-                            let mut commit_list = false;
-                            ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = gap;
-                                let cat_field = ui.add(
-                                    widgets::TextField::new(&mut dialog.category)
-                                        .id(ui.scope_id().with("group_list_category"))
-                                        .hint(&tr!("group-list-category-hint"))
-                                        .width(input_width)
-                                        .invalid(dialog.input_error.is_some())
-                                        .enabled(!busy),
-                                );
-                                if cat_field.changed() {
-                                    dialog.input_error = None;
-                                }
-                                if !busy
-                                    && !dialog.category.trim().is_empty()
-                                    && cat_field.lost_focus()
-                                    && ui.input(|input| input.key_pressed(egui::Key::Enter))
-                                {
-                                    commit_list = true;
-                                    cat_field.request_focus();
-                                }
-                                if widgets::outline_button(
-                                    ui,
-                                    add_label.as_str(),
-                                    !busy && !dialog.category.trim().is_empty(),
-                                )
-                                .clicked()
-                                {
-                                    commit_list = true;
-                                }
-                            });
-                            if commit_list {
-                                dialog.commit_list(selected);
-                            }
-                            if !selected.categories.is_empty() {
-                                let suggestions = group_category_suggestions(
-                                    &selected.categories,
-                                    &dialog.category,
-                                );
-                                if !suggestions.is_empty() {
-                                    ui.add_space(theme::space::XS);
-                                    let mut toggled = None;
-                                    ui.horizontal_wrapped(|ui| {
-                                        ui.spacing_mut().item_spacing =
-                                            egui::Vec2::splat(theme::space::XS);
-                                        for category in suggestions {
-                                            let added = dialog
-                                                .contains_list_category(&selected.id, category);
-                                            let color = if busy {
-                                                theme::disabled()
-                                            } else if added {
-                                                theme::palette().accent_light
-                                            } else {
-                                                theme::palette().text_muted
-                                            };
-                                            let chip = widgets::text_chip(
-                                                ui,
-                                                category,
-                                                color,
-                                                if busy {
-                                                    egui::Sense::hover()
-                                                } else {
-                                                    egui::Sense::click()
-                                                },
-                                                added,
-                                            );
-                                            let chip = if busy {
-                                                chip
-                                            } else {
-                                                chip.on_hover_cursor(egui::CursorIcon::PointingHand)
-                                            };
-                                            if !busy && chip.clicked() {
-                                                toggled = Some(category.to_owned());
-                                            }
-                                        }
+                            } else {
+                                let mut commit_list = false;
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = gap;
+                                    ui.add_enabled_ui(!busy, |ui| {
+                                        widgets::drop_down(
+                                            ui,
+                                            "group_editor_list",
+                                            Some(input_width),
+                                            selected_label.as_str(),
+                                            |ui| {
+                                                for list in lists {
+                                                    let name = list_names
+                                                        .get(&list.id)
+                                                        .map_or(list.name.as_str(), String::as_str);
+                                                    if widgets::menu_item(
+                                                        ui,
+                                                        widgets::MenuItem {
+                                                            label: name,
+                                                            enabled: true,
+                                                            selected: list.id == selected.id,
+                                                            danger: false,
+                                                            note: None,
+                                                        },
+                                                    )
+                                                    .clicked()
+                                                    {
+                                                        picked_list = Some(list.id.clone());
+                                                        ui.close();
+                                                    }
+                                                }
+                                            },
+                                        );
                                     });
+                                    if widgets::outline_button(ui, add_label.as_str(), !busy)
+                                        .clicked()
+                                    {
+                                        commit_list = true;
+                                    }
+                                });
+                                if commit_list {
+                                    dialog.commit_list(selected);
+                                }
+                            }
+
+                            if let Some(id) = picked_list {
+                                dialog.select_list(id);
+                            }
+                            let selected = lists
+                                .iter()
+                                .find(|list| Some(&list.id) == dialog.list.as_ref())
+                                .unwrap_or(&lists[0]);
+                            if selected.format.has_categories() {
+                                ui.add_space(theme::space::XS);
+                                let mut commit_list = false;
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = gap;
+                                    let cat_field = ui.add(
+                                        widgets::TextField::new(&mut dialog.category)
+                                            .id(ui.scope_id().with("group_list_category"))
+                                            .hint(&tr!("group-list-category-hint"))
+                                            .width(input_width)
+                                            .invalid(dialog.input_error.is_some())
+                                            .enabled(!busy),
+                                    );
+                                    if cat_field.changed() {
+                                        dialog.input_error = None;
+                                    }
+                                    if !busy
+                                        && !dialog.category.trim().is_empty()
+                                        && cat_field.lost_focus()
+                                        && ui.input(|input| input.key_pressed(egui::Key::Enter))
+                                    {
+                                        commit_list = true;
+                                        cat_field.request_focus();
+                                    }
+                                    if widgets::outline_button(
+                                        ui,
+                                        add_label.as_str(),
+                                        !busy && !dialog.category.trim().is_empty(),
+                                    )
+                                    .clicked()
+                                    {
+                                        commit_list = true;
+                                    }
+                                });
+                                if commit_list {
+                                    dialog.commit_list(selected);
+                                }
+                                if !selected.categories.is_empty() {
+                                    let matches = crate::view::add_rule::list::category_matches(
+                                        &selected.categories,
+                                        &dialog.category,
+                                    );
+                                    let mut toggled = None;
+                                    let row = crate::view::add_rule::CATEGORY_ROW_HEIGHT;
+                                    ui.spacing_mut().item_spacing.y = 0.0;
+                                    egui::ScrollArea::vertical()
+                                        .id_salt((
+                                            "group_categories",
+                                            &selected.id,
+                                            &dialog.category,
+                                        ))
+                                        .max_height(ui.available_height())
+                                        .auto_shrink([false, false])
+                                        .show_rows(ui, row, matches.len(), |ui, rows| {
+                                            for index in rows {
+                                                let category = matches[index];
+                                                let mut checked = dialog
+                                                    .contains_list_category(&selected.id, category);
+                                                if crate::view::add_rule::list::category_checkbox(
+                                                    ui,
+                                                    &mut checked,
+                                                    &crate::display::safe_text(category),
+                                                    !busy,
+                                                )
+                                                .changed()
+                                                {
+                                                    toggled = Some(category.to_owned());
+                                                }
+                                            }
+                                        });
                                     if let Some(category) = toggled {
                                         dialog.toggle_list_category(selected, &category);
                                     }
@@ -443,115 +504,152 @@ pub(crate) fn group_editor_dialog(
                             }
                         }
                     }
-                }
+                });
             });
-
             if let Some(error) = &dialog.input_error {
                 ui.add_space(theme::space::XS);
                 ui.add(egui::Label::new(RichText::new(error).small().color(theme::error())).wrap());
             }
 
             ui.add_space(theme::space::S);
-            let mut remove_index = None;
-            let mut move_item = None;
-            let item_count = dialog.items.len();
-            let can_reorder = !busy && item_count > 1;
-            let dragged_item = egui::DragAndDrop::payload::<GroupItemDrag>(ui.ctx());
-            let keys = item_keys(&dialog.items);
-            let motion_id = ui.scope_id().with("group_editor_items_motion");
-            let frame_nr = ui.ctx().cumulative_frame_nr();
-            let now = ui.ctx().input(|input| input.time);
-            let mut items_motion = ui
-                .ctx()
-                .data_mut(|data| data.get_temp::<GroupItemsMotion>(motion_id))
-                .unwrap_or_default();
-            items_motion.sync(frame_nr, now, &keys, reduce_motion);
-            let mut any_motion = false;
-            let mut measured_pitch: Option<f32> = None;
-            egui::ScrollArea::vertical()
-                .id_salt("group_editor_items")
-                .max_height(210.0)
-                .auto_shrink([false, true])
-                .show(ui, |ui| {
-                    ui.spacing_mut().item_spacing.y = theme::space::XS;
-                    if dialog.items.is_empty() {
+            let header_height = ui.spacing().interact_size.y;
+            egui::Sides::new().height(header_height).shrink_left().show(
+                ui,
+                |ui| {
+                    ui.label(
+                        RichText::new(tr!("group-items-label"))
+                            .small()
+                            .color(theme::palette().text_muted),
+                    );
+                },
+                |ui| {
+                    if !dialog.items.is_empty() {
                         ui.label(
-                            RichText::new(tr!("group-empty-error"))
+                            RichText::new(i18n::group_items_count(dialog.items.len()))
                                 .small()
                                 .color(theme::palette().text_dim),
                         );
                     }
-                    for (idx, item) in dialog.items.iter().enumerate() {
-                        let key = keys[idx];
-                        let (slide_dy, sliding) =
-                            items_motion.slide_offset(key, now, reduce_motion);
-                        let (fade_opacity, highlight, adding) =
-                            items_motion.added_visuals(key, now, reduce_motion);
-                        any_motion |= sliding || adding;
-                        ui.push_id(idx, |ui| {
-                            let (label, caption) = match item {
-                                RuleMatcher::List { list, category } => {
-                                    let base = list_names
-                                        .get(list)
-                                        .cloned()
-                                        .unwrap_or_else(|| list.as_str().to_owned());
-                                    let full = match category {
-                                        Some(cat) => format!("{base} · {cat}"),
-                                        None => base,
-                                    };
-                                    (full, tr!("caption-list"))
-                                }
-                                _ => {
-                                    let (val, cap) = rule_lines(item);
-                                    (val, table::caption_text(&cap))
-                                }
-                            };
-                            let dragged = dragged_item
-                                .as_deref()
-                                .is_some_and(|payload| payload.0 == idx);
-                            let fill = if dragged {
-                                theme::alpha::fade(
-                                    theme::palette().input,
-                                    theme::alpha::DISABLED_ALPHA,
-                                )
-                            } else {
-                                theme::palette().input
-                            };
-                            let layer = ui.layer_id();
-                            let start_shape = (slide_dy.abs() > 0.25).then(|| {
-                                ui.ctx().graphics(|graphics| {
-                                    graphics.get(layer).map_or(
-                                        egui::layers::ShapeIdx(0),
-                                        egui::layers::PaintList::next_idx,
-                                    )
-                                })
-                            });
-                            let row = ui
-                                .scope(|ui| {
-                                    if fade_opacity < 1.0 {
-                                        ui.multiply_opacity(fade_opacity);
+                },
+            );
+            let frame = egui::Frame::new()
+                .fill(theme::palette().card)
+                .corner_radius(theme::RADIUS)
+                .stroke(Stroke::new(
+                    theme::stroke::HAIRLINE,
+                    theme::palette().border_strong,
+                ))
+                .inner_margin(theme::margin::same(theme::space::XS));
+            let items_height = items_height - frame.total_margin().sum().y;
+            frame.show(ui, |ui| {
+                if dialog.items.is_empty() {
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(ui.available_width(), items_height),
+                        egui::Layout::centered_and_justified(egui::Direction::TopDown),
+                        |ui| {
+                            ui.label(
+                                RichText::new(tr!("group-empty-hint"))
+                                    .small()
+                                    .color(theme::palette().text_dim),
+                            );
+                        },
+                    );
+                    return;
+                }
+                let mut remove_index = None;
+                let mut move_item = None;
+                let item_count = dialog.items.len();
+                let can_reorder = !busy && item_count > 1;
+                let dragged_item = egui::DragAndDrop::payload::<GroupItemDrag>(ui.ctx());
+                let keys = item_keys(&dialog.items);
+                let motion_id = ui.scope_id().with("group_editor_items_motion");
+                let frame_nr = ui.ctx().cumulative_frame_nr();
+                let now = ui.ctx().input(|input| input.time);
+                let mut items_motion = ui
+                    .ctx()
+                    .data_mut(|data| data.get_temp::<GroupItemsMotion>(motion_id))
+                    .unwrap_or_default();
+                items_motion.sync(frame_nr, now, &keys, reduce_motion);
+                let mut any_motion = false;
+                let mut measured_pitch: Option<f32> = None;
+                egui::ScrollArea::vertical()
+                    .id_salt("group_editor_items")
+                    .max_height(items_height)
+                    .min_scrolled_height(items_height)
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        ui.spacing_mut().item_spacing.y = theme::space::XS;
+                        for (idx, item) in dialog.items.iter().enumerate() {
+                            let key = keys[idx];
+                            let (slide_dy, sliding) =
+                                items_motion.slide_offset(key, now, reduce_motion);
+                            let (fade_opacity, highlight, adding) =
+                                items_motion.added_visuals(key, now, reduce_motion);
+                            any_motion |= sliding || adding;
+                            ui.push_id(idx, |ui| {
+                                let (label, caption) = match item {
+                                    RuleMatcher::List { list, category } => {
+                                        let base = list_names
+                                            .get(list)
+                                            .cloned()
+                                            .unwrap_or_else(|| list.as_str().to_owned());
+                                        let full = match category {
+                                            Some(cat) => format!("{base} · {cat}"),
+                                            None => base,
+                                        };
+                                        (full, tr!("caption-list"))
                                     }
-                                    widgets::card_frame()
-                                        .fill(fill)
-                                        .inner_margin(theme::margin::symmetric(
-                                            theme::space::M,
-                                            theme::space::XS,
-                                        ))
-                                        .show(ui, |ui| {
-                                            ui.set_min_width(ui.available_width());
-                                            if dragged {
-                                                ui.multiply_opacity(0.5);
-                                            }
-                                            egui::Sides::new().shrink_left().height(24.0).show(
-                                                ui,
-                                                |ui| {
-                                                    ui.horizontal(|ui| {
-                                                        ui.set_min_height(24.0);
-                                                        ui.spacing_mut().item_spacing.x =
-                                                            theme::space::S;
-                                                        table_cell(ui, 20.0, 24.0, |ui| {
-                                                            if can_reorder {
-                                                                ui.dnd_drag_source(
+                                    _ => {
+                                        let (val, cap) = rule_lines(item);
+                                        (val, table::caption_text(&cap))
+                                    }
+                                };
+                                let dragged = dragged_item
+                                    .as_deref()
+                                    .is_some_and(|payload| payload.0 == idx);
+                                let fill = if dragged {
+                                    theme::alpha::fade(
+                                        theme::palette().input,
+                                        theme::alpha::DISABLED_ALPHA,
+                                    )
+                                } else {
+                                    theme::palette().input
+                                };
+                                let layer = ui.layer_id();
+                                let start_shape = (slide_dy.abs() > 0.25).then(|| {
+                                    ui.ctx().graphics(|graphics| {
+                                        graphics.get(layer).map_or(
+                                            egui::layers::ShapeIdx(0),
+                                            egui::layers::PaintList::next_idx,
+                                        )
+                                    })
+                                });
+                                let row = ui
+                                    .scope(|ui| {
+                                        if fade_opacity < 1.0 {
+                                            ui.multiply_opacity(fade_opacity);
+                                        }
+                                        widgets::card_frame()
+                                            .fill(fill)
+                                            .inner_margin(theme::margin::symmetric(
+                                                theme::space::M,
+                                                theme::space::XS,
+                                            ))
+                                            .show(ui, |ui| {
+                                                ui.set_min_width(ui.available_width());
+                                                if dragged {
+                                                    ui.multiply_opacity(0.5);
+                                                }
+                                                egui::Sides::new().shrink_left().height(24.0).show(
+                                                    ui,
+                                                    |ui| {
+                                                        ui.horizontal(|ui| {
+                                                            ui.set_min_height(24.0);
+                                                            ui.spacing_mut().item_spacing.x =
+                                                                theme::space::S;
+                                                            table_cell(ui, 20.0, 24.0, |ui| {
+                                                                if can_reorder {
+                                                                    ui.dnd_drag_source(
                                                                     ui.scope_id()
                                                                         .with("group_item_handle"),
                                                                     GroupItemDrag(idx),
@@ -564,170 +662,194 @@ pub(crate) fn group_editor_dialog(
                                                                         );
                                                                     },
                                                                 );
-                                                            } else {
-                                                                icons::icon_button_sized(
-                                                                    ui,
-                                                                    Icon::Grip,
-                                                                    false,
-                                                                    20.0,
-                                                                );
-                                                            }
-                                                        });
-                                                        icons::icon_badge(
-                                                            ui,
-                                                            table::rule_icon(item),
-                                                            24.0,
-                                                        );
-                                                        ui.add(
-                                                            egui::Label::new(
-                                                                RichText::new(&label)
-                                                                    .color(theme::palette().text),
-                                                            )
-                                                            .truncate(),
-                                                        );
-                                                        ui.add(
-                                                            egui::Label::new(
-                                                                RichText::new(&caption)
-                                                                    .small()
-                                                                    .color(
-                                                                        theme::palette().text_dim,
+                                                                } else {
+                                                                    icons::icon_button_sized(
+                                                                        ui,
+                                                                        Icon::Grip,
+                                                                        false,
+                                                                        20.0,
+                                                                    );
+                                                                }
+                                                            });
+                                                            icons::icon_badge(
+                                                                ui,
+                                                                table::rule_icon(item),
+                                                                24.0,
+                                                            );
+                                                            ui.add(
+                                                                egui::Label::new(
+                                                                    RichText::new(&label).color(
+                                                                        theme::palette().text,
                                                                     ),
-                                                            )
-                                                            .truncate(),
-                                                        );
-                                                    });
-                                                },
-                                                |ui| {
-                                                    // Sides lays out the right slot right-to-left, so
-                                                    // Close comes first to render as: [^] [v] [×].
-                                                    ui.spacing_mut().item_spacing.x =
-                                                        theme::space::XS;
-                                                    if icons::icon_button_sized(
-                                                        ui,
-                                                        Icon::Close,
-                                                        !busy,
-                                                        22.0,
-                                                    )
-                                                    .on_hover_text(tr!("group-remove-item-hint"))
-                                                    .clicked()
-                                                    {
-                                                        remove_index = Some(idx);
-                                                    }
-                                                    if icons::icon_button_sized(
-                                                        ui,
-                                                        Icon::ChevronDown,
-                                                        !busy && idx + 1 < item_count,
-                                                        22.0,
-                                                    )
-                                                    .on_hover_text(tr!("group-move-item-down"))
-                                                    .clicked()
-                                                    {
-                                                        move_item = Some((idx, idx + 1));
-                                                    }
-                                                    if icons::icon_button_sized(
-                                                        ui,
-                                                        Icon::ChevronUp,
-                                                        !busy && idx > 0,
-                                                        22.0,
-                                                    )
-                                                    .on_hover_text(tr!("group-move-item-up"))
-                                                    .clicked()
-                                                    {
-                                                        move_item = Some((idx, idx - 1));
-                                                    }
-                                                },
-                                            );
-                                        })
-                                        .response
-                                })
-                                .inner;
+                                                                )
+                                                                .truncate(),
+                                                            );
+                                                            ui.add(
+                                                                egui::Label::new(
+                                                                    RichText::new(&caption)
+                                                                        .small()
+                                                                        .color(
+                                                                            theme::palette()
+                                                                                .text_dim,
+                                                                        ),
+                                                                )
+                                                                .truncate(),
+                                                            );
+                                                        });
+                                                    },
+                                                    |ui| {
+                                                        // Sides lays out the right slot right-to-left, so
+                                                        // Close comes first to render as: [^] [v] [×].
+                                                        ui.spacing_mut().item_spacing.x =
+                                                            theme::space::XS;
+                                                        if icons::icon_button_sized(
+                                                            ui,
+                                                            Icon::Close,
+                                                            !busy,
+                                                            22.0,
+                                                        )
+                                                        .on_hover_text(tr!(
+                                                            "group-remove-item-hint"
+                                                        ))
+                                                        .clicked()
+                                                        {
+                                                            remove_index = Some(idx);
+                                                        }
+                                                        if icons::icon_button_sized(
+                                                            ui,
+                                                            Icon::ChevronDown,
+                                                            !busy && idx + 1 < item_count,
+                                                            22.0,
+                                                        )
+                                                        .on_hover_text(tr!("group-move-item-down"))
+                                                        .clicked()
+                                                        {
+                                                            move_item = Some((idx, idx + 1));
+                                                        }
+                                                        if icons::icon_button_sized(
+                                                            ui,
+                                                            Icon::ChevronUp,
+                                                            !busy && idx > 0,
+                                                            22.0,
+                                                        )
+                                                        .on_hover_text(tr!("group-move-item-up"))
+                                                        .clicked()
+                                                        {
+                                                            move_item = Some((idx, idx - 1));
+                                                        }
+                                                    },
+                                                );
+                                            })
+                                            .response
+                                    })
+                                    .inner;
 
-                            if row.rect.height() > 0.0 {
-                                measured_pitch = Some(row.rect.height() + theme::space::XS);
-                            }
+                                if row.rect.height() > 0.0 {
+                                    measured_pitch = Some(row.rect.height() + theme::space::XS);
+                                }
 
-                            if highlight > 0.0 {
-                                let accent = theme::palette().accent_base;
-                                let tint = theme::alpha::TINT * highlight;
-                                ui.painter().rect(
-                                    row.rect,
-                                    egui::CornerRadius::same(theme::RADIUS),
-                                    accent.gamma_multiply(tint),
-                                    Stroke::new(
-                                        theme::stroke::HAIRLINE,
-                                        accent.gamma_multiply(highlight),
-                                    ),
-                                    egui::StrokeKind::Inside,
-                                );
-                            }
-
-                            if let Some(start_shape) = start_shape {
-                                let shift = egui::emath::TSTransform::from_translation(egui::vec2(
-                                    0.0, slide_dy,
-                                ));
-                                ui.ctx().graphics_mut(|graphics| {
-                                    let list = graphics.entry(layer);
-                                    let end_shape = list.next_idx();
-                                    list.transform_range(start_shape, end_shape, shift);
-                                });
-                            }
-
-                            if can_reorder
-                                && let Some(payload) = row.dnd_hover_payload::<GroupItemDrag>()
-                                && let Some(pointer) = ui.ctx().pointer_hover_pos()
-                            {
-                                let above = pointer.y < row.rect.center().y;
-                                let slot = idx + usize::from(!above);
-                                if let Some(target) =
-                                    group_item_drop_target(payload.0, slot, item_count)
-                                {
-                                    let y = if above {
-                                        row.rect.top()
-                                    } else {
-                                        row.rect.bottom()
-                                    };
-                                    ui.painter().line_segment(
-                                        [
-                                            egui::pos2(row.rect.left(), y),
-                                            egui::pos2(row.rect.right(), y),
-                                        ],
+                                if highlight > 0.0 {
+                                    let accent = theme::palette().accent_base;
+                                    let tint = theme::alpha::TINT * highlight;
+                                    ui.painter().rect(
+                                        row.rect,
+                                        egui::CornerRadius::same(theme::RADIUS),
+                                        accent.gamma_multiply(tint),
                                         Stroke::new(
-                                            theme::stroke::MARK,
-                                            theme::palette().accent_base,
+                                            theme::stroke::HAIRLINE,
+                                            accent.gamma_multiply(highlight),
                                         ),
+                                        egui::StrokeKind::Inside,
                                     );
-                                    if let Some(released) =
-                                        row.dnd_release_payload::<GroupItemDrag>()
-                                        && group_item_drop_target(released.0, slot, item_count)
-                                            == Some(target)
+                                }
+
+                                if let Some(start_shape) = start_shape {
+                                    let shift = egui::emath::TSTransform::from_translation(
+                                        egui::vec2(0.0, slide_dy),
+                                    );
+                                    ui.ctx().graphics_mut(|graphics| {
+                                        let list = graphics.entry(layer);
+                                        let end_shape = list.next_idx();
+                                        list.transform_range(start_shape, end_shape, shift);
+                                    });
+                                }
+
+                                if can_reorder
+                                    && let Some(payload) = row.dnd_hover_payload::<GroupItemDrag>()
+                                    && let Some(pointer) = ui.ctx().pointer_hover_pos()
+                                {
+                                    let above = pointer.y < row.rect.center().y;
+                                    let slot = idx + usize::from(!above);
+                                    if let Some(target) =
+                                        group_item_drop_target(payload.0, slot, item_count)
                                     {
-                                        move_item = Some((released.0, target));
+                                        let y = if above {
+                                            row.rect.top()
+                                        } else {
+                                            row.rect.bottom()
+                                        };
+                                        ui.painter().line_segment(
+                                            [
+                                                egui::pos2(row.rect.left(), y),
+                                                egui::pos2(row.rect.right(), y),
+                                            ],
+                                            Stroke::new(
+                                                theme::stroke::MARK,
+                                                theme::palette().accent_base,
+                                            ),
+                                        );
+                                        if let Some(released) =
+                                            row.dnd_release_payload::<GroupItemDrag>()
+                                            && group_item_drop_target(released.0, slot, item_count)
+                                                == Some(target)
+                                        {
+                                            move_item = Some((released.0, target));
+                                        }
                                     }
                                 }
-                            }
-                        });
+                            });
+                        }
+                    });
+                if let Some(pitch) = measured_pitch {
+                    items_motion.row_pitch = pitch;
+                }
+                ui.ctx()
+                    .data_mut(|data| data.insert_temp(motion_id, items_motion));
+                if let Some(idx) = remove_index {
+                    dialog.remove_item(idx);
+                    if !reduce_motion {
+                        any_motion = true;
                     }
-                });
-            if let Some(pitch) = measured_pitch {
-                items_motion.row_pitch = pitch;
-            }
-            ui.ctx()
-                .data_mut(|data| data.insert_temp(motion_id, items_motion));
-            if let Some(idx) = remove_index {
-                dialog.remove_item(idx);
-                if !reduce_motion {
-                    any_motion = true;
+                } else if let Some((from, to)) = move_item {
+                    dialog.move_item(from, to);
+                    if !reduce_motion {
+                        any_motion = true;
+                    }
                 }
-            } else if let Some((from, to)) = move_item {
-                dialog.move_item(from, to);
-                if !reduce_motion {
-                    any_motion = true;
+                if any_motion {
+                    ui.ctx().request_repaint();
                 }
-            }
-            if any_motion {
-                ui.ctx().request_repaint();
-            }
-
+            });
+            ui.separator();
+            ui.allocate_ui_with_layout(
+                egui::vec2(ui.available_width(), widgets::field_height(ui)),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    ui.label(
+                        RichText::new(tr!("where-to-route")).color(theme::palette().text_muted),
+                    );
+                    ui.add_space(theme::space::S);
+                    if let Some(target) = table::target_field(
+                        ui,
+                        "group_editor_target",
+                        &TargetChoice::of(dialog.target.clone(), &exits),
+                        &target_choices,
+                        !busy,
+                    ) {
+                        dialog.target = target;
+                    }
+                },
+            );
             if let Some(error) = &dialog.error {
                 ui.add_space(theme::space::S);
                 ui.add(egui::Label::new(RichText::new(error).small().color(theme::error())).wrap());
@@ -735,10 +857,7 @@ pub(crate) fn group_editor_dialog(
 
             let can_save = !busy
                 && !dialog.name.trim().is_empty()
-                && (!dialog.items.is_empty()
-                    || dialog.has_pending_text_input()
-                    || (dialog.item_kind == crate::state::GroupItemKind::List
-                        && !dialog.category.trim().is_empty()));
+                && (!dialog.items.is_empty() || dialog.has_pending_text_input());
             let primary = if busy {
                 tr!("saving")
             } else if editing {
@@ -763,29 +882,6 @@ pub(crate) fn group_editor_dialog(
         }
         widgets::ModalChoice::None => {}
     }
-}
-
-/// Up to 12 categories from `categories` matching `query` (prefix matches first, then contains).
-fn group_category_suggestions<'a>(categories: &'a [String], query: &str) -> Vec<&'a str> {
-    const LIMIT: usize = 12;
-    let needle = query.trim().to_ascii_lowercase();
-    let needle = needle
-        .split_once('@')
-        .map_or(needle.as_str(), |(base, _)| base);
-    if needle.is_empty() {
-        return categories.iter().take(LIMIT).map(String::as_str).collect();
-    }
-    let mut prefix = Vec::new();
-    let mut contains = Vec::new();
-    for category in categories {
-        let lower = category.to_ascii_lowercase();
-        if lower.starts_with(needle) {
-            prefix.push(category.as_str());
-        } else if lower.contains(needle) {
-            contains.push(category.as_str());
-        }
-    }
-    prefix.into_iter().chain(contains).take(LIMIT).collect()
 }
 
 #[derive(Clone, Copy)]

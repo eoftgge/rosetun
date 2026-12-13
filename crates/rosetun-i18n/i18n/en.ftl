@@ -985,6 +985,7 @@ group-create-confirm = Create group
 group-name-label = Group name
 group-name-hint = For example: Work, Games, Media
 group-items-label = Conditions in group
+group-empty-hint = Selected apps, addresses and categories will appear here.
 group-address-hint = example.com, *.ru or 192.0.2.0/24
 group-address-tip = Use *.ru for a whole zone; separate multiple with commas
 group-process-hint-windows = app.exe or C:\Path\app.exe

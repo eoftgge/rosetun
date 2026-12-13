@@ -604,6 +604,19 @@ impl State {
     }
 
     fn load_processes(&mut self) -> Option<Job> {
+        if let Some(group) = &mut self.rules.screen.group_editor {
+            if group.item_kind != super::GroupItemKind::Process
+                || group.programs.request.is_some()
+                || self.operations.rules_edit
+            {
+                return None;
+            }
+            self.rules.next_process_request += 1;
+            let request = self.rules.next_process_request;
+            group.programs.request = Some(request);
+            group.programs.error = None;
+            return Some(Job::Rules(crate::state::RulesJob::LoadProcesses(request)));
+        }
         let dialog = self.rules.screen.add.as_mut()?;
         if dialog.kind != RuleInputKind::Process || dialog.load_request.is_some() || dialog.busy {
             return None;
@@ -624,6 +637,16 @@ impl State {
                     .as_ref()
                     .err()
                     .map(|error| self.text(&errors::process_list(crate::i18n::language(), error)));
+                if let Some(group) = &mut self.rules.screen.group_editor
+                    && group.programs.request == Some(request)
+                {
+                    group.programs.request = None;
+                    match result {
+                        Ok(rows) => group.programs.rows = rows,
+                        Err(_) => group.programs.error = message,
+                    }
+                    return;
+                }
                 if let Some(dialog) = &mut self.rules.screen.add
                     && dialog.load_request == Some(request)
                 {
@@ -642,6 +665,19 @@ impl State {
             }
             #[cfg(windows)]
             WorkerEvent::Rules(crate::worker::RulesEvent::BrowsedExecutable(path)) => {
+                if let Some(group) = &mut self.rules.screen.group_editor
+                    && std::mem::take(&mut group.programs.browsing)
+                {
+                    if !self.operations.rules_edit
+                        && let Some(path) = path
+                    {
+                        let matcher = RuleMatcher::Process(ProcessMatch::Path(path));
+                        if !group.contains_item(&matcher) {
+                            group.toggle_item(matcher);
+                        }
+                    }
+                    return;
+                }
                 if let Some(dialog) = &mut self.rules.screen.add {
                     if !dialog.browsing {
                         return;
@@ -747,6 +783,14 @@ impl State {
             }
             #[cfg(windows)]
             Action::Rules(crate::state::RulesAction::BrowseExecutable) => {
+                if let Some(group) = &mut self.rules.screen.group_editor
+                    && group.item_kind == super::GroupItemKind::Process
+                    && !self.operations.rules_edit
+                    && !group.programs.browsing
+                {
+                    group.programs.browsing = true;
+                    return Some(Job::Rules(crate::state::RulesJob::BrowseExecutable));
+                }
                 if let Some(dialog) = &mut self.rules.screen.add
                     && dialog.kind == RuleInputKind::Process
                     && !dialog.busy

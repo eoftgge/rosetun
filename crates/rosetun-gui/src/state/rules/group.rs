@@ -56,6 +56,7 @@ pub(crate) enum GroupItemKind {
 }
 
 pub(crate) struct GroupEditorDialog {
+    pub(crate) programs: GroupPrograms,
     pub(crate) set: RuleSetId,
     pub(crate) editing: Option<RuleId>,
     pub(crate) name: String,
@@ -71,9 +72,21 @@ pub(crate) struct GroupEditorDialog {
     pub(crate) focus: bool,
 }
 
+#[derive(Default)]
+pub(crate) struct GroupPrograms {
+    pub(crate) filter: String,
+    draft: String,
+    pub(crate) rows: Vec<crate::rules::ProcessGroup>,
+    pub(crate) request: Option<u64>,
+    pub(crate) error: Option<String>,
+    #[cfg(windows)]
+    pub(crate) browsing: bool,
+}
+
 impl GroupEditorDialog {
     pub(crate) fn new(set: RuleSetId) -> Self {
         Self {
+            programs: GroupPrograms::default(),
             set,
             editing: None,
             name: String::new(),
@@ -95,6 +108,7 @@ impl GroupEditorDialog {
             return None;
         };
         Some(Self {
+            programs: GroupPrograms::default(),
             set,
             editing: Some(rule.id.clone()),
             name: name.clone(),
@@ -113,6 +127,9 @@ impl GroupEditorDialog {
 
     pub(crate) fn set_item_kind(&mut self, kind: GroupItemKind) {
         if self.item_kind != kind {
+            if self.item_kind == GroupItemKind::Process || kind == GroupItemKind::Process {
+                std::mem::swap(&mut self.input, &mut self.programs.draft);
+            }
             self.item_kind = kind;
             self.input_error = None;
         }
@@ -232,12 +249,19 @@ impl GroupEditorDialog {
         self.error = None;
     }
 
-    /// Adds or removes a specific list category from `items` when clicking a category chip.
     pub(crate) fn toggle_list_category(&mut self, list: &List, category: &str) {
         let matcher = RuleMatcher::List {
             list: list.id.clone(),
             category: Some(category.to_owned()),
         };
+        self.toggle_item(matcher);
+    }
+
+    pub(crate) fn contains_item(&self, matcher: &RuleMatcher) -> bool {
+        self.items.iter().any(|item| same_group_item(item, matcher))
+    }
+
+    pub(crate) fn toggle_item(&mut self, matcher: RuleMatcher) {
         if let Some(index) = self
             .items
             .iter()

@@ -1058,6 +1058,50 @@ fn group_selection_ungroup_and_remove_group_item_validate_and_dispatch_jobs() {
 }
 
 #[test]
+fn group_programs_use_the_current_request_and_keep_the_address_draft_separate() {
+    let mut state = state_with_rules();
+    state.act(Action::Rules(RulesAction::OpenRules));
+    state.act(Action::Rules(RulesAction::OpenNewGroup));
+    let group = state.rules.screen.group_editor.as_mut().unwrap();
+    group.input = "example.com".into();
+    group.set_item_kind(GroupItemKind::Process);
+    assert!(!group.has_pending_text_input());
+    let Some(Job::Rules(RulesJob::LoadProcesses(request))) =
+        state.act(Action::Rules(RulesAction::RefreshProcesses))
+    else {
+        panic!("the group editor must request running programs");
+    };
+    let result = |request| {
+        WorkerEvent::Rules(crate::worker::RulesEvent::Processes {
+            request,
+            result: Ok(group_processes(vec![running("tool.exe", "tool.exe", true)])),
+        })
+    };
+    state.reduce(result(request + 1));
+    assert!(
+        state
+            .rules
+            .screen
+            .group_editor
+            .as_ref()
+            .unwrap()
+            .programs
+            .rows
+            .is_empty()
+    );
+    state.reduce(result(request));
+    let group = state.rules.screen.group_editor.as_mut().unwrap();
+    assert_eq!(group.programs.rows[0].name, "tool.exe");
+    group.toggle_item(process_rule("tool.exe"));
+    group.set_item_kind(GroupItemKind::Address);
+    assert_eq!(group.input, "example.com");
+    group.commit_input();
+    assert_eq!(group.items.len(), 2);
+    group.toggle_item(process_rule("tool.exe"));
+    assert_eq!(group.items.len(), 1);
+}
+
+#[test]
 fn group_editor_creates_new_group_and_updates_existing_group() {
     let mut state = state_with_rules();
     state.act(Action::Rules(RulesAction::OpenRules));

@@ -1,7 +1,7 @@
 mod address;
 mod destination;
-mod list;
-mod process;
+pub(super) mod list;
+pub(super) mod process;
 #[cfg(test)]
 mod tests;
 
@@ -33,7 +33,7 @@ const PROCESS_TILE_SIDE: f32 = 28.0;
 /// The tick box of a program row.
 const PROCESS_TICK_SIDE: f32 = 20.0;
 const PROCESS_ROW_GAP: f32 = theme::space::XS;
-const CATEGORY_ROW_HEIGHT: f32 = 22.0;
+pub(super) const CATEGORY_ROW_HEIGHT: f32 = 22.0;
 const CATEGORY_VIEW_HEIGHT: f32 = 120.0;
 /// The content area of every kind: the list kind with its categories is the tallest.
 const CONTENT_HEIGHT: f32 = 300.0;
@@ -41,14 +41,14 @@ const CONTENT_HEIGHT: f32 = 300.0;
 const MIN_CONTENT_HEIGHT: f32 = 160.0;
 /// The rest of the dialog: its frame, the title, the kinds, the destination row and the
 /// footer, with the gaps between them, and room above and below it.
-const DIALOG_CHROME: f32 = 300.0;
+const DIALOG_CHROME: f32 = 320.0;
+const ADVANCED_POPOVER_WIDTH: f32 = 280.0;
 /// The rows of chips the address field grows to before it scrolls.
 const ADDRESS_ROWS: usize = 5;
 /// The rows of chips the address field is tall enough for while it is empty.
 const ADDRESS_MIN_ROWS: usize = 3;
 const DESTINATION_POPUP_MARGIN: f32 = theme::space::XL;
 const MIN_DESTINATION_POPUP: f32 = 120.0;
-const ADVANCED_POPOVER_WIDTH: f32 = 280.0;
 
 use address::address_input;
 #[cfg(test)]
@@ -67,6 +67,15 @@ fn content_height(window: f32) -> f32 {
     (window - DIALOG_CHROME).clamp(MIN_CONTENT_HEIGHT, CONTENT_HEIGHT)
 }
 
+pub(super) fn editor_heading(ui: &mut egui::Ui, title: String, busy: bool) -> bool {
+    let (_, close) = egui::Sides::new().show(
+        ui,
+        |ui| ui.heading(title),
+        |ui| icons::icon_button(ui, Icon::Close, !busy).on_hover_text(tr!("close-window")),
+    );
+    close.clicked()
+}
+
 pub(crate) fn show(
     ctx: &egui::Context,
     dialog: &mut AddRuleDialog,
@@ -83,11 +92,14 @@ pub(crate) fn show(
     let height = content_height(ctx.content_rect().height());
     let response = widgets::Dialog::new("add_rule", widgets::DialogWidth::Wide).show(ctx, |ui| {
         ui.spacing_mut().item_spacing.y = theme::space::XS;
-        ui.heading(if dialog.editing.is_some() {
+        let title = if dialog.editing.is_some() {
             tr!("edit-rule")
         } else {
             tr!("new-rule")
-        });
+        };
+        if editor_heading(ui, title, dialog.busy) {
+            actions.push(Action::Rules(crate::state::RulesAction::CancelAddRule));
+        }
         ui.add_space(theme::space::S);
         if let Some(kind) = widgets::segmented(
             ui,
@@ -282,6 +294,7 @@ fn destination_row(
     config: &AppConfig,
     can_temporary: bool,
 ) {
+    ui.separator();
     let show_folder = dialog.kind == RuleInputKind::Process;
     let show_temporary = dialog.editing.is_none();
     ui.allocate_ui_with_layout(
@@ -325,7 +338,7 @@ fn advanced_options_button(
         return;
     }
     widgets::menu_popup(&button)
-        .align(egui::RectAlign::BOTTOM_END)
+        .align(egui::RectAlign::TOP_END)
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
         .show(|ui| {
             egui::Frame::NONE

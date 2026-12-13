@@ -300,7 +300,7 @@ fn a_click_on_a_program_row_ticks_it_and_clear_selection_unticks_all() {
             !texts
                 .iter()
                 .any(|(text, _)| *text == tr!("match-any-folder")),
-            "folder match lives in the Advanced popover, not inline above the list"
+            "folder matching belongs in Advanced"
         );
         assert!(
             texts

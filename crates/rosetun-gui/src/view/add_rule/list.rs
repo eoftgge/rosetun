@@ -1,6 +1,9 @@
 use super::*;
 
-pub(super) fn category_matches<'a>(categories: &'a [String], query: &'a str) -> Vec<&'a str> {
+pub(in crate::view) fn category_matches<'a>(
+    categories: &'a [String],
+    query: &'a str,
+) -> Vec<&'a str> {
     let query = query.trim();
     let custom = query.contains('@');
     let base = query.split_once('@').map_or(query, |(base, _)| base);
@@ -139,7 +142,7 @@ fn list_picker(
     });
 }
 
-pub(super) fn category_checkbox(
+pub(in crate::view) fn category_checkbox(
     ui: &mut egui::Ui,
     checked: &mut bool,
     label: &str,
