@@ -142,6 +142,7 @@ struct CacheKey {
 
 struct CachedResponse {
     wire: Vec<u8>,
+    answer: wire::Answer,
     stored_at: Instant,
     stale_eligible: bool,
 }
@@ -268,7 +269,7 @@ struct DnsResolver {
     server_name_lower: String,
     options: DnsOptions,
     doh: DohClient,
-    cache: Mutex<TtlCache<CacheKey, CachedResponse>>,
+    cache: Mutex<TtlCache<CacheKey, Arc<CachedResponse>>>,
     reverse: Mutex<TtlCache<IpAddr, String>>,
     flights: Mutex<HashMap<CacheKey, Arc<SharedFlight>>>,
     in_flight: AtomicUsize,
@@ -427,22 +428,22 @@ impl DnsResolver {
         match self.lookup_cache(&key, now) {
             CacheLookup::Fresh(cached) => {
                 return Ok(format_fresh_reply(
-                    cached,
+                    &cached,
                     now,
                     parsed.id,
                     parsed.recursion_desired,
                 ));
             }
             CacheLookup::Stale(cached) if cached.stale_eligible => {
-                let reply = format_stale_reply(cached, parsed.id, parsed.recursion_desired);
+                let reply = format_stale_reply(&cached, parsed.id, parsed.recursion_desired);
                 // Keep the name available for routing for the TTL sent to the client,
                 // without replacing a newer name for a shared address.
                 let name = &parsed.question.name;
-                if let Ok(answer) = wire::parse_response(&reply, name)
+                if !cached.answer.addresses.is_empty()
                     && let Ok(mut reverse) = self.reverse.lock()
                 {
-                    for (ip, ttl) in answer.addresses {
-                        let expires = now + Duration::from_secs(u64::from(ttl));
+                    for &(ip, ttl) in &cached.answer.addresses {
+                        let expires = now + Duration::from_secs(u64::from(stale_ttl(ttl)));
                         reverse.extend_or_insert(ip, name.clone(), now, expires);
                     }
                 }
@@ -473,7 +474,7 @@ impl DnsResolver {
             // right as the previous leader finished still hits the cache.
             if let CacheLookup::Fresh(cached) = self.lookup_cache(&key, now) {
                 return Ok(format_fresh_reply(
-                    cached,
+                    &cached,
                     now,
                     parsed.id,
                     parsed.recursion_desired,
@@ -511,7 +512,7 @@ impl DnsResolver {
         let finish = (self.clock)();
 
         self.record_reverse(&parsed.question.name, &answer, finish);
-        self.store_cache(key, &response, &answer, finish);
+        self.store_cache(key, &response, answer, finish);
         leader_guard
             .flight
             .finish(FlightOutcome::Wire(response.clone()));
@@ -567,7 +568,7 @@ impl DnsResolver {
                 };
                 let finish = (resolver.clock)();
                 resolver.record_reverse(&question_name, &answer, finish);
-                resolver.store_cache(key_for_thread, &response, &answer, finish);
+                resolver.store_cache(key_for_thread, &response, answer, finish);
                 leader_guard.flight.finish(FlightOutcome::Wire(response));
             });
 
@@ -653,26 +654,18 @@ impl DnsResolver {
         }
     }
 
-    fn lookup_cache(&self, key: &CacheKey, now: Instant) -> CacheLookup<CachedResponse> {
+    fn lookup_cache(&self, key: &CacheKey, now: Instant) -> CacheLookup<Arc<CachedResponse>> {
         let Ok(mut cache) = self.cache.lock() else {
             return CacheLookup::Miss;
         };
         match cache.get_with_stale(key, now, self.options.stale_ttl) {
-            CacheLookup::Fresh(entry) => CacheLookup::Fresh(CachedResponse {
-                wire: entry.wire.clone(),
-                stored_at: entry.stored_at,
-                stale_eligible: entry.stale_eligible,
-            }),
-            CacheLookup::Stale(entry) => CacheLookup::Stale(CachedResponse {
-                wire: entry.wire.clone(),
-                stored_at: entry.stored_at,
-                stale_eligible: entry.stale_eligible,
-            }),
+            CacheLookup::Fresh(entry) => CacheLookup::Fresh(Arc::clone(entry)),
+            CacheLookup::Stale(entry) => CacheLookup::Stale(Arc::clone(entry)),
             CacheLookup::Miss => CacheLookup::Miss,
         }
     }
 
-    fn store_cache(&self, key: CacheKey, response: &[u8], answer: &wire::Answer, now: Instant) {
+    fn store_cache(&self, key: CacheKey, response: &[u8], answer: wire::Answer, now: Instant) {
         if answer.truncated {
             return;
         }
@@ -701,11 +694,12 @@ impl DnsResolver {
         if let Ok(mut cache) = self.cache.lock() {
             cache.insert(
                 key,
-                CachedResponse {
+                Arc::new(CachedResponse {
                     wire: response.to_vec(),
+                    answer,
                     stored_at: now,
                     stale_eligible,
-                },
+                }),
                 now + ttl,
             );
         }
@@ -757,25 +751,31 @@ impl DnsResolver {
 }
 
 fn format_fresh_reply(
-    cached: CachedResponse,
+    cached: &CachedResponse,
     now: Instant,
     id: u16,
     recursion_desired: bool,
 ) -> Vec<u8> {
-    let mut reply = cached.wire;
+    let mut reply = cached.wire.clone();
     let elapsed = u32::try_from(now.saturating_duration_since(cached.stored_at).as_secs())
         .unwrap_or(u32::MAX);
     wire::set_id(&mut reply, id);
     wire::set_recursion_desired(&mut reply, recursion_desired);
-    let _ = wire::rewrite_ttls(&mut reply, |ttl| ttl.saturating_sub(elapsed).max(1));
+    cached
+        .answer
+        .rewrite_ttls(&mut reply, |ttl| ttl.saturating_sub(elapsed).max(1));
     reply
 }
 
-fn format_stale_reply(cached: CachedResponse, id: u16, recursion_desired: bool) -> Vec<u8> {
-    let mut reply = cached.wire;
+fn stale_ttl(ttl: u32) -> u32 {
+    ttl.clamp(1, STALE_REPLY_TTL)
+}
+
+fn format_stale_reply(cached: &CachedResponse, id: u16, recursion_desired: bool) -> Vec<u8> {
+    let mut reply = cached.wire.clone();
     wire::set_id(&mut reply, id);
     wire::set_recursion_desired(&mut reply, recursion_desired);
-    let _ = wire::rewrite_ttls(&mut reply, |ttl| ttl.clamp(1, STALE_REPLY_TTL));
+    cached.answer.rewrite_ttls(&mut reply, stale_ttl);
     reply
 }
 

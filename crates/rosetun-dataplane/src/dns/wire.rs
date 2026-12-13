@@ -5,6 +5,7 @@
 //! extraction, TTL rewriting and the few messages the service builds itself.
 //! Nothing here panics on hostile input, and no type prints a name.
 
+use std::collections::HashMap;
 use std::fmt;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::ops::Range;
@@ -111,6 +112,7 @@ pub(crate) struct Record {
 /// What the service needs to know about an upstream response.
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct Answer {
+    ttl_offsets: Vec<usize>,
     pub(crate) rcode: u8,
     pub(crate) truncated: bool,
     pub(crate) answer_count: usize,
@@ -367,33 +369,51 @@ pub(crate) fn parse_response(msg: &[u8], qname: &str) -> Result<Answer, WireErro
     if layout.flags[0] & FLAG_RESPONSE == 0 {
         return Err(WireError::NotAResponse);
     }
-    let mut chain = vec![qname.to_owned()];
+    // Address records can precede their CNAMEs. Only follow links rooted at the question.
+    let mut aliases = HashMap::new();
+    for record in &layout.records {
+        if record.section == Section::Answer
+            && record.class == CLASS_IN
+            && record.rtype == TYPE_CNAME
+            && let Ok((owner, _)) = read_name(msg, record.name_offset, true)
+            && let Ok((target, end)) = read_name(msg, record.rdata.start, true)
+            && end == record.rdata.end
+        {
+            aliases.entry(owner).or_insert(target);
+        }
+    }
+    let mut chain = [qname; MAX_CNAME_CHAIN];
+    let mut len = 1;
+    while len < MAX_CNAME_CHAIN
+        && let Some(target) = aliases.get(chain[len - 1])
+        && !chain[..len].contains(&target.as_str())
+    {
+        chain[len] = target;
+        len += 1;
+    }
+    let mut ttl_offsets = Vec::with_capacity(layout.records.len());
     let mut addresses = Vec::new();
     let mut answer_ttl: Option<u32> = None;
     let mut negative_ttl: Option<u32> = None;
     let mut answer_count = 0;
-    // The chain grows while records are read in order; a record that
-    // precedes its owner's CNAME is missed, which only costs a mapping.
     for record in &layout.records {
+        if record.rtype != TYPE_OPT {
+            ttl_offsets.push(record.ttl_offset);
+        }
         match record.section {
             Section::Answer => {
                 answer_count += 1;
                 answer_ttl = Some(answer_ttl.map_or(record.ttl, |ttl| ttl.min(record.ttl)));
-                if record.class != CLASS_IN {
+                if record.class != CLASS_IN || !matches!(record.rtype, TYPE_A | TYPE_AAAA) {
                     continue;
                 }
                 let Ok((owner, _)) = read_name(msg, record.name_offset, true) else {
                     continue;
                 };
-                if !chain.contains(&owner) {
+                if !chain[..len].contains(&owner.as_str()) {
                     continue;
                 }
                 match record.rtype {
-                    TYPE_CNAME if chain.len() < MAX_CNAME_CHAIN => {
-                        if let Ok((target, _)) = read_name(msg, record.rdata.start, true) {
-                            chain.push(target);
-                        }
-                    }
                     TYPE_A => {
                         if let Some(octets) = msg
                             .get(record.rdata.clone())
@@ -423,6 +443,7 @@ pub(crate) fn parse_response(msg: &[u8], qname: &str) -> Result<Answer, WireErro
         }
     }
     Ok(Answer {
+        ttl_offsets,
         rcode: layout.flags[1] & RCODE_MASK,
         truncated: layout.flags[0] & FLAG_TRUNCATED != 0,
         answer_count,
@@ -442,18 +463,17 @@ fn soa_minimum(msg: &[u8], record: &Record) -> Option<u32> {
     u32_at(msg, after_rname + 16).ok()
 }
 
-/// Replaces the TTL of every record except the OPT pseudo record.
-pub(crate) fn rewrite_ttls(msg: &mut [u8], rewrite: impl Fn(u32) -> u32) -> Result<(), WireError> {
-    let records = layout(msg)?.records;
-    for record in records {
-        if record.rtype == TYPE_OPT {
-            continue;
-        }
-        if let Some(slot) = msg.get_mut(record.ttl_offset..record.ttl_offset + 4) {
-            slot.copy_from_slice(&rewrite(record.ttl).to_be_bytes());
+impl Answer {
+    /// Offsets refer to the original response, before any change to its layout.
+    pub(crate) fn rewrite_ttls(&self, msg: &mut [u8], rewrite: impl Fn(u32) -> u32) {
+        for &offset in &self.ttl_offsets {
+            if let Some(slot) = msg.get_mut(offset..offset + 4)
+                && let Ok(bytes) = <&mut [u8; 4]>::try_from(slot)
+            {
+                *bytes = rewrite(u32::from_be_bytes(*bytes)).to_be_bytes();
+            }
         }
     }
-    Ok(())
 }
 
 /// A recursive query for `name` with the recursion-desired bit set.

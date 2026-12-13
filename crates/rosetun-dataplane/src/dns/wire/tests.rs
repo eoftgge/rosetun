@@ -192,12 +192,35 @@ fn soa_minimum_and_ttl_determine_negative_cache_lifetime() {
 }
 
 #[test]
+fn address_records_can_precede_a_reversed_cname_chain() {
+    let mut msg = build_query(1, "www.example.com", TYPE_A).unwrap();
+    msg[2] |= FLAG_RESPONSE;
+    msg[7] = 4;
+    let mut edge = Vec::new();
+    let mut alias = Vec::new();
+    append_name(&mut edge, "edge.example.com");
+    append_name(&mut alias, "alias.example.com");
+    let ip = Ipv4Addr::new(192, 0, 2, 1);
+    let v6: Ipv6Addr = "2001:db8::1".parse().unwrap();
+    append_record(&mut msg, &edge, TYPE_A, CLASS_IN, 30, &ip.octets());
+    append_record(&mut msg, &edge, TYPE_AAAA, CLASS_IN, 60, &v6.octets());
+    append_record(&mut msg, &alias, TYPE_CNAME, CLASS_IN, 90, &edge);
+    append_record(&mut msg, &[0xc0, 12], TYPE_CNAME, CLASS_IN, 90, &alias);
+    let answer = parse_response(&msg, "www.example.com").unwrap();
+    assert_eq!(
+        answer.addresses,
+        [(IpAddr::V4(ip), 30), (IpAddr::V6(v6), 60)]
+    );
+}
+
+#[test]
 fn rewriting_ttls_updates_records_without_touching_opt() {
     let mut msg = build_a_response(1, "www.example.com", Ipv4Addr::new(192, 0, 2, 7), 100);
     msg[11] = 1;
     append_record(&mut msg, &[0], TYPE_OPT, 1232, DNSSEC_OK, &[]);
 
-    rewrite_ttls(&mut msg, |ttl| ttl.saturating_sub(25)).unwrap();
+    let parsed = parse_response(&msg, "www.example.com").unwrap();
+    parsed.rewrite_ttls(&mut msg, |ttl| ttl.saturating_sub(25));
 
     let answer = parse_response(&msg, "www.example.com").unwrap();
     assert_eq!(answer.answer_ttl, Some(75));
