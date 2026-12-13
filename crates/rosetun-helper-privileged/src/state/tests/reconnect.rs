@@ -1405,6 +1405,23 @@ fn apply_rejects_each_protection_change_without_a_restart() {
 }
 
 #[test]
+fn apply_rejects_private_network_changes_while_lan_is_enabled() {
+    let (helper, controls, _, _) = supervised_helper(true);
+    let mut request = connect_request();
+    request.settings.allow_lan = true;
+    request.settings.private_networks = false;
+    helper.connect(&request).unwrap();
+    let mut changed = request.clone();
+    changed.settings.private_networks = true;
+
+    assert!(!apply::can_soft_reconnect(&request, &changed));
+    let error = helper.apply(&changed).unwrap_err();
+    assert_eq!(error.code, ErrorCode::InvalidState);
+    assert_eq!(helper.session().unwrap().request.as_ref(), Some(&request));
+    assert_eq!(controls.spawns(), 1);
+}
+
+#[test]
 fn apply_metadata_only_updates_supervisor_without_restarting() {
     let (helper, controls, prepared, _) = supervised_helper(true);
     let mut request = connect_request();

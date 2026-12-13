@@ -433,4 +433,5 @@ pub(super) fn needs_reconnect(current: &ConnectRequest, next: &ConnectRequest) -
         || current.settings.tun != next.settings.tun
         || current.settings.kill_switch != next.settings.kill_switch
         || current.settings.allow_lan != next.settings.allow_lan
+        || current.settings.private_networks != next.settings.private_networks
 }
