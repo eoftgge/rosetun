@@ -57,8 +57,8 @@ impl TrafficMonitor {
                             .watched(now);
                         let interval = poll_interval(watched);
                         // If a caller starts watching, shorten the wait to the watched cadence.
-                        let target = next_poll.min(now + interval);
-                        if now >= target {
+                        next_poll = next_poll.min(now + interval);
+                        if now >= next_poll {
                             next_poll = if now.saturating_duration_since(next_poll) > interval {
                                 now + interval
                             } else {
@@ -66,7 +66,7 @@ impl TrafficMonitor {
                             };
                             break watched;
                         }
-                        thread::sleep(MONITOR_TICK.min(target.saturating_duration_since(now)));
+                        thread::sleep(MONITOR_TICK.min(next_poll.saturating_duration_since(now)));
                     };
 
                     match probe.sample(watched) {

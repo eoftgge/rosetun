@@ -243,6 +243,19 @@ fn a_connection_seen_in_one_poll_is_closed_by_the_next_while_the_list_is_read() 
 }
 
 #[test]
+fn opening_the_connection_list_shortens_the_pending_idle_poll() {
+    let (monitor, polls, book) = start_recorded_monitor(ConnectionBook::default());
+    let first = wait_for_polls(&polls, 1);
+    assert!(!first[0].1);
+    book.lock().unwrap().watch(Instant::now());
+    let seen = wait_for_polls(&polls, 2);
+    monitor.stop();
+    assert!(seen[1].1);
+    let gap = seen[1].0.saturating_duration_since(seen[0].0);
+    assert!(gap < TRAFFIC_POLL_INTERVAL - MONITOR_TICK, "gap {gap:?}");
+}
+
+#[test]
 fn without_a_reader_the_engine_is_polled_once_a_second() {
     let (monitor, polls, _book) = start_recorded_monitor(ConnectionBook::default());
     let seen = wait_for_polls(&polls, 2);
