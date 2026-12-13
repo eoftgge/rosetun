@@ -435,6 +435,17 @@ impl DnsResolver {
             }
             CacheLookup::Stale(cached) if cached.stale_eligible => {
                 let reply = format_stale_reply(cached, parsed.id, parsed.recursion_desired);
+                // Keep the name available for routing for the TTL sent to the client,
+                // without replacing a newer name for a shared address.
+                let name = &parsed.question.name;
+                if let Ok(answer) = wire::parse_response(&reply, name)
+                    && let Ok(mut reverse) = self.reverse.lock()
+                {
+                    for (ip, ttl) in answer.addresses {
+                        let expires = now + Duration::from_secs(u64::from(ttl));
+                        reverse.extend_or_insert(ip, name.clone(), now, expires);
+                    }
+                }
                 self.spawn_refresh(key, query.to_vec(), parsed.question.name);
                 return Ok(reply);
             }

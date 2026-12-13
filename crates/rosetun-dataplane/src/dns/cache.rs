@@ -105,6 +105,19 @@ impl<K: Hash + Eq + Clone, V> TtlCache<K, V> {
         }
     }
 
+    pub(crate) fn extend_or_insert(&mut self, key: K, value: V, now: Instant, expires: Instant)
+    where
+        V: PartialEq,
+    {
+        if let Some(slot) = self.entries.get(&key)
+            && slot.expires > now
+            && (slot.value != value || slot.expires >= expires)
+        {
+            return;
+        }
+        self.insert(key, value, expires);
+    }
+
     pub(crate) fn insert(&mut self, key: K, value: V, expires: Instant) {
         if self.capacity == 0 {
             return;

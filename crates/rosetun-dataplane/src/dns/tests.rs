@@ -1210,6 +1210,53 @@ fn concurrent_identical_queries_coalesce_into_single_upstream_request() {
 }
 
 #[test]
+fn stale_replies_extend_reverse_ttl_without_overwriting_a_newer_name() {
+    let ip = Ipv4Addr::new(192, 0, 2, 1);
+    let doh = MockDohServer::start(Arc::new(move |query| {
+        (canned_a_response(query, ip, 60), false)
+    }));
+    let (ctl, clock) = ManualClock::new();
+    let service = DnsService::with_roots_and_clock(
+        &doh.settings(),
+        Arc::new(DirectDialer::default()),
+        DnsOptions {
+            max_in_flight: 1,
+            ..DnsOptions::default()
+        },
+        vec![ca_cert()],
+        clock,
+    )
+    .unwrap();
+    let ip = IpAddr::V4(ip);
+    let name = "first.example.com";
+    let query = wire::build_query(1, name, wire::TYPE_A).unwrap();
+    service.exchange(&query).unwrap();
+    ctl.advance(Duration::from_secs(65));
+    assert_eq!(service.domain_for(ip), None);
+
+    // Hold the only upstream slot so a refresh cannot race the cache assertions.
+    let resolver = service.resolver();
+    let slot = resolver.try_acquire_in_flight().unwrap();
+    let reply = wire::parse_response(&service.exchange(&query).unwrap(), name).unwrap();
+    assert_eq!(reply.addresses, vec![(ip, super::STALE_REPLY_TTL)]);
+    assert_eq!(service.domain_for(ip).as_deref(), Some(name));
+    ctl.advance(Duration::from_secs(20));
+    service.exchange(&query).unwrap();
+    ctl.advance(Duration::from_secs(10));
+    assert_eq!(service.domain_for(ip).as_deref(), Some(name));
+    ctl.advance(Duration::from_secs(20));
+    assert_eq!(service.domain_for(ip), None);
+    drop(slot);
+
+    let other = "second.example.com";
+    let other_query = wire::build_query(2, other, wire::TYPE_A).unwrap();
+    service.exchange(&other_query).unwrap();
+    let _slot = resolver.try_acquire_in_flight().unwrap();
+    service.exchange(&query).unwrap();
+    assert_eq!(service.domain_for(ip).as_deref(), Some(other));
+}
+
+#[test]
 fn serve_stale_returns_immediately_and_refreshes_in_background() {
     let calls = Arc::new(AtomicUsize::new(0));
     let refreshed = Arc::new(Barrier::new(2));
