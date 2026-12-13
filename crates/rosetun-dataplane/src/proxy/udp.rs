@@ -25,12 +25,32 @@ enum FlowEntry {
     Blocked(Instant),
 }
 
+impl FlowEntry {
+    fn live(&self, now: Instant, started: Instant, idle: Duration) -> bool {
+        match self {
+            Self::Active(flow) => {
+                let last = Duration::from_millis(flow.last_active_ms.load(Ordering::Relaxed));
+                now.saturating_duration_since(started).saturating_sub(last) <= idle
+                    && !flow.registration.is_closed()
+                    && !flow.stop.load(Ordering::Acquire)
+            }
+            Self::Blocked(since) => now.saturating_duration_since(*since) < idle,
+        }
+    }
+}
+
 struct ActiveFlow {
     path: UdpPath,
     registration: Registration,
     counters: Counters,
     last_active_ms: Arc<AtomicU64>,
     stop: Arc<AtomicBool>,
+}
+
+impl Drop for ActiveFlow {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Release);
+    }
 }
 
 /// Runs one SOCKS5 UDP association until the TCP control connection closes
@@ -51,7 +71,8 @@ pub(crate) fn associate(
     client_socket.set_read_timeout(Some(POLL_INTERVAL))?;
 
     let started = Instant::now();
-    let idle_ms = u64::try_from(router.config().udp_idle.as_millis()).unwrap_or(u64::MAX);
+    let idle = router.config().udp_idle;
+    let idle_ms = u64::try_from(idle.as_millis()).unwrap_or(u64::MAX);
     let assoc_closed = Arc::new(AtomicBool::new(false));
     let client_peer: Arc<Mutex<Option<SocketAddr>>> = Arc::new(Mutex::new(None));
 
@@ -77,10 +98,15 @@ pub(crate) fn associate(
 
         let mut flows: HashMap<Target, FlowEntry> = HashMap::new();
         let mut buffer = vec![0u8; MAX_UDP_PACKET];
+        let mut generation = router.generation();
+        let mut frame = Vec::new();
+        let mut last_prune = started;
 
         while !assoc_closed.load(Ordering::Acquire) && !shutdown.load(Ordering::Acquire) {
-            let now_ms = elapsed_ms(started);
-            prune_flows(&mut flows, now_ms, idle_ms);
+            if last_prune.elapsed() >= POLL_INTERVAL {
+                last_prune = Instant::now();
+                flows.retain(|_, entry| entry.live(last_prune, started, idle));
+            }
 
             let (length, from) = match client_socket.recv_from(&mut buffer) {
                 Ok(pair) => pair,
@@ -108,47 +134,54 @@ pub(crate) fn associate(
             };
             let payload = &buffer[header_len..length];
 
-            if !flows.contains_key(&target) {
-                if flows.len() >= MAX_FLOWS_PER_ASSOCIATION {
-                    continue;
-                }
-                let entry = open_flow(
-                    scope,
-                    router,
-                    &target,
-                    payload,
-                    &client_socket,
-                    &client_peer,
-                    &assoc_closed,
-                    shutdown,
-                    started,
-                    idle_ms,
-                );
-                if let Some(entry) = entry {
-                    flows.insert(target.clone(), entry);
-                } else {
-                    continue;
-                }
+            // Apply invalidates both cached denials and the old outbound sockets.
+            let current = router.generation();
+            if current != generation {
+                flows.clear();
+                generation = current;
             }
+            let flow = match flows.get(&target) {
+                Some(entry) if entry.live(Instant::now(), started, idle) => entry,
+                expired => {
+                    if expired.is_some() {
+                        flows.remove(&target);
+                    }
+                    if flows.len() >= MAX_FLOWS_PER_ASSOCIATION {
+                        continue;
+                    }
+                    let entry = open_flow(
+                        scope,
+                        router,
+                        &target,
+                        payload,
+                        &client_socket,
+                        &client_peer,
+                        &assoc_closed,
+                        shutdown,
+                        started,
+                        idle_ms,
+                    );
+                    let Some(entry) = entry else { continue };
+                    flows.entry(target.clone()).or_insert(entry)
+                }
+            };
 
-            if let Some(FlowEntry::Active(flow)) = flows.get(&target) {
-                if flow.registration.is_closed() {
-                    flow.stop.store(true, Ordering::Release);
-                    flows.remove(&target);
+            if let FlowEntry::Active(flow) = flow {
+                if generation != router.generation() {
                     continue;
                 }
-                flow.last_active_ms.store(now_ms, Ordering::Relaxed);
-                if flow.path.send_to(payload, &target).is_ok() {
+                flow.last_active_ms
+                    .store(elapsed_ms(started), Ordering::Relaxed);
+                if flow
+                    .path
+                    .send_to_with_buffer(payload, &target, &mut frame)
+                    .is_ok()
+                {
                     flow.counters.add_up(payload.len() as u64);
                 }
             }
         }
 
-        for flow in flows.values() {
-            if let FlowEntry::Active(active) = flow {
-                active.stop.store(true, Ordering::Release);
-            }
-        }
         assoc_closed.store(true, Ordering::Release);
         control.shutdown(Shutdown::Both).ok();
     });
@@ -179,6 +212,7 @@ fn open_flow<'scope, 'env>(
     } else {
         None
     };
+    let generation = router.generation();
     let (verdict, domain, outbounds) =
         router.decide(target, sniffed.as_deref(), ConnectionNetwork::Udp);
     let Some((dialer, route)) = outbounds.select(&verdict) else {
@@ -214,25 +248,32 @@ fn open_flow<'scope, 'env>(
         .name("dataplane-udp-flow".to_owned())
         .spawn_scoped(scope, move || {
             let mut buffer = vec![0u8; MAX_UDP_PACKET];
+            let mut scratch = Vec::new();
+            let mut frame = Vec::new();
             while !reply_stop.load(Ordering::Acquire)
                 && !reply_assoc_closed.load(Ordering::Acquire)
                 && !shutdown.load(Ordering::Acquire)
                 && !reply_counters.is_closed()
+                && generation == router.generation()
             {
                 let now_ms = elapsed_ms(started);
                 let last = reply_active.load(Ordering::Relaxed);
                 if now_ms.saturating_sub(last) > idle_ms {
                     break;
                 }
-                match reply_path.recv_from(&mut buffer) {
+                match reply_path.recv_from_into(&mut buffer, &mut scratch) {
                     Ok((length, origin)) => {
+                        if generation != router.generation() || reply_stop.load(Ordering::Acquire) {
+                            break;
+                        }
                         reply_active.store(elapsed_ms(started), Ordering::Relaxed);
                         let peer = *reply_peer.lock().unwrap_or_else(PoisonError::into_inner);
                         let Some(peer) = peer else {
                             continue;
                         };
                         let source = origin.map_or_else(|| fallback_target.clone(), Target::socket);
-                        let mut frame = Vec::with_capacity(length + 24);
+                        frame.clear();
+                        frame.reserve(length + 24);
                         frame.extend_from_slice(&[0, 0, 0]);
                         if write_address(&mut frame, &source).is_err() {
                             continue;
@@ -263,25 +304,6 @@ fn open_flow<'scope, 'env>(
         last_active_ms,
         stop,
     }))
-}
-
-fn prune_flows(flows: &mut HashMap<Target, FlowEntry>, now_ms: u64, idle_ms: u64) {
-    let now = Instant::now();
-    flows.retain(|_, entry| match entry {
-        FlowEntry::Active(flow) => {
-            let expired = now_ms.saturating_sub(flow.last_active_ms.load(Ordering::Relaxed))
-                > idle_ms
-                || flow.registration.is_closed()
-                || flow.stop.load(Ordering::Acquire);
-            if expired {
-                flow.stop.store(true, Ordering::Release);
-            }
-            !expired
-        }
-        FlowEntry::Blocked(since) => {
-            now.saturating_duration_since(*since) < Duration::from_millis(idle_ms)
-        }
-    });
 }
 
 fn elapsed_ms(started: Instant) -> u64 {

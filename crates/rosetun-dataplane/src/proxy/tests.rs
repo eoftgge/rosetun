@@ -543,14 +543,14 @@ fn socks5_udp_associate_relays_direct_and_drops_blocked() {
             Some("blocked.example.com") => Verdict::Block,
             _ => Verdict::Direct,
         }),
-        outbounds,
+        outbounds.clone(),
         table.clone(),
         RouterConfig {
             udp_idle: Duration::from_secs(5),
             ..RouterConfig::default()
         },
     ));
-    let mut proxy = ProxyServer::bind(router, &["127.0.0.1:0".parse().unwrap()]).unwrap();
+    let mut proxy = ProxyServer::bind(router.clone(), &["127.0.0.1:0".parse().unwrap()]).unwrap();
     let socks_client = Socks5Dialer::new(proxy.local_addrs()[0], None);
     let udp_path = socks_client.udp(Duration::from_secs(3)).unwrap();
     udp_path
@@ -587,6 +587,23 @@ fn socks5_udp_associate_relays_direct_and_drops_blocked() {
     let active = table.active();
     assert_eq!(active.len(), 1);
     assert_eq!(active[0].network, ConnectionNetwork::Udp);
+
+    router.set_routing(Arc::new(|_: &Query<'_>| Verdict::Block), outbounds);
+    udp_path
+        .send_to(b"blocked", &Target::socket(echo_addr))
+        .unwrap();
+    assert!(udp_path.recv_from(&mut reply).is_err());
+    assert_eq!(table.totals().direct_up, 5);
+
+    router.set_policy(Arc::new(|_: &Query<'_>| Verdict::Direct));
+    udp_path
+        .set_read_timeout(Some(Duration::from_secs(2)))
+        .unwrap();
+    udp_path
+        .send_to(b"again", &Target::socket(echo_addr))
+        .unwrap();
+    let (n, _) = udp_path.recv_from(&mut reply).unwrap();
+    assert_eq!(&reply[..n], b"UDP:again");
 
     drop(udp_path);
     stop.store(true, Ordering::Release);

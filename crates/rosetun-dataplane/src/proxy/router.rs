@@ -3,6 +3,7 @@
 use std::fmt;
 use std::io::{self, Write};
 use std::net::TcpStream;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, PoisonError, RwLock};
 
 use rosetun_config::ConnectionNetwork;
@@ -32,6 +33,7 @@ pub(crate) type Reply<'a> =
 /// in progress keeps the ones it started with.
 pub struct Router {
     routing: RwLock<(Arc<dyn Policy>, Arc<Outbounds>)>,
+    generation: AtomicU64,
     names: Option<Arc<dyn NameLookup>>,
     sniffing: Option<Arc<dyn Sniffing>>,
     table: ConnectionTable,
@@ -55,6 +57,7 @@ impl Router {
     ) -> Self {
         Self {
             routing: RwLock::new((policy, outbounds)),
+            generation: AtomicU64::new(0),
             names: None,
             sniffing: None,
             table,
@@ -79,6 +82,7 @@ impl Router {
             .write()
             .unwrap_or_else(PoisonError::into_inner)
             .0 = policy;
+        self.generation.fetch_add(1, Ordering::Release);
     }
 
     pub fn set_outbounds(&self, outbounds: Arc<Outbounds>) {
@@ -86,10 +90,16 @@ impl Router {
             .write()
             .unwrap_or_else(PoisonError::into_inner)
             .1 = outbounds;
+        self.generation.fetch_add(1, Ordering::Release);
     }
 
     pub(crate) fn set_routing(&self, policy: Arc<dyn Policy>, outbounds: Arc<Outbounds>) {
         *self.routing.write().unwrap_or_else(PoisonError::into_inner) = (policy, outbounds);
+        self.generation.fetch_add(1, Ordering::Release);
+    }
+
+    pub(super) fn generation(&self) -> u64 {
+        self.generation.load(Ordering::Acquire)
     }
 
     pub fn table(&self) -> &ConnectionTable {

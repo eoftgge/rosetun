@@ -239,14 +239,24 @@ impl UdpPath {
     /// Sends one datagram to `target`. A direct path resolves names with its
     /// configured resolver; a relayed path carries names as they are.
     pub fn send_to(&self, payload: &[u8], target: &Target) -> io::Result<()> {
+        self.send_to_with_buffer(payload, target, &mut Vec::new())
+    }
+
+    pub(crate) fn send_to_with_buffer(
+        &self,
+        payload: &[u8],
+        target: &Target,
+        frame: &mut Vec<u8>,
+    ) -> io::Result<()> {
         match self.relay {
             Some(relay) => {
-                let mut frame = Vec::with_capacity(payload.len() + 24);
+                frame.clear();
+                frame.reserve(payload.len() + 24);
                 frame.extend_from_slice(&[0, 0, 0]);
-                write_address(&mut frame, target)?;
+                write_address(frame, target)?;
                 frame.extend_from_slice(payload);
                 self.socket_for_family(relay.is_ipv4())?
-                    .send_to(&frame, relay)?;
+                    .send_to(frame, relay)?;
             }
             None => {
                 let ip = match &target.host {
@@ -765,6 +775,38 @@ mod tests {
         let text = format!("{dialer:?}");
         assert!(!text.contains("secret"));
         assert!(!text.contains("1080"));
+    }
+
+    #[test]
+    fn relay_reuses_the_frame_without_leaking_the_previous_payload() {
+        let relay = UdpSocket::bind("127.0.0.1:0").unwrap();
+        relay
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        let path = UdpPath {
+            v4: Some(UdpSocket::bind("127.0.0.1:0").unwrap()),
+            v6: None,
+            preferred: Arc::new(AtomicU8::new(4)),
+            relay: Some(relay.local_addr().unwrap()),
+            resolver: None,
+            _association: None,
+        };
+        let mut frame = Vec::with_capacity(256);
+        let allocation = frame.as_ptr();
+        let mut buffer = [0; 256];
+        for (target, payload) in [
+            ("[2001:db8::1]:443", "longer payload"),
+            ("192.0.2.1:80", "x"),
+        ] {
+            let addr = target.parse().unwrap();
+            path.send_to_with_buffer(payload.as_bytes(), &Target::socket(addr), &mut frame)
+                .unwrap();
+            assert_eq!(frame.as_ptr(), allocation);
+            let (n, _) = relay.recv_from(&mut buffer).unwrap();
+            let (origin, offset) = parse_udp_header(&buffer[..n]).unwrap();
+            assert_eq!(origin, Some(addr));
+            assert_eq!(&buffer[offset..n], payload.as_bytes());
+        }
     }
 
     #[test]
