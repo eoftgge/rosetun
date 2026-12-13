@@ -1020,7 +1020,6 @@ group-name-empty-error = Введите название группы
 group-item-duplicate = Уже есть в этой группе
 group-mixed-target-hint = У выбранных правил были разные действия: выберите общее для группы.
 group-expand-hint = Показать или скрыть состав группы
-new-rule-button = + Добавить правило
 new-rule = Новое правило
 edit = Изменить
 edit-rule = Изменить правило

@@ -305,17 +305,7 @@ pub(crate) fn catalog_dialog(ctx: &egui::Context, state: &mut State, actions: &m
     let mut close = false;
     let response =
         widgets::Dialog::new("templates_catalog", widgets::DialogWidth::Wide).show(ctx, |ui| {
-            egui::Sides::new().shrink_left().show(
-                ui,
-                |ui| {
-                    ui.heading(tr!("templates-dialog-title"));
-                },
-                |ui| {
-                    if widgets::outline_button_compact(ui, &tr!("group-new"), can_edit).clicked() {
-                        actions.push(Action::Rules(crate::state::RulesAction::OpenNewGroup));
-                    }
-                },
-            );
+            ui.heading(tr!("templates-dialog-title"));
             ui.add_space(theme::space::XS);
             ui.add(
                 egui::Label::new(

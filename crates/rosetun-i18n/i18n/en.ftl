@@ -1002,7 +1002,6 @@ group-name-empty-error = Enter a group name
 group-item-duplicate = Already in this group
 group-mixed-target-hint = Selected rules had different actions: pick one for the group.
 group-expand-hint = Show or hide group items
-new-rule-button = + Add rule
 new-rule = New rule
 edit = Edit
 edit-rule = Edit rule

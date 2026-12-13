@@ -40,10 +40,7 @@ struct ToolbarRects {
     search: egui::Rect,
     tabs: egui::Rect,
     filter: egui::Rect,
-    templates: egui::Rect,
-    add: egui::Rect,
     compact_controls: bool,
-    two_rows: bool,
 }
 
 mod check;
@@ -350,7 +347,12 @@ fn tab_body(ui: &mut egui::Ui, state: &mut State, actions: &mut Vec<Action>) {
     }
     let text_edit_focused = ui.ctx().text_edit_focused();
     let reveal = std::mem::take(&mut state.rules.screen.reveal_selection);
-    ui.heading(tr!("rules-tab-title"));
+    let can_add = state.can_edit_rules();
+    if state.config_ready && state.selected_rules().is_some() {
+        rules_heading(ui, can_add, actions);
+    } else {
+        ui.heading(tr!("rules-tab-title"));
+    }
     ui.add(
         egui::Label::new(RichText::new(tr!("rules-subtitle")).color(theme::palette().text_muted))
             .wrap(),
@@ -376,7 +378,7 @@ fn tab_body(ui: &mut egui::Ui, state: &mut State, actions: &mut Vec<Action>) {
         .iter()
         .find(|item| state.rules.screen.selected_set.as_ref() == Some(&item.id))
     else {
-        widgets::button_fill(ui, tr!("new-rule-button"), false);
+        widgets::button_fill(ui, tr!("new-rule"), false);
         return;
     };
     let temporary = if state.config.active_rule_set.as_ref() == Some(&set.id) {
@@ -384,7 +386,6 @@ fn tab_body(ui: &mut egui::Ui, state: &mut State, actions: &mut Vec<Action>) {
     } else {
         &[]
     };
-    let can_add = state.can_edit_rules();
     let search_before = state.rules.screen.filter.search.clone();
     filter_controls(
         ui,
@@ -392,7 +393,6 @@ fn tab_body(ui: &mut egui::Ui, state: &mut State, actions: &mut Vec<Action>) {
         &state.config.exits,
         set,
         temporary,
-        can_add,
         actions,
     );
     if state.rules.screen.filter.search != search_before {
@@ -515,13 +515,88 @@ fn tab_body(ui: &mut egui::Ui, state: &mut State, actions: &mut Vec<Action>) {
     selection_shortcuts(ui.ctx(), state, text_edit_focused, actions);
 }
 
+fn rules_heading(ui: &mut egui::Ui, can_add: bool, actions: &mut Vec<Action>) -> [egui::Rect; 3] {
+    let gap = ui.spacing().item_spacing.x;
+    let side = widgets::field_height(ui);
+    let add_label = tr!("new-rule");
+    let group_label = tr!("group-new");
+    let templates_label = tr!("templates-button");
+    let add_width = widgets::icon_label_width(ui, &add_label);
+    let group_width = widgets::icon_label_width(ui, &group_label);
+    let templates_width = widgets::icon_label_width(ui, &templates_label);
+    let available = ui.available_width();
+    let title = tr!("rules-tab-title");
+    let title_width = ui
+        .painter()
+        .layout_no_wrap(
+            title.clone(),
+            egui::TextStyle::Heading.resolve(ui.style()),
+            theme::palette().text,
+        )
+        .size()
+        .x;
+    let room = available - title_width - 3.0 * gap;
+    let (_, buttons) = egui::Sides::new().height(side).show(
+        ui,
+        |ui| ui.heading(title),
+        |ui| {
+            let add = if room < 2.0 * side + add_width {
+                widgets::button_fill_icon(ui, Icon::Plus, &add_label, can_add)
+            } else {
+                widgets::button_with_icon(
+                    ui,
+                    widgets::ButtonStyle::Primary,
+                    Icon::Plus,
+                    &add_label,
+                    can_add,
+                )
+            };
+            let group = if room < side + group_width + add_width {
+                widgets::outline_button_icon(ui, Icon::Group, &group_label, can_add)
+            } else {
+                widgets::button_with_icon(
+                    ui,
+                    widgets::ButtonStyle::Outline,
+                    Icon::Group,
+                    &group_label,
+                    can_add,
+                )
+            };
+            let templates = if room < templates_width + group_width + add_width {
+                icons::icon_button_sized(ui, Icon::Sparkle, true, side)
+                    .on_hover_text(&templates_label)
+            } else {
+                widgets::button_with_icon(
+                    ui,
+                    widgets::ButtonStyle::Text,
+                    Icon::Sparkle,
+                    &templates_label,
+                    true,
+                )
+            };
+            if add.clicked() {
+                actions.push(Action::Rules(crate::state::RulesAction::OpenAddRule));
+            }
+            if group.clicked() {
+                actions.push(Action::Rules(crate::state::RulesAction::OpenNewGroup));
+            }
+            if templates.clicked() {
+                actions.push(Action::Rules(
+                    crate::state::RulesAction::OpenTemplatesCatalog,
+                ));
+            }
+            [templates.rect, group.rect, add.rect]
+        },
+    );
+    buttons
+}
+
 fn filter_controls(
     ui: &mut egui::Ui,
     filter: &mut RuleFilter,
     exits: &[Exit],
     set: &RuleSet,
     temporary: &[Rule],
-    can_add: bool,
     actions: &mut Vec<Action>,
 ) -> ToolbarRects {
     let mut counts = rule_counts(set);
@@ -545,36 +620,17 @@ fn filter_controls(
         .collect();
     let gap = ui.spacing().item_spacing.x;
     let side = widgets::field_height(ui);
-    let add_label = tr!("new-rule-button");
-    let add_icon_label = tr!("new-rule");
-    let templates_label = tr!("templates-button");
-    let button_width = |label: &str| {
-        ui.painter()
-            .layout_no_wrap(
-                label.to_owned(),
-                egui::TextStyle::Button.resolve(ui.style()),
-                theme::palette().text,
-            )
-            .size()
-            .x
-            + 2.0 * ui.spacing().button_padding.x
-            + 16.0
-    };
-    let add_width = button_width(&add_label);
-    let templates_width = button_width(&templates_label);
     let available = ui.available_width();
     let tabs_width = widgets::segmented_width(ui, &options);
-    let compact_controls = widgets::SEARCH_WIDTH
-        + tabs_width
-        + TARGET_FILTER_WIDTH
-        + templates_width
-        + add_width
-        + 4.0 * gap
-        > available;
-    let compact_beside = tabs_width + 3.0 * side + 4.0 * gap;
-    let two_rows = compact_controls && widgets::MIN_SEARCH_WIDTH + compact_beside > available;
+    let compact_controls =
+        tabs_width + TARGET_FILTER_WIDTH + widgets::MIN_SEARCH_WIDTH + 2.0 * gap > available;
+    let filter_width = if compact_controls {
+        side
+    } else {
+        TARGET_FILTER_WIDTH
+    };
     let plain_labels;
-    let options = if two_rows && tabs_width + widgets::MIN_SEARCH_WIDTH + gap > available {
+    let options = if tabs_width + widgets::MIN_SEARCH_WIDTH + filter_width + 2.0 * gap > available {
         plain_labels = labels
             .iter()
             .map(|(kind, _)| {
@@ -596,39 +652,12 @@ fn filter_controls(
     } else {
         options
     };
-    let mut rects = ToolbarRects {
-        search: egui::Rect::NOTHING,
-        tabs: egui::Rect::NOTHING,
-        filter: egui::Rect::NOTHING,
-        templates: egui::Rect::NOTHING,
-        add: egui::Rect::NOTHING,
-        compact_controls,
-        two_rows,
-    };
-    let mut open_templates = false;
-    let mut add_rule = false;
-    let templates_button = |ui: &mut egui::Ui| {
-        if compact_controls {
-            widgets::outline_button_icon(ui, Icon::Sparkle, &templates_label, true)
-        } else {
-            widgets::outline_button(ui, templates_label.as_str(), true)
-        }
-    };
-    let add_button = |ui: &mut egui::Ui| {
-        if compact_controls {
-            widgets::button_fill_icon(ui, Icon::Plus, &add_icon_label, can_add)
-        } else {
-            widgets::button_fill(ui, add_label.as_str(), can_add)
-        }
-    };
-    let primary = |ui: &mut egui::Ui,
-                   search_width: f32,
-                   filter: &mut RuleFilter,
-                   rects: &mut ToolbarRects,
-                   actions: &mut Vec<Action>| {
-        rects.search =
+    let beside = widgets::segmented_width(ui, &options) + filter_width + 2.0 * gap;
+    let search_width = (available - beside).max(widgets::MIN_SEARCH_WIDTH);
+    ui.horizontal(|ui| {
+        let search =
             widgets::search_field(ui, &mut filter.search, &tr!("search-rules"), search_width).rect;
-        rects.tabs = ui
+        let tabs = ui
             .scope(|ui| {
                 if let Some(kind) =
                     widgets::segmented(ui, "rule_type_filter", filter.kind, &options, false, true)
@@ -640,47 +669,15 @@ fn filter_controls(
             })
             .response
             .rect;
-    };
-    if two_rows {
-        let search_width = widgets::search_width_beside(ui, widgets::segmented_width(ui, &options));
-        ui.horizontal(|ui| primary(ui, search_width, filter, &mut rects, actions));
-        ui.horizontal(|ui| {
-            rects.filter = target_filter(ui, filter, exits, compact_controls, actions).rect;
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let response = add_button(ui);
-                rects.add = response.rect;
-                add_rule = response.clicked();
-                let response = templates_button(ui);
-                rects.templates = response.rect;
-                open_templates = response.clicked();
-            });
-        });
-    } else {
-        let search_width = if compact_controls {
-            (available - compact_beside).clamp(widgets::MIN_SEARCH_WIDTH, widgets::SEARCH_WIDTH)
-        } else {
-            widgets::SEARCH_WIDTH
-        };
-        ui.horizontal(|ui| {
-            primary(ui, search_width, filter, &mut rects, actions);
-            rects.filter = target_filter(ui, filter, exits, compact_controls, actions).rect;
-            let response = templates_button(ui);
-            rects.templates = response.rect;
-            open_templates = response.clicked();
-            let response = add_button(ui);
-            rects.add = response.rect;
-            add_rule = response.clicked();
-        });
-    }
-    if open_templates {
-        actions.push(Action::Rules(
-            crate::state::RulesAction::OpenTemplatesCatalog,
-        ));
-    }
-    if add_rule {
-        actions.push(Action::Rules(crate::state::RulesAction::OpenAddRule));
-    }
-    rects
+        let filter = target_filter(ui, filter, exits, compact_controls, actions).rect;
+        ToolbarRects {
+            search,
+            tabs,
+            filter,
+            compact_controls,
+        }
+    })
+    .inner
 }
 
 fn target_filter(

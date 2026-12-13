@@ -6,6 +6,73 @@ use crate::theme;
 /// What the chevron of a menu button takes of its width.
 const CHEVRON_WIDTH: f32 = 8.0;
 
+#[derive(Clone, Copy)]
+pub(crate) enum ButtonStyle {
+    Text,
+    Outline,
+    Primary,
+}
+
+pub(crate) fn icon_label_width(ui: &egui::Ui, label: &str) -> f32 {
+    let text = ui.painter().layout_no_wrap(
+        label.to_owned(),
+        egui::TextStyle::Button.resolve(ui.style()),
+        theme::palette().text,
+    );
+    text.size().x.ceil()
+        + theme::space::L
+        + theme::space::S
+        + 2.0 * (ui.spacing().button_padding.x + theme::stroke::HAIRLINE)
+}
+
+pub(crate) fn button_with_icon(
+    ui: &mut egui::Ui,
+    style: ButtonStyle,
+    icon: Icon,
+    label: &str,
+    enabled: bool,
+) -> egui::Response {
+    let enabled = enabled && ui.is_enabled();
+    let slot = egui::IdSalt::new("button_leading_icon");
+    let button = egui::Button::new((
+        egui::Atom::custom(slot, egui::Vec2::splat(theme::space::L)),
+        label,
+    ))
+    .gap(theme::space::S)
+    .min_size(egui::vec2(0.0, super::text_field::field_height(ui)));
+    let button = match style {
+        ButtonStyle::Primary => button.fill(primary_fill(enabled)),
+        ButtonStyle::Outline => button.fill(Color32::TRANSPARENT).stroke(Stroke::new(
+            theme::stroke::HAIRLINE,
+            if enabled {
+                theme::palette().border_strong
+            } else {
+                theme::palette().border
+            },
+        )),
+        ButtonStyle::Text => button.frame_when_inactive(false),
+    };
+    let shown = ui
+        .scope(|ui| {
+            ui.visuals_mut().widgets.inactive.bg_stroke.width = theme::stroke::HAIRLINE;
+            if matches!(style, ButtonStyle::Primary) {
+                ui.visuals_mut().override_text_color = Some(primary_foreground(enabled));
+            }
+            ui.add_enabled_ui(enabled, |ui| button.atom_ui(ui)).inner
+        })
+        .inner;
+    if let Some(rect) = shown.rect(slot) {
+        let color = match style {
+            ButtonStyle::Primary => primary_foreground(enabled),
+            _ if !enabled => theme::disabled(),
+            _ if shown.response.hovered() => theme::palette().text,
+            _ => theme::palette().text_muted,
+        };
+        icons::paint(ui.painter(), rect.center(), icon, color);
+    }
+    shown.response
+}
+
 fn primary_fill(enabled: bool) -> Color32 {
     if enabled {
         theme::palette().accent_base
@@ -283,6 +350,45 @@ fn link_styled(ui: &mut egui::Ui, text: RichText, enabled: bool) -> egui::Respon
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn labelled_icons_stay_left_of_the_text_in_a_right_aligned_row() {
+        let ctx = egui::Context::default();
+        theme::apply(&ctx);
+        for style in [
+            ButtonStyle::Text,
+            ButtonStyle::Outline,
+            ButtonStyle::Primary,
+        ] {
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let width = icon_label_width(ui, "New rule");
+                    let button = button_with_icon(ui, style, Icon::Plus, "New rule", true);
+                    assert!(button.rect.width() <= width + 1.0);
+                });
+            });
+            output.textures_delta.clear();
+            let label = output
+                .shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    egui::Shape::Text(text) => Some(text.visual_bounding_rect()),
+                    _ => None,
+                })
+                .unwrap();
+            let icon = output
+                .shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    egui::Shape::LineSegment { points, .. } => {
+                        Some(egui::Rect::from_two_pos(points[0], points[1]))
+                    }
+                    _ => None,
+                })
+                .unwrap();
+            assert!(icon.right() < label.left(), "{icon:?} {label:?}");
+        }
+    }
 
     #[test]
     fn disabled_primary_keeps_its_size_and_rose_fill() {

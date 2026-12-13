@@ -50,12 +50,13 @@ fn render_toolbar(
     width: f32,
     scale: f32,
     language: i18n::Language,
-) -> (ToolbarRects, f32) {
+) -> (ToolbarRects, [egui::Rect; 3], f32) {
     i18n::in_language(language, || {
         let ctx = egui::Context::default();
         theme::apply(&ctx);
         let mut filter = RuleFilter::default();
         let mut rects = None;
+        let mut buttons = [egui::Rect::NOTHING; 3];
         let mut field_height = 0.0;
         let mut output = ctx.run_ui(
             egui::RawInput {
@@ -70,21 +71,46 @@ fn render_toolbar(
                     .frame(egui::Frame::new().inner_margin(theme::margin::same(theme::space::XXL)))
                     .show(ctx, |ui| {
                         field_height = widgets::field_height(ui);
+                        buttons = rules_heading(ui, true, &mut Vec::new());
+                        ui.add_space(theme::space::L);
                         rects = Some(filter_controls(
                             ui,
                             &mut filter,
                             &[],
                             set,
                             &[],
-                            true,
                             &mut Vec::new(),
                         ));
                     });
             },
         );
         output.textures_delta.clear();
-        (rects.unwrap(), field_height)
+        (rects.unwrap(), buttons, field_height)
     })
+}
+
+#[test]
+fn rules_heading_buttons_open_their_respective_editors() {
+    use crate::state::RulesAction;
+
+    let mut screen = crate::test_ui::TestScreen::new(egui::vec2(960.0, 640.0));
+    for (label, expected) in [
+        (tr!("templates-button"), RulesAction::OpenTemplatesCatalog),
+        (tr!("group-new"), RulesAction::OpenNewGroup),
+        (tr!("new-rule"), RulesAction::OpenAddRule),
+    ] {
+        let mut actions = Vec::new();
+        screen.click_text(&label, |ui| {
+            rules_heading(ui, true, &mut actions);
+        });
+        let [Action::Rules(action)] = actions.as_slice() else {
+            panic!("expected one rules action for {label}");
+        };
+        assert_eq!(
+            std::mem::discriminant(action),
+            std::mem::discriminant(&expected)
+        );
+    }
 }
 
 #[test]
@@ -98,80 +124,49 @@ fn toolbar_controls_do_not_overlap_at_minimum_window_scales() {
         exit: None,
     });
     for language in [i18n::Language::English, i18n::Language::Russian] {
-        for (width, scale) in [(960.0, 1.0), (960.0, 1.25), (960.0, 1.5), (1920.0, 1.0)] {
-            let (rects, field_height) = render_toolbar(&set, width, scale, language);
+        for (width, scale) in [
+            (960.0, 1.0),
+            (960.0, 1.25),
+            (960.0, 1.5),
+            (1159.0, 1.0),
+            (1920.0, 1.0),
+        ] {
+            let (rects, [templates, group, add], field_height) =
+                render_toolbar(&set, width, scale, language);
             let right = width / scale - theme::space::XXL;
+            let place = format!("{language:?} {width} {scale}");
             assert!(
-                rects.search.right() <= rects.tabs.left(),
-                "{language:?} {width} {scale}"
+                templates.right() <= group.left() && group.right() <= add.left(),
+                "{place}"
             );
             assert!(
-                rects.filter.right() <= rects.templates.left(),
-                "{language:?} {width} {scale}"
+                group.width() > field_height && add.width() > field_height,
+                "{place}"
+            );
+            assert!((add.right() - right).abs() <= 1.0, "{place}: {add:?}");
+            assert!(add.bottom() <= rects.search.top(), "{place}");
+            assert!(rects.search.right() <= rects.tabs.left(), "{place}");
+            assert!(rects.tabs.right() <= rects.filter.left(), "{place}");
+            assert!(
+                (rects.filter.right() - add.right()).abs() <= 1.0,
+                "{place}: {:?}",
+                rects.filter
             );
             assert!(
-                rects.templates.right() <= rects.add.left(),
-                "{language:?} {width} {scale}"
+                (rects.filter.center().y - rects.search.center().y).abs() <= 1.0,
+                "{place}"
             );
-            assert!(
-                rects.add.right() <= right,
-                "{language:?} {width} {scale}: {:?} vs {right}",
-                rects.add
-            );
-            if rects.compact_controls {
+            if scale == 1.0 {
+                assert!(!rects.compact_controls, "{place}");
+                assert!(rects.filter.width() >= TARGET_FILTER_WIDTH, "{place}");
+            } else if rects.compact_controls {
                 assert_eq!(
                     rects.filter.size(),
                     egui::vec2(field_height, field_height),
-                    "{language:?} {width} {scale}"
-                );
-                assert_eq!(
-                    rects.templates.size(),
-                    egui::vec2(field_height, field_height),
-                    "{language:?} {width} {scale}"
-                );
-                assert_eq!(
-                    rects.add.size(),
-                    egui::vec2(field_height, field_height),
-                    "{language:?} {width} {scale}"
-                );
-            } else {
-                assert!(
-                    rects.filter.width() >= TARGET_FILTER_WIDTH,
-                    "{language:?} {width} {scale}"
-                );
-                assert!(
-                    rects.templates.width() > field_height,
-                    "{language:?} {width} {scale}"
-                );
-                assert!(
-                    rects.add.width() > field_height,
-                    "{language:?} {width} {scale}"
-                );
-            }
-            if rects.two_rows {
-                assert!(
-                    rects.tabs.bottom() <= rects.filter.top(),
-                    "{language:?} {width} {scale}"
-                );
-                assert!(
-                    rects.tabs.bottom() <= rects.templates.top(),
-                    "{language:?} {width} {scale}"
-                );
-                assert!(
-                    rects.tabs.bottom() <= rects.add.top(),
-                    "{language:?} {width} {scale}"
-                );
-            } else {
-                assert!(
-                    rects.tabs.right() <= rects.filter.left(),
-                    "{language:?} {width} {scale}"
+                    "{place}"
                 );
             }
         }
-        let (wide, _) = render_toolbar(&set, 1920.0, 1.0, language);
-        assert!(!wide.compact_controls && !wide.two_rows, "{language:?}");
-        let (narrow, _) = render_toolbar(&set, 960.0, 1.25, language);
-        assert!(narrow.compact_controls, "{language:?}");
     }
 }
 
