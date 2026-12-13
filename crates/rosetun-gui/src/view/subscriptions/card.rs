@@ -214,51 +214,17 @@ pub(super) fn subscription_card(
                 if grip_drag.is_some_and(|grip_drag| grip_drag.drag_started()) {
                     egui::DragAndDrop::set_payload(ui.ctx(), subscription.id.clone());
                 }
+                let best = if expanded {
+                    None
+                } else {
+                    state.best_ping(subscription)
+                };
+                let expire = subscription.info.as_ref().and_then(|info| info.expire_unix);
                 ui.horizontal(|ui| {
                     ui.add_space(icons::ICON_BUTTON + ui.spacing().item_spacing.x);
-                    egui::Sides::new().shrink_left().show(
-                        ui,
-                        |ui| {
-                            let muted = egui::TextFormat {
-                                font_id: egui::TextStyle::Small.resolve(ui.style()),
-                                color: theme::palette().text_dim,
-                                ..Default::default()
-                            };
-                            let mut summary = egui::text::LayoutJob::default();
-                            summary.append(
-                                &i18n::servers(subscription.nodes.len()),
-                                0.0,
-                                muted.clone(),
-                            );
-                            if let Some(expire) =
-                                subscription.info.as_ref().and_then(|info| info.expire_unix)
-                            {
-                                summary.append(" · ", 0.0, muted.clone());
-                                let (term, _) = i18n::term_left(expire, now);
-                                summary.append(
-                                    &term,
-                                    0.0,
-                                    egui::TextFormat {
-                                        color: expiry_color(expire, now),
-                                        ..muted
-                                    },
-                                );
-                            }
-                            ui.add(egui::Label::new(summary).truncate());
-                        },
-                        |ui| {
-                            if !expanded && let Some(best) = state.best_ping(subscription) {
-                                ui.label(
-                                    RichText::new(tr!(
-                                        "ping-best",
-                                        ms = ping_millis(best).to_string()
-                                    ))
-                                    .small()
-                                    .color(theme::palette().text_dim),
-                                );
-                            }
-                        },
-                    );
+                    ui.vertical(|ui| {
+                        subscription_summary(ui, subscription.nodes.len(), expire, now, best);
+                    });
                 });
                 if let Some(UpdateOutcome::Error(error)) =
                     state.subscriptions.outcomes.get(&subscription.id)
@@ -314,6 +280,73 @@ pub(super) fn subscription_card(
 }
 
 /// The quota, provider notes and servers under an expanded card.
+fn subscription_summary(
+    ui: &mut egui::Ui,
+    servers: usize,
+    expire: Option<u64>,
+    now: u64,
+    best: Option<Duration>,
+) {
+    let muted = egui::TextFormat {
+        font_id: egui::TextStyle::Small.resolve(ui.style()),
+        color: theme::palette().text_dim,
+        ..Default::default()
+    };
+    let mut summary = egui::text::LayoutJob::default();
+    summary.append(&i18n::servers(servers), 0.0, muted.clone());
+    if let Some(expire) = expire {
+        summary.append(" • ", 0.0, muted.clone());
+        let (term, _) = i18n::term_left(expire, now);
+        summary.append(
+            &term,
+            0.0,
+            egui::TextFormat {
+                color: expiry_color(expire, now),
+                ..muted.clone()
+            },
+        );
+    }
+    let Some(best) = best else {
+        ui.add(egui::Label::new(summary).wrap());
+        return;
+    };
+    let ms = ping_millis(best).to_string();
+    let full = tr!("ping-best", ms = ms.clone());
+    let width = ui.available_width();
+    let summary_width = ui.painter().layout_job(summary.clone()).size().x;
+    let remaining = width - summary_width - ui.spacing().item_spacing.x;
+    let fits = |label: &str| {
+        ui.painter()
+            .layout_no_wrap(label.to_owned(), muted.font_id.clone(), muted.color)
+            .size()
+            .x
+            .ceil()
+            <= remaining.floor()
+    };
+    let label = |text: &str| RichText::new(text).small().color(muted.color);
+    let compact = tr!("ping-ms", ms = ms);
+    let show_full = fits(&full);
+    if !show_full && !fits(&compact) {
+        summary.append("\n", 0.0, muted.clone());
+        summary.append(&full, 0.0, muted);
+        ui.add(egui::Label::new(summary).wrap());
+        return;
+    }
+    egui::Sides::new().show(
+        ui,
+        |ui| {
+            ui.add(egui::Label::new(summary).wrap());
+        },
+        |ui| {
+            if show_full {
+                ui.label(label(&full));
+            } else {
+                ui.label(label(&compact)).on_hover_text(&full);
+            }
+        },
+    );
+}
+
 fn details(
     ui: &mut egui::Ui,
     state: &State,
@@ -688,6 +721,54 @@ mod tests {
             (egui::pos2(WIDTH / 2.0, ROW_Y), Spot::Blank),
             (egui::pos2(6.0, ROW_Y), Spot::Grip),
         ]
+    }
+
+    #[test]
+    fn best_ping_leaves_the_expiry_visible_in_both_languages() {
+        for language in [i18n::Language::Russian, i18n::Language::English] {
+            i18n::in_language(language, || {
+                let expiry = 94 * 86_400;
+                let (term, _) = i18n::term_left(expiry, 0);
+                for (width, count, ms) in [
+                    (220.0, 6, 296),
+                    (144.0, 6, 296),
+                    (136.0, 1234, 12345),
+                    (360.0, 6, 296),
+                ] {
+                    let mut screen = crate::test_ui::TestScreen::new(egui::vec2(width, 120.0));
+                    let texts = screen.settle(|ui| {
+                        subscription_summary(
+                            ui,
+                            count,
+                            Some(expiry),
+                            0,
+                            Some(Duration::from_millis(ms)),
+                        );
+                    });
+                    let shown = texts
+                        .iter()
+                        .map(|(text, _)| text.as_str())
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    assert!(
+                        shown.contains(&term) && shown.contains(&ms.to_string()),
+                        "{texts:?}"
+                    );
+                    if width == 360.0 {
+                        assert!(shown.contains(&tr!("ping-best", ms = ms.to_string())));
+                    }
+                    for (_, rect) in &texts {
+                        assert!(
+                            rect.left() >= -1.0 && rect.right() <= width + 1.0,
+                            "{texts:?}"
+                        );
+                    }
+                    if let [(_, left), (_, right)] = texts.as_slice() {
+                        assert!(!left.intersects(*right), "{texts:?}");
+                    }
+                }
+            });
+        }
     }
 
     #[test]
