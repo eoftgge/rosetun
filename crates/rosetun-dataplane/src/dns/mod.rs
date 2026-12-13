@@ -739,7 +739,7 @@ impl DnsResolver {
     }
 
     fn try_acquire_in_flight(&self) -> Option<InFlightGuard<'_>> {
-        self.try_increment_in_flight().then_some(InFlightGuard {
+        self.try_increment_in_flight().then(|| InFlightGuard {
             counter: &self.in_flight,
         })
     }

@@ -985,6 +985,9 @@ fn excess_concurrent_in_flight_queries_get_servfail_immediately() {
     let first_r = first.join().unwrap();
     assert_eq!(wire::rcode_of(&first_r), Some(wire::RCODE_NOERROR));
     assert_eq!(doh.request_count(), 1);
+    let resolver = service.resolver();
+    assert_eq!(resolver.in_flight.load(Ordering::Acquire), 0);
+    assert!(resolver.try_acquire_in_flight().is_some());
 }
 
 #[test]
