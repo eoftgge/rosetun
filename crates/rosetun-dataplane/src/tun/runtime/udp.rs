@@ -48,6 +48,12 @@ struct UdpMapping {
     reactor: UdpReactorHandle,
 }
 
+impl UdpMapping {
+    fn take_activity(&mut self) -> bool {
+        self.received.swap(false, Ordering::AcqRel) | self.sent.swap(false, Ordering::AcqRel)
+    }
+}
+
 impl Drop for UdpMapping {
     fn drop(&mut self) {
         self.closed.store(true, Ordering::Release);
@@ -189,7 +195,13 @@ struct FastUdpEntry {
 pub(super) struct UdpFastPath(RwLock<HashMap<TcpFlow, FastUdpEntry>>);
 
 impl UdpFastPath {
-    pub(super) fn try_send(&self, flow: TcpFlow, payload: &[u8], generation: u64) -> bool {
+    pub(super) fn try_send(
+        &self,
+        flow: TcpFlow,
+        payload: &[u8],
+        generation: u64,
+        frame: &mut Vec<u8>,
+    ) -> bool {
         let Ok(guard) = self.0.try_read() else {
             return false;
         };
@@ -203,7 +215,11 @@ impl UdpFastPath {
             return false;
         }
         let remote = target(flow.destination);
-        if entry.path.send_to(payload, &remote).is_ok() {
+        if entry
+            .path
+            .send_to_with_buffer(payload, &remote, frame)
+            .is_ok()
+        {
             entry.counters.add_up(payload.len() as u64);
             entry.sent.store(true, Ordering::Release);
             true
@@ -280,6 +296,7 @@ pub(super) struct UdpPump {
     reactor: UdpReactor,
     next_mapping_id: u64,
     last_generation: u64,
+    frame: Vec<u8>,
     last_sweep: Instant,
 }
 
@@ -317,6 +334,7 @@ impl UdpPump {
             reactor,
             next_mapping_id: 1,
             last_generation: generation,
+            frame: Vec::new(),
             last_sweep: Instant::now(),
         })
     }
@@ -375,10 +393,7 @@ impl UdpPump {
         }
         if now.saturating_duration_since(self.last_sweep) >= Duration::from_secs(1) {
             self.last_sweep = now;
-            self.udp.receive(now, |_, mapping| {
-                mapping.received.swap(false, Ordering::AcqRel)
-                    | mapping.sent.swap(false, Ordering::AcqRel)
-            });
+            self.udp.receive(now, |_, mapping| mapping.take_activity());
             self.flow_cache.retain(|_, cached| {
                 cached.generation == generation
                     && !cached.closed.load(Ordering::Acquire)
@@ -465,7 +480,11 @@ impl UdpPump {
                             },
                         );
                     }
-                    if cached.path.send_to(payload, &remote).is_ok() {
+                    if cached
+                        .path
+                        .send_to_with_buffer(payload, &remote, &mut self.frame)
+                        .is_ok()
+                    {
                         cached.counters.add_up(payload.len() as u64);
                     }
                     return;
@@ -499,32 +518,37 @@ impl UdpPump {
             self.next_mapping_id = self.next_mapping_id.wrapping_add(1);
             (self.reactor.handle.clone(), id)
         };
-        let Ok(mapping) = self.udp.path(key, now, || -> io::Result<UdpMapping> {
-            let path = selected.dialer.udp_for(&remote, FLOW_TIMEOUT)?;
-            path.set_nonblocking(true)?;
-            let path = Arc::new(path);
-            let peers = Arc::new(Mutex::new(HashMap::new()));
-            let received = Arc::new(AtomicBool::new(false));
-            let sent = Arc::new(AtomicBool::new(false));
-            let closed = Arc::new(AtomicBool::new(false));
-            reactor_handle.add(UdpSlot {
-                id: next_id,
-                key: reader_key,
-                path: Arc::clone(&path),
-                peers: Arc::clone(&peers),
-                received: Arc::clone(&received),
-                closed: Arc::clone(&closed),
-            });
-            Ok(UdpMapping {
-                id: next_id,
-                path,
-                peers,
-                received,
-                sent,
-                closed,
-                reactor: reactor_handle,
-            })
-        }) else {
+        let Ok(mapping) = self.udp.path_with_activity(
+            key,
+            now,
+            UdpMapping::take_activity,
+            || -> io::Result<UdpMapping> {
+                let path = selected.dialer.udp_for(&remote, FLOW_TIMEOUT)?;
+                path.set_nonblocking(true)?;
+                let path = Arc::new(path);
+                let peers = Arc::new(Mutex::new(HashMap::new()));
+                let received = Arc::new(AtomicBool::new(false));
+                let sent = Arc::new(AtomicBool::new(false));
+                let closed = Arc::new(AtomicBool::new(false));
+                reactor_handle.add(UdpSlot {
+                    id: next_id,
+                    key: reader_key,
+                    path: Arc::clone(&path),
+                    peers: Arc::clone(&peers),
+                    received: Arc::clone(&received),
+                    closed: Arc::clone(&closed),
+                });
+                Ok(UdpMapping {
+                    id: next_id,
+                    path,
+                    peers,
+                    received,
+                    sent,
+                    closed,
+                    reactor: reactor_handle,
+                })
+            },
+        ) else {
             return;
         };
         let domain_known = selected.domain_known;
@@ -547,7 +571,10 @@ impl UdpPump {
         let peers = Arc::clone(&mapping.peers);
         let sent = Arc::clone(&mapping.sent);
         let closed = Arc::clone(&mapping.closed);
-        if path.send_to(payload, &remote).is_ok() {
+        if path
+            .send_to_with_buffer(payload, &remote, &mut self.frame)
+            .is_ok()
+        {
             registration.add_up(payload.len() as u64);
         }
         let reclassify_budget = if domain_known {
@@ -768,17 +795,10 @@ fn deliver_udp_datagram(
     {
         return;
     }
-    let cached = match last_peer.as_ref() {
-        Some((peer, counters)) if *peer == remote && !counters.is_closed() => {
-            Some(counters.clone())
-        }
-        Some((peer, _)) if *peer == remote => {
-            *last_peer = None;
-            None
-        }
-        _ => None,
-    };
-    let registration = if let Some(counters) = cached {
+    let registration = if let Some((peer, counters)) = last_peer.as_ref()
+        && *peer == remote
+        && !counters.is_closed()
+    {
         counters
     } else {
         let registration = {
@@ -817,8 +837,7 @@ fn deliver_udp_datagram(
                 counters
             }
         };
-        *last_peer = Some((remote, counters.clone()));
-        counters
+        &last_peer.insert((remote, counters)).1
     };
     if write_reply_into(
         delivery.device.as_ref(),

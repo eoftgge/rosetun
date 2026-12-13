@@ -95,6 +95,7 @@ struct Pump {
     tcp_spawner: SyncSender<PendingTcpWorker>,
     udp: SyncSender<Datagram>,
     udp_fast: Arc<UdpFastPath>,
+    udp_frame: Vec<u8>,
     udp_pool: Arc<BufferPool>,
     dns: Arc<DnsQueue>,
     clients: Arc<Clients>,
@@ -258,6 +259,7 @@ impl TunnelRuntime {
                 tcp_spawner: tcp_spawn_tx.clone(),
                 udp: udp.clone(),
                 udp_fast: Arc::clone(&udp_fast),
+                udp_frame: Vec::new(),
                 udp_pool: Arc::clone(&udp_pool),
                 dns: Arc::clone(&runtime.dns_queue),
                 clients: Arc::clone(&runtime.clients),
@@ -643,7 +645,7 @@ impl Pump {
         // waking `UdpPump`; cold-path flows fall through to the worker queue.
         if self
             .udp_fast
-            .try_send(flow, payload, self.policy.generation())
+            .try_send(flow, payload, self.policy.generation(), &mut self.udp_frame)
         {
             return;
         }

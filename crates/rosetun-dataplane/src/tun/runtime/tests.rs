@@ -291,6 +291,7 @@ fn a_slow_udp_association_does_not_hold_up_the_tcp_device_reader() {
         tcp_spawner,
         udp: sender,
         udp_fast,
+        udp_frame: Vec::new(),
         udp_pool,
         dns: Arc::new(DnsQueue::new(DNS_QUEUE_CAPACITY)),
         clients: Arc::new(Clients::default()),
@@ -533,7 +534,8 @@ fn udp_fast_path_sends_steady_state_datagrams_directly() {
     let now = Instant::now();
     let generation = test_policy.generation();
     // Before reclassification budget is spent, fast path has not published the flow yet.
-    assert!(!fast.try_send(flow, b"early", generation));
+    let mut frame = Vec::new();
+    assert!(!fast.try_send(flow, b"early", generation, &mut frame));
     let mut recv_buf = [0u8; 64];
     for _ in 0..9 {
         udp.send(
@@ -547,12 +549,12 @@ fn udp_fast_path_sends_steady_state_datagrams_directly() {
         assert_eq!(&recv_buf[..len], b"warm");
     }
     // Now the steady-state flow is published and sends directly through `UdpFastPath`.
-    assert!(fast.try_send(flow, b"fast-tick", generation));
+    assert!(fast.try_send(flow, b"fast-tick", generation, &mut frame));
     let (len, _) = upstream.recv_from(&mut recv_buf).unwrap();
     assert_eq!(&recv_buf[..len], b"fast-tick");
     assert_eq!(table.totals().direct_up, 9 * 4 + 9);
     // Stale generation is rejected by fast path.
-    assert!(!fast.try_send(flow, b"stale", generation + 1));
+    assert!(!fast.try_send(flow, b"stale", generation + 1, &mut frame));
     stopped.store(true, Ordering::Release);
     udp.shutdown_readers();
 }
@@ -644,6 +646,7 @@ fn multi_queue_runtime_spawns_and_interrupts_every_queue_on_shutdown() {
             tcp_spawner: tcp_spawner.clone(),
             udp: udp_tx.clone(),
             udp_fast: Arc::clone(&udp_fast),
+            udp_frame: Vec::new(),
             udp_pool: Arc::clone(&udp_pool),
             dns: Arc::clone(&dns),
             clients: Arc::clone(&clients),

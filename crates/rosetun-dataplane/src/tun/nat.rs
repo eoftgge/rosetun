@@ -65,7 +65,20 @@ impl<E: Eq + Hash, V> FullConeNat<E, V> {
         now: Instant,
         open: impl FnOnce() -> Result<V, T>,
     ) -> Result<&mut V, MappingError<T>> {
-        self.expire(now);
+        self.path_with_activity(key, now, |_| false, open)
+    }
+
+    pub(super) fn path_with_activity<T>(
+        &mut self,
+        key: MappingKey<E>,
+        now: Instant,
+        mut active: impl FnMut(&mut V) -> bool,
+        open: impl FnOnce() -> Result<V, T>,
+    ) -> Result<&mut V, MappingError<T>> {
+        // Fast-path sends and reactor replies may precede the next periodic poll.
+        if self.sweep_at.is_some_and(|deadline| now >= deadline) {
+            self.receive(now, |_, path| active(path));
+        }
         let at_capacity = self.entries.len() >= self.capacity;
         match self.entries.entry(key) {
             std::collections::hash_map::Entry::Occupied(entry) => {
@@ -75,6 +88,9 @@ impl<E: Eq + Hash, V> FullConeNat<E, V> {
             }
             std::collections::hash_map::Entry::Vacant(entry) if !at_capacity => {
                 let path = open().map_err(MappingError::Open)?;
+                if let Some(deadline) = now.checked_add(self.idle) {
+                    self.sweep_at = Some(self.sweep_at.map_or(deadline, |at| at.min(deadline)));
+                }
                 Ok(&mut entry
                     .insert(Mapping {
                         active_at: now,
@@ -88,12 +104,19 @@ impl<E: Eq + Hash, V> FullConeNat<E, V> {
 
     /// Polls established sockets. Any accepted inbound datagram extends the mapping.
     pub fn receive(&mut self, now: Instant, mut poll: impl FnMut(&MappingKey<E>, &mut V) -> bool) {
-        self.expire(now);
-        for (key, mapping) in &mut self.entries {
+        let mut next = None;
+        self.entries.retain(|key, mapping| {
             if poll(key, &mut mapping.path) {
                 mapping.active_at = now;
+            } else if now.saturating_duration_since(mapping.active_at) >= self.idle {
+                return false;
             }
-        }
+            if let Some(deadline) = mapping.active_at.checked_add(self.idle) {
+                next = Some(next.map_or(deadline, |at: Instant| at.min(deadline)));
+            }
+            true
+        });
+        self.sweep_at = next;
     }
 
     pub fn retain(&mut self, mut keep: impl FnMut(&MappingKey<E>, &V) -> bool) {
@@ -111,16 +134,6 @@ impl<E: Eq + Hash, V> FullConeNat<E, V> {
 
     pub fn drain(&mut self) -> impl Iterator<Item = V> + '_ {
         self.entries.drain().map(|(_, mapping)| mapping.path)
-    }
-
-    fn expire(&mut self, now: Instant) {
-        if self.sweep_at.is_some_and(|next| now < next) && self.entries.len() < self.capacity {
-            return;
-        }
-        self.sweep_at = now.checked_add(Duration::from_secs(1));
-        let idle = self.idle;
-        self.entries
-            .retain(|_, mapping| now.saturating_duration_since(mapping.active_at) < idle);
     }
 }
 
@@ -149,6 +162,35 @@ mod tests {
             assert_eq!(path.len(), if *key == direct { 2 } else { 1 });
             true
         });
+    }
+
+    #[test]
+    fn full_table_checks_activity_at_the_deadline_before_recycling_a_mapping() {
+        let start = Instant::now();
+        let idle = Duration::from_secs(60);
+        let mut nat = FullConeNat::new(1, idle);
+        let key = MappingKey {
+            source: "192.0.2.1:12345".parse().unwrap(),
+            egress: 1,
+        };
+        let other = MappingKey { egress: 2, ..key };
+        nat.path(key, start, || Ok::<_, ()>(1)).unwrap();
+        let before = start + idle - Duration::from_millis(1);
+        let result =
+            nat.path_with_activity(other, before, |_| panic!("early sweep"), || Ok::<_, ()>(2));
+        assert!(matches!(result, Err(MappingError::Capacity)));
+        let result = nat.path_with_activity(other, start + idle, |_| true, || Ok::<_, ()>(2));
+        assert!(matches!(result, Err(MappingError::Capacity)));
+        nat.receive(start + idle * 2, |_, _| true);
+        assert_eq!(
+            *nat.path(key, start + idle * 2, || Ok::<_, ()>(3)).unwrap(),
+            1
+        );
+        assert_eq!(
+            *nat.path(other, start + idle * 3, || Ok::<_, ()>(2))
+                .unwrap(),
+            2
+        );
     }
 
     #[test]
