@@ -550,9 +550,7 @@ pub(crate) fn rose_button(
     } else {
         Sense::hover()
     };
-    let height =
-        236.0 + theme::space::XL * super::connection_spacing(ui.ctx().content_rect().height());
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(240.0, height), sense);
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(240.0, 260.0), sense);
     response.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, label));
     let center = egui::pos2(rect.center().x, rect.top() + 105.0);
     let label_center = egui::pos2(center.x, rect.top() + 218.0);

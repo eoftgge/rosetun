@@ -55,4 +55,6 @@ pub(crate) use swatches::{Swatch, swatches};
 pub(crate) use tag::text_chip;
 pub(crate) use text_field::{TextField, code_area, field_height, field_row};
 pub(crate) use toggle::{toggle, toggle_row, toggle_row_with_detail};
-pub(crate) use transitions::{appear, appear_progress, reveal, reveal_progress, show_modal};
+pub(crate) use transitions::{
+    appear, appear_progress, reveal, reveal_full, reveal_progress, show_modal,
+};

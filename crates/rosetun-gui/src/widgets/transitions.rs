@@ -47,6 +47,27 @@ pub(crate) fn reveal<R>(
     progress: f32,
     add: impl FnOnce(&mut egui::Ui) -> R,
 ) -> Option<R> {
+    reveal_section(ui, id, progress, true, add)
+}
+
+/// Bounded sections must reserve the same height in sizing and visible passes,
+/// even when the bottom of the section is outside the viewport.
+pub(crate) fn reveal_full<R>(
+    ui: &mut egui::Ui,
+    id: egui::Id,
+    progress: f32,
+    add: impl FnOnce(&mut egui::Ui) -> R,
+) -> Option<R> {
+    reveal_section(ui, id, progress, false, add)
+}
+
+fn reveal_section<R>(
+    ui: &mut egui::Ui,
+    id: egui::Id,
+    progress: f32,
+    limit_to_viewport: bool,
+    add: impl FnOnce(&mut egui::Ui) -> R,
+) -> Option<R> {
     if progress <= 0.0 {
         return None;
     }
@@ -58,7 +79,9 @@ pub(crate) fn reveal<R>(
     let visible_room = ui.clip_rect().bottom() - top;
     // Grow slightly past the viewport bottom so a card's bottom border clears
     // the visible edge before `progress == 1.0` expands any off-screen tail.
-    let room = if visible_room > 0.0 {
+    let room = if !limit_to_viewport {
+        f32::INFINITY
+    } else if visible_room > 0.0 {
         visible_room + 64.0
     } else {
         visible_room
@@ -83,7 +106,12 @@ pub(crate) fn reveal<R>(
         let actual_shown = motion::reveal_height(full, progress, room);
         rect.max.y = rect.max.y.min(rect.top() + actual_shown);
     }
+    let gap = ui.spacing().item_spacing.y;
+    if !limit_to_viewport {
+        ui.spacing_mut().item_spacing.y = gap * progress;
+    }
     ui.advance_cursor_after_rect(rect);
+    ui.spacing_mut().item_spacing.y = gap;
     Some(inner)
 }
 

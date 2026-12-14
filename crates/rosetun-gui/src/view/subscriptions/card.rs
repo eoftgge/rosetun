@@ -591,9 +591,8 @@ pub(super) fn server_rows(
                         } else {
                             tr!("favorite-add")
                         };
-                        let enabled = state.config_ready
-                            && !state.subscriptions.saving_favorites
-                            && !state.subscriptions.favorites_unavailable;
+                        let enabled =
+                            state.config_ready && !state.subscriptions.favorites_unavailable;
                         let progress = widgets::reveal_progress(
                             ui.ctx(),
                             ui.scope_id().with("favorite"),
@@ -611,6 +610,7 @@ pub(super) fn server_rows(
                             )
                         });
                         if star.clicked() {
+                            ui.ctx().request_repaint();
                             actions.push(Action::Subscriptions(
                                 crate::state::SubscriptionsAction::ToggleFavorite(
                                     subscription.id.clone(),

@@ -271,6 +271,44 @@ mod tests {
     }
 
     #[test]
+    fn opening_routes_near_the_bottom_finishes_without_a_height_jump() {
+        let mut state = state(true, Some(delays()));
+        state.config.interface.reduce_motion = false;
+        let ctx = egui::Context::default();
+        theme::apply(&ctx);
+        let mut heights = Vec::new();
+        for frame in 0..22 {
+            let mut raw = input(960.0, 640.0);
+            raw.time = Some(f64::from(frame) / 60.0);
+            let mut height = 0.0;
+            let mut output = ctx.run_ui(raw, |ui| {
+                ui.data_mut(|data| {
+                    data.insert_temp(egui::Id::unique("routing_details"), frame >= 3)
+                });
+                let mut clip = ui.clip_rect();
+                clip.max.y = clip.top() + 180.0;
+                ui.set_clip_rect(clip);
+                height = ui
+                    .scope(|ui| {
+                        control_cards(ui, &state, &mut Vec::new());
+                    })
+                    .response
+                    .rect
+                    .height();
+            });
+            output.textures_delta.clear();
+            heights.push(height);
+        }
+        assert!(heights[21] > heights[2] + 60.0, "{heights:?}");
+        assert!(
+            heights[13..]
+                .windows(2)
+                .all(|pair| (pair[1] - pair[0]).abs() <= 8.0),
+            "{heights:?}"
+        );
+    }
+
+    #[test]
     fn card_appears_only_with_exits_in_the_session() {
         let (shown, texts, _) = render(&state(false, None), 960.0);
         assert!(!shown);

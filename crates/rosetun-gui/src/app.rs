@@ -989,6 +989,9 @@ impl App {
         if let Some(job) = self.state.take_keep_apply() {
             self.dispatch(job);
         }
+        if let Some(job) = self.state.take_favorites_save() {
+            self.dispatch(job);
+        }
         if let Some(job) = self.state.take_leave_apply() {
             self.dispatch(job);
         }

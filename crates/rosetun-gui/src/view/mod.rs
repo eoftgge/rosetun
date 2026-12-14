@@ -23,20 +23,10 @@ use crate::errors;
 use crate::state::{Action, Screen, SettingsSection, State};
 use crate::{theme, widgets};
 
-const STACKED_CONNECTION_HEIGHT: f32 = 780.0;
-
-fn connection_spacing(height: f32) -> f32 {
-    // Grow both margins and the space under the rose only as the window gains room.
-    let range = 3.0 * (theme::space::XXL - theme::space::S);
-    ((height - STACKED_CONNECTION_HEIGHT) / range).clamp(0.0, 1.0)
-}
-
 pub(crate) fn connection_margin(height: f32) -> f32 {
-    egui::lerp(
-        theme::space::S..=theme::space::XXL,
-        connection_spacing(height),
-    )
-    .floor()
+    (theme::space::S + (height - 640.0) / 2.0)
+        .clamp(theme::space::S, theme::space::XXL)
+        .floor()
 }
 
 pub(crate) fn show(ui: &mut egui::Ui, state: &mut State) -> Vec<Action> {

@@ -340,7 +340,8 @@ pub(crate) enum UpdateOutcome {
 pub(crate) struct SubscriptionsState {
     pub(crate) favorites: crate::favorites::Favorites,
     pub(crate) favorites_unavailable: bool,
-    pub(crate) saving_favorites: bool,
+    favorites_before_save: Option<crate::favorites::Favorites>,
+    favorites_dirty: bool,
     pub(crate) search: String,
     pub(crate) sort_by_delay: bool,
     pub(crate) collapsed: bool,
@@ -474,6 +475,16 @@ impl State {
             && !self.operations.moving_subscription
     }
 
+    pub(crate) fn take_favorites_save(&mut self) -> Option<Job> {
+        let panel = &mut self.subscriptions;
+        if !std::mem::take(&mut panel.favorites_dirty) {
+            return None;
+        }
+        Some(Job::Subscriptions(
+            crate::state::SubscriptionsJob::SaveFavorites(panel.favorites.clone()),
+        ))
+    }
+
     pub(super) fn reconcile_subscriptions(&mut self) {
         if !self.subscriptions.initialized && !self.config.subscriptions.is_empty() {
             self.subscriptions.initialized = true;
@@ -579,11 +590,18 @@ impl State {
             WorkerEvent::Subscriptions(crate::worker::SubscriptionsEvent::FavoritesSaved(
                 saved,
             )) => {
-                self.subscriptions.saving_favorites = false;
-                if let Some(items) = saved {
-                    self.subscriptions.favorites = items;
-                } else {
-                    self.operation_error = Some(tr!("favorites-error"));
+                let panel = &mut self.subscriptions;
+                if let Some(before) = panel.favorites_before_save.take() {
+                    if let Some(items) = saved {
+                        if items != panel.favorites {
+                            panel.favorites_before_save = Some(items);
+                            panel.favorites_dirty = true;
+                        }
+                    } else {
+                        panel.favorites = before;
+                        self.reconcile_subscriptions();
+                        self.operation_error = Some(tr!("favorites-error"));
+                    }
                 }
             }
             WorkerEvent::Subscriptions(crate::worker::SubscriptionsEvent::Add(result)) => {
@@ -732,7 +750,6 @@ impl State {
             }
             Action::Subscriptions(crate::state::SubscriptionsAction::ToggleFavorite(id, node)) => {
                 if self.config_ready
-                    && !self.subscriptions.saving_favorites
                     && !self.subscriptions.favorites_unavailable
                     && self
                         .config
@@ -740,15 +757,16 @@ impl State {
                         .iter()
                         .any(|sub| sub.id == id && sub.node(&node).is_some())
                 {
-                    let mut items = self.subscriptions.favorites.clone();
-                    let key = (id, node);
-                    if !items.remove(&key) {
-                        items.insert(key);
+                    let panel = &mut self.subscriptions;
+                    if panel.favorites_before_save.is_none() {
+                        panel.favorites_before_save = Some(panel.favorites.clone());
+                        panel.favorites_dirty = true;
                     }
-                    self.subscriptions.saving_favorites = true;
-                    return Some(Job::Subscriptions(
-                        crate::state::SubscriptionsJob::SaveFavorites(items),
-                    ));
+                    let key = (id, node);
+                    if !panel.favorites.remove(&key) {
+                        panel.favorites.insert(key);
+                    }
+                    return self.take_favorites_save();
                 }
             }
             Action::Subscriptions(crate::state::SubscriptionsAction::ToggleExpanded(id)) => {

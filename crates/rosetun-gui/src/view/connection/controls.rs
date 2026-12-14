@@ -9,7 +9,7 @@ pub(super) fn control_cards(ui: &mut egui::Ui, state: &State, actions: &mut Vec<
     let has_exits = progress > 0.0 && !state.session_exit_rows().is_empty();
     let show_exits = |ui: &mut egui::Ui, actions: &mut Vec<Action>| {
         let id = egui::Id::unique("home_exits").with(ui.is_sizing_pass());
-        widgets::reveal(ui, id, progress, |ui| {
+        widgets::reveal_full(ui, id, progress, |ui| {
             ui.multiply_opacity(progress);
             exits_card(ui, state, actions);
         });
@@ -62,32 +62,8 @@ fn protection_card(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>, 
     widgets::card_frame().show(ui, |ui| {
         ui.set_min_width(ui.available_width());
         ui.set_min_height((height - widgets::card_chrome_height()).max(0.0));
+        ui.colored_label(theme::palette().text_dim, tr!("protection"));
         let lockdown = state.lockdown_active();
-        egui::Sides::new().shrink_left().show(
-            ui,
-            |ui| {
-                ui.colored_label(theme::palette().text_dim, tr!("protection"));
-            },
-            |ui| {
-                if state.visible_status().is_some()
-                    && state.helper_available
-                    && (!state.lockdown_unavailable() || lockdown)
-                {
-                    let label = if lockdown {
-                        tr!("home-lockdown-on")
-                    } else {
-                        tr!("home-lockdown-off")
-                    };
-                    if widgets::link(ui, &label, true).clicked() {
-                        actions.push(Action::Settings(
-                            crate::state::SettingsAction::OpenSettingsSection(
-                                SettingsSection::Connection,
-                            ),
-                        ));
-                    }
-                }
-            },
-        );
         let unavailable = state.kill_switch_unavailable();
         let mut kill_switch = !unavailable && (state.config.settings.kill_switch || lockdown);
         let dim = theme::palette().text_dim;
@@ -267,7 +243,7 @@ fn rule_preview(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>, max
     if count > 0 || exits > 0 {
         let summary_progress = 1.0 - routing_progress(ui, state);
         let summary_id = egui::Id::unique("home_summary").with(ui.is_sizing_pass());
-        widgets::reveal(ui, summary_id, summary_progress, |ui| {
+        widgets::reveal_full(ui, summary_id, summary_progress, |ui| {
             ui.multiply_opacity(summary_progress);
             let summary = tr!(
                 "routing-summary",
@@ -302,12 +278,13 @@ fn rule_preview(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>, max
             .clicked()
         {
             ui.data_mut(|data| data.insert_temp(egui::Id::unique("routing_details"), !expanded));
+            ui.ctx().request_repaint();
         }
     }
     if let Some(rules) = active.filter(|_| count > 0) {
         let progress = routing_progress(ui, state);
         let id = egui::Id::unique("home_rules").with(ui.is_sizing_pass());
-        widgets::reveal(ui, id, progress, |ui| {
+        widgets::reveal_full(ui, id, progress, |ui| {
             ui.multiply_opacity(progress);
             let mut enabled = rules.rules.iter().filter(|rule| rule.enabled);
             for rule in enabled.by_ref().take(max_rules) {

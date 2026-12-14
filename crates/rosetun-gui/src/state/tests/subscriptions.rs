@@ -21,7 +21,7 @@ fn server_panel_preserves_manual_collapse_and_reveals_the_active_server() {
 }
 
 #[test]
-fn favorite_changes_wait_for_storage_and_ignore_missing_nodes() {
+fn favorite_changes_are_immediate_and_coalesce_while_saving() {
     let mut state = state_for_auto_connect();
     let key = (SubscriptionId::new("1"), NodeId::new("node"));
     let toggle = || {
@@ -35,11 +35,25 @@ fn favorite_changes_wait_for_storage_and_ignore_missing_nodes() {
         panic!("favorite must be saved");
     };
     assert!(items.contains(&key));
+    assert!(state.subscriptions.favorites.contains(&key));
     assert!(state.act(toggle()).is_none());
+    assert!(state.subscriptions.favorites.is_empty());
     state.reduce(WorkerEvent::Subscriptions(
         crate::worker::SubscriptionsEvent::FavoritesSaved(Some(items)),
     ));
+    assert!(state.subscriptions.favorites.is_empty());
+    let Some(Job::Subscriptions(SubscriptionsJob::SaveFavorites(latest))) =
+        state.take_favorites_save()
+    else {
+        panic!("save the latest selection after the first write");
+    };
+    assert!(latest.is_empty());
+    assert!(state.take_favorites_save().is_none());
+    state.reduce(WorkerEvent::Subscriptions(
+        crate::worker::SubscriptionsEvent::FavoritesSaved(None),
+    ));
     assert!(state.subscriptions.favorites.contains(&key));
+    assert!(state.operation_error.is_some());
     state.config.subscriptions.clear();
     state.reconcile_subscriptions();
     assert!(state.subscriptions.favorites.is_empty());
@@ -83,7 +97,7 @@ fn server_panel_moves_the_home_content_and_respects_reduced_motion() {
         let center = |texts: crate::test_ui::Texts| {
             texts
                 .into_iter()
-                .find(|(text, _)| *text == tr!("details"))
+                .find(|(text, _)| *text == tr!("external-ip"))
                 .unwrap()
                 .1
                 .center()
@@ -100,7 +114,7 @@ fn server_panel_moves_the_home_content_and_respects_reduced_motion() {
         let first = center(screen.run(Vec::new(), &mut draw));
         let middle = center(screen.run(Vec::new(), &mut draw));
         let end = center(screen.settle(&mut draw));
-        assert!((start - end - 130.0).abs() < 2.0, "{start} {end}");
+        assert!((start - end - 260.0).abs() < 2.0, "{start} {end}");
         if reduced {
             assert_eq!(first, end);
         } else {
@@ -149,36 +163,23 @@ fn connection_layout_and_server_search_fit_desktop_windows() {
                         .unwrap_or_else(|| panic!("missing {name}: {texts:?}"))
                         .1
                 };
-                let details = find(tr!("details"));
-                if size.y > 740.0 {
-                    let traffic = texts
-                        .iter()
-                        .filter(|(text, _)| *text == tr!("traffic"))
-                        .map(|(_, rect)| *rect)
-                        .find(|rect| rect.top() > 100.0)
-                        .unwrap();
-                    let delay = find(tr!("delay"));
-                    let ip = find(tr!("external-ip"));
-                    assert!(
-                        (delay.center().x - details.center().x).abs() < 2.0,
-                        "{delay:?} {details:?}"
-                    );
-                    assert!(
-                        (traffic.center().x + ip.center().x - 2.0 * delay.center().x).abs() < 3.0
-                    );
-                    assert!((traffic.center().y - ip.center().y).abs() < 1.0);
-                }
+                let traffic = texts
+                    .iter()
+                    .filter(|(text, _)| *text == tr!("traffic"))
+                    .map(|(_, rect)| *rect)
+                    .find(|rect| rect.top() > 100.0)
+                    .unwrap();
+                let delay = find(tr!("delay"));
+                let ip = find(tr!("external-ip"));
+                let protocol = find(tr!("protocol"));
                 let protection = find(tr!("protection"));
                 assert!(
-                    details.bottom() < protection.top() && protection.bottom() < size.y,
-                    "{size:?}: {details:?} {protection:?}"
+                    ip.right() < delay.left() && traffic.right() < protocol.left(),
+                    "{size:?}: {ip:?} {delay:?} {traffic:?} {protocol:?}"
                 );
-                if size.y > 740.0 {
-                    assert!(
-                        (details.center().x - (size.x + 316.0) / 2.0).abs() < 6.0,
-                        "{size:?}: {details:?}"
-                    );
-                }
+                assert!((ip.left() - traffic.left()).abs() <= 1.0);
+                assert!((delay.left() - protocol.left()).abs() <= 1.0);
+                assert!(protocol.bottom() < protection.top());
                 let shapes = screen.paint(Vec::new(), |ui| {
                     crate::view::show(ui, &mut state);
                 });
