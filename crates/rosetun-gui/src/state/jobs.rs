@@ -137,6 +137,7 @@ pub(crate) enum ListsJob {
 }
 
 pub(crate) enum SubscriptionsJob {
+    SaveFavorites(crate::favorites::Favorites),
     Add {
         input: String,
         options: AddOptions,

@@ -5,13 +5,23 @@ use crate::rules::RuleCaption;
 use crate::state::SettingsSection;
 
 pub(super) fn control_cards(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) {
-    let has_exits = !state.session_exit_rows().is_empty();
+    let progress = routing_progress(ui, state);
+    let has_exits = progress > 0.0 && !state.session_exit_rows().is_empty();
+    let show_exits = |ui: &mut egui::Ui, actions: &mut Vec<Action>| {
+        let id = egui::Id::unique("home_exits").with(ui.is_sizing_pass());
+        widgets::reveal(ui, id, progress, |ui| {
+            ui.multiply_opacity(progress);
+            exits_card(ui, state, actions);
+        });
+    };
     let max_rules = if has_exits { 5 } else { 2 };
     if ui.available_width() < 520.0 {
         protection_card(ui, state, actions, 0.0);
         ui.add_space(theme::SECTION_GAP);
         rules_card(ui, state, actions, 0.0, 2);
-        exits_card(ui, state, actions);
+        if has_exits {
+            show_exits(ui, actions);
+        }
         return;
     }
     ui.scope(|ui| {
@@ -24,7 +34,9 @@ pub(super) fn control_cards(ui: &mut egui::Ui, state: &State, actions: &mut Vec<
                     .invisible(),
             );
             protection_card(&mut left, state, &mut Vec::new(), 0.0);
-            exits_card(&mut left, state, &mut Vec::new());
+            if has_exits {
+                show_exits(&mut left, &mut Vec::new());
+            }
             let left_height = left.min_rect().height();
             let mut right = columns[1].new_child(
                 egui::UiBuilder::new()
@@ -34,10 +46,10 @@ pub(super) fn control_cards(ui: &mut egui::Ui, state: &State, actions: &mut Vec<
             );
             rules_card(&mut right, state, &mut Vec::new(), 0.0, max_rules);
             let right_height = right.min_rect().height();
-            let height = left_height.max(right_height);
+            let height = left_height.max(right_height).ceil();
             if has_exits {
                 protection_card(&mut columns[0], state, actions, 0.0);
-                exits_card(&mut columns[0], state, actions);
+                show_exits(&mut columns[0], actions);
             } else {
                 protection_card(&mut columns[0], state, actions, height);
             }
@@ -50,8 +62,32 @@ fn protection_card(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>, 
     widgets::card_frame().show(ui, |ui| {
         ui.set_min_width(ui.available_width());
         ui.set_min_height((height - widgets::card_chrome_height()).max(0.0));
-        ui.colored_label(theme::palette().text_dim, tr!("protection"));
         let lockdown = state.lockdown_active();
+        egui::Sides::new().shrink_left().show(
+            ui,
+            |ui| {
+                ui.colored_label(theme::palette().text_dim, tr!("protection"));
+            },
+            |ui| {
+                if state.visible_status().is_some()
+                    && state.helper_available
+                    && (!state.lockdown_unavailable() || lockdown)
+                {
+                    let label = if lockdown {
+                        tr!("home-lockdown-on")
+                    } else {
+                        tr!("home-lockdown-off")
+                    };
+                    if widgets::link(ui, &label, true).clicked() {
+                        actions.push(Action::Settings(
+                            crate::state::SettingsAction::OpenSettingsSection(
+                                SettingsSection::Connection,
+                            ),
+                        ));
+                    }
+                }
+            },
+        );
         let unavailable = state.kill_switch_unavailable();
         let mut kill_switch = !unavailable && (state.config.settings.kill_switch || lockdown);
         let dim = theme::palette().text_dim;
@@ -205,33 +241,89 @@ fn rules_card(
     });
 }
 
+fn routing_expanded(ui: &egui::Ui) -> bool {
+    ui.data(|data| {
+        data.get_temp::<bool>(egui::Id::unique("routing_details"))
+            .unwrap_or_default()
+    })
+}
+
+fn routing_progress(ui: &egui::Ui, state: &State) -> f32 {
+    widgets::reveal_progress(
+        ui.ctx(),
+        egui::Id::unique("routing_open"),
+        routing_expanded(ui),
+        state.config.interface.reduce_motion,
+    )
+}
+
 fn rule_preview(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>, max_rules: usize) {
-    if let Some(rules) = state.config.active_rules() {
-        let mut enabled = rules.rules.iter().filter(|rule| rule.enabled);
-        let mut shown = 0;
-        for rule in enabled.by_ref().take(max_rules) {
-            shown += 1;
-            rule_row(ui, state, rule);
+    let expanded = routing_expanded(ui);
+    let active = state.config.active_rules();
+    let count = active.map_or(0, |set| {
+        set.rules.iter().filter(|rule| rule.enabled).count()
+    });
+    let exits = state.session_exit_rows().len();
+    if count > 0 || exits > 0 {
+        let summary_progress = 1.0 - routing_progress(ui, state);
+        let summary_id = egui::Id::unique("home_summary").with(ui.is_sizing_pass());
+        widgets::reveal(ui, summary_id, summary_progress, |ui| {
+            ui.multiply_opacity(summary_progress);
+            let summary = tr!(
+                "routing-summary",
+                rules = count.to_string(),
+                exits = exits.to_string()
+            );
+            ui.label(
+                RichText::new(summary)
+                    .small()
+                    .color(theme::palette().text_muted),
+            );
+        });
+        let caption = if expanded {
+            tr!("hide-details")
+        } else {
+            tr!("routing-preview")
+        };
+        if ui
+            .scope_builder(
+                egui::UiBuilder::new().layout(egui::Layout::top_down(egui::Align::Min)),
+                |ui| {
+                    let text = ui.painter().layout_no_wrap(
+                        caption.clone(),
+                        egui::TextStyle::Small.resolve(ui.style()),
+                        theme::palette().accent_light,
+                    );
+                    ui.set_max_width(text.size().x.ceil().min(ui.available_width()));
+                    widgets::link(ui, &caption, true)
+                },
+            )
+            .inner
+            .clicked()
+        {
+            ui.data_mut(|data| data.insert_temp(egui::Id::unique("routing_details"), !expanded));
         }
-        if shown == 0 {
-            ui.add(
-                egui::Label::new(
-                    RichText::new(tr!("no-rules-yet"))
+    }
+    if let Some(rules) = active.filter(|_| count > 0) {
+        let progress = routing_progress(ui, state);
+        let id = egui::Id::unique("home_rules").with(ui.is_sizing_pass());
+        widgets::reveal(ui, id, progress, |ui| {
+            ui.multiply_opacity(progress);
+            let mut enabled = rules.rules.iter().filter(|rule| rule.enabled);
+            for rule in enabled.by_ref().take(max_rules) {
+                rule_row(ui, state, rule);
+            }
+            let remaining = enabled.count();
+            if remaining > 0 {
+                ui.label(
+                    RichText::new(i18n::more_rules(remaining))
                         .small()
                         .color(theme::palette().text_dim),
-                )
-                .wrap(),
-            );
-        }
-        let remaining = enabled.count();
-        if remaining > 0 {
-            ui.label(
-                RichText::new(i18n::more_rules(remaining))
-                    .small()
-                    .color(theme::palette().text_dim),
-            );
-        }
-    } else {
+                );
+            }
+        });
+    }
+    if count == 0 && exits == 0 {
         ui.add(
             egui::Label::new(
                 RichText::new(tr!("no-rules-yet"))
@@ -574,6 +666,7 @@ mod tests {
         column: f32,
         events: Vec<egui::Event>,
     ) -> Frame {
+        ctx.data_mut(|data| data.insert_temp(egui::Id::unique("routing_details"), true));
         let mut actions = Vec::new();
         let mut output = ctx.run_ui(
             egui::RawInput {
@@ -724,7 +817,11 @@ mod tests {
             let mut state = state(EXIT_NAME);
             state.config.interface.reduce_motion = reduced;
             let mut screen = crate::test_ui::TestScreen::new(egui::vec2(960.0, 640.0));
-            let before = screen.settle(|ui| control_cards(ui, &state, &mut Vec::new()));
+            let summary = screen.settle(|ui| control_cards(ui, &state, &mut Vec::new()));
+            assert!(!summary.iter().any(|(text, _)| text == "example.com"));
+            let before = screen.click_text(&tr!("routing-preview"), |ui| {
+                control_cards(ui, &state, &mut Vec::new());
+            });
             assert!(before.iter().any(|(text, _)| text == "example.com"));
 
             state.config.active_rule_set = None;
@@ -929,7 +1026,10 @@ mod tests {
                         let [left, right] = frame.cards[frame.cards.len() - 2..] else {
                             panic!("{place}: two cards expected");
                         };
-                        assert!((left.height() - right.height()).abs() < 0.5, "{place}");
+                        assert!(
+                            (left.height() - right.height()).abs() < 0.5,
+                            "{place} {left:?} {right:?}"
+                        );
                     }
                 }
             });

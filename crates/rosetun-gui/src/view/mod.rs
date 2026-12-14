@@ -23,6 +23,22 @@ use crate::errors;
 use crate::state::{Action, Screen, SettingsSection, State};
 use crate::{theme, widgets};
 
+const STACKED_CONNECTION_HEIGHT: f32 = 780.0;
+
+fn connection_spacing(height: f32) -> f32 {
+    // Grow both margins and the space under the rose only as the window gains room.
+    let range = 3.0 * (theme::space::XXL - theme::space::S);
+    ((height - STACKED_CONNECTION_HEIGHT) / range).clamp(0.0, 1.0)
+}
+
+pub(crate) fn connection_margin(height: f32) -> f32 {
+    egui::lerp(
+        theme::space::S..=theme::space::XXL,
+        connection_spacing(height),
+    )
+    .floor()
+}
+
 pub(crate) fn show(ui: &mut egui::Ui, state: &mut State) -> Vec<Action> {
     let mut actions = Vec::new();
     let narrow = ui.available_width() < 800.0;
@@ -42,8 +58,16 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &mut State) -> Vec<Action> {
         )
         .show(ui, |ui| header::show(ui, state, &mut actions));
     if state.screen == Screen::Connection {
+        let collapsed = state.subscriptions.collapsed;
+        let progress = widgets::reveal_progress(
+            ui.ctx(),
+            egui::Id::unique("server_panel"),
+            !collapsed,
+            state.config.interface.reduce_motion,
+        );
+        let full = if narrow { 256.0 } else { 316.0 };
         egui::Panel::left("subscriptions")
-            .exact_size(if narrow { 240.0 } else { 316.0 })
+            .exact_size(egui::lerp(56.0..=full, progress))
             .resizable(false)
             .frame(
                 egui::Frame::new()
@@ -61,7 +85,20 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &mut State) -> Vec<Action> {
             )
             .show(ui, |ui| {
                 widgets::appear(ui, screen_shown, |ui| {
-                    subscriptions::show(ui, state, &mut actions);
+                    if progress <= 0.0 {
+                        subscriptions::panel_toggle(ui, state);
+                    } else {
+                        // Keep server rows at their final width as the panel opens.
+                        let mut bounds = ui.available_rect_before_wrap();
+                        let mut clip = ui.clip_rect();
+                        clip.max.x = clip.right().min(bounds.right() + theme::space::S);
+                        bounds.max.x = bounds.left() + full
+                            - 2.0 * (theme::space::L + theme::stroke::HAIRLINE);
+                        let mut panel = ui.new_child(egui::UiBuilder::new().max_rect(bounds));
+                        panel.set_clip_rect(clip);
+                        panel.multiply_opacity(progress);
+                        subscriptions::show(&mut panel, state, &mut actions);
+                    }
                 });
             });
     }
@@ -92,6 +129,11 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &mut State) -> Vec<Action> {
     } else {
         theme::space::XXL
     };
+    let vertical = if state.screen == Screen::Connection {
+        connection_margin(ui.ctx().content_rect().height())
+    } else {
+        theme::space::XXL
+    };
     egui::CentralPanel::default()
         .frame(
             egui::Frame::new()
@@ -99,8 +141,8 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &mut State) -> Vec<Action> {
                 .inner_margin(egui::Margin {
                     left: theme::margin::side(side),
                     right: theme::margin::side(side),
-                    top: theme::margin::side(theme::space::XXL),
-                    bottom: theme::margin::side(theme::space::XXL),
+                    top: theme::margin::side(vertical),
+                    bottom: theme::margin::side(vertical),
                 }),
         )
         .show(ui, |ui| {

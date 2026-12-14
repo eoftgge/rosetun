@@ -338,6 +338,13 @@ pub(crate) enum UpdateOutcome {
 
 #[derive(Default)]
 pub(crate) struct SubscriptionsState {
+    pub(crate) favorites: crate::favorites::Favorites,
+    pub(crate) favorites_unavailable: bool,
+    pub(crate) saving_favorites: bool,
+    pub(crate) search: String,
+    pub(crate) sort_by_delay: bool,
+    pub(crate) collapsed: bool,
+    initialized: bool,
     next_auto_update_check: u64,
     auto_update_attempts: HashMap<SubscriptionId, u64>,
     list_auto_update_attempts: HashMap<ListId, u64>,
@@ -468,6 +475,23 @@ impl State {
     }
 
     pub(super) fn reconcile_subscriptions(&mut self) {
+        if !self.subscriptions.initialized && !self.config.subscriptions.is_empty() {
+            self.subscriptions.initialized = true;
+            if let [only] = self.config.subscriptions.as_slice() {
+                self.subscriptions.expanded.insert(only.id.clone());
+            }
+        }
+        if !self.subscriptions.favorites.is_empty() {
+            let nodes: BTreeSet<_> = self
+                .config
+                .subscriptions
+                .iter()
+                .flat_map(|sub| sub.nodes.iter().map(move |node| (&sub.id, &node.id)))
+                .collect();
+            self.subscriptions
+                .favorites
+                .retain(|(id, node)| nodes.contains(&(id, node)));
+        }
         self.subscriptions
             .expanded
             .retain(|id| self.config.subscriptions.iter().any(|sub| &sub.id == id));
@@ -550,6 +574,16 @@ impl State {
                             dialog.config_file_error = Some(error);
                         }
                     }
+                }
+            }
+            WorkerEvent::Subscriptions(crate::worker::SubscriptionsEvent::FavoritesSaved(
+                saved,
+            )) => {
+                self.subscriptions.saving_favorites = false;
+                if let Some(items) = saved {
+                    self.subscriptions.favorites = items;
+                } else {
+                    self.operation_error = Some(tr!("favorites-error"));
                 }
             }
             WorkerEvent::Subscriptions(crate::worker::SubscriptionsEvent::Add(result)) => {
@@ -677,6 +711,8 @@ impl State {
     pub(super) fn act_subscriptions(&mut self, action: Action) -> Option<Job> {
         match action {
             Action::Subscriptions(crate::state::SubscriptionsAction::RevealServer) => {
+                self.subscriptions.collapsed = false;
+                self.subscriptions.search.clear();
                 self.subscriptions.reveal = None;
                 if let Some((subscription, node)) = self.config.active_node() {
                     let id = subscription.id.clone();
@@ -693,6 +729,27 @@ impl State {
             #[cfg(any(windows, target_os = "linux", test))]
             Action::Subscriptions(crate::state::SubscriptionsAction::OpenLink(link)) => {
                 return self.open_link(link);
+            }
+            Action::Subscriptions(crate::state::SubscriptionsAction::ToggleFavorite(id, node)) => {
+                if self.config_ready
+                    && !self.subscriptions.saving_favorites
+                    && !self.subscriptions.favorites_unavailable
+                    && self
+                        .config
+                        .subscriptions
+                        .iter()
+                        .any(|sub| sub.id == id && sub.node(&node).is_some())
+                {
+                    let mut items = self.subscriptions.favorites.clone();
+                    let key = (id, node);
+                    if !items.remove(&key) {
+                        items.insert(key);
+                    }
+                    self.subscriptions.saving_favorites = true;
+                    return Some(Job::Subscriptions(
+                        crate::state::SubscriptionsJob::SaveFavorites(items),
+                    ));
+                }
             }
             Action::Subscriptions(crate::state::SubscriptionsAction::ToggleExpanded(id)) => {
                 if !self.subscriptions.expanded.remove(&id) {
@@ -1020,6 +1077,8 @@ impl State {
             .find(|existing| existing.url == opened.url)
         {
             let id = existing.id.clone();
+            self.subscriptions.collapsed = false;
+            self.subscriptions.search.clear();
             self.subscriptions.expanded.insert(id.clone());
             self.subscriptions.reveal_card = Some(id);
             return self.show_screen(Screen::Connection);

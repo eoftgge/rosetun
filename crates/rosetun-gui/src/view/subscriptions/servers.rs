@@ -12,6 +12,7 @@ const BADGE_PADDING: f32 = theme::space::M;
 /// What every row of one subscription card shares.
 #[derive(Clone, Copy)]
 pub(super) struct CardColumns {
+    pub(super) in_card: bool,
     pub(super) flags: bool,
     /// Width of the latency column once any server of the card has a check result.
     pub(super) ping_width: Option<f32>,
@@ -300,11 +301,12 @@ pub(super) fn server_row(
     } else {
         response
     };
-    if state
-        .subscriptions
-        .reveal
-        .as_ref()
-        .is_some_and(|(id, selected)| id == &subscription.id && selected == &node.id)
+    if columns.in_card
+        && state
+            .subscriptions
+            .reveal
+            .as_ref()
+            .is_some_and(|(id, selected)| id == &subscription.id && selected == &node.id)
     {
         response.scroll_to_me(Some(egui::Align::Center));
         actions.push(Action::Subscriptions(

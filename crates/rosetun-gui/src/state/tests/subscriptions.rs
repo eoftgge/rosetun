@@ -2,6 +2,220 @@ use super::super::subscriptions::{AUTO_UPDATE_CHECK, list_update_due, update_due
 use super::*;
 
 #[test]
+fn server_panel_preserves_manual_collapse_and_reveals_the_active_server() {
+    let mut state = state_for_auto_connect();
+    let id = SubscriptionId::new("1");
+    state.reconcile_subscriptions();
+    assert!(state.subscriptions.expanded.contains(&id));
+    state.act(Action::Subscriptions(SubscriptionsAction::ToggleExpanded(
+        id.clone(),
+    )));
+    state.reconcile_subscriptions();
+    assert!(!state.subscriptions.expanded.contains(&id));
+    state.subscriptions.search = "missing".into();
+    state.subscriptions.collapsed = true;
+    state.act(Action::Subscriptions(SubscriptionsAction::RevealServer));
+    assert!(state.subscriptions.expanded.contains(&id));
+    assert!(!state.subscriptions.collapsed);
+    assert!(state.subscriptions.search.is_empty());
+}
+
+#[test]
+fn favorite_changes_wait_for_storage_and_ignore_missing_nodes() {
+    let mut state = state_for_auto_connect();
+    let key = (SubscriptionId::new("1"), NodeId::new("node"));
+    let toggle = || {
+        Action::Subscriptions(SubscriptionsAction::ToggleFavorite(
+            key.0.clone(),
+            key.1.clone(),
+        ))
+    };
+    let Some(Job::Subscriptions(SubscriptionsJob::SaveFavorites(items))) = state.act(toggle())
+    else {
+        panic!("favorite must be saved");
+    };
+    assert!(items.contains(&key));
+    assert!(state.act(toggle()).is_none());
+    state.reduce(WorkerEvent::Subscriptions(
+        crate::worker::SubscriptionsEvent::FavoritesSaved(Some(items)),
+    ));
+    assert!(state.subscriptions.favorites.contains(&key));
+    state.config.subscriptions.clear();
+    state.reconcile_subscriptions();
+    assert!(state.subscriptions.favorites.is_empty());
+    assert!(state.act(toggle()).is_none());
+}
+
+#[test]
+fn server_search_and_latency_order_do_not_change_the_saved_selection() {
+    use eframe::egui;
+    let mut state = state_for_auto_connect();
+    let selected = state.config.active.clone();
+    let sub = &mut state.config.subscriptions[0];
+    let mut fast = sub.nodes[0].clone();
+    fast.id = NodeId::new("fast");
+    fast.name = "Test fast".to_owned();
+    sub.nodes.push(fast);
+    state.subscriptions.pings.insert(
+        (sub.id.clone(), NodeId::new("fast")),
+        PingResult::Works(Duration::from_millis(12)),
+    );
+    state.subscriptions.search = "TEST".into();
+    state.subscriptions.sort_by_delay = true;
+    let mut screen = crate::test_ui::TestScreen::new(egui::vec2(316.0, 640.0));
+    let shown = screen.settle(|ui| {
+        crate::view::subscriptions::show(ui, &mut state, &mut Vec::new());
+    });
+    let top = |name: &str| shown.iter().find(|(text, _)| text == name).unwrap().1.top();
+    assert!(top("Test fast") < top("Test"));
+    assert_eq!(state.config.subscriptions[0].nodes[0].name, "Test");
+    assert_eq!(state.config.active, selected);
+}
+
+#[test]
+fn server_panel_moves_the_home_content_and_respects_reduced_motion() {
+    use eframe::egui;
+    for reduced in [false, true] {
+        let mut state = state_for_auto_connect();
+        state.config.interface.reduce_motion = reduced;
+        state.reconcile_subscriptions();
+        let mut screen = crate::test_ui::TestScreen::new(egui::vec2(1442.0, 832.0));
+        let center = |texts: crate::test_ui::Texts| {
+            texts
+                .into_iter()
+                .find(|(text, _)| *text == tr!("details"))
+                .unwrap()
+                .1
+                .center()
+                .x
+        };
+        let mut draw = |ui: &mut egui::Ui| {
+            crate::view::show(ui, &mut state);
+        };
+        let start = center(screen.settle(&mut draw));
+        state.subscriptions.collapsed = true;
+        let mut draw = |ui: &mut egui::Ui| {
+            crate::view::show(ui, &mut state);
+        };
+        let first = center(screen.run(Vec::new(), &mut draw));
+        let middle = center(screen.run(Vec::new(), &mut draw));
+        let end = center(screen.settle(&mut draw));
+        assert!((start - end - 130.0).abs() < 2.0, "{start} {end}");
+        if reduced {
+            assert_eq!(first, end);
+        } else {
+            assert!(
+                [first, middle].iter().any(|&x| start > x && x > end),
+                "{start} {first} {middle} {end}"
+            );
+        }
+    }
+}
+
+#[test]
+fn connection_layout_and_server_search_fit_desktop_windows() {
+    use eframe::egui;
+    for language in [
+        crate::i18n::Language::English,
+        crate::i18n::Language::Russian,
+    ] {
+        crate::i18n::in_language(language, || {
+            for size in [
+                egui::vec2(960.0, 640.0),
+                egui::vec2(960.0, 780.0),
+                egui::vec2(1159.0, 795.0),
+                egui::vec2(1385.0, 795.0),
+                egui::vec2(1385.0, 800.0),
+                egui::vec2(1385.0, 848.0),
+                egui::vec2(1920.0, 1080.0),
+            ] {
+                let mut state = state_for_auto_connect();
+                state.config.interface.reduce_motion = true;
+                state.status.state = ConnectionState::Connected;
+                state.status.node = Some(NodeId::new("node"));
+                state.status.lockdown = true;
+                state.config.rule_sets.push(rule_set("main"));
+                state.config.active_rule_set = Some(RuleSetId::new("main"));
+                state.status_received = true;
+                state.reconcile_subscriptions();
+                let mut screen = crate::test_ui::TestScreen::new(size);
+                let texts = screen.settle(|ui| {
+                    crate::view::show(ui, &mut state);
+                });
+                let find = |name: String| {
+                    texts
+                        .iter()
+                        .find(|(text, _)| text == &name)
+                        .unwrap_or_else(|| panic!("missing {name}: {texts:?}"))
+                        .1
+                };
+                let details = find(tr!("details"));
+                if size.y > 740.0 {
+                    let traffic = texts
+                        .iter()
+                        .filter(|(text, _)| *text == tr!("traffic"))
+                        .map(|(_, rect)| *rect)
+                        .find(|rect| rect.top() > 100.0)
+                        .unwrap();
+                    let delay = find(tr!("delay"));
+                    let ip = find(tr!("external-ip"));
+                    assert!(
+                        (delay.center().x - details.center().x).abs() < 2.0,
+                        "{delay:?} {details:?}"
+                    );
+                    assert!(
+                        (traffic.center().x + ip.center().x - 2.0 * delay.center().x).abs() < 3.0
+                    );
+                    assert!((traffic.center().y - ip.center().y).abs() < 1.0);
+                }
+                let protection = find(tr!("protection"));
+                assert!(
+                    details.bottom() < protection.top() && protection.bottom() < size.y,
+                    "{size:?}: {details:?} {protection:?}"
+                );
+                if size.y > 740.0 {
+                    assert!(
+                        (details.center().x - (size.x + 316.0) / 2.0).abs() < 6.0,
+                        "{size:?}: {details:?}"
+                    );
+                }
+                let shapes = screen.paint(Vec::new(), |ui| {
+                    crate::view::show(ui, &mut state);
+                });
+                for title in [protection, find(tr!("rules-title"))] {
+                    let card = shapes
+                        .iter()
+                        .find_map(|shape| match shape {
+                            egui::Shape::Rect(rect)
+                                if rect.fill == crate::theme::palette().card
+                                    && rect.rect.contains(title.center()) =>
+                            {
+                                Some(rect.rect)
+                            }
+                            _ => None,
+                        })
+                        .expect("visible control card");
+                    let margin = crate::view::connection_margin(size.y);
+                    assert!(
+                        card.bottom() <= size.y - margin,
+                        "{language:?} {size:?}: {card:?}"
+                    );
+                }
+                state.subscriptions.search = "no match".into();
+                let texts = screen.settle(|ui| {
+                    crate::view::show(ui, &mut state);
+                });
+                assert!(
+                    texts
+                        .iter()
+                        .any(|(text, _)| *text == tr!("no-server-matches"))
+                );
+            }
+        });
+    }
+}
+
+#[test]
 fn reveal_server_opens_the_selected_subscription_and_clears_after_scroll() {
     let mut state = state_for_auto_connect();
     let id = SubscriptionId::new("1");

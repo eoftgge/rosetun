@@ -206,6 +206,7 @@ pub(crate) enum SubscriptionsAction {
     RevealServer,
     RevealDone,
     ToggleExpanded(SubscriptionId),
+    ToggleFavorite(SubscriptionId, NodeId),
     DropSubscription(SubscriptionId, usize),
     OpenAdd,
     #[cfg(any(windows, target_os = "linux", test))]

@@ -505,13 +505,41 @@ fn details(
     if subscription.nodes.is_empty() {
         ui.colored_label(theme::palette().text_dim, tr!("no-servers"));
     }
-    let show_flags = subscription
-        .nodes
+    server_rows(
+        ui,
+        state,
+        subscription,
+        subscription.nodes.iter().collect(),
+        true,
+        actions,
+    );
+}
+
+pub(super) fn server_rows(
+    ui: &mut egui::Ui,
+    state: &State,
+    subscription: &Subscription,
+    mut nodes: Vec<&Node>,
+    in_card: bool,
+    actions: &mut Vec<Action>,
+) {
+    if state.subscriptions.sort_by_delay {
+        nodes.sort_by_cached_key(|node| {
+            match state
+                .subscriptions
+                .pings
+                .get(&(subscription.id.clone(), node.id.clone()))
+            {
+                Some(PingResult::Answered(time) | PingResult::Works(time)) => *time,
+                _ => Duration::MAX,
+            }
+        });
+    }
+    let show_flags = nodes
         .iter()
         .any(|node| display::leading_flag(&node.name).0.is_some());
     let font = egui::TextStyle::Small.resolve(ui.style());
-    let ping_width = subscription
-        .nodes
+    let ping_width = nodes
         .iter()
         .filter_map(|node| {
             state
@@ -535,25 +563,68 @@ fn details(
         })
         .reduce(f32::max)
         .map(|width| width.max(70.0));
-    let xray_count = subscription
-        .nodes
+    let xray_count = nodes
         .iter()
         .filter(|node| rosetun_core::uses_xray(node, &state.config.settings))
         .count();
     let columns = CardColumns {
+        in_card,
         flags: show_flags,
         ping_width,
-        xray_badges: xray_badges(xray_count, subscription.nodes.len()),
+        xray_badges: xray_badges(xray_count, nodes.len()) || (!in_card && xray_count > 0),
     };
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.y = theme::space::XXS;
-        for node in &subscription.nodes {
+        for node in nodes {
             ui.push_id(node.id.as_str(), |ui| {
-                server_row(ui, state, subscription, node, columns, actions);
+                ui.allocate_ui_with_layout(
+                    egui::vec2(ui.available_width(), theme::SERVER_ROW),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| {
+                        ui.spacing_mut().item_spacing.x = theme::space::XXS;
+                        let selected = state
+                            .subscriptions
+                            .favorites
+                            .contains(&(subscription.id.clone(), node.id.clone()));
+                        let label = if selected {
+                            tr!("favorite-remove")
+                        } else {
+                            tr!("favorite-add")
+                        };
+                        let enabled = state.config_ready
+                            && !state.subscriptions.saving_favorites
+                            && !state.subscriptions.favorites_unavailable;
+                        let progress = widgets::reveal_progress(
+                            ui.ctx(),
+                            ui.scope_id().with("favorite"),
+                            selected,
+                            state.config.interface.reduce_motion,
+                        );
+                        let star = icons::icon_button(ui, Icon::Favorite { progress }, enabled)
+                            .on_hover_text(&label);
+                        star.widget_info(|| {
+                            egui::WidgetInfo::selected(
+                                egui::Role::CheckBox,
+                                enabled,
+                                selected,
+                                &label,
+                            )
+                        });
+                        if star.clicked() {
+                            actions.push(Action::Subscriptions(
+                                crate::state::SubscriptionsAction::ToggleFavorite(
+                                    subscription.id.clone(),
+                                    node.id.clone(),
+                                ),
+                            ));
+                        }
+                        server_row(ui, state, subscription, node, columns, actions);
+                    },
+                );
             });
         }
     });
-    if xray_count > 0 {
+    if in_card && xray_count > 0 {
         ui.add(egui::Label::new(
             RichText::new(tr!(
                 "xray-server-count",

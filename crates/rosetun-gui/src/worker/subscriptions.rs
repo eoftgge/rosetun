@@ -1,6 +1,15 @@
 use super::*;
 
 impl WorkerDispatcher {
+    pub(crate) fn save_favorites(&self, items: crate::favorites::Favorites) {
+        self.spawn_complete("rosetun-favorites", move |store| {
+            let saved = crate::favorites::save(store.path(), &items)
+                .ok()
+                .map(|()| items);
+            WorkerEvent::Subscriptions(SubscriptionsEvent::FavoritesSaved(saved))
+        });
+    }
+
     pub(crate) fn save_proxy(&self, id: Option<SubscriptionId>, node: Node) {
         self.spawn_complete("rosetun-save-proxy", move |store| {
             WorkerEvent::Subscriptions(SubscriptionsEvent::Add(rosetun_core::save_proxy(

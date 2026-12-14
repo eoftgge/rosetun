@@ -74,7 +74,7 @@ impl TestScreen {
         (texts, circles)
     }
 
-    fn paint(
+    pub(crate) fn paint(
         &mut self,
         events: Vec<egui::Event>,
         mut show: impl FnMut(&mut egui::Ui),

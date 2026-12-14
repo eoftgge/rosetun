@@ -18,7 +18,21 @@ mod servers;
 
 use card::subscription_card;
 
-pub(crate) fn show(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) {
+pub(super) fn panel_toggle(ui: &mut egui::Ui, state: &mut State) {
+    let collapsed = state.subscriptions.collapsed;
+    let label = if collapsed {
+        tr!("servers-expand")
+    } else {
+        tr!("servers-collapse")
+    };
+    let button = icons::icon_button(ui, Icon::Sidebar { collapsed }, true).on_hover_text(&label);
+    button.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
+    if button.clicked() {
+        state.subscriptions.collapsed = !collapsed;
+    }
+}
+
+pub(crate) fn show(ui: &mut egui::Ui, state: &mut State, actions: &mut Vec<Action>) {
     const FOOTER_HEIGHT: f32 = 92.0;
 
     egui::Panel::bottom("subscriptions_footer")
@@ -101,21 +115,80 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) 
         });
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = theme::space::S;
+        panel_toggle(ui, state);
         ui.label(
-            RichText::new(tr!("subscriptions-title"))
+            RichText::new(tr!("servers-heading"))
                 .color(theme::palette().text)
                 .font(theme::font::semibold(theme::font::BODY)),
         );
-        ui.label(
-            RichText::new(state.config.subscriptions.len().to_string())
-                .color(theme::palette().text_dim),
-        );
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let sort = &mut state.subscriptions.sort_by_delay;
+            let label = if *sort {
+                tr!("server-sort-default")
+            } else {
+                tr!("server-sort-delay")
+            };
+            if widgets::link(ui, &label, true).clicked() {
+                *sort = !*sort;
+            }
+        });
     });
+    ui.horizontal(|ui| {
+        let has_query = !state.subscriptions.search.is_empty();
+        let width = ui.available_width()
+            - if has_query {
+                icons::ICON_BUTTON + ui.spacing().item_spacing.x
+            } else {
+                0.0
+            };
+        widgets::search_field(
+            ui,
+            &mut state.subscriptions.search,
+            &tr!("search-servers"),
+            width,
+        );
+        if has_query {
+            let label = tr!("clear-server-search");
+            let clear = icons::icon_button(ui, Icon::Close, true).on_hover_text(&label);
+            clear.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
+            if clear.clicked() {
+                state.subscriptions.search.clear();
+            }
+        }
+    });
+    let search = state.subscriptions.search.trim().to_lowercase();
     ui.add_space(theme::space::M);
     egui::ScrollArea::vertical()
         .id_salt("subscription_scroll")
         .auto_shrink([false, false])
         .show(ui, |ui| {
+            let progress = widgets::appear_progress(
+                ui.ctx(),
+                ui.scope_id().with("server_order"),
+                (state.subscriptions.sort_by_delay, search.is_empty()),
+                state.config.interface.reduce_motion,
+            );
+            ui.multiply_opacity(progress);
+            if !search.is_empty() {
+                if !server_section(ui, state, &search, actions) {
+                    ui.colored_label(theme::palette().text_dim, tr!("no-server-matches"));
+                }
+                return;
+            }
+            let favorites_id = egui::Id::unique("favorite_servers");
+            let progress = widgets::reveal_progress(
+                ui.ctx(),
+                favorites_id,
+                !state.subscriptions.favorites.is_empty(),
+                state.config.interface.reduce_motion,
+            );
+            widgets::reveal(ui, favorites_id, progress, |ui| {
+                ui.multiply_opacity(progress);
+                ui.label(RichText::new(tr!("favorite-servers")).strong());
+                ui.push_id("favorites", |ui| server_section(ui, state, "", actions));
+                ui.add_space(theme::space::M);
+            });
+            ui.label(RichText::new(tr!("subscriptions-title")).strong());
             if state.config.subscriptions.is_empty() {
                 ui.colored_label(theme::palette().text_muted, tr!("no-subscriptions"));
                 ui.add_space(theme::space::S);
@@ -185,6 +258,50 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) 
                 brand::paint_sidebar_rose(ui.painter(), remaining, connected);
             }
         });
+}
+
+fn server_section(
+    ui: &mut egui::Ui,
+    state: &State,
+    search: &str,
+    actions: &mut Vec<Action>,
+) -> bool {
+    let mut any = false;
+    for sub in &state.config.subscriptions {
+        let whole = !search.is_empty() && state.text(&sub.name).to_lowercase().contains(search);
+        let nodes = sub
+            .nodes
+            .iter()
+            .filter(|node| {
+                if search.is_empty() {
+                    state
+                        .subscriptions
+                        .favorites
+                        .contains(&(sub.id.clone(), node.id.clone()))
+                } else {
+                    whole || state.text(&node.name).to_lowercase().contains(search)
+                }
+            })
+            .collect::<Vec<_>>();
+        if nodes.is_empty() {
+            continue;
+        }
+        any = true;
+        ui.push_id(&sub.id, |ui| {
+            if !search.is_empty() || state.config.subscriptions.len() > 1 {
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(state.text(&sub.name))
+                            .small()
+                            .color(theme::palette().text_muted),
+                    )
+                    .truncate(),
+                );
+            }
+            card::server_rows(ui, state, sub, nodes, false, actions);
+        });
+    }
+    any
 }
 
 fn provider_text(ui: &egui::Ui, state: &State, value: &str, style: egui::TextStyle) -> String {

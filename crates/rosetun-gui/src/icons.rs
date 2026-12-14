@@ -32,6 +32,12 @@ pub(crate) enum Icon {
     Group,
     Close,
     Sparkle,
+    Favorite {
+        progress: f32,
+    },
+    Sidebar {
+        collapsed: bool,
+    },
 }
 
 /// The side of a standard icon button.
@@ -357,6 +363,47 @@ pub(crate) fn paint(painter: &egui::Painter, center: egui::Pos2, icon: Icon, col
                 ],
                 stroke,
             );
+        }
+        Icon::Favorite { progress } => {
+            let color = if progress > 0.0 {
+                theme::palette().accent_light
+            } else {
+                color
+            };
+            let points: Vec<_> = (0..10)
+                .map(|i| {
+                    let angle = i as f32 * std::f32::consts::PI / 5.0 - FRAC_PI_2;
+                    center + egui::Vec2::angled(angle) * if i % 2 == 0 { 7.5 } else { 3.6 }
+                })
+                .collect();
+            if progress > 0.0 {
+                for i in 0..10 {
+                    painter.add(egui::Shape::convex_polygon(
+                        vec![center, points[i], points[(i + 1) % 10]],
+                        color.linear_multiply(progress),
+                        egui::Stroke::NONE,
+                    ));
+                }
+            }
+            painter.add(egui::Shape::closed_line(
+                points,
+                egui::Stroke::new(theme::stroke::HAIRLINE, color),
+            ));
+        }
+        Icon::Sidebar { collapsed } => {
+            let rect = egui::Rect::from_center_size(center, egui::vec2(16.0, 14.0));
+            painter.rect_stroke(rect, 2.0, stroke, egui::StrokeKind::Inside);
+            painter.vline(rect.left() + 5.0, rect.y_range(), stroke);
+            let sign = if collapsed { 1.0 } else { -1.0 };
+            let mid = center + egui::vec2(2.5, 0.0);
+            painter.add(egui::Shape::line(
+                vec![
+                    mid + egui::vec2(-sign, -2.0),
+                    mid + egui::vec2(sign, 0.0),
+                    mid + egui::vec2(-sign, 2.0),
+                ],
+                stroke,
+            ));
         }
         Icon::Sparkle => {
             painter.add(egui::Shape::closed_line(
