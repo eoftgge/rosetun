@@ -221,6 +221,24 @@ impl<'a> ChipsField<'a> {
             Stroke::new(theme::stroke::HAIRLINE, border),
             egui::StrokeKind::Inside,
         );
+        let id = egui::Id::unique(("chips_field", self.id_salt));
+        // Register the background click target before the chips and input so it sits underneath
+        // them and never steals clicks from chip close crosses or hover tooltips.
+        let background = ui.interact(
+            rect,
+            id.with("background"),
+            if enabled && input_place.is_some() {
+                egui::Sense::click()
+            } else {
+                egui::Sense::hover()
+            },
+        );
+        if background.clicked() {
+            ui.memory_mut(|memory| memory.request_focus(input_id));
+        }
+        if enabled && input_place.is_some() {
+            background.on_hover_cursor(egui::CursorIcon::Text);
+        }
         let inner = egui::Rect::from_min_size(
             rect.min + egui::vec2(FIELD_PADDING, vertical_padding),
             egui::vec2(inner_width, visible_height),
@@ -242,7 +260,6 @@ impl<'a> ChipsField<'a> {
             );
         }
         let mut input = None;
-        let id = egui::Id::unique(("chips_field", self.id_salt));
         ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
             egui::ScrollArea::vertical()
                 .id_salt(id)
@@ -299,14 +316,6 @@ impl<'a> ChipsField<'a> {
             if response.lost_focus() && !self.input.trim().is_empty() {
                 events.push(ChipsEvent::Add(std::mem::take(self.input)));
             }
-        }
-        // A click on the field's empty part puts the cursor in the input.
-        let background = ui.interact(rect, id.with("background"), egui::Sense::click());
-        if background.clicked() && input.is_some() {
-            ui.memory_mut(|memory| memory.request_focus(input_id));
-        }
-        if enabled && input.is_some() {
-            background.on_hover_cursor(egui::CursorIcon::Text);
         }
         ChipsOutput { events, input }
     }
@@ -635,5 +644,47 @@ mod tests {
         });
         output.textures_delta.clear();
         assert!(shown.unwrap().input.is_none());
+    }
+
+    #[test]
+    fn clicking_a_chip_cross_removes_it_and_clicking_empty_space_focuses_input() {
+        let ctx = context();
+        let chips = [chip("example.com"), chip("example.org")];
+        let mut input = String::new();
+        let shown = frame(&ctx, &chips, &mut input, Vec::new(), false);
+        let first_chip = shown
+            .painted
+            .iter()
+            .find(|rect| {
+                rect.rect.height() == CHIP_HEIGHT && rect.stroke.color == theme::palette().border
+            })
+            .expect("first chip painted")
+            .rect;
+        let cross = egui::pos2(
+            first_chip.right() - CHIP_PADDING - CHIP_CLOSE / 2.0,
+            first_chip.center().y,
+        );
+        let click_at = |pos: egui::Pos2, input: &mut String| {
+            let button = |pressed| egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            frame(
+                &ctx,
+                &chips,
+                input,
+                vec![egui::Event::PointerMoved(pos), button(true)],
+                false,
+            );
+            frame(&ctx, &chips, input, vec![button(false)], false)
+        };
+        let clicked = click_at(cross, &mut input);
+        assert_eq!(clicked.output.events, [ChipsEvent::Remove(0)]);
+
+        let empty = egui::pos2(shown.rect.right() - 12.0, shown.rect.bottom() - 12.0);
+        click_at(empty, &mut input);
+        assert!(ctx.memory(|memory| memory.has_focus(chips_input_id(ID))));
     }
 }
