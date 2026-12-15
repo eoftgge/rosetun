@@ -113,6 +113,25 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &mut State, actions: &mut Vec<Actio
                 },
             );
         });
+    if !ui.ctx().egui_wants_keyboard_input()
+        && ui.input_mut(|input| {
+            input.consume_shortcut(&egui::KeyboardShortcut::new(
+                egui::Modifiers::COMMAND,
+                egui::Key::F,
+            ))
+        })
+    {
+        state.subscriptions.search_open = true;
+        state.subscriptions.search_focus = true;
+    }
+    let search_open = state.subscriptions.search_open || !state.subscriptions.search.is_empty();
+    let search_id = ui.scope_id().with("server_search_reveal");
+    let search_progress = widgets::reveal_progress(
+        ui.ctx(),
+        search_id,
+        search_open,
+        state.config.interface.reduce_motion,
+    );
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = theme::space::S;
         panel_toggle(ui, state);
@@ -122,39 +141,49 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &mut State, actions: &mut Vec<Actio
                 .font(theme::font::semibold(theme::font::BODY)),
         );
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let sort = &mut state.subscriptions.sort_by_delay;
-            let label = if *sort {
-                tr!("server-sort-default")
-            } else {
-                tr!("server-sort-delay")
-            };
-            if widgets::link(ui, &label, true).clicked() {
-                *sort = !*sort;
+            let label = tr!("search-servers");
+            let toggle = icons::icon_button(ui, Icon::Search, true).on_hover_text(&label);
+            toggle.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
+            if toggle.clicked() {
+                if search_open {
+                    state.subscriptions.search.clear();
+                    state.subscriptions.search_open = false;
+                    state.subscriptions.search_focus = false;
+                } else {
+                    state.subscriptions.search_open = true;
+                    state.subscriptions.search_focus = true;
+                }
             }
         });
     });
-    ui.horizontal(|ui| {
-        let has_query = !state.subscriptions.search.is_empty();
-        let width = ui.available_width()
-            - if has_query {
-                icons::ICON_BUTTON + ui.spacing().item_spacing.x
-            } else {
-                0.0
-            };
-        widgets::search_field(
-            ui,
-            &mut state.subscriptions.search,
-            &tr!("search-servers"),
-            width,
-        );
-        if has_query {
+    widgets::reveal_full(ui, search_id, search_progress, |ui| {
+        ui.multiply_opacity(search_progress);
+        ui.horizontal(|ui| {
+            let width =
+                (ui.available_width() - icons::ICON_BUTTON - ui.spacing().item_spacing.x).max(60.0);
+            let field = widgets::search_field(
+                ui,
+                &mut state.subscriptions.search,
+                &tr!("search-servers"),
+                width,
+            );
+            if state.subscriptions.search_focus {
+                field.request_focus();
+                state.subscriptions.search_focus = false;
+            }
+            if field.has_focus() && ui.input(|input| input.key_pressed(egui::Key::Escape)) {
+                state.subscriptions.search.clear();
+                state.subscriptions.search_open = false;
+                field.surrender_focus();
+            }
             let label = tr!("clear-server-search");
             let clear = icons::icon_button(ui, Icon::Close, true).on_hover_text(&label);
             clear.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
             if clear.clicked() {
                 state.subscriptions.search.clear();
+                state.subscriptions.search_open = false;
             }
-        }
+        });
     });
     let search = state.subscriptions.search.trim().to_lowercase();
     ui.add_space(theme::space::M);
@@ -165,7 +194,7 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &mut State, actions: &mut Vec<Actio
             let progress = widgets::appear_progress(
                 ui.ctx(),
                 ui.scope_id().with("server_order"),
-                (state.subscriptions.sort_by_delay, search.is_empty()),
+                search.is_empty(),
                 state.config.interface.reduce_motion,
             );
             ui.multiply_opacity(progress);

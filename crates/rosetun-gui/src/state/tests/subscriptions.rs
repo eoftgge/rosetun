@@ -61,27 +61,22 @@ fn favorite_changes_are_immediate_and_coalesce_while_saving() {
 }
 
 #[test]
-fn server_search_and_latency_order_do_not_change_the_saved_selection() {
+fn server_search_does_not_change_the_saved_selection() {
     use eframe::egui;
     let mut state = state_for_auto_connect();
     let selected = state.config.active.clone();
     let sub = &mut state.config.subscriptions[0];
-    let mut fast = sub.nodes[0].clone();
-    fast.id = NodeId::new("fast");
-    fast.name = "Test fast".to_owned();
-    sub.nodes.push(fast);
-    state.subscriptions.pings.insert(
-        (sub.id.clone(), NodeId::new("fast")),
-        PingResult::Works(Duration::from_millis(12)),
-    );
+    let mut second = sub.nodes[0].clone();
+    second.id = NodeId::new("second");
+    second.name = "Test second".to_owned();
+    sub.nodes.push(second);
     state.subscriptions.search = "TEST".into();
-    state.subscriptions.sort_by_delay = true;
     let mut screen = crate::test_ui::TestScreen::new(egui::vec2(316.0, 640.0));
     let shown = screen.settle(|ui| {
         crate::view::subscriptions::show(ui, &mut state, &mut Vec::new());
     });
-    let top = |name: &str| shown.iter().find(|(text, _)| text == name).unwrap().1.top();
-    assert!(top("Test fast") < top("Test"));
+    assert!(shown.iter().any(|(text, _)| text == "Test"));
+    assert!(shown.iter().any(|(text, _)| text == "Test second"));
     assert_eq!(state.config.subscriptions[0].nodes[0].name, "Test");
     assert_eq!(state.config.active, selected);
 }

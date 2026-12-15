@@ -519,22 +519,10 @@ pub(super) fn server_rows(
     ui: &mut egui::Ui,
     state: &State,
     subscription: &Subscription,
-    mut nodes: Vec<&Node>,
+    nodes: Vec<&Node>,
     in_card: bool,
     actions: &mut Vec<Action>,
 ) {
-    if state.subscriptions.sort_by_delay {
-        nodes.sort_by_cached_key(|node| {
-            match state
-                .subscriptions
-                .pings
-                .get(&(subscription.id.clone(), node.id.clone()))
-            {
-                Some(PingResult::Answered(time) | PingResult::Works(time)) => *time,
-                _ => Duration::MAX,
-            }
-        });
-    }
     let show_flags = nodes
         .iter()
         .any(|node| display::leading_flag(&node.name).0.is_some());
