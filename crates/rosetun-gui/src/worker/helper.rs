@@ -446,10 +446,7 @@ fn lockdown_arguments(enabled: bool, allow_lan: bool, private_networks: bool) ->
 fn conflicting_processes(processes: Vec<RunningProcess>) -> Vec<String> {
     let mut names: Vec<_> = processes
         .into_iter()
-        .filter(|process| {
-            process.name.eq_ignore_ascii_case("winws.exe")
-                || process.name.eq_ignore_ascii_case("goodbyedpi.exe")
-        })
+        .filter(|process| process.name.eq_ignore_ascii_case("goodbyedpi.exe"))
         .map(|process| process.name)
         .collect();
     names.sort_by_key(|name| name.to_ascii_lowercase());
@@ -559,7 +556,7 @@ mod failure_interference_tests {
 
     #[test]
     fn identifies_traffic_tools_without_process_name_case_or_duplicates() {
-        let processes = ["WINWS.EXE", "winws.exe", "GOODBYEDPI.exe", "example.exe"]
+        let processes = ["GOODBYEDPI.exe", "goodbyedpi.exe", "example.exe"]
             .into_iter()
             .enumerate()
             .map(|(index, name)| RunningProcess {
@@ -569,9 +566,6 @@ mod failure_interference_tests {
                 has_window: false,
             })
             .collect();
-        assert_eq!(
-            conflicting_processes(processes),
-            ["GOODBYEDPI.exe", "WINWS.EXE"]
-        );
+        assert_eq!(conflicting_processes(processes), ["GOODBYEDPI.exe"]);
     }
 }

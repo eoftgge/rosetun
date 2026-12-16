@@ -120,12 +120,21 @@ fn check_local(own_alias: &str) -> Vec<CheckResult> {
     #[cfg(not(any(windows, target_os = "linux")))]
     let proxy = CheckResult::unavailable(CheckKind::Proxy);
 
-    #[cfg(any(windows, target_os = "linux"))]
-    let (packet_interceptor, other_vpn) = {
+    #[cfg(windows)]
+    {
         let processes = rosetun_processes::running_processes();
-        #[cfg(windows)]
-        let driver = rosetun_shell::windivert_running();
-        #[cfg(target_os = "linux")]
+        let adapters = rosetun_adapters::active_vpn_adapters(own_alias);
+        let other_vpn = match (processes, adapters, std::env::current_exe()) {
+            (Ok(processes), Ok(adapters), Ok(executable)) => {
+                other_vpn_result(&processes, adapters, &executable)
+            }
+            _ => CheckResult::unavailable(CheckKind::OtherVpn),
+        };
+        vec![clock, proxy, other_vpn]
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let processes = rosetun_processes::running_processes();
         let driver = rosetun_shell::packet_queue_bound();
         let packet_interceptor = match &processes {
             Ok(processes) => packet_interceptor_result(processes, driver),
@@ -138,17 +147,18 @@ fn check_local(own_alias: &str) -> Vec<CheckResult> {
             }
             _ => CheckResult::unavailable(CheckKind::OtherVpn),
         };
-        (packet_interceptor, other_vpn)
-    };
+        vec![clock, proxy, packet_interceptor, other_vpn]
+    }
     #[cfg(not(any(windows, target_os = "linux")))]
-    let (packet_interceptor, other_vpn) = {
+    {
         let _ = own_alias;
-        (
+        vec![
+            clock,
+            proxy,
             CheckResult::unavailable(CheckKind::PacketInterceptor),
             CheckResult::unavailable(CheckKind::OtherVpn),
-        )
-    };
-    vec![clock, proxy, packet_interceptor, other_vpn]
+        ]
+    }
 }
 
 #[cfg(windows)]
@@ -163,7 +173,6 @@ const OTHER_VPN_PROCESSES: &[&str] = &[
     "AmneziaVPN.exe",
     "wireguard.exe",
     "openvpn.exe",
-    "NetZapret.exe",
 ];
 #[cfg(all(not(windows), any(target_os = "linux", test)))]
 const OTHER_VPN_PROCESSES: &[&str] = &[
@@ -183,9 +192,7 @@ const OTHER_VPN_PROCESSES: &[&str] = &[
     "clash-meta",
     "hysteria",
 ];
-/// Programs that read the packets of other programs: Zapret's `nfqws` and `tpws`, ByeDPI.
-#[cfg(windows)]
-const INTERCEPTOR_PROCESSES: &[&str] = &["winws.exe", "winws2.exe"];
+/// Programs that read the packets of other programs on Linux (`nfqws`, `tpws`, ByeDPI).
 #[cfg(all(not(windows), any(target_os = "linux", test)))]
 const INTERCEPTOR_PROCESSES: &[&str] = &["nfqws", "tpws", "ciadpi", "byedpi"];
 /// Engines the service runs too: another copy of one is another VPN.
@@ -209,7 +216,7 @@ fn process_names(
     names
 }
 
-#[cfg(any(windows, target_os = "linux", test))]
+#[cfg(all(not(windows), any(target_os = "linux", test)))]
 fn packet_interceptor_result(
     processes: &[RunningProcess],
     driver: std::io::Result<bool>,
@@ -567,13 +574,10 @@ mod tests {
         );
     }
 
+    #[cfg(not(windows))]
     #[test]
     fn detects_interceptors_without_duplicate_process_names() {
-        let (upper, lower) = if cfg!(windows) {
-            ("WINWS2.EXE", "winws2.exe")
-        } else {
-            ("NFQWS", "nfqws")
-        };
+        let (upper, lower) = ("NFQWS", "nfqws");
         let processes = [
             process(upper, None),
             process(lower, None),
