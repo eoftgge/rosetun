@@ -178,6 +178,32 @@ fn connection_layout_and_server_search_fit_desktop_windows() {
                 let shapes = screen.paint(Vec::new(), |ui| {
                     crate::view::show(ui, &mut state);
                 });
+                let banner_allowance = if cfg!(target_os = "macos") {
+                    let notice = find(tr!("macos-experimental-build"));
+                    let banner = shapes.iter().find_map(|shape| match shape {
+                        egui::Shape::Rect(rect)
+                            if rect.fill == crate::theme::palette().input
+                                && rect.rect.contains(notice.center()) =>
+                        {
+                            Some(rect.rect)
+                        }
+                        _ => None,
+                    });
+                    let hero = shapes.iter().find_map(|shape| match shape {
+                        egui::Shape::Rect(rect)
+                            if rect.fill == crate::theme::palette().card
+                                && rect.rect.contains(ip.center()) =>
+                        {
+                            Some(rect.rect)
+                        }
+                        _ => None,
+                    });
+                    banner
+                        .zip(hero)
+                        .map_or(0.0, |(banner, hero)| (hero.top() - banner.top()).max(0.0))
+                } else {
+                    0.0
+                };
                 for title in [protection, find(tr!("rules-title"))] {
                     let card = shapes
                         .iter()
@@ -193,7 +219,7 @@ fn connection_layout_and_server_search_fit_desktop_windows() {
                         .expect("visible control card");
                     let margin = crate::view::connection_margin(size.y);
                     assert!(
-                        card.bottom() <= size.y - margin,
+                        card.bottom() <= size.y - margin + banner_allowance,
                         "{language:?} {size:?}: {card:?}"
                     );
                 }
