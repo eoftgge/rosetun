@@ -304,6 +304,28 @@ class StandLauncherTests(unittest.TestCase):
             self.assertIn('twohop_untrusted_cert_sha256', generated['lab'])
             self.assertEqual({'ssh_port': 2222}, generated['macos'])
 
+    def test_extract_run_token_supports_linux_and_windows_lab_summaries(self) -> None:
+        token = 'a' * 32
+        self.assertEqual(
+            token,
+            stand._extract_run_token(json.dumps({
+                'identities': {'lab_id': token, 'host_run_id': f'{token}-test', 'lab_run_id': f'{token}-lab'},
+                'lab': {'lab_id': token},
+            })),
+        )
+        self.assertEqual(
+            token,
+            stand._extract_run_token(json.dumps({
+                'lab': {'lab_id': token},
+            })),
+        )
+        self.assertEqual(
+            token,
+            stand._extract_run_token(json.dumps({
+                'artifact_directories': {'test': f'/tmp/runs/{token}-test', 'lab': f'/tmp/runs/{token}-lab'},
+            })),
+        )
+
 
 if __name__ == '__main__':
     unittest.main()

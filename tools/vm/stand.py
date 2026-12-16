@@ -570,24 +570,44 @@ def qualification_steps(*, platform: str = 'all', windows_runs: int = 3) -> list
     return steps
 
 
+def _strip_role_suffix(name: str) -> str:
+    for suffix in ('-test', '-lab'):
+        if name.endswith(suffix):
+            return name[:-len(suffix)]
+    return name
+
+
 def _extract_run_token(stdout: str) -> str:
     payload = json.loads(stdout)
     if isinstance(payload, dict):
+        identities = payload.get('identities')
+        if isinstance(identities, dict):
+            if isinstance(identities.get('lab_id'), str) and identities['lab_id']:
+                return identities['lab_id']
+            for key in ('host_run_id', 'lab_run_id'):
+                value = identities.get(key)
+                if isinstance(value, str) and value:
+                    return _strip_role_suffix(value)
+        lab = payload.get('lab')
+        if isinstance(lab, dict):
+            for key in ('lab_id', 'run_id'):
+                value = lab.get(key)
+                if isinstance(value, str) and value:
+                    return _strip_role_suffix(value)
+        artifacts = payload.get('artifact_directories')
+        if isinstance(artifacts, dict):
+            for role in ('test', 'lab'):
+                value = artifacts.get(role)
+                if isinstance(value, str) and value:
+                    return _strip_role_suffix(Path(value).name)
         for key in ('run_id', 'run'):
             value = payload.get(key)
             if isinstance(value, str) and value:
-                return value
-        lab = payload.get('lab')
-        if isinstance(lab, dict) and isinstance(lab.get('run_id'), str) and lab['run_id']:
-            return lab['run_id']
+                return _strip_role_suffix(value)
         for key in ('run_directory', 'directory'):
             value = payload.get(key)
             if isinstance(value, str) and value:
-                name = Path(value).name
-                for suffix in ('-test', '-lab'):
-                    if name.endswith(suffix):
-                        return name[:-len(suffix)]
-                return name
+                return _strip_role_suffix(Path(value).name)
     raise ValueError('could not determine run_id from matrix JSON output')
 
 
