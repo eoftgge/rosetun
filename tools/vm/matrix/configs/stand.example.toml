@@ -64,6 +64,13 @@ sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
 osx_kvm_dir = "/home/user/OSX-KVM"
 ssh_user = "user"
 ssh_port = 2222
+# Pin the guest key verified from the trusted image. Use [127.0.0.1]:2222 as host.
+known_hosts = "/home/user/.ssh/sonoma_known_hosts"
+# Required for both suites. Choose a reachable public HTTP server on TCP 80.
+# control_ip = "192.0.2.2" # Replace this documentation placeholder.
+# For macos-tunnel set doh_ip to the public numeric address of the configured
+# Rosetun DoH resolver. Only TCP 443 to that address may leave the test proxy.
+# doh_ip = "192.0.2.1" # Documentation placeholder, rejected at runtime.
 memory_mib = 4096
 vcpus = 4
 # Optional: path to a built macOS x86_64 .pkg to install before running checks.

@@ -78,7 +78,7 @@ class SonomaStandTests(unittest.TestCase):
         import struct
         import lab_proxy
 
-        with lab_proxy.LabSocks5Server() as proxy:
+        with lab_proxy.LabSocks5Server('1.1.1.1') as proxy:
             # Sentinel target succeeds and returns HTTP 200 ROSETUN-TUNNEL-OK.
             with socket.create_connection((proxy.host, proxy.port), timeout=5) as sock:
                 sock.sendall(b'\x05\x01\x00')
@@ -97,14 +97,14 @@ class SonomaStandTests(unittest.TestCase):
                 self.assertIn(b'200 OK', response)
                 self.assertTrue(response.endswith(lab_proxy.SENTINEL_BODY))
 
-            # Unreachable closed local port is refused cleanly (REP=0x05).
+            # Disallowed local target is refused cleanly by policy (REP=0x02).
             with socket.create_connection((proxy.host, proxy.port), timeout=5) as sock:
                 sock.sendall(b'\x05\x01\x00')
                 self.assertEqual(sock.recv(2), b'\x05\x00')
                 ip_bytes = ipaddress.IPv4Address('127.0.0.1').packed
                 sock.sendall(b'\x05\x01\x00\x01' + ip_bytes + struct.pack('!H', 1))
                 reply = sock.recv(10)
-                self.assertEqual(reply[:2], b'\x05\x05')
+                self.assertEqual(reply[:2], b'\x05\x02')
 
 
 if __name__ == '__main__':

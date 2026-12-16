@@ -10,6 +10,9 @@ and cleanly shuts down and deletes the overlay afterwards.
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
+import ipaddress
+import re
 from dataclasses import dataclass
 from pathlib import Path
 import shutil
@@ -45,6 +48,9 @@ class SonomaConfig:
     cpu: str = DEFAULT_CPU
     ssh_user: str = 'sandaar'
     ssh_port: int = 2222
+    known_hosts: Path | None = None
+    control_ip: str = ''
+    doh_ip: str = ''
     ssh_key: Path | None = None
     pkg_path: Path | None = None
     boot_timeout_seconds: int = 240
@@ -74,6 +80,9 @@ def load_macos_config(stand: dict[str, Any]) -> SonomaConfig:
         cpu=str(section.get('cpu', DEFAULT_CPU)),
         ssh_user=str(section.get('ssh_user', 'sandaar')),
         ssh_port=int(section.get('ssh_port', 2222)),
+        known_hosts=Path(section['known_hosts']) if section.get('known_hosts') else None,
+        doh_ip=section.get('doh_ip', ''),
+        control_ip=section.get('control_ip', ''),
         ssh_key=ssh_key,
         pkg_path=pkg_path,
         boot_timeout_seconds=int(section.get('boot_timeout_seconds', 240)),
@@ -189,13 +198,25 @@ def send_monitor_keys(monitor_socket: Path, keys: tuple[str, ...]) -> None:
 
 
 def ssh_base_args(cfg: SonomaConfig) -> list[str]:
+    if cfg.known_hosts is None:
+        raise ValueError('missing macos.known_hosts')
     args = [
         '-o',
         'BatchMode=yes',
         '-o',
-        'StrictHostKeyChecking=no',
+        'StrictHostKeyChecking=yes',
         '-o',
-        'UserKnownHostsFile=/dev/null',
+        f'UserKnownHostsFile="{cfg.known_hosts.as_posix()}"',
+        '-o',
+        'GlobalKnownHostsFile=/dev/null',
+        '-o',
+        'CheckHostIP=no',
+        '-o',
+        'ForwardAgent=no',
+        '-o',
+        'ClearAllForwardings=yes',
+        '-F',
+        '/dev/null',
         '-o',
         'ConnectTimeout=5',
         '-o',
@@ -210,22 +231,29 @@ def ssh_base_args(cfg: SonomaConfig) -> list[str]:
     return args
 
 
-def scp_base_args(cfg: SonomaConfig) -> list[str]:
-    args = [
-        '-o',
-        'BatchMode=yes',
-        '-o',
-        'StrictHostKeyChecking=no',
-        '-o',
-        'UserKnownHostsFile=/dev/null',
-        '-o',
-        'ConnectTimeout=5',
-        '-P',
-        str(cfg.ssh_port),
-    ]
-    if cfg.ssh_key is not None:
-        args.extend(['-i', str(cfg.ssh_key)])
-    return args
+@contextmanager
+def guest_workspace(cfg: SonomaConfig, script: Path, install_pkg: bool):
+    ssh = ['ssh', *ssh_base_args(cfg), f'{cfg.ssh_user}@127.0.0.1']
+    result = subprocess.run(
+        [*ssh, 'sudo -n /usr/bin/mktemp -d /private/var/tmp/rosetun.XXXXXXXXXXXX'],
+        capture_output=True, text=True, check=True,
+    )
+    directory = result.stdout.strip()
+    if not re.fullmatch(r'/private/var/tmp/rosetun\.[a-zA-Z0-9]{12}', directory):
+        raise ValueError('invalid guest workspace')
+    try:
+        control = ipaddress.IPv4Address(cfg.control_ip)
+        subprocess.run([*ssh, f"sudo -n sh -c 'echo http://{control}/ >{directory}/control'"], check=True)
+        files = [('check.sh', script), ('probe.sh', script.with_name('probe.sh'))]
+        if install_pkg and cfg.pkg_path is not None:
+            files.append(('rosetun.pkg', cfg.pkg_path))
+        for name, path in files:
+            with path.open('rb') as source:
+                subprocess.run([*ssh, f"sudo -n sh -c 'umask 077 && cat >{directory}/{name}'"],
+                               stdin=source, check=True)
+        yield directory
+    finally:
+        subprocess.run([*ssh, f'sudo -n /bin/rm -rf {directory}'], check=True, timeout=30)
 
 
 def wait_for_ssh(cfg: SonomaConfig, proc: subprocess.Popen[bytes]) -> None:
@@ -252,24 +280,11 @@ def wait_for_ssh(cfg: SonomaConfig, proc: subprocess.Popen[bytes]) -> None:
     raise TimeoutError(f'macOS SSH did not become ready within {cfg.boot_timeout_seconds}s{detail}')
 
 
-def run_guest_checks(
-    cfg: SonomaConfig,
-    *,
-    phase: str = 'all',
-    install_pkg: bool = True,
-) -> int:
+def run_guest_checks(cfg: SonomaConfig, directory: str, *, phase: str = 'all', install_pkg: bool = True) -> int:
     target = f'{cfg.ssh_user}@127.0.0.1'
-    subprocess.run(
-        ['scp', *scp_base_args(cfg), str(GUEST_SCRIPT), f'{target}:/tmp/run-macos-pf.sh'],
-        check=True,
-    )
-    remote_args = ['sudo', 'bash', '/tmp/run-macos-pf.sh', '--phase', phase]
+    remote_args = ['sudo', '-n', 'bash', f'{directory}/check.sh', '--phase', phase]
     if install_pkg and cfg.pkg_path is not None:
-        subprocess.run(
-            ['scp', *scp_base_args(cfg), str(cfg.pkg_path), f'{target}:/tmp/rosetun.pkg'],
-            check=True,
-        )
-        remote_args.extend(['--pkg', '/tmp/rosetun.pkg'])
+        remote_args.extend(['--pkg', f'{directory}/rosetun.pkg'])
     result = subprocess.run(
         ['ssh', *ssh_base_args(cfg), target, *remote_args],
         check=False,
@@ -280,15 +295,20 @@ def run_guest_checks(
 def run_tunnel_checks(
     cfg: SonomaConfig,
     *,
-    proxy_port: int,
     install_pkg: bool = True,
     skip_uninstall: bool = False,
 ) -> int:
     target = f'{cfg.ssh_user}@127.0.0.1'
-    subprocess.run(
-        ['scp', *scp_base_args(cfg), str(TUNNEL_SCRIPT), f'{target}:/tmp/run-macos-tunnel.sh'],
-        check=True,
-    )
+    if __package__:
+        from .lab_proxy import LabSocks5Server
+    else:
+        from lab_proxy import LabSocks5Server
+    with guest_workspace(cfg, TUNNEL_SCRIPT, install_pkg) as directory, LabSocks5Server(cfg.doh_ip) as proxy:
+        return poll_tunnel(cfg, target, directory, proxy.port, install_pkg, skip_uninstall)
+
+
+def poll_tunnel(cfg: SonomaConfig, target: str, directory: str, proxy_port: int,
+                install_pkg: bool, skip_uninstall: bool) -> int:
     script_args = [
         '--proxy-host',
         '10.0.2.2',
@@ -298,20 +318,15 @@ def run_tunnel_checks(
     if skip_uninstall:
         script_args.append('--skip-uninstall')
     if install_pkg and cfg.pkg_path is not None:
-        subprocess.run(
-            ['scp', *scp_base_args(cfg), str(cfg.pkg_path), f'{target}:/tmp/rosetun.pkg'],
-            check=True,
-        )
-        script_args.extend(['--pkg', '/tmp/rosetun.pkg'])
+        script_args.extend(['--pkg', f'{directory}/rosetun.pkg'])
 
     # Run detached inside Sonoma so enabling pf / Kill Switch cannot SIGHUP the
     # script if the pre-pf SSH TCP state is dropped; poll the log and exit code
     # over fresh SSH connections (which start with SYN and pass pf LAN rules).
     joined_args = ' '.join(script_args)
     launch_cmd = (
-        'sudo rm -f /tmp/macos-tunnel.log /tmp/macos-tunnel.rc && '
-        f'sudo nohup sh -c \'bash /tmp/run-macos-tunnel.sh {joined_args} '
-        '>/tmp/macos-tunnel.log 2>&1; echo $? >/tmp/macos-tunnel.rc\' '
+        f'sudo -n nohup sh -c \'bash {directory}/check.sh {joined_args} '
+        f'>{directory}/macos-tunnel.log 2>&1; echo $? >{directory}/macos-tunnel.rc\' '
         '</dev/null >/dev/null 2>&1 &'
     )
     subprocess.run(['ssh', *ssh_base_args(cfg), target, launch_cmd], check=True)
@@ -325,9 +340,9 @@ def run_tunnel_checks(
                 'ssh',
                 *ssh_base_args(cfg),
                 target,
-                'cat /tmp/macos-tunnel.log 2>/dev/null || true; '
+                f'sudo -n cat {directory}/macos-tunnel.log 2>/dev/null || true; '
                 'echo "___RC___"; '
-                'cat /tmp/macos-tunnel.rc 2>/dev/null || true',
+                f'sudo -n cat {directory}/macos-tunnel.rc 2>/dev/null || true',
             ],
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
@@ -336,13 +351,17 @@ def run_tunnel_checks(
         )
         if poll.returncode != 0:
             continue
-        log_part, _, rc_part = poll.stdout.partition('___RC___')
+        log_part, marker, rc_part = poll.stdout.rpartition('___RC___')
+        if not marker:
+            continue
         lines = log_part.splitlines()
         for line in lines[printed_lines:]:
             print(line, flush=True)
         printed_lines = len(lines)
         rc_text = rc_part.strip()
         if rc_text:
+            if rc_text not in ('0', '1', '2'):
+                raise ValueError('unexpected tunnel check exit status')
             return int(rc_text)
     raise TimeoutError('macos-tunnel checks did not finish within 240s')
 
@@ -441,21 +460,30 @@ def run_suite(
     if suite not in ('pf', 'tunnel'):
         raise ValueError(f'unknown macOS stand suite: {suite!r}')
     install_pkg = not skip_pkg and not build
+    if (cfg.known_hosts is None or not cfg.known_hosts.is_absolute() or not cfg.known_hosts.is_file()
+            or any(c in cfg.known_hosts.as_posix() for c in '"%$\\\r\n')):
+        raise ValueError('macos.known_hosts must be an absolute path to a dedicated host key file')
+    if not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_-]*', cfg.ssh_user):
+        raise ValueError('invalid macos.ssh_user')
+    control = ipaddress.IPv4Address(cfg.control_ip)
+    if not control.is_global or control.is_multicast:
+        raise ValueError('macos.control_ip must be a public HTTP server IPv4 address')
+    if suite == 'tunnel':
+        resolver = ipaddress.ip_address(cfg.doh_ip)
+        if not resolver.is_global or resolver.is_multicast or '%' in cfg.doh_ip:
+            raise ValueError('macos.doh_ip must be a public unicast IP')
     if connect_running:
         if install_pkg and cfg.pkg_path is not None and not cfg.pkg_path.is_file():
             raise FileNotFoundError(f'missing macOS stand file (pkg_path): {cfg.pkg_path}')
+        if dry_run:
+            print(f'Would run {suite} checks on the configured running guest')
+            return 0
         if build:
             sync_and_build_in_guest(cfg)
         if suite == 'tunnel':
-            from lab_proxy import LabSocks5Server
-            with LabSocks5Server() as proxy:
-                return run_tunnel_checks(
-                    cfg,
-                    proxy_port=proxy.port,
-                    install_pkg=install_pkg,
-                    skip_uninstall=True,
-                )
-        return run_guest_checks(cfg, phase='all', install_pkg=install_pkg)
+            return run_tunnel_checks(cfg, install_pkg=install_pkg, skip_uninstall=True)
+        with guest_workspace(cfg, GUEST_SCRIPT, install_pkg) as directory:
+            return run_guest_checks(cfg, directory, install_pkg=install_pkg)
 
     validate_paths(cfg)
     if dry_run:
@@ -497,31 +525,25 @@ def run_suite(
 
         target = f'{cfg.ssh_user}@127.0.0.1'
         if suite == 'tunnel':
-            from lab_proxy import LabSocks5Server
-            with LabSocks5Server() as proxy:
-                print(f'sonoma_stand.py: started host lab SOCKS5 proxy on 127.0.0.1:{proxy.port} (guest 10.0.2.2:{proxy.port})')
-                rc = run_tunnel_checks(
-                    cfg,
-                    proxy_port=proxy.port,
-                    install_pkg=install_pkg,
-                    skip_uninstall=False,
-                )
-        elif reboot_check:
-            rc = run_guest_checks(cfg, phase='pre-reboot', install_pkg=install_pkg)
-            # Enabling pf + shutdown -r now inside pre-reboot terminates the pre-pf
-            # SSH TCP state (rc=255); any actual test failure exits with rc=1, and
-            # post-reboot verifies the on-disk pre-reboot marker.
-            if rc in (0, 255):
-                print('sonoma_stand.py: waiting for macOS reboot to verify boot-time Lockdown LaunchDaemon...')
-                wait_for_ssh_down(cfg, proc)
-                if cfg.boot_keys:
-                    time.sleep(cfg.boot_keys_delay_seconds)
-                    if proc.poll() is None:
-                        send_monitor_keys(monitor_socket, cfg.boot_keys)
-                wait_for_ssh(cfg, proc)
-                rc = run_guest_checks(cfg, phase='post-reboot', install_pkg=False)
+            rc = run_tunnel_checks(cfg, install_pkg=install_pkg)
         else:
-            rc = run_guest_checks(cfg, phase='all', install_pkg=install_pkg)
+            with guest_workspace(cfg, GUEST_SCRIPT, install_pkg) as directory:
+                if reboot_check:
+                    rc = run_guest_checks(cfg, directory, phase='pre-reboot', install_pkg=install_pkg)
+                    # Enabling pf + shutdown -r now inside pre-reboot terminates the pre-pf
+                    # SSH TCP state (rc=255); any actual test failure exits with rc=1, and
+                    # post-reboot verifies the on-disk pre-reboot marker.
+                    if rc in (0, 255):
+                        print('sonoma_stand.py: waiting for macOS reboot to verify boot-time Lockdown LaunchDaemon...')
+                        wait_for_ssh_down(cfg, proc)
+                        if cfg.boot_keys:
+                            time.sleep(cfg.boot_keys_delay_seconds)
+                            if proc.poll() is None:
+                                send_monitor_keys(monitor_socket, cfg.boot_keys)
+                        wait_for_ssh(cfg, proc)
+                        rc = run_guest_checks(cfg, directory, phase='post-reboot', install_pkg=False)
+                else:
+                    rc = run_guest_checks(cfg, directory, phase='all', install_pkg=install_pkg)
 
         subprocess.run(
             ['ssh', *ssh_base_args(cfg), target, 'sudo', 'shutdown', '-h', 'now'],

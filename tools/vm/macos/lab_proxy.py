@@ -4,7 +4,7 @@
 Used by `sonoma_stand.py --suite tunnel` so macOS guests can establish a real
 `utun` or `SystemProxy` tunnel to the host (`10.0.2.2:<port>` under QEMU user
 networking) and verify end-to-end traffic to an otherwise-unreachable TEST-NET-2
-sentinel (`198.51.100.10:18080`) with zero external binaries or internet access.
+sentinel (`198.51.100.10:18080`) with a separate, pinned DoH readiness destination.
 """
 
 from __future__ import annotations
@@ -13,6 +13,8 @@ import ipaddress
 import socket
 import struct
 import threading
+import select
+import time
 
 SENTINEL_HOST = '198.51.100.10'
 SENTINEL_PORT = 18080
@@ -37,30 +39,30 @@ def _recv_exact(conn: socket.socket, size: int) -> bytes:
     return bytes(buf)
 
 
-def _relay(src: socket.socket, dst: socket.socket) -> None:
-    try:
-        while True:
-            data = src.recv(16384)
+def _relay(client: socket.socket, upstream: socket.socket) -> None:
+    deadline = time.monotonic() + 60
+    upstream.settimeout(10)
+    while (remaining := deadline - time.monotonic()) > 0:
+        ready, _, _ = select.select([client, upstream], [], [], min(10, remaining))
+        if not ready:
+            return
+        for source in ready:
+            data = source.recv(16384)
             if not data:
-                break
-            dst.sendall(data)
-    except OSError:
-        pass
-    finally:
-        try:
-            dst.shutdown(socket.SHUT_WR)
-        except OSError:
-            pass
+                return
+            (upstream if source is client else client).sendall(data)
 
 
-def _handle_client(conn: socket.socket) -> None:
+def _handle_client(conn: socket.socket, resolver: str) -> None:
     try:
         conn.settimeout(10.0)
         # 1. SOCKS5 greeting: VER, NMETHODS, METHODS...
         header = _recv_exact(conn, 2)
         if header[0] != 0x05:
             return
-        _recv_exact(conn, header[1])
+        if 0 not in _recv_exact(conn, header[1]):
+            conn.sendall(b'\x05\xff')
+            return
         conn.sendall(b'\x05\x00')  # No authentication required.
 
         # 2. SOCKS5 request: VER, CMD, RSV, ATYP, DST.ADDR, DST.PORT
@@ -80,7 +82,6 @@ def _handle_client(conn: socket.socket) -> None:
             conn.sendall(b'\x05\x08\x00\x01\x00\x00\x00\x00\x00\x00')
             return
         port = struct.unpack('!H', _recv_exact(conn, 2))[0]
-        print(f'lab_proxy: CONNECT {host}:{port}', flush=True)
 
         if host == SENTINEL_HOST and port == SENTINEL_PORT:
             conn.sendall(b'\x05\x00\x00\x01\x00\x00\x00\x00\x00\x00')
@@ -92,27 +93,12 @@ def _handle_client(conn: socket.socket) -> None:
                     break
                 data += chunk
             conn.sendall(SENTINEL_HTTP_RESPONSE)
+        elif atyp in (1, 4) and host == resolver and port == 443:
+            with socket.create_connection((resolver, 443), timeout=10) as upstream:
+                conn.sendall(b'\x05\x00\x00\x01\x00\x00\x00\x00\x00\x00')
+                _relay(conn, upstream)
         else:
-            # Forward real TCP targets (e.g. DoH resolver during Rosetun's tunnel
-            # DNS readiness probe) so Native TUN passes full end-to-end checks.
-            try:
-                upstream = socket.create_connection((host, port), timeout=10.0)
-            except OSError:
-                conn.sendall(b'\x05\x05\x00\x01\x00\x00\x00\x00\x00\x00')
-                return
-            conn.settimeout(None)
-            upstream.settimeout(None)
-            conn.sendall(b'\x05\x00\x00\x01\x00\x00\x00\x00\x00\x00')
-            t1 = threading.Thread(target=_relay, args=(conn, upstream), daemon=True)
-            t2 = threading.Thread(target=_relay, args=(upstream, conn), daemon=True)
-            t1.start()
-            t2.start()
-            t1.join()
-            t2.join()
-            try:
-                upstream.close()
-            except OSError:
-                pass
+            conn.sendall(b'\x05\x02\x00\x01\x00\x00\x00\x00\x00\x00')
     except (OSError, EOFError):
         pass
     finally:
@@ -125,10 +111,17 @@ def _handle_client(conn: socket.socket) -> None:
 class LabSocks5Server:
     """Background SOCKS5 server serving the built-in sentinel HTTP echo."""
 
-    def __init__(self, host: str = '127.0.0.1', port: int = 0) -> None:
+    def __init__(self, resolver: str) -> None:
+        address = ipaddress.ip_address(resolver)
+        if not address.is_global or address.is_multicast or '%' in resolver:
+            raise ValueError('macos.doh_ip must be a public unicast IP')
+        self._resolver = str(address)
+        self._slots = threading.BoundedSemaphore(16)
+        self._clients: set[socket.socket] = set()
+        self._lock = threading.Lock()
         self._sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         self._sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        self._sock.bind((host, port))
+        self._sock.bind(('127.0.0.1', 0))
         self._sock.listen(32)
         self._sock.settimeout(0.5)
         self.host, self.port = self._sock.getsockname()
@@ -146,10 +139,36 @@ class LabSocks5Server:
                 continue
             except OSError:
                 break
-            threading.Thread(target=_handle_client, args=(conn,), daemon=True).start()
+            with self._lock:
+                if self._stop.is_set() or not self._slots.acquire(blocking=False):
+                    conn.close()
+                    continue
+                self._clients.add(conn)
+            threading.Thread(target=self._client, args=(conn,), daemon=True).start()
+
+    def _client(self, conn: socket.socket) -> None:
+        timer = threading.Timer(75, self._expire, args=(conn,))
+        try:
+            timer.start()
+            _handle_client(conn, self._resolver)
+        finally:
+            timer.cancel()
+            with self._lock:
+                self._clients.discard(conn)
+            self._slots.release()
+
+    @staticmethod
+    def _expire(conn: socket.socket) -> None:
+        try:
+            conn.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
 
     def close(self) -> None:
         self._stop.set()
+        with self._lock:
+            for client in self._clients:
+                self._expire(client)
         try:
             self._sock.close()
         except OSError:

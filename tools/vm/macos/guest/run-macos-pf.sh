@@ -2,6 +2,10 @@
 # Guest verification script for Rosetun macOS pf Kill Switch, Lockdown and DNS.
 # Intended to run as root (via sudo) inside a disposable macOS Sonoma QEMU overlay.
 set -euo pipefail
+umask 077
+WORK_DIR=$(dirname "$0")
+[ "$(stat -f '%u:%Lp' "$WORK_DIR")" = '0:700' ] || exit 2
+. "$WORK_DIR/probe.sh"
 
 PKG_PATH=""
 PHASE="all"
@@ -35,7 +39,7 @@ CLI='/usr/local/bin/rosetun'
 HELPER_PLIST='/Library/LaunchDaemons/io.github.eoftgge.rosetun.helper.plist'
 LOCKDOWN_PLIST='/Library/LaunchDaemons/io.github.eoftgge.rosetun.lockdown.plist'
 LOCKDOWN_RECORD='/Library/Application Support/Rosetun/lockdown'
-PRE_REBOOT_MARKER='/var/tmp/rosetun-pre-reboot-ok'
+PRE_REBOOT_MARKER="$WORK_DIR/pre-reboot-ok"
 ANCHOR='io.github.eoftgge.rosetun'
 
 pass() { printf '[PASS] %s\n' "$1"; }
@@ -87,9 +91,7 @@ assert_lockdown_drops() {
 }
 
 assert_outbound_blocked_loopback_open() {
-    if /usr/bin/curl -sS --max-time 3 --connect-timeout 2 http://1.1.1.1/ >/dev/null 2>&1; then
-        fail "outbound HTTP to 1.1.1.1 succeeded while Lockdown is armed"
-    fi
+    assert_blocked
     /sbin/ping -c 1 -t 2 127.0.0.1 >/dev/null 2>&1 ||
         fail "loopback 127.0.0.1 failed while Lockdown is armed"
 }
@@ -119,6 +121,7 @@ if [ "$PHASE" = "post-reboot" ]; then
     if /usr/sbin/scutil --dns | grep -q "io.github.eoftgge.rosetun"; then
         fail "post-reboot: stale Rosetun DNS key found in scutil --dns"
     fi
+    require_control post-reboot
     pass "post-reboot: rosetun lockdown off disarmed pf and left DNS clean"
 
     printf 'ALL MACOS PF POST-REBOOT CHECKS PASSED\n'
@@ -147,6 +150,7 @@ pass "helper LaunchDaemon and IPC socket healthy"
 "$HELPER" --reset-firewall >/dev/null
 wait_for_helper_status
 [ ! -f "$LOCKDOWN_RECORD" ] || fail "lockdown record remained after reset"
+require_control baseline
 pass "pfctl reachable and clean baseline established"
 
 # 3. Boot-time restore when Lockdown is off is a clean no-op.
@@ -207,6 +211,7 @@ AFTER_RESET=$(/sbin/pfctl -a "$ANCHOR" -sr 2>/dev/null || true)
 /bin/launchctl print system/io.github.eoftgge.rosetun.helper >/dev/null 2>&1 ||
     fail "helper LaunchDaemon did not restart after --reset-firewall"
 wait_for_helper_status
+require_control after-reset
 pass "--reset-firewall cleared pf anchor, removed record, and restarted helper"
 
 # 8. Real IPC Lockdown toggle via CLI (with LAN + private networks) and real traffic check.
@@ -231,6 +236,7 @@ LOCKDOWN_ARMED=false
 [ ! -f "$LOCKDOWN_RECORD" ] || fail "lockdown record survived rosetun lockdown off"
 AFTER_IPC_OFF=$(/sbin/pfctl -a "$ANCHOR" -sr 2>/dev/null || true)
 [ -z "$AFTER_IPC_OFF" ] || fail "pf anchor still has rules after lockdown off: $AFTER_IPC_OFF"
+require_control after-lockdown
 pass "IPC rosetun lockdown off cleanly disarmed pf and removed record"
 
 # 9. Verify SCDynamicStore has no leftover Rosetun DNS key.

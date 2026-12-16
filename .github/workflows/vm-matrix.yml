@@ -38,8 +38,15 @@ jobs:
           # st_ctime differently for an open file and for a path, and the Linux-only file identity checks
           # (linux_l2._hash, images.verify_bytes) compare both.
           python-version: ${{ matrix.os == 'windows-2025' && '3.11' || '3.13' }}
+      - name: Install the locked QMP client for Linux socket tests
+        if: runner.os == 'Linux'
+        run: |
+          echo 'qemu.qmp==0.0.6 --hash=sha256:5d7c5af0e9de427696e3bf72e333965c3a697929f77f6b7ddc30c989fc7b539b' |
+            python -m pip install --only-binary=:all: --require-hashes -r /dev/stdin
+          bash -n tools/vm/macos/guest/run-macos-pf.sh
+          bash -n tools/vm/macos/guest/probe.sh
+          bash -n tools/vm/macos/guest/run-macos-tunnel.sh
       - name: Run offline VM matrix tests
-        # qemu.qmp is not installed here: tests that need it are skipped.
         run: python -m unittest tools.vm.matrix.tests
       - name: Validate the execution examples
         # No stand is needed, but the examples name the stand's Linux paths, which are not absolute on Windows.

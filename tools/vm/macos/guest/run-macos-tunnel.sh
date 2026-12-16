@@ -3,6 +3,10 @@
 # per-process routing (ProcessMatch), engine crash hold, SystemProxy, and uninstall.sh.
 # Intended to run as root (via sudo) inside a disposable macOS Sonoma QEMU overlay.
 set -euo pipefail
+umask 077
+WORK_DIR=$(dirname "$0")
+[ "$(stat -f '%u:%Lp' "$WORK_DIR")" = '0:700' ] || exit 2
+. "$WORK_DIR/probe.sh"
 
 PKG_PATH=""
 PROXY_HOST="10.0.2.2"
@@ -91,13 +95,14 @@ pass "helper LaunchDaemon and IPC socket healthy"
 "$CLI" disconnect >/dev/null 2>&1 || true
 "$HELPER" --reset-firewall >/dev/null
 wait_for_helper_status
+require_control baseline
 if /usr/bin/curl -sS --max-time 3 --connect-timeout 2 "$SENTINEL_URL" >/dev/null 2>&1; then
     fail "sentinel $SENTINEL_URL unexpectedly reachable without tunnel"
 fi
 pass "clean baseline established and sentinel unreachable without tunnel"
 
 # 2. Native TUN (utun) + Kill Switch (pf) + real traffic through SOCKS5 lab proxy.
-cat >/tmp/req-tun.json <<EOF
+cat >"$WORK_DIR/req-tun.json" <<EOF
 {
   "selection": { "subscription": "lab", "node": "macos-lab-socks" },
   "node": {
@@ -132,11 +137,11 @@ cat >/tmp/req-tun.json <<EOF
 }
 EOF
 
-if ! CONNECT_OUT=$("$CLI" connect /tmp/req-tun.json 2>&1); then
+if ! CONNECT_OUT=$("$CLI" connect "$WORK_DIR/req-tun.json" 2>&1); then
     fail "rosetun connect (TUN) failed: $CONNECT_OUT"
 fi
 STATUS_OUT=$("$CLI" status 2>&1 || true)
-printf '%s\n' "$STATUS_OUT" | grep -qi "connected" ||
+printf '%s\n' "$STATUS_OUT" | grep -qi '^state: connected$' ||
     fail "rosetun status did not report Connected: $STATUS_OUT"
 /sbin/ifconfig | grep -q "198.18.0.1" ||
     fail "TUN address 198.18.0.1 not found in ifconfig"
@@ -159,7 +164,7 @@ fi
 pass "Native TUN (utun) + pf Kill Switch connected and carried real HTTP traffic"
 
 # 3. Live Apply + ProcessMatch on macOS (block curl, allow python3 through proxy).
-cat >/tmp/req-process.json <<EOF
+cat >"$WORK_DIR/req-process.json" <<EOF
 {
   "selection": { "subscription": "lab", "node": "macos-lab-socks" },
   "node": {
@@ -201,7 +206,7 @@ cat >/tmp/req-process.json <<EOF
 }
 EOF
 
-if ! APPLY_OUT=$("$CLI" apply /tmp/req-process.json 2>&1); then
+if ! APPLY_OUT=$("$CLI" apply "$WORK_DIR/req-process.json" 2>&1); then
     fail "rosetun apply (ProcessMatch) failed: $APPLY_OUT"
 fi
 if /usr/bin/curl -sS --max-time 3 --connect-timeout 2 "$SENTINEL_URL" >/dev/null 2>&1; then
@@ -213,14 +218,22 @@ PY_BODY=$(/usr/bin/python3 -c "import urllib.request; print(urllib.request.urlop
 pass "Live Apply + macOS ProcessMatch blocked curl while proxying python3"
 
 # 4. Kill sing-box under Kill Switch -> pf holds block; disconnect restores clean state.
-/usr/bin/pkill -9 -x sing-box >/dev/null 2>&1 || true
+helper_pid=$(/bin/launchctl print system/io.github.eoftgge.rosetun.helper |
+    awk '$1 == "pid" && $2 == "=" {print $3}') || fail "cannot inspect helper"
+[[ "$helper_pid" =~ ^[1-9][0-9]*$ ]] || fail "missing helper PID"
+worker_pid=$(/usr/bin/pgrep -P "$helper_pid" -x sing-box) || fail "missing helper worker"
+[[ "$worker_pid" =~ ^[1-9][0-9]*$ ]] || fail "ambiguous worker PID"
+[ "$(/bin/ps -p "$worker_pid" -o ppid= | tr -d ' ')" = "$helper_pid" ] ||
+    fail "worker parent changed"
+kill -KILL "$worker_pid" || fail "worker termination failed"
 /bin/sleep 2
+if kill -0 "$worker_pid" 2>/dev/null; then
+    fail "worker still present after crash request"
+fi
 PF_AFTER_CRASH=$(/sbin/pfctl -a "$ANCHOR" -sr 2>/dev/null || true)
 printf '%s\n' "$PF_AFTER_CRASH" | grep -q "block drop out quick all" ||
     fail "pf Kill Switch dropped after sing-box crash: $PF_AFTER_CRASH"
-if /usr/bin/curl -sS --max-time 3 --connect-timeout 2 http://1.1.1.1/ >/dev/null 2>&1; then
-    fail "public HTTP leaked after sing-box crash under Kill Switch"
-fi
+assert_blocked
 pass "pf Kill Switch held block after sing-box crash"
 
 if ! DISC_OUT=$("$CLI" disconnect 2>&1); then
@@ -243,10 +256,11 @@ fi
 if /usr/sbin/scutil --dns | grep -q "io.github.eoftgge.rosetun"; then
     fail "stale Rosetun DNS key remained in scutil --dns after disconnect"
 fi
+require_control after-disconnect
 pass "rosetun disconnect cleanly rolled back utun, pf anchor, and SCDynamicStore DNS"
 
 # 5. SystemProxy mode: local HTTP + SOCKS5 mixed proxy on 127.0.0.1:10808 (no utun).
-cat >/tmp/req-sysproxy.json <<EOF
+cat >"$WORK_DIR/req-sysproxy.json" <<EOF
 {
   "selection": { "subscription": "lab", "node": "macos-lab-socks" },
   "node": {
@@ -275,7 +289,7 @@ cat >/tmp/req-sysproxy.json <<EOF
 }
 EOF
 
-if ! SP_OUT=$("$CLI" connect /tmp/req-sysproxy.json 2>&1); then
+if ! SP_OUT=$("$CLI" connect "$WORK_DIR/req-sysproxy.json" 2>&1); then
     fail "rosetun connect (SystemProxy) failed: $SP_OUT"
 fi
 if /sbin/ifconfig | grep -q "198.18.0.1"; then
