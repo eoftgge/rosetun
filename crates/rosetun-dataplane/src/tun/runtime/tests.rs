@@ -281,6 +281,7 @@ fn a_slow_udp_association_does_not_hold_up_the_tcp_device_reader() {
         #[cfg(target_os = "linux")]
         active_tcp: None,
         local_ips: vec![client.ip()],
+        ipv4_broadcast: None,
         tcp: Arc::new(Mutex::new(
             MixedTcp::new([TcpRedirect {
                 listener: "192.0.2.1:45000".parse().unwrap(),
@@ -642,6 +643,7 @@ fn multi_queue_runtime_spawns_and_interrupts_every_queue_on_shutdown() {
             #[cfg(target_os = "linux")]
             active_tcp: None,
             local_ips: vec!["192.0.2.1".parse().unwrap()],
+            ipv4_broadcast: Some(Ipv4Addr::new(192, 0, 2, 3)),
             tcp: Arc::clone(&shared_tcp),
             tcp_spawner: tcp_spawner.clone(),
             udp: udp_tx.clone(),
@@ -668,25 +670,47 @@ fn multi_queue_runtime_spawns_and_interrupts_every_queue_on_shutdown() {
 
 #[test]
 fn non_routable_udp_destinations_are_dropped() {
-    assert!(is_non_routable_udp_destination(IpAddr::V4(Ipv4Addr::new(
-        224, 0, 0, 252
-    ))));
-    assert!(is_non_routable_udp_destination(IpAddr::V4(Ipv4Addr::new(
-        239, 255, 255, 250
-    ))));
-    assert!(is_non_routable_udp_destination(IpAddr::V4(
-        Ipv4Addr::BROADCAST
-    )));
-    assert!(is_non_routable_udp_destination(IpAddr::V4(
-        Ipv4Addr::UNSPECIFIED
-    )));
+    let tun_broadcast = ipv4_subnet_broadcast(IpAddr::V4(Ipv4Addr::new(198, 51, 100, 65)), 30);
+    assert_eq!(tun_broadcast, Some(Ipv4Addr::new(198, 51, 100, 67)));
+    assert_eq!(
+        ipv4_subnet_broadcast(IpAddr::V4(Ipv4Addr::new(198, 51, 100, 65)), 31),
+        None
+    );
+
     assert!(is_non_routable_udp_destination(
-        "ff02::1:3".parse().unwrap()
+        IpAddr::V4(Ipv4Addr::new(224, 0, 0, 252)),
+        tun_broadcast
     ));
-    assert!(!is_non_routable_udp_destination(IpAddr::V4(Ipv4Addr::new(
-        1, 1, 1, 1
-    ))));
+    assert!(is_non_routable_udp_destination(
+        IpAddr::V4(Ipv4Addr::new(239, 255, 255, 250)),
+        tun_broadcast
+    ));
+    assert!(is_non_routable_udp_destination(
+        IpAddr::V4(Ipv4Addr::BROADCAST),
+        tun_broadcast
+    ));
+    assert!(is_non_routable_udp_destination(
+        IpAddr::V4(Ipv4Addr::UNSPECIFIED),
+        tun_broadcast
+    ));
+    assert!(is_non_routable_udp_destination(
+        IpAddr::V4(Ipv4Addr::new(198, 51, 100, 67)),
+        tun_broadcast
+    ));
+    assert!(is_non_routable_udp_destination(
+        "ff02::1:3".parse().unwrap(),
+        tun_broadcast
+    ));
     assert!(!is_non_routable_udp_destination(
-        "2001:db8::1".parse().unwrap()
+        IpAddr::V4(Ipv4Addr::new(198, 51, 100, 66)),
+        tun_broadcast
+    ));
+    assert!(!is_non_routable_udp_destination(
+        IpAddr::V4(Ipv4Addr::new(1, 1, 1, 1)),
+        tun_broadcast
+    ));
+    assert!(!is_non_routable_udp_destination(
+        "2001:db8::1".parse().unwrap(),
+        tun_broadcast
     ));
 }

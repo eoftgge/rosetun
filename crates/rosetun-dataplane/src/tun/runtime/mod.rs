@@ -8,7 +8,7 @@ mod udp;
 
 use std::fmt;
 use std::io::{self, Read, Write};
-use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, SyncSender};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -91,6 +91,7 @@ struct Pump {
     #[cfg(target_os = "linux")]
     active_tcp: Option<ActiveTcpConnector>,
     local_ips: Vec<IpAddr>,
+    ipv4_broadcast: Option<Ipv4Addr>,
     tcp: Arc<Mutex<MixedTcp>>,
     tcp_spawner: SyncSender<PendingTcpWorker>,
     udp: SyncSender<Datagram>,
@@ -242,6 +243,7 @@ impl TunnelRuntime {
         .into_iter()
         .flatten()
         .collect();
+        let ipv4_broadcast = ipv4_subnet_broadcast(settings.ipv4.local, settings.ipv4.prefix);
         let queue_count = queues.len();
         let mut listeners = Some(listeners);
         for (index, queue_device) in queues.into_iter().enumerate() {
@@ -255,6 +257,7 @@ impl TunnelRuntime {
                 #[cfg(target_os = "linux")]
                 active_tcp,
                 local_ips: local_ips.clone(),
+                ipv4_broadcast,
                 tcp: Arc::clone(&shared_tcp),
                 tcp_spawner: tcp_spawn_tx.clone(),
                 udp: udp.clone(),
@@ -631,7 +634,7 @@ impl Pump {
             source: parsed.source(),
             destination: parsed.destination(),
         };
-        if is_non_routable_udp_destination(flow.destination.ip()) {
+        if is_non_routable_udp_destination(flow.destination.ip(), self.ipv4_broadcast) {
             return;
         }
         if flow.destination.port() == 53 {
@@ -663,10 +666,24 @@ impl Pump {
     }
 }
 
-fn is_non_routable_udp_destination(ip: IpAddr) -> bool {
+fn ipv4_subnet_broadcast(local: IpAddr, prefix: u8) -> Option<Ipv4Addr> {
+    let IpAddr::V4(addr) = local else {
+        return None;
+    };
+    if prefix >= 31 {
+        return None;
+    }
+    let host_mask = u32::MAX >> prefix;
+    Some(Ipv4Addr::from(u32::from(addr) | host_mask))
+}
+
+fn is_non_routable_udp_destination(ip: IpAddr, tun_broadcast: Option<Ipv4Addr>) -> bool {
     ip.is_multicast()
         || ip.is_unspecified()
-        || matches!(ip, IpAddr::V4(addr) if addr.is_broadcast())
+        || matches!(
+            ip,
+            IpAddr::V4(addr) if addr.is_broadcast() || tun_broadcast == Some(addr)
+        )
 }
 
 fn run_tcp_spawner(
