@@ -6,8 +6,6 @@ const FLAG_WIDTH: f32 = 38.0;
 const RESULT_GAP: f32 = theme::space::S;
 /// The quality bars and their gap to the latency.
 const BARS_WIDTH: f32 = 13.0 + 8.0;
-const BADGE_GAP: f32 = theme::space::S;
-const BADGE_PADDING: f32 = theme::space::M;
 
 /// What every row of one subscription card shares.
 #[derive(Clone, Copy)]
@@ -16,14 +14,6 @@ pub(super) struct CardColumns {
     pub(super) flags: bool,
     /// Width of the latency column once any server of the card has a check result.
     pub(super) ping_width: Option<f32>,
-    /// False when every server goes through Xray: the line under the list says so once.
-    pub(super) xray_badges: bool,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum XrayBadge {
-    Full,
-    Short,
 }
 
 /// What a server row has to show besides the name.
@@ -31,8 +21,6 @@ enum XrayBadge {
 struct RowNeeds {
     width: f32,
     flag: bool,
-    /// Widths of the full and the short Xray badge, when the row shows one.
-    xray: Option<(f32, f32)>,
     /// Width of the latency column, when the row has a check result.
     ping: Option<f32>,
 }
@@ -40,7 +28,6 @@ struct RowNeeds {
 #[derive(Debug, PartialEq)]
 struct RowLayout {
     bars: bool,
-    xray: Option<XrayBadge>,
     name_width: f32,
 }
 
@@ -52,36 +39,20 @@ fn row_layout(needs: RowNeeds) -> RowLayout {
     if let Some(ping) = needs.ping {
         room -= ping + RESULT_GAP;
     }
-    let badge = |kind| {
-        needs.xray.map_or(0.0, |(full, short)| match kind {
-            XrayBadge::Full => full + BADGE_GAP,
-            XrayBadge::Short => short + BADGE_GAP,
-        })
-    };
     let bars_width = if needs.ping.is_some() {
         BARS_WIDTH
     } else {
         0.0
     };
-    let layout = |bars: bool, kind| RowLayout {
+    let layout = |bars: bool| RowLayout {
         bars: bars && needs.ping.is_some(),
-        xray: needs.xray.map(|_| kind),
-        name_width: (room - if bars { bars_width } else { 0.0 } - badge(kind)).max(0.0),
+        name_width: (room - if bars { bars_width } else { 0.0 }).max(0.0),
     };
-    [
-        (true, XrayBadge::Full),
-        (false, XrayBadge::Full),
-        (false, XrayBadge::Short),
-    ]
-    .into_iter()
-    .map(|(bars, kind)| layout(bars, kind))
-    .find(|layout| layout.name_width >= theme::SERVER_NAME_MIN)
-    .unwrap_or_else(|| layout(false, XrayBadge::Short))
-}
-
-/// Every server through Xray is said once under the list, not on each row.
-pub(super) fn xray_badges(through_xray: usize, servers: usize) -> bool {
-    through_xray < servers
+    [true, false]
+        .into_iter()
+        .map(layout)
+        .find(|layout| layout.name_width >= theme::SERVER_NAME_MIN)
+        .unwrap_or_else(|| layout(false))
 }
 
 fn ping_quality(result: PingResult) -> u8 {
@@ -237,22 +208,9 @@ pub(super) fn server_row(
         .copied();
     let uses_xray = rosetun_core::uses_xray(node, &state.config.settings);
     let small = egui::TextStyle::Small.resolve(ui.style());
-    let badge_width = |label: String| {
-        ui.painter()
-            .layout_no_wrap(label, small.clone(), theme::palette().accent_light)
-            .size()
-            .x
-            + BADGE_PADDING
-    };
     let layout = row_layout(RowNeeds {
         width: rect.width(),
         flag: columns.flags,
-        xray: (uses_xray && columns.xray_badges).then(|| {
-            (
-                badge_width(tr!("xray-badge")),
-                badge_width(tr!("xray-badge-short")),
-            )
-        }),
         ping: columns.ping_width.filter(|_| ping_result.is_some()),
     });
     let right = rect.right() - ROW_PADDING;
@@ -396,31 +354,6 @@ pub(super) fn server_row(
             color,
         );
     }
-    if let Some(kind) = layout.xray {
-        let label = match kind {
-            XrayBadge::Full => tr!("xray-badge"),
-            XrayBadge::Short => tr!("xray-badge-short"),
-        };
-        let width = badge_width(label.clone());
-        let badge = egui::Rect::from_center_size(
-            egui::pos2(name_right - width / 2.0, rect.center().y),
-            egui::vec2(width, 20.0),
-        );
-        painter.rect_stroke(
-            badge,
-            theme::RADIUS_INNER,
-            Stroke::new(theme::stroke::HAIRLINE, theme::palette().accent_light),
-            egui::StrokeKind::Inside,
-        );
-        painter.text(
-            badge.center(),
-            egui::Align2::CENTER_CENTER,
-            label,
-            small.clone(),
-            theme::palette().accent_light,
-        );
-        name_right -= width + BADGE_GAP;
-    }
     let name_color = if selected {
         theme::palette().accent_light
     } else {
@@ -460,74 +393,54 @@ pub(super) fn ping_millis(elapsed: Duration) -> u128 {
 mod tests {
     use super::*;
 
-    const FULL_BADGE: f32 = 38.0;
-    const SHORT_BADGE: f32 = 21.0;
     /// A row of the subscription card of the owner's screenshot, about 340 points wide, once
     /// its padding and the gap before the result are the scale's 8 instead of 10.
     const NARROW_ROW: f32 = 308.0;
 
-    fn needs(width: f32, xray: bool, ping: Option<f32>) -> RowNeeds {
+    fn needs(width: f32, ping: Option<f32>) -> RowNeeds {
         RowNeeds {
             width,
             flag: true,
-            xray: xray.then_some((FULL_BADGE, SHORT_BADGE)),
             ping,
         }
     }
 
     #[test]
     fn a_narrow_card_keeps_the_name_its_room_after_a_check() {
-        let all_through_xray = row_layout(needs(NARROW_ROW, false, Some(110.0)));
-        assert!(all_through_xray.name_width >= theme::SERVER_NAME_MIN);
-        assert_eq!(all_through_xray.xray, None);
-
-        let latency = row_layout(needs(NARROW_ROW, true, Some(70.0)));
+        let latency = row_layout(needs(NARROW_ROW, Some(70.0)));
         assert!(latency.name_width >= theme::SERVER_NAME_MIN);
-        assert!(!latency.bars);
-        assert_eq!(latency.xray, Some(XrayBadge::Full));
+        assert!(latency.bars);
 
-        let long_result = row_layout(needs(NARROW_ROW, true, Some(95.0)));
+        let long_result = row_layout(needs(NARROW_ROW, Some(120.0)));
         assert!(long_result.name_width >= theme::SERVER_NAME_MIN);
         assert!(!long_result.bars);
-        assert_eq!(long_result.xray, Some(XrayBadge::Short));
     }
 
     #[test]
-    fn the_name_is_truncated_only_once_bars_and_the_full_badge_are_gone() {
-        let layout = row_layout(needs(260.0, true, Some(70.0)));
+    fn the_name_is_truncated_only_once_bars_are_gone() {
+        let layout = row_layout(needs(210.0, Some(70.0)));
         assert!(!layout.bars);
-        assert_eq!(layout.xray, Some(XrayBadge::Short));
         assert!(layout.name_width < theme::SERVER_NAME_MIN);
-        assert_eq!(row_layout(needs(40.0, true, Some(70.0))).name_width, 0.0);
+        assert_eq!(row_layout(needs(40.0, Some(70.0))).name_width, 0.0);
     }
 
     #[test]
     fn a_wide_card_shows_everything_as_before() {
-        let layout = row_layout(needs(600.0, true, Some(70.0)));
+        let layout = row_layout(needs(600.0, Some(70.0)));
         assert_eq!(
             layout,
             RowLayout {
                 bars: true,
-                xray: Some(XrayBadge::Full),
-                name_width: 600.0 - 16.0 - 38.0 - 78.0 - 21.0 - 46.0,
+                name_width: 600.0 - 16.0 - 38.0 - 78.0 - 21.0,
             }
         );
     }
 
     #[test]
     fn a_row_without_a_result_reserves_no_latency_column() {
-        let layout = row_layout(needs(NARROW_ROW, true, None));
+        let layout = row_layout(needs(NARROW_ROW, None));
         assert!(!layout.bars);
-        assert_eq!(layout.xray, Some(XrayBadge::Full));
-        assert_eq!(layout.name_width, NARROW_ROW - 16.0 - 38.0 - 46.0);
-    }
-
-    #[test]
-    fn xray_badges_show_only_when_some_servers_go_without_xray() {
-        assert!(!xray_badges(6, 6));
-        assert!(xray_badges(2, 6));
-        assert!(xray_badges(0, 6));
-        assert!(!xray_badges(0, 0));
+        assert_eq!(layout.name_width, NARROW_ROW - 16.0 - 38.0);
     }
 
     #[test]

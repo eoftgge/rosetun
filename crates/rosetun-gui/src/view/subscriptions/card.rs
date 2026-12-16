@@ -1,6 +1,4 @@
-use super::servers::{
-    CardColumns, check_menu_items, ping_label, ping_millis, server_row, xray_badges,
-};
+use super::servers::{CardColumns, check_menu_items, ping_label, ping_millis, server_row};
 use super::*;
 
 /// The spinner that takes the place of the refresh button while a subscription updates.
@@ -571,7 +569,6 @@ pub(super) fn flat_server_rows(
         in_card,
         flags: show_flags,
         ping_width,
-        xray_badges: xray_badges(xray_count, items.len()) || (!in_card && xray_count > 0),
     };
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.y = theme::space::XXS;
