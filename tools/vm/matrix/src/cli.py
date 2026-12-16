@@ -1,11 +1,15 @@
 """Read-only inspection and explicit exploratory execution."""
 
+from __future__ import annotations
+
 import argparse
+from collections.abc import Sequence
 import json
 import os
 from pathlib import Path
 import shutil
 import sys
+from typing import Any
 
 from .. import stand
 from .catalog import LINUX_ROOT, SUITES
@@ -17,7 +21,7 @@ from .report import ASSESSMENT_SCHEMA, assess_files
 from .resources import ArchiveRefused, archive_run, inspect_runs, recovery_plan
 
 
-def doctor():
+def doctor() -> dict[str, Any]:
     paths = list(SUITES.values()) + ["RosetunLinuxVm.psm1", "tests/Test-LinuxHarness.ps1"]
     paths += [f"guest/run-{name}.sh" for name in ("l2", "l3", "l4", "l5", "proxy")]
     files = {path: (LINUX_ROOT / path).is_file() for path in paths}
@@ -30,7 +34,7 @@ def doctor():
                      "qualified": False}, "ready": supported and all(files.values())}
 
 
-def _print_result(args, result, code):
+def _print_result(args: argparse.Namespace, result: dict[str, Any], code: int) -> int:
     if args.command in ('run', 'lab-smoke') and not args.json:
         print(format_run(result, getattr(args, 'suite', args.command), code, dry_run=args.dry_run))
     else:
@@ -38,7 +42,7 @@ def _print_result(args, result, code):
     return code
 
 
-def main(argv=None):
+def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Plan, run, inspect or assess Rosetun VM suites")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("doctor", help="inspect local prerequisites without executing binaries")
@@ -79,13 +83,24 @@ def main(argv=None):
     attach.add_argument('--state-directory', required=True)
     attach.add_argument('--run-id', required=True)
     evidence = commands.add_parser('evidence', help='copy the records of chosen finished runs into a new release '
-                                   'evidence directory, with parity tables (reads the state, accepts nothing)')
+                                   'evidence directory, with summary tables (reads the state, accepts nothing)')
     evidence.add_argument('--state-directory', required=True)
     evidence.add_argument('--run', action='append', required=True, dest='runs',
                           help='a run as `runs` lists it, or the base identifier of a lab run (-lab and -test); repeatable')
     evidence.add_argument('--out', required=True, help='a directory that does not exist yet')
     evidence.add_argument('--include-archive', action='store_true',
                           help='also read reconciled runs already moved into state/archive/ by `recover --archive`')
+    gate = commands.add_parser('gate', help='verify an evidence pack against Stage 12 release gate rules')
+    gate.add_argument('--pack', required=True, help='evidence pack directory built by `evidence`')
+    gate.add_argument('--commit', help='expected 40-character lowercase git commit SHA')
+    gate.add_argument('--public-key', help='path to minisign public key (defaults to repository key)')
+    gate.add_argument('--signature', help='path to minisign signature (defaults to <pack>/manifest.json.minisig)')
+    gate.add_argument('--allow-unsigned', action='store_true',
+                      help='exit 0 if all unsigned checks pass and no signature is present (release_gate stays false)')
+    sign_ev = commands.add_parser('sign-evidence', help='verify an evidence pack and sign manifest.json with minisign')
+    sign_ev.add_argument('--pack', required=True, help='evidence pack directory built by `evidence`')
+    sign_ev.add_argument('--secret-key', required=True, help='path to owner minisign secret key')
+    sign_ev.add_argument('--public-key', help='path to minisign public key (defaults to repository key)')
     plan = commands.add_parser("plan", help="write a deterministic catalog snapshot to stdout")
     plan.add_argument("suite", choices=[*SUITES, "windows-list", "windows-proxy", "windows-failure",
                                         "windows-lockdown", "windows-lan", UPGRADE_SUITE, PROTOCOLS_SUITE,
@@ -193,6 +208,22 @@ def main(argv=None):
                                                            include_archive=args.include_archive), 0
             except release_evidence.EvidenceRefused as error:
                 result, code = release_evidence.refusal(error), 1
+        elif args.command == 'gate':
+            from . import release_gate
+            result, code = release_gate.verify_pack(
+                args.pack,
+                expected_commit=args.commit,
+                public_key=args.public_key,
+                signature_path=args.signature,
+                allow_unsigned=args.allow_unsigned,
+            )
+        elif args.command == 'sign-evidence':
+            from . import release_gate
+            result, code = release_gate.sign_pack(
+                args.pack,
+                secret_key=args.secret_key,
+                public_key=args.public_key,
+            )
         elif args.command == 'attach':
             from .orchestrator import attach_run
             result = attach_run(args.state_directory, args.run_id)
@@ -250,6 +281,13 @@ def main(argv=None):
             print(json.dumps({'schema': 'rosetun.matrix.release-evidence-result.v1', 'built': False,
                               'error': 'resource state is unreadable or invalid', 'release_gate': False,
                               'security_invariants': 'UNVERIFIED', 'owner_signature': None}, sort_keys=True, indent=2))
+            return 2
+        if args.command in ('gate', 'sign-evidence'):
+            schema = ('rosetun.matrix.release-gate.v1' if args.command == 'gate'
+                      else 'rosetun.matrix.release-evidence-sign.v1')
+            print(json.dumps({'schema': schema, 'error': 'evidence pack or gate input is unreadable or invalid',
+                              'release_gate': False, 'security_invariants': 'UNVERIFIED', 'exit_code': 2},
+                             sort_keys=True, indent=2))
             return 2
         if args.command in ("runs", "recover", "attach"):
             print(json.dumps({"error": "resource state is unreadable or invalid", "cleanup_executed": False}))

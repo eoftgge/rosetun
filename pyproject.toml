@@ -6,3 +6,21 @@ dependencies = ["qemu.qmp==0.0.6"]
 
 [tool.uv]
 package = false
+
+[tool.mypy]
+python_version = "3.11"
+warn_redundant_casts = true
+warn_unused_ignores = true
+check_untyped_defs = true
+ignore_missing_imports = true
+files = [
+    "tools/vm/prepare_stand.py",
+    "tools/vm/stand.py",
+    "tools/vm/matrix/src/catalog.py",
+    "tools/vm/matrix/src/cli.py",
+    "tools/vm/matrix/src/console.py",
+    "tools/vm/matrix/src/release_evidence.py",
+    "tools/vm/matrix/src/release_gate.py",
+    "tools/release/assemble.py",
+    "tools/release/sign.py",
+]

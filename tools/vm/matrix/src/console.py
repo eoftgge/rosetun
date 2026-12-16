@@ -1,7 +1,11 @@
 """Compact terminal output for matrix runs and dry runs."""
 
+from __future__ import annotations
+
 from collections import Counter
+from collections.abc import Iterable
 from pathlib import Path
+from typing import Any
 
 
 DETAIL_LIMIT = 6
@@ -13,18 +17,18 @@ CHECK_LABELS = {
 }
 
 
-def _details(lines, title, items):
-    items = list(dict.fromkeys(items))
-    if items:
+def _details(lines: list[str], title: str, items: Iterable[str]) -> None:
+    unique_items = list(dict.fromkeys(items))
+    if unique_items:
         lines.append(title)
         lines.extend('  ' + (item if len(item) <= DETAIL_WIDTH else item[:DETAIL_WIDTH - 3] + '...')
-                     for item in items[:DETAIL_LIMIT])
-        remaining = len(items) - DETAIL_LIMIT
+                     for item in unique_items[:DETAIL_LIMIT])
+        remaining = len(unique_items) - DETAIL_LIMIT
         if remaining > 0:
             lines.append(f'  {remaining} more in the run report')
 
 
-def _checks(lines, result, execution):
+def _checks(lines: list[str], result: dict[str, Any], execution: dict[str, Any]) -> set[str]:
     assessment = execution.get('assessment') or result.get('assessment') or {}
     legacy = result.get('legacy') or {}
     rows = legacy.get('scenarios') or execution.get('checks') or assessment.get('rows') or ()
@@ -42,7 +46,7 @@ def _checks(lines, result, execution):
     return failed
 
 
-def _artifacts(lines, result, config):
+def _artifacts(lines: list[str], result: dict[str, Any], config: dict[str, Any]) -> None:
     artifacts = result.get('artifact_directories') or {}
     completion = result.get('completion')
     if not artifacts and config.get('state_directory'):
@@ -57,7 +61,7 @@ def _artifacts(lines, result, config):
             lines.append(f'  {role}  {directory}  ({state})')
 
 
-def format_run(result, suite, code, *, dry_run=False):
+def format_run(result: dict[str, Any], suite: str, code: int, *, dry_run: bool = False) -> str:
     config = result.get('configuration') or {}
     execution = result.get('execution') or {}
     preview = dry_run and code == 0

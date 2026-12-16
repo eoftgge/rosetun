@@ -1,11 +1,14 @@
-"""A release evidence pack: the records of chosen finished runs, copied as they are, with parity tables.
+"""A release evidence pack: the records of chosen finished runs, copied as they are, with summary tables.
 
 The builder reads the stand's state and writes one new directory. It refuses what no
 pack may carry and interprets nothing: the tables hold what the summaries say, and the
-manifest says in so many words that the release gate is false, the security invariants
-are unverified and nobody has signed. Judging the pack and signing it belong to the owner.
+manifest starts with release_gate=False and owner_signature=None until verified and
+signed through the Stage 12 release gate (`gate` / `sign-evidence`).
 """
 
+from __future__ import annotations
+
+from collections.abc import Iterable, Sequence
 import csv
 import hashlib
 import io
@@ -14,6 +17,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+from typing import Any
 
 from .report import _invalid_constant, _unique_object
 from .resources import (_identifier, _no_links, _regular_file, _state_path, completion_verified,
@@ -25,7 +29,6 @@ MAX_FILE_BYTES = 16 * 1024 * 1024
 ALWAYS = ('execution-summary.json', 'completion.json', 'run-state.json', 'lifecycle.jsonl')
 REPORT = 'report.json'
 SUITE_DIRECTORY = re.compile(r'(linux|windows)-[a-z0-9-]{1,40}')
-OWNER_FILL = 'hyperv'
 SHA = re.compile(r'[0-9a-f]{40}')
 CASE_NAME = re.compile(r'[a-z0-9-]{1,32}')
 WINDOWS_MATRIX_SCHEMAS = {
@@ -43,28 +46,28 @@ WINDOWS_MATRIX_SCHEMAS = {
 class EvidenceRefused(ValueError):
     """The pack was not built; `reason` is a fixed word, `run` the run that caused it, if any."""
 
-    def __init__(self, reason, run=None):
+    def __init__(self, reason: str, run: str | None = None) -> None:
         super().__init__(reason)
         self.reason = reason
         self.run = run
 
 
-def _encode(value):
+def _encode(value: Any) -> bytes:
     return (json.dumps(value, sort_keys=True, indent=2) + '\n').encode('utf-8')
 
 
-def _parse(raw):
+def _parse(raw: bytes) -> Any:
     try:
         return json.loads(raw.decode('utf-8'), object_pairs_hook=_unique_object, parse_constant=_invalid_constant)
     except (UnicodeError, ValueError, RecursionError):
         raise ValueError('invalid JSON input') from None
 
 
-def _sha256(raw):
+def _sha256(raw: bytes) -> str:
     return hashlib.sha256(raw).hexdigest()
 
 
-def _is_windows_matrix(summary):
+def _is_windows_matrix(summary: dict[str, Any]) -> bool:
     suite = summary.get('suite')
     return (suite in WINDOWS_MATRIX_SCHEMAS
             and summary.get('schema') == WINDOWS_MATRIX_SCHEMAS[suite]
@@ -398,8 +401,8 @@ def _windows_crosscheck(summary):
     return found
 
 
-def parity_table(runs):
-    """The 8g/10g table of one suite: results, cross-checks and window verdicts per run, and an empty column for the owner."""
+def parity_table(runs: Sequence[Any]) -> bytes:
+    """Summary table of one suite: results, cross-checks, window verdicts per run, and drift notes."""
     count = len(runs)
     required, order = {}, []
     for run in runs:
@@ -430,7 +433,7 @@ def parity_table(runs):
     order = list(dict.fromkeys(order))
     header = ['id', 'required', *('result%d' % n for n in range(1, count + 1)),
               *('crosscheck%d' % n for n in range(1, count + 1)), 'window',
-              *('window_verdict%d' % n for n in range(1, count + 1)), 'note', OWNER_FILL]
+              *('window_verdict%d' % n for n in range(1, count + 1)), 'note']
     out = io.StringIO()
     writer = csv.writer(out, delimiter='\t', lineterminator='\n')
     writer.writerow(header)
@@ -448,15 +451,21 @@ def parity_table(runs):
         if scenario not in required:
             note.append('not in the assessment rows')
         writer.writerow([_cell(scenario), required.get(scenario, '-'), *map(_cell, found), *map(_cell, agreement),
-                         '|'.join(labels) or '-', *map(_cell, verdicts), '; '.join(note), ''])
+                         '|'.join(labels) or '-', *map(_cell, verdicts), '; '.join(note)])
     return out.getvalue().encode('utf-8')
 
 
-def _set_name(suite):
+def _set_name(suite: str) -> str:
     return suite[len('linux-'):] if suite.startswith('linux-') else suite
 
 
-def build_pack(state_directory, run_tokens, out, *, include_archive=False):
+def build_pack(
+    state_directory: Path | str,
+    run_tokens: Iterable[str],
+    out: Path | str,
+    *,
+    include_archive: bool = False,
+) -> dict[str, Any]:
     """Write the pack to `out`, which must not exist yet; the stand's state is only read."""
     state = _state_path(state_directory)
     if not run_tokens:
@@ -545,7 +554,7 @@ def _write(out, files):
         raise
 
 
-def refusal(error):
+def refusal(error: EvidenceRefused) -> dict[str, Any]:
     result = {'schema': RESULT_SCHEMA, 'built': False, 'reason': error.reason,
               'release_gate': False, 'security_invariants': 'UNVERIFIED', 'owner_signature': None}
     if error.run is not None:

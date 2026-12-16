@@ -1,15 +1,21 @@
 """Unit tests for tools/release/assemble.py."""
 
 import hashlib
+import io
 from pathlib import Path
+import tarfile
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from assemble import (
     assemble_release,
+    extract_evidence_archive,
     is_next_minor_prerelease,
     read_workspace_version,
+    requires_release_gate,
     validate_tag_rules,
+    verify_evidence_gate,
 )
 
 
@@ -234,6 +240,58 @@ class ReleaseAssemblyTests(unittest.TestCase):
             self.assertIn('rosetun-0.7.0-linux-arm64.tar.gz', final_notes)
             self.assertIn('rosetun-0.7.0-macos-arm64-experimental.pkg', final_notes)
             self.assertIn('rosetun-0.7.0-macos-x86_64-experimental.pkg', final_notes)
+
+    def test_requires_release_gate_only_for_stable_one_zero_plus(self):
+        self.assertFalse(requires_release_gate('0.9.0'))
+        self.assertFalse(requires_release_gate('0.9.1'))
+        self.assertFalse(requires_release_gate('1.0.0-alpha.1'))
+        self.assertFalse(requires_release_gate('1.0.0-beta.1'))
+        self.assertTrue(requires_release_gate('1.0.0'))
+        self.assertTrue(requires_release_gate('1.2.3'))
+        self.assertTrue(requires_release_gate('2.0.0'))
+
+    def test_extract_evidence_archive_rejects_traversal_and_symlinks(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            traversal = root / 'bad.tar.gz'
+            with tarfile.open(traversal, 'w:gz') as tar:
+                info = tarfile.TarInfo('../escape.txt')
+                data = b'nope'
+                info.size = len(data)
+                tar.addfile(info, io.BytesIO(data))
+            with self.assertRaises(ValueError):
+                extract_evidence_archive(traversal, root / 'out1')
+
+            symlink_tar = root / 'link.tar.gz'
+            with tarfile.open(symlink_tar, 'w:gz') as tar:
+                info = tarfile.TarInfo('manifest.json')
+                info.type = tarfile.SYMTYPE
+                info.linkname = '/etc/passwd'
+                tar.addfile(info)
+            with self.assertRaises(ValueError):
+                extract_evidence_archive(symlink_tar, root / 'out2')
+
+    def test_verify_evidence_gate_extracts_and_checks_pack(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            archive = root / 'evidence.tar.gz'
+            with tarfile.open(archive, 'w:gz') as tar:
+                info = tarfile.TarInfo('pack/manifest.json')
+                payload = b'{"schema": "rosetun.matrix.release-evidence.v1"}\n'
+                info.size = len(payload)
+                tar.addfile(info, io.BytesIO(payload))
+
+            with patch('tools.vm.matrix.release_gate.verify_pack', return_value=({'release_gate': True}, 0)) as mock_verify:
+                result = verify_evidence_gate(sha='a' * 40, evidence_archive=archive)
+                self.assertTrue(result['release_gate'])
+                mock_verify.assert_called_once()
+
+            with patch(
+                'tools.vm.matrix.release_gate.verify_pack',
+                return_value=({'release_gate': False, 'reasons': ['signature-missing']}, 1),
+            ):
+                with self.assertRaises(ValueError):
+                    verify_evidence_gate(sha='a' * 40, evidence_archive=archive)
 
 
 if __name__ == '__main__':

@@ -1,11 +1,12 @@
-# Release Evidence Packs (Stages 10g and 12)
+# Release Evidence Packs and Stage 12 Release Gate
 
 `python3 -B -m tools.vm.matrix evidence` copies selected finished run records from a stand state
-directory into a new, deterministic evidence directory and builds parity tables. It is strictly
-read-only against the state directory and **never grants release acceptance**: `release_gate`
-remains `false`, `security_invariants` remains `"UNVERIFIED"`, and `owner_signature` remains
-`null`. Judging parity against legacy Hyper-V runs and signing the pack belong exclusively to the
-owner.
+directory into a new, deterministic evidence directory and builds summary tables. It is strictly
+read-only against the state directory and keeps `release_gate: false` in the unsigned pack.
+
+QEMU matrices are self-sufficient (legacy Hyper-V parity tables are no longer required). Stage 12
+release acceptance is enforced by `python3 -B -m tools.vm.matrix gate` and owner signing via
+`python3 -B -m tools.vm.matrix sign-evidence`.
 
 For the suite catalog and CLI overview, see [../README.md](../README.md).
 
@@ -75,7 +76,7 @@ All runs in a set must come from the same clean commit (`source_dirty: false`, i
   against the summary (`pcap-does-not-match-its-record` on mismatch). Any copied file containing a
   run's owner token or a private key aborts the pack (`secret-in-evidence`).
 - **`parity-<set>.tsv`:** columns `id`, `required`, `result1..N`, `crosscheck1..N`, `window`,
-  `window_verdict1..N`, `note`, and an empty trailing `hyperv` column for the owner. Runs are
+  `window_verdict1..N`, and `note`. Runs are
   ordered by start time. For Windows suites, `preflight.checks` establishes row order and any
   `disagree:<id>` finding marks `DISAGREE` in `crosscheck1..N`.
 - **`parity-summary.json`:** factual per-suite/per-run data (commit, `source_dirty`, images,
@@ -103,12 +104,44 @@ All runs in a set must come from the same clean commit (`source_dirty: false`, i
 missing `attached: false` on non-lab runs), `pcap-does-not-match-its-record`, `secret-in-evidence`,
 `set-names-collide`, `out-exists`, `out-parent-missing`, `out-inside-state`.
 
-## Owner workflow and CI
+## Stage 12 release gate and owner signing
 
-- **Owner's responsibility:** populate the `hyperv` column (legacy Hyper-V run ID and commit),
-  annotate scenarios observed differently by the lab, adjudicate any `findings` or `unproven` entries,
-  and sign the pack or `manifest.json` hash externally. A table with an empty `hyperv` column is a
-  draft.
-- **CI:** `vm-matrix.yml` runs `tests/test_release_evidence.py` on both Ubuntu 24.04 and Windows
-  2025 (with the single real-controller test guarded by `controller_only`). CI has no release gate
-  and requires no KVM.
+`gate` verifies an evidence pack (`rosetun.matrix.release-gate.v1`) and fails closed unless every
+requirement holds:
+
+- **Required sets (20 total):**
+  - Linux (`>= 1` clean run each): `linux-l3`, `linux-l4`, `linux-l5`, `linux-proxy`.
+  - Windows (`>= 3` consecutive clean runs each): `windows-list`, `windows-proxy`, `windows-lan`,
+    `windows-upgrade`, `windows-protocols`, `windows-twohop`, all 7 `windows-failure` cases
+    (`engine-killed`, `helper-killed`, `no-network`, `apply-rules`, `reconnect`, `temporary`,
+    `dns-lock`), and all 3 `windows-lockdown` cases (`core`, `reboot`, `full`).
+- **Single clean commit:** every set and run shares one 40-hex commit SHA (`source_dirty: false`),
+  matching `--commit` when supplied.
+- **File integrity:** every file in `manifest.json` matches its recorded size and SHA-256 on disk,
+  and no unexpected files or symlinks exist inside the pack.
+- **Run invariants:** every run has `exit_code == 0`, `completion_verified: true`, `attached: false`,
+  `window_counts_all_as_expected: true`, empty `findings`, and empty `unproven`.
+- **Owner signature:** `manifest.json.minisig` is a prehashed (`ED`) minisign signature over
+  `manifest.json` verified against `crates/rosetun-core/keys/minisign.pub` (or `--public-key`)
+  with exact trusted comment `rosetun-evidence <commit>`.
+
+```sh
+# Local completeness check before signing (exits 0 with unsigned_passed=true, release_gate=false)
+python3 -B -m tools.vm.matrix gate --pack ./evidence-1.0.0 --commit <SHA> --allow-unsigned
+
+# Sign the verified pack locally with the owner's minisign secret key
+python3 -B -m tools.vm.matrix sign-evidence --pack ./evidence-1.0.0 --secret-key /path/to/rosetun.key
+
+# Strict release gate check (exits 0 only with release_gate=true and valid signature)
+python3 -B -m tools.vm.matrix gate --pack ./evidence-1.0.0 --commit <SHA>
+```
+
+For stable `v1.0.0+` releases, `.github/workflows/release.yml` downloads
+`evidence-<GITHUB_SHA>.tar.gz` from the `release-evidence` GitHub release and runs `gate` against
+`$GITHUB_SHA` before building release assets.
+
+## CI
+
+- `vm-matrix.yml` runs `tests/test_release_evidence.py` and `tests/test_release_gate.py` on both
+  Ubuntu 24.04 and Windows 2025 (with the single real-controller test guarded by `controller_only`).
+  Offline CI requires no KVM.

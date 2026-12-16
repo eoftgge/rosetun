@@ -19,6 +19,8 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tarfile
+import tempfile
 import tomllib
 
 
@@ -40,6 +42,89 @@ def is_next_minor_prerelease(master_version: str, tag_version: str) -> bool:
     master_pair = (int(master_match[1]), int(master_match[2]))
     tag_pair = (int(tag_match[1]), int(tag_match[2]))
     return tag_pair > master_pair
+
+
+def requires_release_gate(version: str) -> bool:
+    """Stable releases starting at 1.0.0 require a signed Stage 12 QEMU evidence pack."""
+    if '-' in version:
+        return False
+    match = re.match(r'^(\d+)\.\d+\.\d+$', version)
+    if not match:
+        raise ValueError(f'invalid release version: {version}')
+    return int(match[1]) >= 1
+
+
+def extract_evidence_archive(archive: Path, dest: Path) -> Path:
+    """Safely extract a release-evidence .tar.gz archive, refusing links and path traversal."""
+    if not archive.is_file():
+        raise ValueError(f'Evidence archive not found: {archive}')
+    dest_root = dest.resolve()
+    with tarfile.open(archive, 'r:gz') as tar:
+        members = tar.getmembers()
+        if not members:
+            raise ValueError('Evidence archive is empty.')
+        for member in members:
+            if member.issym() or member.islnk() or member.isdev() or member.isfifo():
+                raise ValueError(f'Unsupported link or special file in evidence archive: {member.name}')
+            if not (member.isfile() or member.isdir()):
+                raise ValueError(f'Unsupported entry type in evidence archive: {member.name}')
+            target = (dest_root / member.name).resolve()
+            if target != dest_root and dest_root not in target.parents:
+                raise ValueError(f'Unsafe path in evidence archive: {member.name}')
+            if member.isdir():
+                target.mkdir(parents=True, exist_ok=True)
+            else:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                extracted = tar.extractfile(member)
+                if extracted is None:
+                    raise ValueError(f'Could not read member from evidence archive: {member.name}')
+                with extracted:
+                    target.write_bytes(extracted.read())
+    if (dest_root / 'manifest.json').is_file():
+        return dest_root
+    subdirs = [child for child in sorted(dest_root.iterdir()) if child.is_dir()]
+    if len(subdirs) == 1 and (subdirs[0] / 'manifest.json').is_file():
+        return subdirs[0]
+    raise ValueError('Evidence archive does not contain manifest.json at top level or in a single subdirectory.')
+
+
+def verify_evidence_gate(
+    *,
+    sha: str,
+    evidence_archive: Path | None = None,
+    evidence_dir: Path | None = None,
+    public_key: Path | None = None,
+) -> dict[str, object]:
+    repo_root = Path(__file__).resolve().parents[2]
+    if str(repo_root) not in sys.path:
+        sys.path.insert(0, str(repo_root))
+    from tools.vm.matrix import release_gate
+
+    if (evidence_archive is None) == (evidence_dir is None):
+        raise ValueError('Provide exactly one of --evidence-archive or --evidence-dir.')
+
+    if evidence_archive is not None:
+        with tempfile.TemporaryDirectory(prefix='rosetun-gate-') as tmp:
+            pack_dir = extract_evidence_archive(evidence_archive, Path(tmp))
+            result, code = release_gate.verify_pack(
+                pack_dir,
+                expected_commit=sha,
+                public_key=public_key,
+                allow_unsigned=False,
+            )
+    else:
+        assert evidence_dir is not None
+        result, code = release_gate.verify_pack(
+            evidence_dir,
+            expected_commit=sha,
+            public_key=public_key,
+            allow_unsigned=False,
+        )
+
+    if code != 0 or result.get('release_gate') is not True:
+        reasons = ', '.join(result.get('reasons') or ['unknown'])
+        raise ValueError(f'Stage 12 QEMU release gate failed for {sha}: {reasons}')
+    return result
 
 
 def validate_tag_rules(
@@ -215,6 +300,13 @@ def main(argv: list[str] | None = None) -> int:
     check.add_argument('--sha', required=True)
     check.add_argument('--manifest', type=Path, default=Path('Cargo.toml'))
 
+    gate = subparsers.add_parser('check-gate', help='Verify Stage 12 QEMU release gate evidence pack')
+    gate.add_argument('--sha', required=True)
+    gate_source = gate.add_mutually_exclusive_group(required=True)
+    gate_source.add_argument('--evidence-archive', type=Path)
+    gate_source.add_argument('--evidence-dir', type=Path)
+    gate.add_argument('--public-key', type=Path, default=None)
+
     assemble = subparsers.add_parser('assemble', help='Assemble release checksums and notes')
     assemble.add_argument('--dir', type=Path, required=True)
     assemble.add_argument('--manifest', type=Path, default=Path('Cargo.toml'))
@@ -232,7 +324,19 @@ def main(argv: list[str] | None = None) -> int:
             master_version=read_git_manifest_version('origin/master'),
             existing_tags=list_existing_release_tags(),
         )
-        print(f'Tag {args.tag} is valid for Rosetun {version}.')
+        gate_required = 'true' if requires_release_gate(version) else 'false'
+        write_github_outputs({'version': version, 'release_gate_required': gate_required}, github_output)
+        print(f'Tag {args.tag} is valid for Rosetun {version} (release_gate_required={gate_required}).')
+        return 0
+
+    if args.command == 'check-gate':
+        result = verify_evidence_gate(
+            sha=args.sha,
+            evidence_archive=args.evidence_archive,
+            evidence_dir=args.evidence_dir,
+            public_key=args.public_key,
+        )
+        print(json.dumps(result, sort_keys=True, indent=2))
         return 0
 
     outputs = assemble_release(args.dir, args.manifest)

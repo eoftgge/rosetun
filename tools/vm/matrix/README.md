@@ -3,8 +3,9 @@
 Python 3.11+ and the standard library are sufficient for offline planning, assessment, evidence
 packing, and unit tests. Run commands from the repository root (`python3 -B -m tools.vm.matrix ...`).
 Live QEMU/KVM execution requires Linux x86_64 with KVM, QEMU 10.0.13, `qemu.qmp==0.0.6`, `xorriso`,
-and (for Windows guests) `swtpm`. Legacy Hyper-V matrices in [../linux/README.md](../linux/README.md)
-and [../windows/README.md](../windows/README.md) remain supported.
+and (for Windows guests) `swtpm`. QEMU matrices are self-sufficient; legacy scripts in
+[../linux/README.md](../linux/README.md) and [../windows/README.md](../windows/README.md) remain
+for reference only.
 
 ## Quick start
 
@@ -56,10 +57,10 @@ from the existing `stand.toml`. The build option stages the selected suite in a 
 `cargo.exe` and need a checkout on a Windows drive. A base Windows image can be prepared separately
 with the [Windows image builder](../windows-image/README.md).
 
-> **Important:** Internal QEMU qualification, offline tests, and evidence packs **never grant
-> release acceptance**. Every assessment and evidence manifest keeps `release_gate: false` and
-> `security_invariants: "UNVERIFIED"`. Parity judgment and release sign-off remain exclusively with
-> the owner.
+> **Important:** Individual QEMU runs and unsigned evidence packs keep `release_gate: false` and
+> `security_invariants: "UNVERIFIED"`. Release acceptance requires passing the Stage 12 `gate`
+> check over a complete, owner-signed evidence pack (`sign-evidence` + `gate`). See
+> [docs/EVIDENCE.md](docs/EVIDENCE.md).
 
 ## Documentation index
 
@@ -70,8 +71,8 @@ The controller and its tests live in [src/](src/). Example configurations live i
 | [docs/CONTROLLER.md](docs/CONTROLLER.md) | Stand leases, resource ledgers, blocked-stand recovery, Stage W run-state & `attach`, QEMU/QGA lifecycle, planned reboots & `power_cycle`, image digest cache, offline `plan`/`report` schemas & limits |
 | [docs/LAB.md](docs/LAB.md) | Isolated two-VM wire topology, `lab-smoke` & observer controls, frame classification & window verdicts, lab images (`lab-v5m`, `lab-v5n`, `lab-v5o`) & `lab-action-requested` protocol |
 | [docs/LINUX.md](docs/LINUX.md) | Read-only ISO media delivery (`l2_media`), owner-prepared L2 execution, QGA smoke delivery, and Linux lab suites (`linux-l2`, `linux-l3`, `linux-proxy`, `linux-l5`, `linux-l4`, `linux-reboot-smoke`) |
-| [docs/WINDOWS.md](docs/WINDOWS.md) | Windows launch profile (`windows-uefi-q35-v1`) & smokes (`9b`–`9d`), autonomous Windows lab matrices (`10a`–`10f`), and structured Hyper-V List & Proxy artifact contracts |
-| [docs/EVIDENCE.md](docs/EVIDENCE.md) | Release evidence packs (`evidence` command, `--include-archive`, Linux + all 8 Windows suites, `manifest.json` counters, refusal codes, owner parity/signing workflow) |
+| [docs/WINDOWS.md](docs/WINDOWS.md) | Windows launch profile (`windows-uefi-q35-v1`) & smokes (`9b`–`9d`), autonomous Windows lab matrices (`10a`–`10f`), and artifact contracts |
+| [docs/EVIDENCE.md](docs/EVIDENCE.md) | Release evidence packs (`evidence`), Stage 12 release gate (`gate`), and owner minisign signing (`sign-evidence`) |
 
 ## Suite catalog
 

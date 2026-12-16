@@ -31,11 +31,26 @@ jobs:
       - name: Test release scripts
         run: python3 -m unittest discover -s tools/release -p "test_*.py"
       - name: Check tag and release availability
+        id: tag
         if: github.event_name == 'push'
         env:
           TAG: ${{ github.ref_name }}
           GH_TOKEN: ${{ github.token }}
         run: python3 tools/release/assemble.py check-tag --tag "$TAG" --sha "$GITHUB_SHA"
+      - name: Verify Stage 12 QEMU release gate
+        if: github.event_name == 'push' && steps.tag.outputs.release_gate_required == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends minisign
+          mkdir -p "$RUNNER_TEMP/evidence-archive"
+          gh release download release-evidence \
+            --pattern "evidence-${GITHUB_SHA}.tar.gz" \
+            --dir "$RUNNER_TEMP/evidence-archive"
+          python3 tools/release/assemble.py check-gate \
+            --sha "$GITHUB_SHA" \
+            --evidence-archive "$RUNNER_TEMP/evidence-archive/evidence-${GITHUB_SHA}.tar.gz"
 
   windows:
     needs: validate

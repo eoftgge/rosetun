@@ -174,12 +174,11 @@ class PackTests(Stand):
         self.assertNotIn('\r', raw)
         rows = list(csv.reader(raw.splitlines(), delimiter='\t'))
         self.assertEqual(['id', 'required', 'result1', 'result2', 'crosscheck1', 'crosscheck2', 'window', 'window_verdict1',
-                          'window_verdict2', 'note', 'hyperv'], rows[0])
-        self.assertEqual(['preflight.identity', 'yes', 'PASS', 'PASS', 'NOT_APPLICABLE', 'NOT_APPLICABLE', '-', '-', '-', '', ''],
+                          'window_verdict2', 'note'], rows[0])
+        self.assertEqual(['preflight.identity', 'yes', 'PASS', 'PASS', 'NOT_APPLICABLE', 'NOT_APPLICABLE', '-', '-', '-', ''],
                          rows[1])
         self.assertEqual(['alpha.two', 'yes', 'PASS', 'FAIL', 'AGREE', 'AGREE', 'w2', 'EXPECTED', 'EXPECTED',
-                          'result differs between runs', ''], rows[3])
-        self.assertEqual({''}, {row[-1] for row in rows[1:]})
+                          'result differs between runs'], rows[3])
 
     def test_the_summary_table_lists_the_runs_in_the_order_of_their_columns(self):
         self.build('bbb', 'aaa')
@@ -196,7 +195,7 @@ class PackTests(Stand):
         self.build('aaa', 'ccc')
         rows = {row[0]: row for row in csv.reader((self.out / 'parity-l5.tsv').read_text().splitlines(), delimiter='\t')}
         self.assertEqual(['extra.id', '-', '-', 'SKIP'], rows['extra.id'][:4])
-        self.assertEqual('result differs between runs; not in the assessment rows', rows['extra.id'][-2])
+        self.assertEqual('result differs between runs; not in the assessment rows', rows['extra.id'][-1])
 
     def test_each_suite_gets_its_own_table(self):
         self.lab_run('ddd', content=summary(suite='linux-l4'))
@@ -470,9 +469,9 @@ class WindowsParityTests(Stand):
         rows = list(csv.reader((self.out / 'parity-windows-protocols.tsv').read_text().splitlines(), delimiter='\t'))
         self.assertEqual(['id', 'required', 'result1', 'result2', 'result3', 'crosscheck1', 'crosscheck2',
                           'crosscheck3', 'window', 'window_verdict1', 'window_verdict2', 'window_verdict3',
-                          'note', 'hyperv'], rows[0])
+                          'note'], rows[0])
         self.assertEqual(list(WIN_CHECKS), [row[0] for row in rows[1:]])
-        self.assertEqual(['proto.hysteria2', 'yes', 'PASS', 'PASS', 'PASS', '-', '-', '-', '-', '-', '-', '-', '', ''],
+        self.assertEqual(['proto.hysteria2', 'yes', 'PASS', 'PASS', 'PASS', '-', '-', '-', '-', '-', '-', '-', ''],
                          rows[3])
         summary_doc = json.loads((self.out / 'parity-summary.json').read_text())['windows-protocols']['runs']
         self.assertEqual(3, len(summary_doc))
@@ -525,9 +524,9 @@ class WindowsParityTests(Stand):
         rows = {row[0]: row for row in csv.reader(
             (self.out / 'parity-windows-protocols.tsv').read_text().splitlines(), delimiter='\t')}
         self.assertEqual(['proto.hysteria2', 'yes', 'PASS', 'FAIL', '-', '-', '-', '-', '-',
-                          'result differs between runs', ''], rows['proto.hysteria2'])
+                          'result differs between runs'], rows['proto.hysteria2'])
         self.assertEqual(['proto.tuic', 'yes', 'PASS', 'PASS', '-', 'DISAGREE', '-', '-', '-',
-                          'crosscheck differs between runs', ''], rows['proto.tuic'])
+                          'crosscheck differs between runs'], rows['proto.tuic'])
         entry = self.manifest()['sets']['windows-protocols']
         self.assertEqual((False, False), (entry['all_exit_zero'], entry['all_findings_empty']))
 

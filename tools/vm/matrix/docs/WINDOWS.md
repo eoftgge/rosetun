@@ -9,9 +9,9 @@ see [../../windows/README.md](../../windows/README.md). For building the base Wi
 [../../windows-image/README.md](../../windows-image/README.md).
 
 > **Diagnostic status:** Windows base images carry `qualified: false` and `activated: false`. Every
-> Windows run records `release_gate: false` and `security_invariants: "UNVERIFIED"`. Release
-> acceptance and Hyper-V parity decisions belong strictly to the owner (see
-> [EVIDENCE.md](EVIDENCE.md)).
+> individual Windows run records `release_gate: false` and `security_invariants: "UNVERIFIED"`.
+> Release acceptance requires passing the Stage 12 `gate` over a complete, owner-signed evidence
+> pack (see [EVIDENCE.md](EVIDENCE.md)).
 
 ## Windows launch profile and smokes
 

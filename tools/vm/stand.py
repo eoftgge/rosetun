@@ -20,6 +20,7 @@ Examples:
 from __future__ import annotations
 
 import argparse
+from collections.abc import Callable
 import hashlib
 import json
 from pathlib import Path
@@ -53,6 +54,30 @@ LINUX_CONTENT_KEYS = {
     'linux-l5': 'linux_l5_content',
     'linux-proxy': 'linux_proxy_content',
 }
+QUALIFY_LINUX_SUITES: tuple[tuple[str, str | None], ...] = (
+    ('linux-l3', None),
+    ('linux-l4', None),
+    ('linux-l5', None),
+    ('linux-proxy', None),
+)
+QUALIFY_WINDOWS_SUITES: tuple[tuple[str, str | None], ...] = (
+    ('windows-list', None),
+    ('windows-proxy', None),
+    ('windows-lan', None),
+    ('windows-upgrade', None),
+    ('windows-protocols', None),
+    ('windows-twohop', None),
+    ('windows-failure', 'engine-killed'),
+    ('windows-failure', 'helper-killed'),
+    ('windows-failure', 'no-network'),
+    ('windows-failure', 'apply-rules'),
+    ('windows-failure', 'reconnect'),
+    ('windows-failure', 'temporary'),
+    ('windows-failure', 'dns-lock'),
+    ('windows-lockdown', 'core'),
+    ('windows-lockdown', 'reboot'),
+    ('windows-lockdown', 'full'),
+)
 
 
 def sha256_file(path: Path) -> str:
@@ -448,68 +473,288 @@ def load_execution(path: Path, suite: str, *, case: str | None = None) -> dict[s
     return tomllib.loads(rendered)
 
 
+def _sync_linux_stage(suite: str, stand: dict[str, Any], repo_root: Path, release_dir: Path) -> None:
+    content_key = LINUX_CONTENT_KEYS[suite]
+    content_dir = Path(stand[content_key])
+    artifacts_dir = content_dir / 'artifacts'
+    artifacts_dir.mkdir(parents=True, exist_ok=True)
+    for name in ('rosetun', 'rosetun-helper-privileged'):
+        shutil.copy2(release_dir / name, artifacts_dir / name)
+
+    if str(repo_root) not in sys.path:
+        sys.path.insert(0, str(repo_root))
+    from tools.vm.matrix.linux_l2 import profile_of, source_identity
+
+    stage = suite.removeprefix('linux-')
+    profile = profile_of(stage)
+    for rel in profile.sources:
+        src = repo_root / 'tools' / 'vm' / 'linux' / rel
+        dst = content_dir / rel
+        if src.is_file():
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            raw = src.read_bytes().replace(b'\r\n', b'\n').rstrip(b'\n') + b'\n'
+            dst.write_bytes(raw)
+    for name, rel in profile.packaged:
+        src = repo_root / rel
+        if src.is_file():
+            raw = src.read_bytes().replace(b'\r\n', b'\n')
+            (artifacts_dir / name).write_bytes(raw)
+
+    provenance = artifacts_dir / 'provenance.json'
+    if provenance.is_file():
+        identity = source_identity(repo_root)
+        data = json.loads(provenance.read_text(encoding='utf-8'))
+        data.update(identity)
+        data['commit'] = identity['source_sha']
+        artifacts_meta = data.get('artifacts')
+        if isinstance(artifacts_meta, dict):
+            for name in ('rosetun', 'rosetun-helper-privileged'):
+                if isinstance(artifacts_meta.get(name), dict) and (artifacts_dir / name).is_file():
+                    artifacts_meta[name]['sha256'] = sha256_file(artifacts_dir / name)
+        provenance.write_text(json.dumps(data, indent=2) + '\n', encoding='utf-8')
+
+
 def build_and_stage(suite: str, stand: dict[str, Any], repo_root: Path) -> None:
     """Build release binaries and stage them into the stand's artifact directory."""
     if suite in LINUX_LAB_SUITES:
-        content_key = LINUX_CONTENT_KEYS[suite]
-        content_dir = Path(stand[content_key])
-        artifacts_dir = content_dir / 'artifacts'
-        artifacts_dir.mkdir(parents=True, exist_ok=True)
         print('stand.py: building Linux release binaries...', file=sys.stderr, flush=True)
         subprocess.run(
             ['cargo', 'build', '--release', '-p', 'rosetun-helper-privileged', '-p', 'rosetun'],
             cwd=repo_root,
             check=True,
         )
-        release_dir = repo_root / 'target' / 'release'
-        for name in ('rosetun', 'rosetun-helper-privileged'):
-            shutil.copy2(release_dir / name, artifacts_dir / name)
-        # Keep guest scripts and provenance in sync with the repo checkout.
-        guest_src = repo_root / 'tools' / 'vm' / 'linux' / 'guest'
-        guest_dst = content_dir / 'guest'
-        if guest_src.is_dir() and guest_dst.is_dir():
-            for script in guest_src.glob('*.sh'):
-                if (guest_dst / script.name).exists():
-                    shutil.copy2(script, guest_dst / script.name)
-        provenance = artifacts_dir / 'provenance.json'
-        if provenance.is_file():
-            if str(repo_root) not in sys.path:
-                sys.path.insert(0, str(repo_root))
-            from tools.vm.matrix.linux_l2 import source_identity
-
-            identity = source_identity(repo_root)
-            data = json.loads(provenance.read_text(encoding='utf-8'))
-            data.update(identity)
-            data['commit'] = identity['source_sha']
-            artifacts_meta = data.get('artifacts')
-            if isinstance(artifacts_meta, dict):
-                for name in ('rosetun', 'rosetun-helper-privileged'):
-                    if isinstance(artifacts_meta.get(name), dict) and (artifacts_dir / name).is_file():
-                        artifacts_meta[name]['sha256'] = sha256_file(artifacts_dir / name)
-            provenance.write_text(json.dumps(data, indent=2) + '\n', encoding='utf-8')
+        _sync_linux_stage(suite, stand, repo_root, repo_root / 'target' / 'release')
+        stand['linux_source'] = str(repo_root)
         return
 
     win_bin = Path(stand['win_bin'])
-    win_bin.mkdir(parents=True, exist_ok=True)
     cargo_win = shutil.which('cargo.exe')
-    if cargo_win:
-        print('stand.py: building Windows release binaries via cargo.exe...', file=sys.stderr, flush=True)
-        subprocess.run(
-            [cargo_win, 'build', '--release', '-p', 'rosetun-helper-privileged', '-p', 'rosetun'],
-            cwd=repo_root,
-            check=True,
-        )
+    if not cargo_win:
+        raise SystemExit('stand.py: --build requires cargo.exe for Windows')
+    print('stand.py: building Windows release binaries via cargo.exe...', file=sys.stderr, flush=True)
+    build = subprocess.run(
+        [cargo_win, 'build', '--release', '--target-dir', 'target', '--message-format=json-render-diagnostics',
+         '-p', 'rosetun-helper-privileged', '-p', 'rosetun'],
+        cwd=repo_root,
+        check=True,
+        stdout=subprocess.PIPE,
+        encoding='utf-8',
+    )
     release_dir = repo_root / 'target' / 'release'
-    for name in ('rosetun.exe', 'rosetun-helper-privileged.exe'):
-        src = release_dir / name
-        if not src.is_file():
-            raise SystemExit(f'stand.py: missing built Windows binary: {src}')
-        shutil.copy2(src, win_bin / name)
+    produced = {
+        Path(item['executable'].replace('\\', '/')).name
+        for item in map(json.loads, build.stdout.splitlines())
+        if item.get('reason') == 'compiler-artifact' and item.get('executable')
+        and item['target']['kind'] == ['bin']
+        and item['executable'].replace('\\', '/').endswith('/target/release/' + item['target']['name'] + '.exe')
+    }
+    binaries = ('rosetun.exe', 'rosetun-helper-privileged.exe')
+    for name in binaries:
+        if name not in produced or not (release_dir / name).is_file():
+            raise SystemExit(f'stand.py: Windows build did not produce {name}')
+    win_bin.mkdir(parents=True, exist_ok=True)
+    for name in binaries:
+        shutil.copy2(release_dir / name, win_bin / name)
+
+
+def qualification_steps(*, platform: str = 'all', windows_runs: int = 3) -> list[tuple[str, str | None, int]]:
+    if platform not in ('all', 'linux', 'windows'):
+        raise ValueError(f'unsupported qualification platform: {platform}')
+    if windows_runs < 1:
+        raise ValueError('windows_runs must be at least 1')
+    steps: list[tuple[str, str | None, int]] = []
+    if platform in ('all', 'linux'):
+        steps.extend((suite, case, 1) for suite, case in QUALIFY_LINUX_SUITES)
+    if platform in ('all', 'windows'):
+        steps.extend((suite, case, windows_runs) for suite, case in QUALIFY_WINDOWS_SUITES)
+    return steps
+
+
+def _extract_run_token(stdout: str) -> str:
+    payload = json.loads(stdout)
+    if isinstance(payload, dict):
+        for key in ('run_id', 'run'):
+            value = payload.get(key)
+            if isinstance(value, str) and value:
+                return value
+        lab = payload.get('lab')
+        if isinstance(lab, dict) and isinstance(lab.get('run_id'), str) and lab['run_id']:
+            return lab['run_id']
+        for key in ('run_directory', 'directory'):
+            value = payload.get(key)
+            if isinstance(value, str) and value:
+                name = Path(value).name
+                for suffix in ('-test', '-lab'):
+                    if name.endswith(suffix):
+                        return name[:-len(suffix)]
+                return name
+    raise ValueError('could not determine run_id from matrix JSON output')
+
+
+def _archive_finished_run(
+    state_dir: Path,
+    run_token: str,
+    repo_root: Path,
+    *,
+    runner: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
+) -> int:
+    for candidate in (f'{run_token}-lab', f'{run_token}-test', run_token):
+        if (state_dir / 'runs' / candidate).is_dir():
+            res = runner(
+                [
+                    sys.executable,
+                    '-B',
+                    '-m',
+                    'tools.vm.matrix',
+                    'recover',
+                    '--state-directory',
+                    str(state_dir),
+                    '--run-id',
+                    candidate,
+                    '--archive',
+                ],
+                cwd=repo_root,
+                check=False,
+            )
+            if res.returncode != 0:
+                return res.returncode
+    return 0
+
+
+def run_qualification(
+    stand: dict[str, Any],
+    repo_root: Path,
+    *,
+    platform: str = 'all',
+    windows_runs: int = 3,
+    out_dir: Path | None = None,
+    state_dir: Path | None = None,
+    dry_run: bool = False,
+    build: bool = False,
+    expected_commit: str | None = None,
+    runner: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
+) -> int:
+    steps = qualification_steps(platform=platform, windows_runs=windows_runs)
+    qual_state = state_dir if state_dir is not None else Path(stand['state_root']) / 'qualify'
+    if not dry_run:
+        qual_state.mkdir(parents=True, exist_ok=True)
+
+    if build and not dry_run:
+        if platform in ('all', 'linux'):
+            build_and_stage('linux-l3', stand, repo_root)
+            release_dir = repo_root / 'target' / 'release'
+            for extra_suite in ('linux-l4', 'linux-l5', 'linux-proxy'):
+                if LINUX_CONTENT_KEYS[extra_suite] in stand:
+                    _sync_linux_stage(extra_suite, stand, repo_root, release_dir)
+        if platform in ('all', 'windows'):
+            build_and_stage('windows-list', stand, repo_root)
+
+    collected_runs: list[str] = []
+    dry_run_failures: list[str] = []
+    for suite, case, count in steps:
+        iterations = 1 if dry_run else count
+        for attempt in range(1, iterations + 1):
+            label = f'{suite}:{case}' if case else suite
+            print(f'stand.py qualify: [{label}] run {attempt}/{count}' + (' (dry-run)' if dry_run else ''),
+                  file=sys.stderr, flush=True)
+            try:
+                rendered = render_config(suite, stand, qual_state, case=case)
+            except KeyError as error:
+                msg = f'[{label}] missing stand.toml key: {error}'
+                print(f'stand.py qualify: {msg}', file=sys.stderr, flush=True)
+                if dry_run:
+                    dry_run_failures.append(msg)
+                    continue
+                return 2
+            except FileNotFoundError as error:
+                msg = f'[{label}] {error}'
+                print(f'stand.py qualify: {msg}', file=sys.stderr, flush=True)
+                if dry_run:
+                    dry_run_failures.append(msg)
+                    continue
+                return 2
+            with tempfile.NamedTemporaryFile('w', suffix='.toml', encoding='utf-8', delete=False) as handle:
+                handle.write(rendered)
+                config_path = Path(handle.name)
+            try:
+                cmd = [sys.executable, '-B', '-m', 'tools.vm.matrix', 'run', suite, '--config', str(config_path)]
+                if suite in LINUX_LAB_SUITES:
+                    cmd.append('--lab')
+                if dry_run:
+                    cmd.append('--dry-run')
+                    res = runner(cmd, cwd=repo_root, check=False)
+                    if res.returncode != 0:
+                        dry_run_failures.append(f'[{label}] dry-run failed (exit {res.returncode})')
+                else:
+                    cmd.append('--json')
+                    res = runner(cmd, cwd=repo_root, check=False, capture_output=True, text=True)
+                    if res.returncode != 0:
+                        if res.stdout:
+                            sys.stdout.write(res.stdout)
+                        if res.stderr:
+                            sys.stderr.write(res.stderr)
+                        return res.returncode
+                    run_token = _extract_run_token(res.stdout)
+                    archive_code = _archive_finished_run(qual_state, run_token, repo_root, runner=runner)
+                    if archive_code != 0:
+                        return archive_code
+                    collected_runs.append(run_token)
+            finally:
+                config_path.unlink(missing_ok=True)
+
+    if dry_run:
+        if dry_run_failures:
+            print(f'stand.py qualify: dry-run failed ({len(dry_run_failures)}/{len(steps)} sets):',
+                  file=sys.stderr, flush=True)
+            for item in dry_run_failures:
+                print(f'  - {item}', file=sys.stderr, flush=True)
+            return 2
+        total = sum(count for _, _, count in steps)
+        print(f'stand.py qualify: dry-run passed ({len(steps)} sets, {total} planned runs)',
+              file=sys.stderr, flush=True)
+        return 0
+
+    if out_dir is not None:
+        ev_cmd = [
+            sys.executable,
+            '-B',
+            '-m',
+            'tools.vm.matrix',
+            'evidence',
+            '--state-directory',
+            str(qual_state),
+            '--include-archive',
+            '--out',
+            str(out_dir),
+        ]
+        for token in collected_runs:
+            ev_cmd.extend(['--run', token])
+        ev_res = runner(ev_cmd, cwd=repo_root, check=False)
+        if ev_res.returncode != 0:
+            return ev_res.returncode
+
+        if platform == 'all' and windows_runs >= 3:
+            gate_cmd = [
+                sys.executable,
+                '-B',
+                '-m',
+                'tools.vm.matrix',
+                'gate',
+                '--pack',
+                str(out_dir),
+                '--allow-unsigned',
+            ]
+            if expected_commit is not None:
+                gate_cmd.extend(['--commit', expected_commit])
+            gate_res = runner(gate_cmd, cwd=repo_root, check=False)
+            return gate_res.returncode
+
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description='Run a Rosetun QEMU matrix suite from one stand.toml.')
-    parser.add_argument('suite', choices=SUITES, help='Matrix suite to run')
+    parser = argparse.ArgumentParser(description='Run a Rosetun QEMU matrix suite or full qualification from stand.toml.')
+    parser.add_argument('suite', choices=(*SUITES, 'qualify'), help='Matrix suite to run, or "qualify" for full 1.0 qualification')
     parser.add_argument(
         '--stand',
         type=Path,
@@ -522,13 +767,36 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument('--json', action='store_true', help='Print the full machine-readable result')
     parser.add_argument('--print-config', action='store_true', help='Print generated TOML and exit')
     parser.add_argument('--recover', action='store_true', help='Inspect stuck runs for this suite')
+    parser.add_argument('--platform', choices=('all', 'linux', 'windows'), default='all',
+                        help='Qualification scope for "qualify" (default: all)')
+    parser.add_argument('--windows-runs', type=int, default=3,
+                        help='Consecutive runs per Windows set in "qualify" (default: 3)')
+    parser.add_argument('--out', type=Path, help='Evidence pack output directory for "qualify"')
+    parser.add_argument('--state-dir', type=Path, help='Override qualification state directory for "qualify"')
+    parser.add_argument('--commit', help='Expected 40-hex commit SHA for final unsigned gate check in "qualify"')
     args = parser.parse_args(argv)
+    if args.suite in ('macos-pf', 'macos-tunnel', 'qualify') and (args.recover or args.print_config):
+        parser.error('--recover and --print-config are unsupported for this suite')
+    if args.recover and (args.dry_run or args.print_config or args.build):
+        parser.error('--recover cannot be combined with preview or build options')
 
     if not args.stand.is_file():
         raise SystemExit(f'stand.py: stand config not found: {args.stand}')
     stand = tomllib.loads(args.stand.read_text(encoding='utf-8'))
 
     repo_root = Path(__file__).resolve().parents[2]
+    if args.suite == 'qualify':
+        return run_qualification(
+            stand,
+            repo_root,
+            platform=args.platform,
+            windows_runs=args.windows_runs,
+            out_dir=args.out,
+            state_dir=args.state_dir,
+            dry_run=args.dry_run,
+            build=args.build,
+            expected_commit=args.commit,
+        )
     if args.suite in ('macos-pf', 'macos-tunnel'):
         macos_suite = 'tunnel' if args.suite == 'macos-tunnel' else 'pf'
         cmd = [
@@ -552,18 +820,21 @@ def main(argv: list[str] | None = None) -> int:
         cmd = [sys.executable, '-B', '-m', 'tools.vm.matrix', 'recover', '--state-directory', str(state_dir)]
         return subprocess.run(cmd, cwd=repo_root, check=False).returncode
 
-    if args.build:
+    if args.build and not (args.dry_run or args.print_config):
         build_and_stage(args.suite, stand, repo_root)
 
     try:
         rendered = render_config(args.suite, stand, state_dir, case=args.case)
+    except KeyError as error:
+        parser.exit(2, f'stand.py: missing required key in stand.toml: {error}\n')
     except FileNotFoundError as error:
         parser.exit(2, f'stand.py: {error}\n')
     if args.print_config:
         sys.stdout.write(rendered)
         return 0
 
-    state_dir.mkdir(parents=True, exist_ok=True)
+    if not args.dry_run:
+        state_dir.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile('w', suffix='.toml', encoding='utf-8', delete=False) as handle:
         handle.write(rendered)
         config_path = Path(handle.name)

@@ -22,3 +22,25 @@ and uploads the `.minisig`. It does not publish. Look at the draft, then publish
 it with `gh release edit v<version> --draft=false`, or run the script again with
 `--publish`. The key is never read, copied, printed or stored by the script, and
 the temporary folder is removed at the end.
+
+## Stage 12 QEMU release gate (1.0.0+)
+
+Stable releases starting at `1.0.0` require a signed Stage 12 QEMU evidence pack
+before `release.yml` builds installers:
+
+```sh
+# 1. Run full qualification and build the evidence pack on the Linux KVM stand
+uv run tools/vm/stand.py qualify --stand ~/stand.toml --out ./evidence-1.0.0 --commit <SHA>
+
+# 2. Sign manifest.json locally with the owner minisign key (trusted comment: rosetun-evidence <SHA>)
+python3 -B -m tools.vm.matrix sign-evidence --pack ./evidence-1.0.0 --secret-key path/to/rosetun.key
+
+# 3. Verify locally and upload the tarball to the release-evidence GitHub release
+python3 -B -m tools.vm.matrix gate --pack ./evidence-1.0.0 --commit <SHA>
+tar -czf "evidence-<SHA>.tar.gz" -C ./evidence-1.0.0 .
+gh release upload release-evidence "evidence-<SHA>.tar.gz" --clobber
+```
+
+When tag `v1.0.0` is pushed, `release.yml` downloads `evidence-${GITHUB_SHA}.tar.gz`
+from `release-evidence` and runs `tools/release/assemble.py check-gate` before
+building release artifacts.

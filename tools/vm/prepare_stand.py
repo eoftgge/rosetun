@@ -1,6 +1,9 @@
 """Generate the local QEMU stand configuration and optionally stage a fresh build."""
 
+from __future__ import annotations
+
 import argparse
+from collections.abc import Sequence
 import json
 import os
 from pathlib import Path
@@ -8,20 +11,30 @@ import shutil
 import subprocess
 import tempfile
 import tomllib
+from typing import Any
 
 from . import stand
 from .matrix.linux_l2 import profile_of, validate_package
 from .matrix.resources import _identifier
 
 
-def generate(directory, settings):
-    def locate(relative, *, directory_required=False):
+def generate(directory: Path, settings: dict[str, Any]) -> dict[str, Any]:
+    def locate(relative: str | Path, *, directory_required: bool = False) -> Path:
         path = (directory / relative).resolve(strict=True)
         if not (path.is_dir() if directory_required else path.is_file()):
             raise ValueError(f'invalid stand input: {relative}')
         return path
 
-    result = {
+    def locate_optional(relative: str | Path, *, directory_required: bool = False) -> Path | None:
+        candidate = directory / relative
+        if not candidate.exists():
+            return None
+        path = candidate.resolve(strict=True)
+        if not (path.is_dir() if directory_required else path.is_file()):
+            raise ValueError(f'invalid stand input: {relative}')
+        return path
+
+    result: dict[str, Any] = {
         'state_root': str(locate('runs', directory_required=True)),
         'win_bin': str(locate('artifacts/windows', directory_required=True)),
         'sing_box_win': str(locate('artifacts/sing-box.exe')),
@@ -31,8 +44,23 @@ def generate(directory, settings):
         'linux_proxy_content': str(locate('artifacts/linux-proxy', directory_required=True)),
         'linux_source': str(locate('artifacts/linux-source', directory_required=True)),
     }
+    optional_paths: tuple[tuple[str, str, bool], ...] = (
+        ('linux_l4_content', 'artifacts/linux-l4', True),
+        ('linux_l5_content', 'artifacts/linux-l5', True),
+        ('xray_win', 'artifacts/xray.exe', False),
+        ('upgrade_old_setup', 'artifacts/upgrade-old-setup.exe', False),
+        ('upgrade_new_setup', 'artifacts/upgrade-new-setup.exe', False),
+    )
+    for key, rel, is_dir in optional_paths:
+        found = locate_optional(rel, directory_required=is_dir)
+        if found is not None:
+            result[key] = str(found)
+        elif key in settings:
+            result[key] = settings[key]
+
     ca = locate('lab/ca.crt')
     result['qemu'] = settings.get('qemu', {})
+    prev_lab = settings.get('lab', {})
     result['lab'] = {
         'ca_certificate': str(ca),
         'https_cert_sha256': stand.sha256_file(locate('lab/https.crt')),
@@ -40,16 +68,37 @@ def generate(directory, settings):
         'sing_box_sha256': stand.sha256_file(locate('artifacts/sing-box')),
         'ca_sha256': stand.sha256_file(ca),
     }
-    if 'node_port' in settings.get('lab', {}):
-        result['lab']['node_port'] = settings['lab']['node_port']
+    optional_lab_hashes: tuple[tuple[str, str], ...] = (
+        ('xray_sha256', 'artifacts/xray'),
+        ('proto_cert_sha256', 'lab/proto.crt'),
+        ('twohop_cert_sha256', 'lab/twohop.crt'),
+        ('twohop_untrusted_cert_sha256', 'lab/twohop-untrusted.crt'),
+    )
+    for key, rel in optional_lab_hashes:
+        found = locate_optional(rel)
+        if found is not None:
+            result['lab'][key] = stand.sha256_file(found)
+        elif key in prev_lab:
+            result['lab'][key] = prev_lab[key]
+    if 'node_port' in prev_lab:
+        result['lab']['node_port'] = prev_lab['node_port']
+
     result['images'] = {}
+    prev_images = settings.get('images', {})
     for name, filename in (('linux', 'linux.qcow2'), ('lab_v5m', 'lab-v5m.qcow2'), ('lab_v5n', 'lab-v5n.qcow2')):
         path = locate(Path('images') / filename)
         result['images'][name] = {'identifier': path.stem, 'path': str(path),
                                   'size_bytes': path.stat().st_size, 'sha256': stand.sha256_file(path)}
+    lab_v5o = locate_optional(Path('images') / 'lab-v5o.qcow2')
+    if lab_v5o is not None:
+        result['images']['lab_v5o'] = {'identifier': lab_v5o.stem, 'path': str(lab_v5o),
+                                       'size_bytes': lab_v5o.stat().st_size, 'sha256': stand.sha256_file(lab_v5o)}
+    elif 'lab_v5o' in prev_images:
+        result['images']['lab_v5o'] = prev_images['lab_v5o']
+
     identity = directory / 'images/linux.stand-id'
     linux_image = result['images']['linux']
-    previous_image = settings.get('images', {}).get('linux', {})
+    previous_image = prev_images.get('linux', {})
     stand_id = None
     if identity.exists():
         stand_id = identity.read_text(encoding='utf-8').strip()
@@ -58,10 +107,13 @@ def generate(directory, settings):
     if stand_id is not None:
         _identifier(stand_id)
         linux_image['stand_id'] = stand_id
+
+    if isinstance(settings.get('macos'), dict):
+        result['macos'] = settings['macos']
     return result
 
 
-def build(suite, directory, configuration):
+def build(suite: str, directory: Path, configuration: dict[str, Any]) -> None:
     checkout = (directory / 'checkout').resolve(strict=True)
     build_root = directory / 'builds'
     build_root.mkdir(exist_ok=True)
@@ -70,7 +122,7 @@ def build(suite, directory, configuration):
         destination = build_root / Path(temporary).name.removeprefix('.')
         staging.mkdir()
         if suite in stand.LINUX_LAB_SUITES:
-            stage = 'proxy' if suite == 'linux-proxy' else 'l3'
+            stage = suite.removeprefix('linux-')
             profile = profile_of(stage)
             artifacts = staging / 'artifacts'
             env = dict(os.environ, CARGO_TARGET_DIR=str(build_root / 'cargo-linux'))
@@ -83,9 +135,11 @@ def build(suite, directory, configuration):
                 target.write_bytes(raw.replace(b'\r\n', b'\n').rstrip(b'\n') + b'\n')
             for name, source in profile.packaged:
                 shutil.copyfile(checkout / source, artifacts / name)
-            shutil.copyfile(directory / 'artifacts/sing-box', artifacts / 'sing-box')
+            if stage != 'l5':
+                shutil.copyfile(directory / 'artifacts/sing-box', artifacts / 'sing-box')
             validate_package(staging, checkout=checkout, immutable=True, profile=stage,
-                             sing_box_sha256=configuration['lab']['sing_box_sha256'], without_requests=True)
+                             sing_box_sha256=(None if stage == 'l5' else configuration['lab']['sing_box_sha256']),
+                             without_requests=True)
             updates = {f'linux_{stage}_content': str(destination), 'linux_source': str(checkout)}
         else:
             cargo = shutil.which('cargo.exe')
@@ -107,8 +161,8 @@ def build(suite, directory, configuration):
     configuration.update(updates)
 
 
-def write_config(output, configuration):
-    def render(table, section=''):
+def write_config(output: Path, configuration: dict[str, Any]) -> None:
+    def render(table: dict[str, Any], section: str = '') -> list[str]:
         lines = [f'[{section}]'] if section else []
         for key, value in table.items():
             if not isinstance(value, dict):
@@ -133,7 +187,7 @@ def write_config(output, configuration):
             temporary.unlink(missing_ok=True)
 
 
-def main(argv=None):
+def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description='Generate a stand TOML from the local QEMU stand layout')
     parser.add_argument('directory', type=Path)
     parser.add_argument('--build', choices=stand.SUITES, help='compile and stage the selected suite artifacts')

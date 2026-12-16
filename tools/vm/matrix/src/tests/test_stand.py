@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 import hashlib
+import json
 from pathlib import Path
+import subprocess
 import tempfile
+import tomllib
 import unittest
 from unittest.mock import patch
 
-from tools.vm import stand
-from tools.vm.matrix import execution, windows_list_lab, windows_smoke
+from tools.vm import prepare_stand, stand
+from tools.vm.matrix import execution, release_gate, windows_list_lab, windows_smoke
 
 HEX_A = 'a' * 64
 HEX_B = 'b' * 64
@@ -150,6 +153,156 @@ class StandLauncherTests(unittest.TestCase):
                 full = windows_smoke.validate(stand.load_execution(stand_toml, 'windows-lockdown', case='full'))
                 self.assertEqual(core['lockdown']['power_cut_repeats'], 0)
                 self.assertEqual(full['lockdown']['power_cut_repeats'], 3)
+
+    def test_qualification_steps_match_release_gate_required_sets(self) -> None:
+        steps = stand.qualification_steps(platform='all', windows_runs=3)
+        planned = {
+            (f'{suite}-{case}' if case else suite): count
+            for suite, case, count in steps
+        }
+        self.assertEqual(release_gate.REQUIRED_SETS, planned)
+
+    def test_qualification_dry_run_validates_all_twenty_sets(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            stand_toml, _ = self._build_stand_toml(root)
+            stand_cfg = tomllib.loads(stand_toml.read_text(encoding='utf-8'))
+            calls: list[list[str]] = []
+
+            def fake_runner(cmd, **kwargs):
+                calls.append(list(cmd))
+                return subprocess.CompletedProcess(cmd, 0, '', '')
+
+            code = stand.run_qualification(stand_cfg, root, dry_run=True, runner=fake_runner)
+            self.assertEqual(0, code)
+            self.assertEqual(len(release_gate.REQUIRED_SETS), len(calls))
+            self.assertTrue(all('--dry-run' in cmd for cmd in calls))
+
+    def test_qualification_runs_archives_builds_evidence_and_runs_gate(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            stand_toml, _ = self._build_stand_toml(root)
+            stand_cfg = tomllib.loads(stand_toml.read_text(encoding='utf-8'))
+            out_dir = root / 'evidence-out'
+            qual_state = root / 'qual-state'
+            calls: list[list[str]] = []
+            run_counter = 0
+
+            def fake_runner(cmd, **kwargs):
+                nonlocal run_counter
+                calls.append(list(cmd))
+                if 'run' in cmd:
+                    run_counter += 1
+                    token = f'run-{run_counter:03d}'
+                    (qual_state / 'runs' / f'{token}-lab').mkdir(parents=True, exist_ok=True)
+                    (qual_state / 'runs' / f'{token}-test').mkdir(parents=True, exist_ok=True)
+                    return subprocess.CompletedProcess(cmd, 0, json.dumps({'run_id': token}), '')
+                return subprocess.CompletedProcess(cmd, 0, '', '')
+
+            code = stand.run_qualification(
+                stand_cfg,
+                root,
+                platform='all',
+                windows_runs=3,
+                out_dir=out_dir,
+                state_dir=qual_state,
+                expected_commit='a' * 40,
+                runner=fake_runner,
+            )
+            self.assertEqual(0, code)
+            run_calls = [c for c in calls if 'run' in c]
+            recover_calls = [c for c in calls if 'recover' in c]
+            evidence_calls = [c for c in calls if 'evidence' in c]
+            gate_calls = [c for c in calls if 'gate' in c]
+            self.assertEqual(4 + 16 * 3, len(run_calls))
+            self.assertEqual((4 + 16 * 3) * 2, len(recover_calls))
+            self.assertEqual(1, len(evidence_calls))
+            self.assertIn('--include-archive', evidence_calls[0])
+            self.assertEqual(1, len(gate_calls))
+            self.assertIn('--allow-unsigned', gate_calls[0])
+            self.assertIn('a' * 40, gate_calls[0])
+
+    def test_qualification_stops_immediately_on_first_failure(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            stand_toml, _ = self._build_stand_toml(root)
+            stand_cfg = tomllib.loads(stand_toml.read_text(encoding='utf-8'))
+            calls: list[list[str]] = []
+
+            def fake_runner(cmd, **kwargs):
+                calls.append(list(cmd))
+                return subprocess.CompletedProcess(cmd, 1, '{"exit_code": 1}', '')
+
+            code = stand.run_qualification(stand_cfg, root, out_dir=root / 'out', runner=fake_runner)
+            self.assertEqual(1, code)
+            self.assertEqual(1, len(calls))
+
+    def test_qualification_dry_run_reports_all_missing_stand_keys_without_traceback(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            stand_toml, _ = self._build_stand_toml(root)
+            stand_cfg = tomllib.loads(stand_toml.read_text(encoding='utf-8'))
+            del stand_cfg['linux_l5_content']
+            del stand_cfg['upgrade_old_setup']
+            calls: list[list[str]] = []
+
+            def fake_runner(cmd, **kwargs):
+                calls.append(list(cmd))
+                return subprocess.CompletedProcess(cmd, 0, '', '')
+
+            code = stand.run_qualification(stand_cfg, root, dry_run=True, runner=fake_runner)
+            self.assertEqual(2, code)
+            self.assertEqual(len(release_gate.REQUIRED_SETS) - 2, len(calls))
+
+    def test_prepare_stand_discovers_all_stage_12_artifacts_and_preserves_existing(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for rel in (
+                'runs',
+                'artifacts/windows',
+                'artifacts/linux-l3',
+                'artifacts/linux-l4',
+                'artifacts/linux-l5',
+                'artifacts/linux-proxy',
+                'artifacts/linux-source',
+            ):
+                (root / rel).mkdir(parents=True, exist_ok=True)
+            for rel, payload in (
+                ('artifacts/sing-box.exe', b'sb-win'),
+                ('artifacts/sing-box', b'sb-linux'),
+                ('artifacts/xray.exe', b'xray-win'),
+                ('artifacts/xray', b'xray-linux'),
+                ('artifacts/upgrade-old-setup.exe', b'old-setup'),
+                ('artifacts/upgrade-new-setup.exe', b'new-setup'),
+                ('images/windows/image.json', b'{}'),
+                ('images/ovmf/OVMF_CODE.fd', b'ovmf'),
+                ('images/linux.qcow2', b'linux-img'),
+                ('images/lab-v5m.qcow2', b'lab-v5m'),
+                ('images/lab-v5n.qcow2', b'lab-v5n'),
+                ('images/lab-v5o.qcow2', b'lab-v5o'),
+                ('lab/ca.crt', b'ca'),
+                ('lab/https.crt', b'https'),
+                ('lab/doh.crt', b'doh'),
+                ('lab/proto.crt', b'proto'),
+                ('lab/twohop.crt', b'twohop'),
+                ('lab/twohop-untrusted.crt', b'twohop-bad'),
+            ):
+                _write_file(root / rel, payload)
+            (root / 'images/linux.stand-id').write_text('qga-linux-5b\n', encoding='utf-8')
+
+            generated = prepare_stand.generate(root, {'macos': {'ssh_port': 2222}})
+            self.assertIn('linux_l4_content', generated)
+            self.assertIn('linux_l5_content', generated)
+            self.assertIn('xray_win', generated)
+            self.assertIn('upgrade_old_setup', generated)
+            self.assertIn('upgrade_new_setup', generated)
+            self.assertIn('lab_v5o', generated['images'])
+            self.assertEqual(generated['images']['linux']['stand_id'], 'qga-linux-5b')
+            self.assertIn('xray_sha256', generated['lab'])
+            self.assertIn('proto_cert_sha256', generated['lab'])
+            self.assertIn('twohop_cert_sha256', generated['lab'])
+            self.assertIn('twohop_untrusted_cert_sha256', generated['lab'])
+            self.assertEqual({'ssh_port': 2222}, generated['macos'])
 
 
 if __name__ == '__main__':

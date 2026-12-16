@@ -1,8 +1,11 @@
 """Snapshot the existing TSV contract without translating evidence categories."""
 
+from __future__ import annotations
+
 import hashlib
 import json
 from pathlib import Path
+from typing import Any
 
 from . import VM_ROOT
 
@@ -18,15 +21,15 @@ SUITES = {
 FIELDS = ("id", "required", "evidence", "group", "detail", "title")
 
 
-def canonical(value):
+def canonical(value: Any) -> str:
     return json.dumps(value, ensure_ascii=True, sort_keys=True, separators=(",", ":"))
 
 
-def digest(value):
+def digest(value: Any) -> str:
     return hashlib.sha256(canonical(value).encode("utf-8")).hexdigest()
 
 
-def validate_snapshot(rows):
+def validate_snapshot(rows: Any) -> list[dict[str, Any]]:
     if not isinstance(rows, list) or not rows:
         raise ValueError("catalog must be a nonempty array")
     seen = set()
@@ -45,11 +48,11 @@ def validate_snapshot(rows):
     return rows
 
 
-def read_catalog(path):
+def read_catalog(path: Path | str) -> list[dict[str, Any]]:
     return parse_catalog(Path(path).read_text(encoding="utf-8-sig"))
 
 
-def parse_catalog(text):
+def parse_catalog(text: str) -> list[dict[str, Any]]:
     """Parse a retained TSV snapshot using the same contract as file input."""
     lines = [line for line in text.splitlines() if line.strip()]
     if not lines or lines[0].split("\t") != list(FIELDS):
