@@ -260,6 +260,7 @@ impl<'a> ChipsField<'a> {
             );
         }
         let mut input = None;
+        let mut content_clicked = false;
         ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
             egui::ScrollArea::vertical()
                 .id_salt(id)
@@ -267,10 +268,18 @@ impl<'a> ChipsField<'a> {
                 .auto_shrink([false, true])
                 .stick_to_bottom(true)
                 .show(ui, |ui| {
-                    let (content, _) = ui.allocate_exact_size(
-                        egui::vec2(inner_width, content_height),
-                        egui::Sense::hover(),
+                    let (content, content_resp) = ui.allocate_exact_size(
+                        egui::vec2(inner_width, content_height.max(visible_height)),
+                        if enabled && input_place.is_some() {
+                            egui::Sense::click()
+                        } else {
+                            egui::Sense::hover()
+                        },
                     );
+                    content_clicked = content_resp.clicked();
+                    if enabled && input_place.is_some() {
+                        content_resp.on_hover_cursor(egui::CursorIcon::Text);
+                    }
                     let row_top =
                         |row: usize| content.top() + row as f32 * (CHIP_HEIGHT + CHIP_GAP);
                     for (index, ((chip, galley), (x, row, width))) in
@@ -306,6 +315,9 @@ impl<'a> ChipsField<'a> {
         // The scope above moved the cursor back to the end of its own content, which is above
         // the field's bottom when the field is taller than what it holds.
         ui.advance_cursor_after_rect(rect);
+        if content_clicked {
+            ui.memory_mut(|memory| memory.request_focus(input_id));
+        }
         if let Some(response) = &input {
             if response.changed()
                 && let Some(end) = self.input.rfind(SEPARATORS)
@@ -686,5 +698,52 @@ mod tests {
         let empty = egui::pos2(shown.rect.right() - 12.0, shown.rect.bottom() - 12.0);
         click_at(empty, &mut input);
         assert!(ctx.memory(|memory| memory.has_focus(chips_input_id(ID))));
+
+        // Clicking the lower empty rows of a multi-row empty field (below the first-line input)
+        // also focuses the input.
+        let ctx_multi = context();
+        let mut empty_input = String::new();
+        let run_multi = |events: Vec<egui::Event>, input: &mut String| {
+            let mut field_rect = None;
+            let mut full = ctx_multi.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(800.0, 600.0),
+                    )),
+                    events,
+                    ..egui::RawInput::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        ui.set_width(400.0);
+                        let shown = ui.scope(|ui| {
+                            ChipsField::new(ID, &[], input)
+                                .hint("example.com")
+                                .min_rows(3)
+                                .max_rows(3)
+                                .show(ui)
+                        });
+                        field_rect = Some(shown.response.rect);
+                    });
+                },
+            );
+            full.textures_delta.clear();
+            field_rect.expect("multi-row field shown")
+        };
+        let multi_rect = run_multi(Vec::new(), &mut empty_input);
+        let lower_empty = egui::pos2(multi_rect.center().x, multi_rect.bottom() - 14.0);
+        let button = |pressed| egui::Event::PointerButton {
+            pos: lower_empty,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        run_multi(
+            vec![egui::Event::PointerMoved(lower_empty), button(true)],
+            &mut empty_input,
+        );
+        run_multi(vec![button(false)], &mut empty_input);
+        assert!(ctx_multi.memory(|memory| memory.has_focus(chips_input_id(ID))));
     }
 }

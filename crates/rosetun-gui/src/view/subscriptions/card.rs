@@ -523,18 +523,30 @@ pub(super) fn server_rows(
     in_card: bool,
     actions: &mut Vec<Action>,
 ) {
-    let show_flags = nodes
+    let items: Vec<(&Subscription, &Node)> =
+        nodes.into_iter().map(|node| (subscription, node)).collect();
+    flat_server_rows(ui, state, &items, in_card, actions);
+}
+
+pub(super) fn flat_server_rows(
+    ui: &mut egui::Ui,
+    state: &State,
+    items: &[(&Subscription, &Node)],
+    in_card: bool,
+    actions: &mut Vec<Action>,
+) {
+    let show_flags = items
         .iter()
-        .any(|node| display::leading_flag(&node.name).0.is_some());
+        .any(|(_, node)| display::leading_flag(&node.name).0.is_some());
     let font = egui::TextStyle::Small.resolve(ui.style());
-    let ping_width = nodes
+    let ping_width = items
         .iter()
-        .filter_map(|node| {
+        .filter_map(|(subscription, node)| {
             state
                 .subscriptions
                 .pings
                 .get(&(subscription.id.clone(), node.id.clone()))
-                .map(|&result| (node, result))
+                .map(|&result| (*node, result))
         })
         .map(|(node, result)| {
             let (label, _, _) = ping_label(
@@ -551,20 +563,20 @@ pub(super) fn server_rows(
         })
         .reduce(f32::max)
         .map(|width| width.max(70.0));
-    let xray_count = nodes
+    let xray_count = items
         .iter()
-        .filter(|node| rosetun_core::uses_xray(node, &state.config.settings))
+        .filter(|(_, node)| rosetun_core::uses_xray(node, &state.config.settings))
         .count();
     let columns = CardColumns {
         in_card,
         flags: show_flags,
         ping_width,
-        xray_badges: xray_badges(xray_count, nodes.len()) || (!in_card && xray_count > 0),
+        xray_badges: xray_badges(xray_count, items.len()) || (!in_card && xray_count > 0),
     };
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.y = theme::space::XXS;
-        for node in nodes {
-            ui.push_id(node.id.as_str(), |ui| {
+        for &(subscription, node) in items {
+            ui.push_id((subscription.id.as_str(), node.id.as_str()), |ui| {
                 ui.allocate_ui_with_layout(
                     egui::vec2(ui.available_width(), theme::SERVER_ROW),
                     egui::Layout::left_to_right(egui::Align::Center),
@@ -612,7 +624,10 @@ pub(super) fn server_rows(
             });
         }
     });
-    if in_card && xray_count > 0 {
+    if in_card
+        && xray_count > 0
+        && let Some((subscription, _)) = items.first()
+    {
         ui.add(egui::Label::new(
             RichText::new(tr!(
                 "xray-server-count",

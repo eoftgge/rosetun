@@ -118,6 +118,31 @@ pub(crate) fn country_badge(
     );
 }
 
+/// Neutral globe marker occupying the same tile as a country flag when sibling servers have flags.
+pub(crate) fn globe_badge(ui: &egui::Ui, rect: egui::Rect) {
+    if !ui.is_rect_visible(rect) {
+        return;
+    }
+    let palette = theme::palette();
+    let painter = ui.painter();
+    painter.add(
+        epaint::RectShape::new(
+            rect,
+            theme::RADIUS_INNER,
+            palette.border,
+            egui::Stroke::new(theme::stroke::HAIRLINE, palette.border_strong),
+            egui::StrokeKind::Inside,
+        )
+        .with_round_to_pixels(true),
+    );
+    crate::icons::paint_compact(
+        painter,
+        rect.center(),
+        crate::icons::Icon::Globe,
+        palette.text_muted,
+    );
+}
+
 /// Text with room for a country marker in a button, list row or drop-down.
 pub(crate) fn country_label(
     label: impl Into<egui::WidgetText>,

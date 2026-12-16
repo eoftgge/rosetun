@@ -295,29 +295,48 @@ fn server_section(
     search: &str,
     actions: &mut Vec<Action>,
 ) -> bool {
+    if search.is_empty() {
+        let favorites: Vec<_> = state
+            .config
+            .subscriptions
+            .iter()
+            .flat_map(|sub| {
+                sub.nodes
+                    .iter()
+                    .filter(|node| {
+                        state
+                            .subscriptions
+                            .favorites
+                            .contains(&(sub.id.clone(), node.id.clone()))
+                    })
+                    .map(move |node| (sub, node))
+            })
+            .collect();
+        if favorites.is_empty() {
+            return false;
+        }
+        card::flat_server_rows(ui, state, &favorites, false, actions);
+        return true;
+    }
     let mut any = false;
     for sub in &state.config.subscriptions {
-        let whole = !search.is_empty() && state.text(&sub.name).to_lowercase().contains(search);
+        let whole = state.text(&sub.name).to_lowercase().contains(search);
         let nodes = sub
             .nodes
             .iter()
-            .filter(|node| {
-                if search.is_empty() {
-                    state
-                        .subscriptions
-                        .favorites
-                        .contains(&(sub.id.clone(), node.id.clone()))
-                } else {
-                    whole || state.text(&node.name).to_lowercase().contains(search)
-                }
-            })
+            .filter(|node| whole || state.text(&node.name).to_lowercase().contains(search))
             .collect::<Vec<_>>();
         if nodes.is_empty() {
             continue;
         }
+        if any {
+            ui.add_space(theme::space::XS);
+        }
         any = true;
+        let redundant_heading =
+            sub.nodes.len() == 1 && state.text(&sub.name) == state.text(&nodes[0].name);
         ui.push_id(&sub.id, |ui| {
-            if !search.is_empty() || state.config.subscriptions.len() > 1 {
+            if !redundant_heading {
                 ui.add(
                     egui::Label::new(
                         RichText::new(state.text(&sub.name))

@@ -342,12 +342,10 @@ pub(super) fn server_row(
     }
     let mut name_left = rect.left() + ROW_PADDING;
     if columns.flags {
+        let size = egui::Vec2::from(theme::country_badge::ROW_SIZE);
+        let badge =
+            egui::Rect::from_min_size(egui::pos2(name_left, rect.center().y - size.y / 2.0), size);
         if let Some(code) = code {
-            let size = egui::Vec2::from(theme::country_badge::ROW_SIZE);
-            let badge = egui::Rect::from_min_size(
-                egui::pos2(name_left, rect.center().y - size.y / 2.0),
-                size,
-            );
             widgets::country_badge(
                 ui,
                 badge,
@@ -355,6 +353,8 @@ pub(super) fn server_row(
                 state.config.interface.show_country_flags,
                 false,
             );
+        } else {
+            widgets::globe_badge(ui, badge);
         }
         name_left += FLAG_WIDTH;
     }

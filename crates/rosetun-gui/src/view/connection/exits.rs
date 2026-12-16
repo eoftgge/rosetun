@@ -102,15 +102,11 @@ fn exit_row(ui: &mut egui::Ui, state: &State, row: &SessionExitRow<'_>, country_
                         flags,
                         false,
                     );
-                    let (parent_country, parent_name) =
-                        row.via_node.map_or((None, None), |parent| {
-                            let (code, name) = display::leading_flag(parent);
-                            (code, Some(name))
-                        });
+                    let parent_name = row.via_node.map(|parent| display::leading_flag(parent).1);
                     let detail = if let Some(parent) = parent_name {
                         let mut path = widgets::country_label(
                             detail_text(format!("{} →", state.text(parent))),
-                            parent_country.as_deref(),
+                            None,
                             flags,
                             false,
                         );
@@ -121,20 +117,24 @@ fn exit_row(ui: &mut egui::Ui, state: &State, row: &SessionExitRow<'_>, country_
                     };
                     ui.add(egui::WidgetAtom::new(detail).wrap_mode(egui::TextWrapMode::Truncate));
                 });
-                if let (Some((id, slot)), Some(code)) = (slot, country) {
+                if let Some((id, slot)) = slot {
                     let badge = egui::Rect::from_center_size(
                         egui::pos2(slot.center().x, text.response.rect.center().y),
                         badge_size,
                     );
-                    widgets::country_badge(
-                        ui,
-                        badge,
-                        code,
-                        state.config.interface.show_country_flags,
-                        false,
-                    );
-                    ui.interact(badge, id, egui::Sense::hover())
-                        .on_hover_text(code);
+                    if let Some(code) = country {
+                        widgets::country_badge(
+                            ui,
+                            badge,
+                            code,
+                            state.config.interface.show_country_flags,
+                            false,
+                        );
+                        ui.interact(badge, id, egui::Sense::hover())
+                            .on_hover_text(code);
+                    } else {
+                        widgets::globe_badge(ui, badge);
+                    }
                 }
             });
         },
