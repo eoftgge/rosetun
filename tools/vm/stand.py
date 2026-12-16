@@ -478,8 +478,6 @@ def _sync_linux_stage(suite: str, stand: dict[str, Any], repo_root: Path, releas
     content_dir = Path(stand[content_key])
     artifacts_dir = content_dir / 'artifacts'
     artifacts_dir.mkdir(parents=True, exist_ok=True)
-    for name in ('rosetun', 'rosetun-helper-privileged'):
-        shutil.copy2(release_dir / name, artifacts_dir / name)
 
     if str(repo_root) not in sys.path:
         sys.path.insert(0, str(repo_root))
@@ -487,6 +485,18 @@ def _sync_linux_stage(suite: str, stand: dict[str, Any], repo_root: Path, releas
 
     stage = suite.removeprefix('linux-')
     profile = profile_of(stage)
+
+    for name in ('rosetun', 'rosetun-helper-privileged'):
+        if name in profile.binaries:
+            shutil.copy2(release_dir / name, artifacts_dir / name)
+
+    if 'sing-box' in profile.binaries and not (artifacts_dir / 'sing-box').is_file():
+        l3_dir = stand.get('linux_l3_content')
+        if l3_dir:
+            candidate = Path(l3_dir) / 'artifacts' / 'sing-box'
+            if candidate.is_file():
+                shutil.copy2(candidate, artifacts_dir / 'sing-box')
+
     for rel in profile.sources:
         src = repo_root / 'tools' / 'vm' / 'linux' / rel
         dst = content_dir / rel
@@ -501,17 +511,32 @@ def _sync_linux_stage(suite: str, stand: dict[str, Any], repo_root: Path, releas
             (artifacts_dir / name).write_bytes(raw)
 
     provenance = artifacts_dir / 'provenance.json'
+    identity = source_identity(repo_root)
     if provenance.is_file():
-        identity = source_identity(repo_root)
         data = json.loads(provenance.read_text(encoding='utf-8'))
-        data.update(identity)
-        data['commit'] = identity['source_sha']
-        artifacts_meta = data.get('artifacts')
-        if isinstance(artifacts_meta, dict):
-            for name in ('rosetun', 'rosetun-helper-privileged'):
-                if isinstance(artifacts_meta.get(name), dict) and (artifacts_dir / name).is_file():
-                    artifacts_meta[name]['sha256'] = sha256_file(artifacts_dir / name)
-        provenance.write_text(json.dumps(data, indent=2) + '\n', encoding='utf-8')
+    else:
+        data = {
+            'schema': 1,
+            'target': 'x86_64-unknown-linux-gnu',
+            'stage': profile.stage,
+            'artifacts': {},
+        }
+    data['schema'] = 1
+    data['target'] = 'x86_64-unknown-linux-gnu'
+    data['stage'] = profile.stage
+    data.update(identity)
+    data['commit'] = identity['source_sha']
+    artifacts_meta = data.setdefault('artifacts', {})
+    if isinstance(artifacts_meta, dict):
+        for name in profile.attested:
+            artifact_path = artifacts_dir / name
+            if artifact_path.is_file():
+                entry = artifacts_meta.get(name)
+                if not isinstance(entry, dict):
+                    entry = {}
+                    artifacts_meta[name] = entry
+                entry['sha256'] = sha256_file(artifact_path)
+    provenance.write_text(json.dumps(data, indent=2) + '\n', encoding='utf-8')
 
 
 def build_and_stage(suite: str, stand: dict[str, Any], repo_root: Path) -> None:
