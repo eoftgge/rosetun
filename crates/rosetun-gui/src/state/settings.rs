@@ -583,15 +583,14 @@ impl State {
                             .sync_fragment(&self.config.settings.tls_fragment);
                     }
                 }
-                let job = self.show_screen(Screen::Settings);
+                let _ = self.show_screen(Screen::Settings);
                 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
                 {
-                    self.session.queued_leave_apply = job;
                     self.settings.screen.autostart = None;
                     return Some(Job::Settings(crate::state::SettingsJob::LoadAutostart));
                 }
                 #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
-                return job;
+                return None;
             }
             Action::Settings(crate::state::SettingsAction::OpenSettingsSection(section)) => {
                 self.settings.screen.section = section;

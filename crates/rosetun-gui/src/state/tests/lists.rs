@@ -548,7 +548,9 @@ fn manual_update_of_active_list_applies_on_leave_and_clears_after_apply() {
             applies_later: false
         })
     ));
-    let Some(Job::Session(SessionJob::Apply(request))) = state.apply_on_leave() else {
+    let Some(Job::Session(SessionJob::Apply(request))) =
+        state.act(Action::Session(SessionAction::Apply))
+    else {
         panic!("manual update of the active list must apply");
     };
     assert!(state.session.lists_changed_since_apply);
@@ -557,11 +559,11 @@ fn manual_update_of_active_list_applies_on_leave_and_clears_after_apply() {
     )));
     assert!(!state.session.lists_changed_since_apply);
     assert!(!state.has_pending_apply());
-    assert!(state.apply_on_leave().is_none());
+    assert!(state.act(Action::Session(SessionAction::Apply)).is_none());
 }
 
 #[test]
-fn background_update_of_active_list_does_not_apply_on_leave() {
+fn background_update_of_active_list_does_not_mark_pending_apply() {
     let (mut state, id) = connected_state_with_list_rule();
     state.reduce(WorkerEvent::Lists(crate::worker::ListsEvent::UpdateList {
         id,
@@ -569,7 +571,7 @@ fn background_update_of_active_list_does_not_apply_on_leave() {
         manual: false,
     }));
     assert!(!state.session.lists_changed_since_apply);
-    assert!(state.apply_on_leave().is_none());
+    assert!(state.act(Action::Session(SessionAction::Apply)).is_none());
 }
 
 #[test]
@@ -585,7 +587,7 @@ fn background_update_of_used_list_is_marked_until_connect() {
         })
     ));
     assert!(!state.session.lists_changed_since_apply);
-    assert!(state.apply_on_leave().is_none());
+    assert!(state.act(Action::Session(SessionAction::Apply)).is_none());
 
     let request = state.session.session_request.as_ref().unwrap().clone();
     state.reduce(WorkerEvent::Connection(
@@ -600,7 +602,9 @@ fn background_update_marker_clears_after_apply() {
     let list = state.config.lists[0].clone();
     background_update_list(&mut state, list);
     state.config.rule_sets[0].rules[0].target = RuleTarget::Direct;
-    let Some(Job::Session(SessionJob::Apply(request))) = state.apply_on_leave() else {
+    let Some(Job::Session(SessionJob::Apply(request))) =
+        state.act(Action::Session(SessionAction::Apply))
+    else {
         panic!("rule edit must apply");
     };
     state.reduce(WorkerEvent::Session(crate::worker::SessionEvent::Apply(
@@ -677,7 +681,7 @@ fn background_update_of_temporary_list_needs_an_enabled_rule() {
 }
 
 #[test]
-fn manual_update_of_unused_list_does_not_apply_on_leave() {
+fn manual_update_of_unused_list_does_not_mark_pending_apply() {
     let (mut state, _) = connected_state_with_list_rule();
     let unused = list(
         "2",
@@ -690,11 +694,11 @@ fn manual_update_of_unused_list_does_not_apply_on_leave() {
         manual: true,
     }));
     assert!(!state.session.lists_changed_since_apply);
-    assert!(state.apply_on_leave().is_none());
+    assert!(state.act(Action::Session(SessionAction::Apply)).is_none());
 }
 
 #[test]
-fn manual_update_of_temporary_list_applies_on_leave() {
+fn manual_update_of_temporary_list_can_be_applied() {
     let (mut state, _) = connected_state_with_list_rule();
     let temporary = list(
         "2",
@@ -717,7 +721,7 @@ fn manual_update_of_temporary_list_applies_on_leave() {
         manual: true,
     }));
     assert!(matches!(
-        state.apply_on_leave(),
+        state.act(Action::Session(SessionAction::Apply)),
         Some(Job::Session(SessionJob::Apply(_)))
     ));
 }
@@ -730,7 +734,7 @@ fn connecting_with_original_list_request_has_no_pending_apply() {
         0
     );
     assert!(!state.has_pending_apply());
-    assert!(state.apply_on_leave().is_none());
+    assert!(state.act(Action::Session(SessionAction::Apply)).is_none());
 }
 
 #[test]

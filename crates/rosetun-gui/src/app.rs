@@ -386,9 +386,6 @@ impl App {
         }
         #[cfg(target_os = "linux")]
         self.remember_shape(ctx);
-        if let Some(job) = self.state.apply_on_leave() {
-            self.dispatch(job);
-        }
         let _ = self
             .state
             .act(Action::Quit(crate::state::QuitUiAction::Cancel));
@@ -434,11 +431,7 @@ impl App {
         #[cfg(any(windows, target_os = "linux"))]
         self.workers.restore_system_proxy();
         // A disconnect leaves no session for pending edits to go to.
-        let job = if disconnect {
-            self.state.quit_disconnect()
-        } else {
-            self.state.apply_on_leave()
-        };
+        let job = disconnect.then(|| self.state.quit_disconnect()).flatten();
         let waits = job.is_some() || self.state.saves_settings();
         if let Some(job) = job {
             self.dispatch(job);
@@ -992,9 +985,6 @@ impl App {
         if let Some(job) = self.state.take_favorites_save() {
             self.dispatch(job);
         }
-        if let Some(job) = self.state.take_leave_apply() {
-            self.dispatch(job);
-        }
         if let Some(job) = self.state.take_auto_update(display::now_unix()) {
             self.dispatch(job);
         }
@@ -1240,13 +1230,6 @@ impl App {
             }
             #[cfg(target_os = "macos")]
             self.refresh_autostart_on_focus(focused);
-            if minimized
-                && !self.window_minimized
-                && !self.quitting
-                && let Some(job) = self.state.apply_on_leave()
-            {
-                self.dispatch(job);
-            }
             self.window_minimized = minimized;
         }
         if ctx.input(|input| input.viewport().close_requested()) {

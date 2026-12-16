@@ -1728,7 +1728,7 @@ fn a_change_of_mode_waits_until_an_explicit_protected_apply() {
     proxy_config(&mut state, 100);
     assert!(state.take_local_proxy_apply().is_none());
     assert!(state.connection_mode_next_connect());
-    assert!(state.apply_on_leave().is_none());
+    assert!(state.act(Action::Session(SessionAction::Apply)).is_none());
     assert_eq!(
         state.apply_request().unwrap().settings.connection_mode,
         ConnectionMode::Tun

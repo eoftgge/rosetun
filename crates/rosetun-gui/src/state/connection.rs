@@ -558,7 +558,6 @@ impl State {
                 self.clear_applied_state();
                 self.session.session_snapshot_checked = false;
                 self.session.helper_lost();
-                self.session.queued_leave_apply = None;
                 self.operations.helper = false;
                 self.clear_traffic_history();
                 self.helper_error = Some(error);

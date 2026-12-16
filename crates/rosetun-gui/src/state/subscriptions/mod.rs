@@ -1115,10 +1115,8 @@ impl State {
     }
 
     pub(super) fn apply_pending_link(&mut self) {
-        if let Some(link) = self.subscriptions.pending_link.take()
-            && let Some(job) = self.open_link(link)
-        {
-            self.session.queued_leave_apply = Some(job);
+        if let Some(link) = self.subscriptions.pending_link.take() {
+            let _ = self.open_link(link);
         }
     }
 }

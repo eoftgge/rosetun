@@ -1,195 +1,35 @@
 use super::*;
 
 #[test]
-fn leaving_rules_applies_edits_once_but_rule_screen_actions_do_not() {
+fn switching_screens_and_minimizing_do_not_auto_apply_pending_edits() {
     let mut state = connected_state_for_apply();
     assert!(state.act(Action::Rules(RulesAction::OpenRules)).is_none());
     state.config.rule_sets[0].rules[0].target = RuleTarget::Direct;
     assert!(
         state
-            .act(Action::Rules(RulesAction::SetRuleTargetFilter(None)))
-            .is_none()
-    );
-    assert!(!matches!(
-        state.act(Action::Rules(RulesAction::OpenAddRule)),
-        Some(Job::Session(SessionJob::Apply(_)))
-    ));
-    state.act(Action::Rules(RulesAction::CancelAddRule));
-    state.config.rule_sets.push(rule_set("2"));
-    assert!(
-        state
-            .act(Action::Rules(RulesAction::ChooseRuleSet(RuleSetId::new(
-                "2"
-            ))))
-            .is_none()
-    );
-    assert!(matches!(
-        state.act(Action::Connection(ConnectionAction::ShowConnection)),
-        Some(Job::Session(SessionJob::Apply(_)))
-    ));
-    assert!(state.act(Action::Rules(RulesAction::OpenRules)).is_none());
-    assert!(
-        state
             .act(Action::Connection(ConnectionAction::ShowConnection))
             .is_none()
     );
-}
+    assert!(state.has_pending_apply());
 
-#[test]
-fn leaving_settings_applies_dns_edits_but_not_without_a_connection() {
-    let mut state = connected_state_for_apply();
-    state.act(Action::Settings(SettingsAction::OpenSettings));
-    assert!(
-        state
-            .act(Action::Connection(ConnectionAction::ShowConnection))
-            .is_none()
-    );
     state.act(Action::Settings(SettingsAction::OpenSettings));
     state.config.settings.dns = DnsPreset::Google.settings();
-    assert!(matches!(
-        state.act(Action::Connection(ConnectionAction::ShowConnection)),
-        Some(Job::Session(SessionJob::Apply(_)))
-    ));
-
-    let mut disconnected = state_for_auto_connect();
-    disconnected.act(Action::Settings(SettingsAction::OpenSettings));
-    disconnected.config.settings.dns = DnsPreset::Google.settings();
-    assert!(
-        disconnected
-            .act(Action::Connection(ConnectionAction::ShowConnection))
-            .is_none()
-    );
-}
-
-#[test]
-fn leaving_while_rule_or_dns_save_is_running_applies_after_publication() {
-    let mut state = connected_state_for_apply();
-    state.act(Action::Rules(RulesAction::OpenRules));
-    state.operations.rules_edit = true;
     assert!(
         state
             .act(Action::Connection(ConnectionAction::ShowConnection))
             .is_none()
     );
-    assert!(state.session.apply_after_leave());
-    assert!(state.take_apply().is_none());
-    let mut saved = state.config.clone();
-    saved.rule_sets[0].rules[0].target = RuleTarget::Direct;
-    state.reduce(WorkerEvent::Config {
-        generation: 1,
-        config: saved,
-    });
-    assert!(state.take_apply().is_none());
-    state.reduce(WorkerEvent::Rules(
-        crate::worker::RulesEvent::SetRuleTarget(Ok(())),
-    ));
-    assert!(matches!(
-        state.take_apply(),
-        Some(Job::Session(SessionJob::Apply(_)))
-    ));
-
-    let mut state = connected_state_for_apply();
-    state.act(Action::Settings(SettingsAction::OpenSettings));
-    state.operations.settings = Some(0);
-    assert!(
-        state
-            .act(Action::Connection(ConnectionAction::ShowConnection))
-            .is_none()
-    );
-    let mut saved = state.config.clone();
-    saved.settings.dns = DnsPreset::Google.settings();
-    state.reduce(WorkerEvent::Config {
-        generation: 1,
-        config: saved,
-    });
-    state.reduce(WorkerEvent::Settings(crate::worker::SettingsEvent::SetDns(
-        Ok(()),
-    )));
-    assert!(matches!(
-        state.take_apply(),
-        Some(Job::Session(SessionJob::Apply(_)))
-    ));
-}
-
-#[test]
-fn leaving_or_quitting_applies_pending_edits_only_while_connected() {
-    let mut state = connected_state_for_apply();
-    assert!(state.apply_on_leave().is_none());
-    state.config.rule_sets[0].rules[0].target = RuleTarget::Direct;
-    assert!(matches!(
-        state.apply_on_leave(),
-        Some(Job::Session(SessionJob::Apply(_)))
-    ));
-    assert!(state.apply_on_leave().is_none());
-
-    let mut disconnected = state_with_rules();
-    disconnected.config.rule_sets[1].rules[0].target = RuleTarget::Direct;
-    assert!(disconnected.apply_on_leave().is_none());
-}
-
-#[cfg(windows)]
-#[test]
-fn minimizing_applies_pending_edits() {
-    let mut state = connected_state_for_apply();
-    state.config.settings.dns = DnsPreset::Google.settings();
-    assert!(matches!(
-        state.act(Action::Session(SessionAction::WindowMinimized)),
-        Some(Job::Session(SessionJob::Apply(_)))
-    ));
+    #[cfg(windows)]
     assert!(
         state
             .act(Action::Session(SessionAction::WindowMinimized))
             .is_none()
     );
-}
-
-#[cfg(windows)]
-#[test]
-fn opening_settings_keeps_autostart_load_and_queues_apply() {
-    let mut state = connected_state_for_apply();
-    state.act(Action::Rules(RulesAction::OpenRules));
-    state.config.rule_sets[0].rules[0].target = RuleTarget::Direct;
+    assert!(state.take_apply().is_none());
     assert!(matches!(
-        state.act(Action::Settings(SettingsAction::OpenSettings)),
-        Some(Job::Settings(SettingsJob::LoadAutostart))
-    ));
-    assert!(matches!(
-        state.take_leave_apply(),
+        state.act(Action::Session(SessionAction::Apply)),
         Some(Job::Session(SessionJob::Apply(_)))
     ));
-    assert!(state.take_leave_apply().is_none());
-}
-
-#[test]
-fn leaving_during_apply_coalesces_one_follow_up_after_success() {
-    let mut state = connected_state_for_apply();
-    state.act(Action::Rules(RulesAction::OpenRules));
-    state.config.rule_sets[0].rules[0].target = RuleTarget::Direct;
-    let Some(Job::Session(SessionJob::Apply(first))) =
-        state.act(Action::Connection(ConnectionAction::ShowConnection))
-    else {
-        panic!("leaving rules must apply");
-    };
-    state.act(Action::Rules(RulesAction::OpenRules));
-    state.config.rule_sets[0].rules[1].target = RuleTarget::Block;
-    assert!(
-        state
-            .act(Action::Connection(ConnectionAction::ShowConnection))
-            .is_none()
-    );
-    assert!(state.session.apply_after_leave());
-    state.reduce(WorkerEvent::Session(crate::worker::SessionEvent::Apply(
-        Ok(*first),
-    )));
-    let Some(Job::Session(SessionJob::Apply(second))) = state.take_apply() else {
-        panic!("edits made during apply must run next");
-    };
-    assert_eq!(second.rule_set.rules[1].target, RuleTarget::Block);
-    assert!(state.take_apply().is_none());
-    state.reduce(WorkerEvent::Session(crate::worker::SessionEvent::Apply(
-        Ok(*second),
-    )));
-    assert!(state.take_apply().is_none());
 }
 
 #[test]
@@ -360,11 +200,11 @@ fn denied_temporary_rules_are_empty_without_an_error_or_retry() {
 }
 
 #[test]
-fn denied_leave_apply_finishes_without_queuing_another_apply() {
+fn denied_apply_finishes_without_queuing_another_apply() {
     let mut state = connected_state_for_apply();
     state.config.rule_sets[0].rules[0].target = RuleTarget::Direct;
     assert!(matches!(
-        state.apply_on_leave(),
+        state.act(Action::Session(SessionAction::Apply)),
         Some(Job::Session(SessionJob::Apply(_)))
     ));
     state.reduce(WorkerEvent::Session(crate::worker::SessionEvent::Apply(
@@ -373,9 +213,7 @@ fn denied_leave_apply_finishes_without_queuing_another_apply() {
         ))),
     )));
     assert!(!state.operations.helper);
-    assert!(!state.session.apply_after_leave());
     assert!(state.take_apply().is_none());
-    assert!(state.apply_on_leave().is_none());
 }
 
 #[test]
@@ -800,16 +638,14 @@ fn terminal_status_clears_temporary_rules_and_ignores_late_loads() {
     assert!(state.session.temporary_rules.is_empty());
 }
 
-#[cfg(windows)]
 #[test]
-fn helper_loss_drops_queued_apply_and_ignores_late_response() {
+fn helper_loss_clears_inflight_apply_and_ignores_late_response() {
     let mut state = connected_state_for_apply();
-    state.act(Action::Rules(RulesAction::OpenRules));
     state.config.rule_sets[0].rules[0].target = RuleTarget::Direct;
     let request = state.apply_request().unwrap();
     assert!(matches!(
-        state.act(Action::Settings(SettingsAction::OpenSettings)),
-        Some(Job::Settings(SettingsJob::LoadAutostart))
+        state.act(Action::Session(SessionAction::Apply)),
+        Some(Job::Session(SessionJob::Apply(_)))
     ));
     assert!(state.operations.helper);
 
@@ -820,7 +656,6 @@ fn helper_loss_drops_queued_apply_and_ignores_late_response() {
         ))),
     ));
     assert!(!state.operations.helper);
-    assert!(state.take_leave_apply().is_none());
     assert!(state.session.session_request.is_none());
     let error = state.operation_error.clone();
 
@@ -1497,13 +1332,6 @@ fn unsupported_rules_and_terminal_apply_failures_restore_config() {
             state.act(Action::Session(SessionAction::Apply)),
             Some(Job::Session(SessionJob::Apply(_)))
         ));
-        state.act(Action::Rules(RulesAction::OpenRules));
-        assert!(
-            state
-                .act(Action::Connection(ConnectionAction::ShowConnection))
-                .is_none()
-        );
-        assert!(state.session.apply_after_leave());
         if let Some(terminal) = terminal {
             state.reduce(WorkerEvent::Connection(
                 crate::worker::ConnectionEvent::Status(Status {
@@ -1524,7 +1352,6 @@ fn unsupported_rules_and_terminal_apply_failures_restore_config() {
         assert_eq!(AppliedSnapshot::from_config(&state.config), running);
         assert!(state.session.apply_failure().is_some());
         assert!(state.take_apply().is_none());
-        assert!(state.apply_on_leave().is_none());
     }
 }
 
@@ -1565,9 +1392,8 @@ fn restore_my_edits_makes_the_failed_variant_pending_again() {
     assert!(state.session.failed_edits().is_none());
     assert!(state.session.apply_failure().is_none());
     assert!(state.can_apply());
-    state.act(Action::Rules(RulesAction::OpenRules));
     assert!(matches!(
-        state.act(Action::Connection(ConnectionAction::ShowConnection)),
+        state.act(Action::Session(SessionAction::Apply)),
         Some(Job::Session(SessionJob::Apply(_)))
     ));
 }

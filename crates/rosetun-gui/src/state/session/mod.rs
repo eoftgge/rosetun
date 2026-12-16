@@ -115,43 +115,6 @@ impl ApplyRecovery {
     }
 }
 
-#[derive(Clone, Copy, Default)]
-enum AutoApplyIntent {
-    #[default]
-    None,
-    Choice,
-    Leave,
-    Both,
-}
-
-impl AutoApplyIntent {
-    fn after_choice(self) -> bool {
-        matches!(self, Self::Choice | Self::Both)
-    }
-
-    fn after_leave(self) -> bool {
-        matches!(self, Self::Leave | Self::Both)
-    }
-
-    fn set_choice(&mut self, enabled: bool) {
-        *self = match (enabled, self.after_leave()) {
-            (false, false) => Self::None,
-            (true, false) => Self::Choice,
-            (false, true) => Self::Leave,
-            (true, true) => Self::Both,
-        };
-    }
-
-    fn set_leave(&mut self, enabled: bool) {
-        *self = match (self.after_choice(), enabled) {
-            (false, false) => Self::None,
-            (true, false) => Self::Choice,
-            (false, true) => Self::Leave,
-            (true, true) => Self::Both,
-        };
-    }
-}
-
 /// What a connect or apply request is built from besides the saved
 /// configuration. A change here rebuilds the cached request.
 #[derive(Default, PartialEq, Eq)]
@@ -193,7 +156,7 @@ pub(crate) struct SessionState {
     pub(super) deferred_snapshot: Option<AppliedSnapshot>,
     flow: ApplyFlow,
     recovery: ApplyRecovery,
-    intent: AutoApplyIntent,
+    apply_after_choice: bool,
     pub(crate) temporary_rules: Vec<Rule>,
     pub(super) temporary_rules_loaded: bool,
     pub(super) temporary_load: Option<u64>,
@@ -205,7 +168,6 @@ pub(crate) struct SessionState {
     pub(super) keep_temporary: Option<RuleId>,
     pub(super) keep_apply: Option<RuleId>,
     pub(super) session_snapshot_checked: bool,
-    pub(super) queued_leave_apply: Option<Job>,
 }
 
 impl Default for SessionState {
@@ -223,7 +185,7 @@ impl Default for SessionState {
             deferred_snapshot: None,
             flow: ApplyFlow::Idle,
             recovery: ApplyRecovery::default(),
-            intent: AutoApplyIntent::None,
+            apply_after_choice: false,
             temporary_rules: Vec::new(),
             temporary_rules_loaded: false,
             temporary_load: None,
@@ -235,19 +197,18 @@ impl Default for SessionState {
             keep_temporary: None,
             keep_apply: None,
             session_snapshot_checked: false,
-            queued_leave_apply: None,
         }
     }
 }
 
 impl SessionState {
     pub(super) fn set_apply_after_choice(&mut self, enabled: bool) {
-        self.intent.set_choice(enabled);
+        self.apply_after_choice = enabled;
     }
 
     pub(super) fn helper_lost(&mut self) {
         self.flow = ApplyFlow::Idle;
-        self.intent = AutoApplyIntent::None;
+        self.apply_after_choice = false;
     }
 
     #[cfg(test)]
@@ -256,13 +217,8 @@ impl SessionState {
     }
 
     #[cfg(test)]
-    pub(in crate::state) fn apply_after_leave(&self) -> bool {
-        self.intent.after_leave()
-    }
-
-    #[cfg(test)]
     pub(in crate::state) fn apply_after_choice(&self) -> bool {
-        self.intent.after_choice()
+        self.apply_after_choice
     }
 
     pub(crate) fn apply_failure(&self) -> Option<&str> {
@@ -511,47 +467,9 @@ impl State {
         self.operation_error = None;
     }
 
-    pub(crate) fn apply_on_leave(&mut self) -> Option<Job> {
-        if self.saving_config() {
-            if self.helper_available
-                && !self.session.flow.restore_pending()
-                && matches!(self.status.state, ConnectionState::Connected)
-            {
-                self.session.intent.set_leave(true);
-            }
-            return None;
-        }
-        if self
-            .session
-            .recovery
-            .blocked()
-            .is_some_and(|blocked| blocked == &AppliedSnapshot::from_config(&self.config))
-        {
-            return None;
-        }
-        self.session.recovery.clear_block();
-        if self.can_apply() {
-            return self.act(Action::Session(crate::state::SessionAction::Apply));
-        }
-        if self.session.flow.applying() && self.has_pending_apply() {
-            self.session.intent.set_leave(true);
-        }
-        None
-    }
-
     pub(super) fn show_screen(&mut self, screen: Screen) -> Option<Job> {
-        let job =
-            if self.screen != screen && matches!(self.screen, Screen::Rules | Screen::Settings) {
-                self.apply_on_leave()
-            } else {
-                None
-            };
         self.screen = screen;
-        job
-    }
-
-    pub(crate) fn take_leave_apply(&mut self) -> Option<Job> {
-        self.session.queued_leave_apply.take()
+        None
     }
 
     pub(crate) fn take_restore(&mut self) -> Option<Job> {
@@ -575,7 +493,7 @@ impl State {
     }
 
     pub(crate) fn take_apply(&mut self) -> Option<Job> {
-        if !(self.session.intent.after_choice() || self.session.intent.after_leave())
+        if !self.session.apply_after_choice
             || !self.session.temporary_rules_loaded
             || self.operations.helper
             || self.saving_config()
@@ -583,7 +501,7 @@ impl State {
         {
             return None;
         }
-        self.session.intent = AutoApplyIntent::None;
+        self.session.apply_after_choice = false;
         self.act(Action::Session(crate::state::SessionAction::Apply))
     }
 
@@ -645,7 +563,6 @@ impl State {
             self.session.flow = ApplyFlow::Idle;
         }
         self.session.recovery = ApplyRecovery::default();
-        self.session.intent.set_leave(false);
     }
 
     pub(super) fn clear_temporary(&mut self) {
@@ -684,14 +601,11 @@ impl State {
                     self.session.session_request = None;
                     self.refresh_cached_request();
                     self.session.session_snapshot_checked = false;
-                    self.session.intent.set_choice(false);
+                    self.session.apply_after_choice = false;
                     if matches!(status.state, ConnectionState::Disconnected) {
                         self.clear_applied_state();
                     } else {
                         self.session.applied_snapshot = None;
-                        if !self.session.flow.applying() {
-                            self.session.intent.set_leave(false);
-                        }
                     }
                     self.clear_temporary();
                 }
@@ -797,7 +711,6 @@ impl State {
                 if !self.helper_available
                     || matches!(self.status.state, ConnectionState::Disconnected)
                 {
-                    self.session.intent.set_leave(false);
                     return;
                 }
                 match result {
@@ -807,7 +720,6 @@ impl State {
                             ConnectionState::Failed { .. }
                                 | ConnectionState::FailedProtected { .. }
                         ) {
-                            self.session.intent.set_leave(false);
                             return;
                         }
                         self.session.temporary_rules = request.temporary_rules.clone();
@@ -829,7 +741,7 @@ impl State {
                             self.session.temporary_rules = before;
                             self.refresh_cached_request();
                         }
-                        self.session.intent = AutoApplyIntent::None;
+                        self.session.apply_after_choice = false;
                         let cancelled = matches!(
                             &error,
                             HelperCommandError::Client(ClientError::Helper(HelperError {
@@ -924,7 +836,7 @@ impl State {
         match action {
             #[cfg(windows)]
             Action::Session(crate::state::SessionAction::WindowMinimized) => {
-                return self.apply_on_leave();
+                return None;
             }
             Action::Session(crate::state::SessionAction::AddTemporary(matchers, target)) => {
                 if self.can_change_temporary()
