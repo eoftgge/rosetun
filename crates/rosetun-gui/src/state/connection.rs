@@ -687,8 +687,10 @@ impl State {
             WorkerEvent::Connection(crate::worker::ConnectionEvent::SelectNode(result)) => {
                 self.operations.selection = false;
                 self.connect_after_choice &= result.is_ok();
+                let apply_from_tray = std::mem::take(&mut self.apply_after_tray_choice);
                 self.session.set_apply_after_choice(
                     result.is_ok()
+                        && apply_from_tray
                         && matches!(
                             self.visible_status().map(|status| &status.state),
                             Some(ConnectionState::Connected)
@@ -958,11 +960,16 @@ impl State {
                     self.visible_status().map(|status| &status.state),
                     Some(ConnectionState::Disconnected | ConnectionState::Failed { .. })
                 );
+                let connected = matches!(
+                    self.visible_status().map(|status| &status.state),
+                    Some(ConnectionState::Connected)
+                );
                 let job = self.act_connection(Action::Connection(
                     crate::state::ConnectionAction::SelectNode(subscription, node),
                 ));
                 if job.is_some() {
                     self.connect_after_choice = disconnected;
+                    self.apply_after_tray_choice = connected;
                 }
                 return job;
             }

@@ -154,6 +154,7 @@ pub(crate) struct State {
     upgrade_attention: bool,
     /// A server picked in the tray while disconnected connects once it is saved.
     connect_after_choice: bool,
+    apply_after_tray_choice: bool,
     pub(crate) subscriptions: SubscriptionsState,
     pub(crate) updates: UpdatesState,
     status_received: bool,
@@ -231,6 +232,7 @@ impl Default for State {
             #[cfg(any(windows, target_os = "linux", test))]
             upgrade_attention: false,
             connect_after_choice: false,
+            apply_after_tray_choice: false,
             subscriptions: SubscriptionsState::default(),
             updates: UpdatesState::default(),
             status_received: false,

@@ -1087,7 +1087,37 @@ fn successful_connect_has_no_pending_changes_until_dns_or_protection_changes() {
 }
 
 #[test]
-fn selecting_a_server_applies_once_with_the_running_protection() {
+fn selecting_a_server_in_gui_waits_for_explicit_reconnect() {
+    let mut state = connected_state_for_apply();
+    let mut other = state.config.subscriptions[0].nodes[0].clone();
+    other.id = NodeId::new("other");
+    state.config.subscriptions[0].nodes.push(other);
+    let selection = Selection {
+        subscription: SubscriptionId::new("1"),
+        node: NodeId::new("other"),
+    };
+
+    assert!(matches!(
+        state.act(Action::Connection(ConnectionAction::SelectNode(
+            selection.subscription.clone(),
+            selection.node.clone()
+        ))),
+        Some(Job::Connection(ConnectionJob::SelectNode(_, _)))
+    ));
+    state.config.active = Some(selection);
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::SelectNode(Ok("Other".into())),
+    ));
+    assert!(state.pending_reconnect(SessionPart::Server));
+    assert!(
+        state.take_apply().is_none(),
+        "GUI server selection must not switch the running tunnel automatically"
+    );
+    assert!(!state.operations.helper);
+}
+
+#[test]
+fn selecting_a_server_from_tray_applies_once_with_the_running_protection() {
     let mut state = connected_state_for_apply();
     let mut other = state.config.subscriptions[0].nodes[0].clone();
     other.id = NodeId::new("other");
@@ -1101,7 +1131,7 @@ fn selecting_a_server_applies_once_with_the_running_protection() {
     state.config.settings.allow_lan = !original.settings.allow_lan;
 
     assert!(matches!(
-        state.act(Action::Connection(ConnectionAction::SelectNode(
+        state.act(Action::Connection(ConnectionAction::SelectNodeFromTray(
             selection.subscription.clone(),
             selection.node.clone()
         ))),
@@ -1113,7 +1143,7 @@ fn selecting_a_server_applies_once_with_the_running_protection() {
     ));
     assert!(state.pending_reconnect(SessionPart::Server));
     let Some(Job::Session(SessionJob::Apply(request))) = state.take_apply() else {
-        panic!("server choice must apply");
+        panic!("tray server choice must apply");
     };
     assert_eq!(request.selection, selection);
     assert_eq!(request.settings.kill_switch, original.settings.kill_switch);
