@@ -321,12 +321,22 @@ pub(crate) fn static_petals() -> &'static [StaticPetal; PETAL_COUNT] {
             let outward = (0..n)
                 .map(|i| {
                     let prev = norm[(i + n - 1) % n];
+                    let curr = norm[i];
                     let next = norm[(i + 1) % n];
-                    let tangent = (next - prev).normalized();
-                    if tangent.length_sq() > 0.0 {
-                        vec2(tangent.y, -tangent.x) * sign
+                    let e_prev = (curr - prev).normalized();
+                    let e_next = (next - curr).normalized();
+                    let n_prev = vec2(e_prev.y, -e_prev.x) * sign;
+                    let n_next = vec2(e_next.y, -e_next.x) * sign;
+                    let sum = n_prev + n_next;
+                    if sum.length_sq() > 1e-6 {
+                        let bisector = sum.normalized();
+                        // Clamp miter length so acute petal tips never spike or fold over.
+                        let denom = bisector.dot(n_prev).max(0.5);
+                        bisector / denom
+                    } else if n_prev.length_sq() > 0.0 {
+                        n_prev
                     } else {
-                        Vec2::ZERO
+                        n_next
                     }
                 })
                 .collect();
@@ -358,24 +368,51 @@ fn triangulate_polygon(pts: &[Pos2]) -> Vec<[u32; 3]> {
     }
 
     let mut tris = Vec::with_capacity(n - 2);
-    let mut guard = n * n;
-    let mut i = 0;
-    while indices.len() > 3 && guard > 0 {
-        guard -= 1;
+    while indices.len() > 3 {
         let m = indices.len();
-        let prev = indices[(i + m - 1) % m];
-        let curr = indices[i % m];
-        let next = indices[(i + 1) % m];
-        let (a, b, c) = (pts[prev], pts[curr], pts[next]);
-        let cross = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
-        if cross > 1e-6 && !any_point_in_triangle(pts, &indices, [prev, curr, next]) {
-            tris.push([prev as u32, curr as u32, next as u32]);
-            indices.remove(i % m);
-            if i >= indices.len() {
-                i = 0;
+        let mut best: Option<(usize, f32)> = None;
+        for i in 0..m {
+            let prev = indices[(i + m - 1) % m];
+            let curr = indices[i];
+            let next = indices[(i + 1) % m];
+            let (a, b, c) = (pts[prev], pts[curr], pts[next]);
+            let cross = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+            if cross > 1e-7 && !any_point_in_triangle(pts, &indices, [prev, curr, next]) {
+                // Favor well-shaped triangles over long slivers to prevent gradient creases.
+                let perim = a.distance(b) + b.distance(c) + c.distance(a);
+                let quality = cross / (perim * perim).max(1e-9);
+                if best.is_none_or(|(_, q)| quality > q) {
+                    best = Some((i, quality));
+                }
             }
-        } else {
-            i = (i + 1) % m;
+        }
+        if let Some((i, _)) = best {
+            let prev = indices[(i + m - 1) % m];
+            let curr = indices[i];
+            let next = indices[(i + 1) % m];
+            tris.push([prev as u32, curr as u32, next as u32]);
+            indices.remove(i);
+            continue;
+        }
+        // Fallback: drop a collinear/nearly-flat ear so acute tips never leave a hole.
+        let mut dropped = false;
+        for i in 0..m {
+            let prev = indices[(i + m - 1) % m];
+            let curr = indices[i];
+            let next = indices[(i + 1) % m];
+            let (a, b, c) = (pts[prev], pts[curr], pts[next]);
+            let cross = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+            if cross >= -1e-6 && !any_point_in_triangle(pts, &indices, [prev, curr, next]) {
+                if cross > 0.0 {
+                    tris.push([prev as u32, curr as u32, next as u32]);
+                }
+                indices.remove(i);
+                dropped = true;
+                break;
+            }
+        }
+        if !dropped {
+            break;
         }
     }
     if indices.len() == 3 {
@@ -411,6 +448,32 @@ mod tests {
         for (idx, petal) in petals.iter().enumerate() {
             assert_eq!(petal.norm.len(), PETALS[idx].len());
             assert!(petal.triangles.len() >= petal.norm.len() - 4);
+            let n = petal.norm.len();
+            let poly_area = (0..n)
+                .map(|i| {
+                    let a = petal.norm[i];
+                    let b = petal.norm[(i + 1) % n];
+                    a.x * b.y - b.x * a.y
+                })
+                .sum::<f32>()
+                .abs()
+                * 0.5;
+            let tri_area: f32 = petal
+                .triangles
+                .iter()
+                .map(|&[ia, ib, ic]| {
+                    let (a, b, c) = (
+                        petal.norm[ia as usize],
+                        petal.norm[ib as usize],
+                        petal.norm[ic as usize],
+                    );
+                    ((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)).abs() * 0.5
+                })
+                .sum();
+            assert!(
+                (tri_area - poly_area).abs() < 1e-4,
+                "petal {idx} triangulation area mismatch: tri={tri_area} poly={poly_area}"
+            );
         }
     }
 

@@ -94,7 +94,7 @@ fn draw_top_lit_rim(
 ) {
     let segs = 128_u32;
     let half = (width * 0.5 - 0.25 * pixel).max(0.0);
-    let feather = 0.75 * pixel;
+    let feather = 1.0 * pixel;
     let radii = [
         (radius - half - feather).max(0.0),
         (radius - half).max(0.0),
@@ -141,7 +141,7 @@ fn draw_orbit_arc(
     }
     let head = ((now / ORBIT_PERIOD_SECONDS).fract() as f32) * TAU - std::f32::consts::FRAC_PI_2;
     let half = (pixel * 0.75 - 0.25 * pixel).max(0.0);
-    let feather = 0.75 * pixel;
+    let feather = 1.0 * pixel;
     let radii = [
         (radius - half - feather).max(0.0),
         (radius - half).max(0.0),
@@ -188,13 +188,15 @@ fn draw_petal_fill(
     if n < 3 || colors.len() != n {
         return;
     }
-    let feather = 0.75 * pixel;
+    let inner_inset = -0.25 * pixel;
+    let outer_feather = 0.85 * pixel;
     let mut mesh = Mesh::default();
     mesh.vertices.reserve(n * 2);
     mesh.indices.reserve(petal.triangles.len() * 3 + n * 6);
 
     for (i, &color) in colors.iter().enumerate() {
-        mesh.colored_vertex(center + petal.norm[i] * rose_r, color);
+        let pos = center + petal.norm[i] * rose_r + petal.outward[i] * inner_inset;
+        mesh.colored_vertex(pos, color);
     }
     for &[a, b, c] in &petal.triangles {
         mesh.add_triangle(a, b, c);
@@ -202,7 +204,7 @@ fn draw_petal_fill(
 
     let outer_start = n as u32;
     for i in 0..n {
-        let pos = center + petal.norm[i] * rose_r + petal.outward[i] * feather;
+        let pos = center + petal.norm[i] * rose_r + petal.outward[i] * outer_feather;
         mesh.colored_vertex(pos, Color32::TRANSPARENT);
     }
     for i in 0..n {
@@ -231,7 +233,7 @@ fn draw_petal_ribbon(
         return;
     }
     let half = (width * 0.5 - 0.25 * pixel).max(0.0);
-    let outer = half + 0.75 * pixel;
+    let outer = half + 1.0 * pixel;
     let offsets = [-outer, -half, half, outer];
 
     let mut mesh = Mesh::default();
