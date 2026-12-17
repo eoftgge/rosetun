@@ -266,6 +266,8 @@ pub fn udp_reply(
     Ok(packet)
 }
 
+pub(super) const UDP_HEADROOM: usize = IPV6_HEADER + UDP_HEADER;
+
 /// Encodes a complete UDP response into a reusable buffer without allocating
 /// once `out` has sufficient capacity.
 pub(crate) fn udp_reply_into(
@@ -275,6 +277,37 @@ pub(crate) fn udp_reply_into(
     mtu: usize,
     out: &mut Vec<u8>,
 ) -> Result<(), PacketError> {
+    let header = udp_header_len(source, destination, payload.len(), mtu)?;
+    out.resize(header, 0);
+    out.extend_from_slice(payload);
+    set_udp_headers(out, header, source, destination);
+    Ok(())
+}
+
+/// Prepend headers in the reserved space, overwriting any SOCKS5 envelope.
+pub(super) fn udp_reply_in_place(
+    source: SocketAddr,
+    destination: SocketAddr,
+    frame: &mut [u8],
+    payload_len: usize,
+    mtu: usize,
+) -> Result<&[u8], PacketError> {
+    let header = udp_header_len(source, destination, payload_len, mtu)?;
+    let start = frame
+        .len()
+        .checked_sub(header + payload_len)
+        .ok_or(PacketError::Malformed)?;
+    let packet = &mut frame[start..];
+    set_udp_headers(packet, header, source, destination);
+    Ok(packet)
+}
+
+fn udp_header_len(
+    source: SocketAddr,
+    destination: SocketAddr,
+    payload_len: usize,
+    mtu: usize,
+) -> Result<usize, PacketError> {
     if source.is_ipv4() != destination.is_ipv4() {
         return Err(PacketError::AddressFamily);
     }
@@ -283,12 +316,17 @@ pub(crate) fn udp_reply_into(
     } else {
         IPV6_HEADER
     };
-    let length = offset + UDP_HEADER + payload.len();
-    if length > mtu || length > usize::from(u16::MAX) {
+    let header = offset + UDP_HEADER;
+    if payload_len.saturating_add(header) > mtu.min(usize::from(u16::MAX)) {
         return Err(PacketError::Mtu);
     }
-    out.clear();
-    out.resize(length, 0);
+    Ok(header)
+}
+
+fn set_udp_headers(out: &mut [u8], header: usize, source: SocketAddr, destination: SocketAddr) {
+    let offset = header - UDP_HEADER;
+    let length = out.len();
+    out[..header].fill(0);
     if source.is_ipv4() {
         out[0] = 0x45;
         out[2..4].copy_from_slice(&(length as u16).to_be_bytes());
@@ -302,9 +340,7 @@ pub(crate) fn udp_reply_into(
         out[7] = 64;
     }
     out[offset + 4..offset + 6].copy_from_slice(&((length - offset) as u16).to_be_bytes());
-    out[offset + UDP_HEADER..].copy_from_slice(payload);
     set_endpoints(out, offset, Transport::Udp, source, destination);
-    Ok(())
 }
 
 /// Builds a synthetic TCP RST reply for an orphaned non-SYN client segment
@@ -473,6 +509,22 @@ fn read_u16(bytes: &[u8], offset: usize) -> u16 {
 }
 
 fn word_sum(bytes: &[u8]) -> u32 {
+    if bytes.len() >= 64 {
+        // A 32-bit word has the same one's-complement sum as its two halves.
+        // Accumulate in host order and swap only the folded sum.
+        let (chunks, tail) = bytes.as_chunks::<4>();
+        let wide = chunks
+            .iter()
+            .map(|word| u64::from(u32::from_ne_bytes(*word)))
+            .sum::<u64>();
+        let sum = (wide & 0xffff_ffff) + (wide >> 32);
+        let sum = (sum & 0xffff) + (sum >> 16);
+        return u32::from(u16::from_be(fold(sum as u32))) + short_sum(tail);
+    }
+    short_sum(bytes)
+}
+
+fn short_sum(bytes: &[u8]) -> u32 {
     let (pairs, remainder) = bytes.as_chunks::<2>();
     let words = pairs
         .iter()
@@ -513,6 +565,59 @@ pub(super) fn tcp_test_packet(source: SocketAddr, destination: SocketAddr, flags
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wide_checksum_matches_network_order_pairs() {
+        let mut bytes: Vec<_> = (0..=u16::MAX)
+            .map(|i| (i.wrapping_mul(197) ^ (i >> 8)) as u8)
+            .collect();
+        for fill in [None, Some(0xff), Some(0)] {
+            if let Some(value) = fill {
+                bytes.fill(value);
+            }
+            for length in (0..=257).chain(1479..=1501).chain(65528..=65535) {
+                let slice = &bytes[1..=length];
+                assert_eq!(
+                    fold(word_sum(slice)),
+                    fold(short_sum(slice)),
+                    "length {length}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn in_place_udp_preserves_payload_and_clears_old_headers() {
+        for (src, dst, header) in [
+            ("192.0.2.1:1234", "198.51.100.1:443", 28),
+            ("[2001:db8::1]:1234", "[2001:db8::2]:443", 48),
+        ] {
+            let src = src.parse().unwrap();
+            let dst = dst.parse().unwrap();
+            for extra in [0, 10, 22] {
+                for len in [0, 1, 63, 1500 - header] {
+                    let mut frame = vec![0xff; UDP_HEADROOM + extra + len];
+                    let payload = &mut frame[UDP_HEADROOM + extra..];
+                    payload.fill(42);
+                    let original = payload.as_ptr();
+                    let packet = udp_reply_in_place(src, dst, &mut frame, len, 1500).unwrap();
+                    assert_eq!(packet.len(), header + len);
+                    let parsed = Packet::parse(packet).unwrap();
+                    assert_eq!(parsed.source(), src);
+                    assert_eq!(parsed.destination(), dst);
+                    let data = parsed.udp_payload().unwrap();
+                    assert_eq!(data.as_ptr(), original);
+                    assert_eq!(data, vec![42; len]);
+                }
+            }
+            let mut frame = vec![0xff; 1600];
+            assert!(matches!(
+                udp_reply_in_place(src, dst, &mut frame, 1501 - header, 1500),
+                Err(PacketError::Mtu)
+            ));
+            assert!(udp_reply_in_place(src, dst, &mut frame[..header - 1], 0, 1500).is_err());
+        }
+    }
 
     #[test]
     fn udp_packets_roundtrip_for_both_families() {

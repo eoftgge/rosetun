@@ -304,12 +304,27 @@ fn a_slow_udp_association_does_not_hold_up_the_tcp_device_reader() {
     let mut datagram = udp_reply(client, destination, b"first datagram", 1500).unwrap();
     pump.dispatch(&mut datagram, Instant::now());
     opening.recv_timeout(Duration::from_secs(2)).unwrap();
+    for _ in 0..UDP_QUEUE {
+        pump.dispatch(&mut datagram, Instant::now());
+    }
+    assert_eq!(pump.counters.udp_queue_full, 0);
+    pump.dispatch(&mut datagram, Instant::now());
+    assert_eq!(pump.counters.udp_queue_full, 1);
+    assert_eq!(pump.counters.udp_queue_disconnected, 0);
+    let mut query = udp_reply(client, "198.51.100.2:53".parse().unwrap(), b"dns", 1500).unwrap();
+    for _ in 0..=DNS_QUEUE_CAPACITY {
+        pump.dispatch(&mut query, Instant::now());
+    }
+    assert_eq!(pump.counters.dns_queue_full, 1);
     let mut syn = crate::tun::packet::tcp_test_packet(client, destination, 0x02);
     pump.dispatch(&mut syn, Instant::now());
     let written = device.0.lock().unwrap().len();
     stopped.store(true, Ordering::Release);
     release.send(()).unwrap();
     worker.join().unwrap();
+    pump.dispatch(&mut datagram, Instant::now());
+    assert_eq!(pump.counters.udp_queue_disconnected, 1);
+    assert_eq!(pump.counters.udp_queue_full, 1);
     assert_eq!(written, 1, "the SYN was redirected before UDP was released");
 }
 
@@ -332,6 +347,7 @@ fn tunnel_tcp_dns_answers_through_the_builtin_resolver_under_a_block_policy() {
             &policy(false),
             &ConnectionTable::new(),
             &AtomicBool::new(false),
+            (),
         )
     });
     let query = b"\x00\x01\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00\x03doh\x07example\x03com\x00\x00\x01\x00\x01";
@@ -503,6 +519,77 @@ fn outbound_target_passes_known_domain_for_proxy_and_exit_only() {
             port: 443,
         }
     );
+}
+
+#[test]
+#[ignore = "release-mode UDP cache benchmark"]
+fn udp_cache_pressure() {
+    use super::udp::{UDP_FLOW_CACHE_LIMIT, UDP_RECLASSIFY_PACKETS};
+    let sockets: Vec<_> = (0..32)
+        .map(|_| UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap())
+        .collect();
+    let datagram = |i: usize| Datagram {
+        flow: TcpFlow {
+            source: SocketAddr::from(([192, 0, 2, 1], 10000 + (i / 32) as u16)),
+            destination: sockets[i % 32].local_addr().unwrap(),
+        },
+        payload: b"warm".to_vec(),
+    };
+    let fast = Arc::new(UdpFastPath::default());
+    let stopped = Arc::new(AtomicBool::new(false));
+    let table = ConnectionTable::new();
+    let test_policy = policy(true);
+    let mut udp = UdpPump::new(
+        Arc::new(MockTun::default()),
+        Arc::clone(&test_policy),
+        table.clone(),
+        256,
+        Arc::clone(&fast),
+        Arc::new(BufferPool::default()),
+        Arc::clone(&stopped),
+        1500,
+    )
+    .unwrap();
+    let now = Instant::now();
+    for i in 0..UDP_FLOW_CACHE_LIMIT {
+        let packet = datagram(i);
+        for _ in 0..=UDP_RECLASSIFY_PACKETS {
+            udp.send(&packet, now);
+        }
+    }
+    assert_eq!(table.active_count(), UDP_FLOW_CACHE_LIMIT);
+    let evict = table.active()[0].id.clone();
+    for i in [0, UDP_FLOW_CACHE_LIMIT] {
+        let packet = datagram(i);
+        let mut times = Vec::new();
+        for round in 0..12 {
+            let before = table.totals().direct_up;
+            let start = Instant::now();
+            for _ in 0..1000 {
+                udp.send(&packet, now);
+            }
+            let elapsed = start.elapsed();
+            assert_eq!(table.totals().direct_up - before, 4000);
+            if round > 0 {
+                times.push(elapsed.as_nanos() / 1000);
+            }
+        }
+        times.sort_unstable();
+        println!("flow {i} ns/op {times:?}");
+    }
+    let overflow = datagram(UDP_FLOW_CACHE_LIMIT);
+    let generation = test_policy.generation();
+    let mut frame = Vec::new();
+    assert!(!fast.try_send(overflow.flow, b"full", generation, &mut frame));
+    assert!(table.close_connection(&evict));
+    let later = now + Duration::from_secs(2);
+    udp.sweep(later);
+    for _ in 0..=UDP_RECLASSIFY_PACKETS {
+        udp.send(&overflow, later);
+    }
+    assert!(fast.try_send(overflow.flow, b"ok", generation, &mut frame));
+    stopped.store(true, Ordering::Release);
+    udp.shutdown_readers();
 }
 
 #[test]

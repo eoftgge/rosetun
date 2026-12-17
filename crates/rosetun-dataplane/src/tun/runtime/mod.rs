@@ -2,6 +2,8 @@
 mod active_tcp;
 mod dns_queue;
 mod policy;
+#[cfg(windows)]
+mod receive_buffers;
 #[cfg(test)]
 mod tests;
 mod udp;
@@ -116,6 +118,9 @@ struct PumpCounters {
     accepted: u64,
     foreign_tcp_dropped: u64,
     foreign_udp_dropped: u64,
+    udp_queue_full: u64,
+    udp_queue_disconnected: u64,
+    dns_queue_full: u64,
 }
 
 impl Drop for Pump {
@@ -130,6 +135,9 @@ impl Drop for Pump {
             accepted = self.counters.accepted,
             foreign_tcp_dropped = self.counters.foreign_tcp_dropped,
             foreign_udp_dropped = self.counters.foreign_udp_dropped,
+            udp_queue_full = self.counters.udp_queue_full,
+            udp_queue_disconnected = self.counters.udp_queue_disconnected,
+            dns_queue_full = self.counters.dns_queue_full,
             relay_up = totals.up,
             relay_down = totals.down,
             "native packet pump counters"
@@ -638,10 +646,12 @@ impl Pump {
             return;
         }
         if flow.destination.port() == 53 {
-            let _ = self.dns.try_push(Datagram {
+            if !self.dns.try_push(Datagram {
                 flow,
                 payload: payload.to_vec(),
-            });
+            }) {
+                self.counters.dns_queue_full += 1;
+            }
             return;
         }
         // Steady-state UDP flows send directly from `Pump` without copying or
@@ -655,14 +665,21 @@ impl Pump {
         // Opening a SOCKS association, looking up processes, and resolving
         // rule addresses can block. The device reader only queues a datagram.
         let buffered = self.udp_pool.take(payload);
-        if let Err(mpsc::TrySendError::Full(dropped) | mpsc::TrySendError::Disconnected(dropped)) =
-            self.udp.try_send(Datagram {
-                flow,
-                payload: buffered,
-            })
-        {
-            self.udp_pool.put(dropped.payload);
-        }
+        let dropped = match self.udp.try_send(Datagram {
+            flow,
+            payload: buffered,
+        }) {
+            Ok(()) => return,
+            Err(mpsc::TrySendError::Full(datagram)) => {
+                self.counters.udp_queue_full += 1;
+                datagram
+            }
+            Err(mpsc::TrySendError::Disconnected(datagram)) => {
+                self.counters.udp_queue_disconnected += 1;
+                datagram
+            }
+        };
+        self.udp_pool.put(dropped.payload);
     }
 }
 
@@ -727,12 +744,11 @@ fn run_tcp_spawner(
                     tcp: job.tcp,
                     peer,
                 };
-                with_handoff_guard(guard, || {
-                    if let Err(error) = tunnel_tcp(job.stream, job.flow, &policy, &table, &stopped)
-                    {
-                        tracing::debug!(kind = ?error.kind(), "native TCP worker ended with an error");
-                    }
-                });
+                if let Err(error) =
+                    tunnel_tcp(job.stream, job.flow, &policy, &table, &stopped, guard)
+                {
+                    tracing::debug!(kind = ?error.kind(), "native TCP worker ended with an error");
+                }
             });
         if spawned.is_err() {
             tcp_fallback
@@ -749,6 +765,7 @@ fn tunnel_tcp(
     policy: &TunnelPolicy,
     table: &ConnectionTable,
     stopped: &AtomicBool,
+    guard: impl Send + 'static,
 ) -> io::Result<()> {
     stream.set_nonblocking(false)?;
     stream.set_nodelay(true).ok();
@@ -795,7 +812,11 @@ fn tunnel_tcp(
             "native direct TCP connected"
         );
     }
-    native_relay(stream, upstream, registration, sniffed.buffered);
+    #[cfg(windows)]
+    let guard = (guard, receive_buffers::tune(&stream, &upstream));
+    with_handoff_guard(guard, || {
+        native_relay(stream, upstream, registration, sniffed.buffered);
+    });
     Ok(())
 }
 

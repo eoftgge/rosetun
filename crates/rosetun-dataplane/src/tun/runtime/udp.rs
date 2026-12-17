@@ -13,9 +13,10 @@ use polling::{Events, Poller};
 use rosetun_config::ConnectionNetwork;
 use rosetun_engine::EngineRoute;
 
+use super::super::packet::{UDP_HEADROOM, udp_reply_in_place};
 use super::super::{FullConeNat, MappingKey, PacketDevice, TcpFlow};
 use super::policy::{Selected, TunnelPolicy};
-use super::{FLOW_TIMEOUT, PACKET_BUDGET, WORKER_STACK_BYTES, target, write_reply_into};
+use super::{FLOW_TIMEOUT, PACKET_BUDGET, WORKER_STACK_BYTES, target};
 use crate::conntable::{ConnectionMeta, ConnectionTable, Registration};
 use crate::net::UdpPath;
 use crate::poller::PolledUdpPath;
@@ -27,8 +28,8 @@ const UDP_SWEEP_INTERVAL: Duration = Duration::from_millis(100);
 pub(super) const UDP_MAPPINGS: usize = 512;
 const UDP_PEERS: usize = 32;
 const UDP_RECV_BUDGET: usize = 32;
-const UDP_FLOW_CACHE_LIMIT: usize = 4096;
-const UDP_RECLASSIFY_PACKETS: u8 = 8;
+pub(super) const UDP_FLOW_CACHE_LIMIT: usize = 4096;
+pub(super) const UDP_RECLASSIFY_PACKETS: u8 = 8;
 const UDP_BUFFER_POOL: usize = 64;
 const UDP_POOL_MAX_CAPACITY: usize = 2048;
 
@@ -228,18 +229,13 @@ impl UdpFastPath {
         }
     }
 
-    fn insert(&self, flow: TcpFlow, entry: FastUdpEntry) {
+    fn insert(&self, flow: TcpFlow, entry: FastUdpEntry) -> bool {
         let mut guard = self.0.write().unwrap_or_else(PoisonError::into_inner);
-        if guard.len() >= UDP_FLOW_CACHE_LIMIT {
-            guard.retain(|_, cached| {
-                cached.generation == entry.generation
-                    && !cached.closed.load(Ordering::Acquire)
-                    && !cached.counters.is_closed()
-            });
-        }
-        if guard.len() < UDP_FLOW_CACHE_LIMIT {
+        if guard.len() < UDP_FLOW_CACHE_LIMIT || guard.contains_key(&flow) {
             guard.insert(flow, entry);
+            return true;
         }
+        false
     }
 
     fn remove(&self, flow: &TcpFlow) {
@@ -382,7 +378,7 @@ impl UdpPump {
         self.shutdown_readers();
     }
 
-    fn sweep(&mut self, now: Instant) {
+    pub(super) fn sweep(&mut self, now: Instant) {
         let generation = self.policy.generation();
         if generation != self.last_generation {
             self.last_generation = generation;
@@ -468,8 +464,7 @@ impl UdpPump {
                 }
                 if !switch_route {
                     if !cached.published && cached.reclassify_budget == 0 {
-                        cached.published = true;
-                        self.fast.insert(
+                        cached.published = self.fast.insert(
                             flow,
                             FastUdpEntry {
                                 generation: cached.generation,
@@ -567,11 +562,8 @@ impl UdpPump {
         let Some((registration, conn_id)) = registration else {
             return;
         };
-        let path = Arc::clone(&mapping.path);
-        let peers = Arc::clone(&mapping.peers);
-        let sent = Arc::clone(&mapping.sent);
-        let closed = Arc::clone(&mapping.closed);
-        if path
+        if mapping
+            .path
             .send_to_with_buffer(payload, &remote, &mut self.frame)
             .is_ok()
         {
@@ -582,8 +574,17 @@ impl UdpPump {
         } else {
             UDP_RECLASSIFY_PACKETS
         };
-        let published = if reclassify_budget == 0 {
-            self.fast.insert(
+        // The periodic sweep reclaims stale entries in both caches. A miss at
+        // capacity must not scan thousands of unrelated flows on every send.
+        if self.flow_cache.len() >= UDP_FLOW_CACHE_LIMIT {
+            return;
+        }
+        let path = Arc::clone(&mapping.path);
+        let peers = Arc::clone(&mapping.peers);
+        let sent = Arc::clone(&mapping.sent);
+        let closed = Arc::clone(&mapping.closed);
+        let published = reclassify_budget == 0
+            && self.fast.insert(
                 flow,
                 FastUdpEntry {
                     generation: selected.generation,
@@ -593,38 +594,25 @@ impl UdpPump {
                     sent: Arc::clone(&sent),
                 },
             );
-            true
-        } else {
-            false
-        };
-        if self.flow_cache.len() >= UDP_FLOW_CACHE_LIMIT {
-            self.flow_cache.retain(|_, cached| {
-                cached.generation == selected.generation
-                    && !cached.closed.load(Ordering::Acquire)
-                    && !cached.counters.is_closed()
-            });
-        }
-        if self.flow_cache.len() < UDP_FLOW_CACHE_LIMIT {
-            self.flow_cache.insert(
-                flow,
-                CachedUdpFlow {
-                    generation: selected.generation,
-                    path,
-                    peers,
-                    counters: registration,
-                    sent,
-                    closed,
-                    mapping_key: cache_key,
-                    last_touch: now,
-                    domain_known,
-                    reclassify_budget,
-                    published,
-                    route,
-                    process,
-                    conn_id,
-                },
-            );
-        }
+        self.flow_cache.insert(
+            flow,
+            CachedUdpFlow {
+                generation: selected.generation,
+                path,
+                peers,
+                counters: registration,
+                sent,
+                closed,
+                mapping_key: cache_key,
+                last_touch: now,
+                domain_known,
+                reclassify_budget,
+                published,
+                route,
+                process,
+                conn_id,
+            },
+        );
     }
 }
 
@@ -661,9 +649,9 @@ fn run_udp_reactor(
     let mut events =
         Events::with_capacity(const { NonZeroUsize::new(128).expect("non-zero capacity") });
     let mut dead: Vec<usize> = Vec::new();
-    let mut response = vec![0; mtu + 1];
-    let mut scratch = Vec::new();
-    let mut reply_packet = Vec::with_capacity(mtu);
+    // An IP-based SOCKS5 envelope (10 or 22 bytes) is shorter than the
+    // replacement IP/UDP headers. A truncated full read always exceeds MTU.
+    let mut response = vec![0; UDP_HEADROOM + mtu + 1];
 
     while !stopped.load(Ordering::Acquire) {
         if apply_reactor_commands(&poller, &commands, &mut slots) {
@@ -691,19 +679,19 @@ fn run_udp_reactor(
                 match active
                     .polled
                     .path()
-                    .recv_from_into(&mut response, &mut scratch)
+                    .recv_ready(is_v6, &mut response[UDP_HEADROOM..])
                 {
-                    Ok((length, Some(remote))) => {
+                    Ok(Some((remote, payload))) => {
                         deliver_udp_datagram(
                             &active.slot,
                             &mut active.last_peer,
                             remote,
-                            &response[..length],
+                            &mut response[..UDP_HEADROOM + payload.end],
+                            payload.len(),
                             &delivery,
-                            &mut reply_packet,
                         );
                     }
-                    Ok((_, None)) => continue,
+                    Ok(None) => continue,
                     Err(error)
                         if matches!(
                             error.kind(),
@@ -785,11 +773,11 @@ fn deliver_udp_datagram(
     slot: &UdpSlot,
     last_peer: &mut Option<(SocketAddr, crate::conntable::Counters)>,
     remote: SocketAddr,
-    payload: &[u8],
+    frame: &mut [u8],
+    payload_len: usize,
     delivery: &UdpDelivery,
-    reply_packet: &mut Vec<u8>,
 ) {
-    if payload.len() > delivery.mtu
+    if payload_len > delivery.mtu
         || remote.port() == 53
         || remote.is_ipv4() != slot.key.source.is_ipv4()
     {
@@ -839,15 +827,11 @@ fn deliver_udp_datagram(
         };
         &last_peer.insert((remote, counters)).1
     };
-    if write_reply_into(
-        delivery.device.as_ref(),
-        remote,
-        slot.key.source,
-        payload,
-        delivery.mtu,
-        reply_packet,
-    ) {
-        registration.add_down(payload.len() as u64);
+    if let Ok(packet) =
+        udp_reply_in_place(remote, slot.key.source, frame, payload_len, delivery.mtu)
+        && delivery.device.send(packet).is_ok()
+    {
+        registration.add_down(payload_len as u64);
         slot.received.store(true, Ordering::Release);
     }
 }

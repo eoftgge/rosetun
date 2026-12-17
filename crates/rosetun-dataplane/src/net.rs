@@ -298,6 +298,28 @@ impl UdpPath {
         self.recv_from_into(buffer, &mut scratch)
     }
 
+    /// Read exactly once from the socket that signalled readiness. Invalid
+    /// relay datagrams still consume one turn of the reactor's receive budget.
+    pub(crate) fn recv_ready(
+        &self,
+        is_v6: bool,
+        frame: &mut [u8],
+    ) -> io::Result<Option<(SocketAddr, std::ops::Range<usize>)>> {
+        let (v4, v6) = self.recv_sockets();
+        let socket = if is_v6 { v6 } else { v4 }.ok_or(io::ErrorKind::NotConnected)?;
+        let (length, from) = socket.recv_from(frame)?;
+        let Some(relay) = self.relay else {
+            return Ok(Some((from, 0..length)));
+        };
+        if from != relay {
+            return Ok(None);
+        }
+        Ok(match parse_udp_header(&frame[..length]) {
+            Some((Some(origin), header)) => Some((origin, header..length)),
+            _ => None,
+        })
+    }
+
     /// Like [`Self::recv_from`], reusing `scratch` for the SOCKS5 UDP header
     /// envelope on relayed paths so polling does not allocate on every call.
     pub(crate) fn recv_from_into(
@@ -807,6 +829,38 @@ mod tests {
             assert_eq!(origin, Some(addr));
             assert_eq!(&buffer[offset..n], payload.as_bytes());
         }
+    }
+
+    #[test]
+    fn ready_udp_reads_one_frame_and_checks_relay_and_fragmentation() {
+        let bind = || UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let relay = bind();
+        let other = bind();
+        let socket = bind();
+        let local = socket.local_addr().unwrap();
+        socket
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        let path = UdpPath {
+            v4: Some(socket),
+            v6: None,
+            preferred: Arc::new(AtomicU8::new(4)),
+            relay: Some(relay.local_addr().unwrap()),
+            resolver: None,
+            _association: None,
+        };
+        let mut buf = [0; 128];
+        let mut frame = [0, 0, 0, 1, 192, 0, 2, 1, 0, 80, 42];
+        other.send_to(&frame, local).unwrap();
+        assert!(path.recv_ready(false, &mut buf).unwrap().is_none());
+        frame[2] = 1;
+        relay.send_to(&frame, local).unwrap();
+        assert!(path.recv_ready(false, &mut buf).unwrap().is_none());
+        frame[2] = 0;
+        relay.send_to(&frame, local).unwrap();
+        let (peer, range) = path.recv_ready(false, &mut buf).unwrap().unwrap();
+        assert_eq!(peer, "192.0.2.1:80".parse().unwrap());
+        assert_eq!(buf[range], [42]);
     }
 
     #[test]

@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::net::{IpAddr, SocketAddr};
 use std::time::{Duration, Instant};
@@ -73,6 +73,20 @@ enum State {
     Closed { until: Instant },
 }
 
+impl Mapping {
+    fn close(&mut self, until: Instant, closed: &mut HashSet<SocketAddr>) {
+        self.state = match self.state {
+            State::Closed { until: existing } => State::Closed {
+                until: existing.min(until),
+            },
+            State::Pending | State::Accepted => {
+                closed.insert(self.peer);
+                State::Closed { until }
+            }
+        };
+    }
+}
+
 pub trait TcpStack {
     fn redirect(
         &mut self,
@@ -92,6 +106,7 @@ pub struct MixedTcp {
     flows: HashMap<TcpFlow, Mapping>,
     by_peer: HashMap<SocketAddr, TcpFlow>,
     cooldown: HashMap<SocketAddr, Instant>,
+    closed: HashSet<SocketAddr>,
     next_port: u16,
     reap_at: Option<Instant>,
 }
@@ -167,6 +182,7 @@ impl MixedTcp {
             flows: HashMap::new(),
             by_peer: HashMap::new(),
             cooldown: HashMap::new(),
+            closed: HashSet::new(),
             next_port: FIRST_PORT,
             reap_at: None,
         };
@@ -211,6 +227,7 @@ impl MixedTcp {
             };
             if !live {
                 self.by_peer.remove(&mapping.peer);
+                self.closed.remove(&mapping.peer);
             }
             live
         });
@@ -218,15 +235,21 @@ impl MixedTcp {
     }
 
     fn evict_closed_flows(&mut self) {
-        self.flows.retain(|_, mapping| {
-            if let State::Closed { until } = mapping.state {
-                self.by_peer.remove(&mapping.peer);
-                self.cooldown.insert(mapping.peer, until);
-                false
-            } else {
-                true
+        if self.closed.is_empty() {
+            return;
+        }
+        for peer in self.closed.drain() {
+            if let Some(&flow) = self.by_peer.get(&peer)
+                && let Some(Mapping {
+                    state: State::Closed { until },
+                    ..
+                }) = self.flows.get(&flow)
+            {
+                self.cooldown.insert(peer, *until);
+                self.by_peer.remove(&peer);
+                self.flows.remove(&flow);
             }
-        });
+        }
     }
 
     fn allocate_peer(&mut self, ip: IpAddr, now: Instant) -> Result<SocketAddr, RedirectError> {
@@ -296,13 +319,7 @@ impl MixedTcp {
                     }
                     mapping.saw_reply = true;
                     if is_rst {
-                        let rst_until = now + RST_COOLDOWN;
-                        mapping.state = match mapping.state {
-                            State::Closed { until } => State::Closed {
-                                until: until.min(rst_until),
-                            },
-                            State::Pending | State::Accepted => State::Closed { until: rst_until },
-                        };
+                        mapping.close(now + RST_COOLDOWN, &mut self.closed);
                     }
                     return Ok(RedirectPlan::Forward(original.destination, original.source));
                 }
@@ -330,20 +347,17 @@ impl MixedTcp {
                 if starts_connection {
                     self.flows.remove(&flow);
                     self.by_peer.remove(&peer);
+                    self.closed.remove(&peer);
                     self.cooldown.insert(peer, until);
                 } else {
                     if is_rst {
-                        mapped.state = State::Closed {
-                            until: until.min(now + RST_COOLDOWN),
-                        };
+                        mapped.close(now + RST_COOLDOWN, &mut self.closed);
                     }
                     return Ok(RedirectPlan::Forward(peer, local));
                 }
             } else {
                 if is_rst {
-                    mapped.state = State::Closed {
-                        until: now + RST_COOLDOWN,
-                    };
+                    mapped.close(now + RST_COOLDOWN, &mut self.closed);
                 }
                 return Ok(RedirectPlan::Forward(peer, local));
             }
@@ -484,13 +498,7 @@ impl TcpStack for MixedTcp {
         if let Some(flow) = self.by_peer.get(&peer)
             && let Some(mapping) = self.flows.get_mut(flow)
         {
-            let until = now + PORT_REUSE_DELAY;
-            mapping.state = match mapping.state {
-                State::Closed { until: existing } => State::Closed {
-                    until: existing.min(until),
-                },
-                State::Pending | State::Accepted => State::Closed { until },
-            };
+            mapping.close(now + PORT_REUSE_DELAY, &mut self.closed);
         }
     }
 }
@@ -617,6 +625,8 @@ mod tests {
         .unwrap()
         .source();
         assert_ne!(second_peer, first_peer);
+        assert!(nat.closed.is_empty());
+        assert_eq!(nat.cooldown[&first_peer], now + PORT_REUSE_DELAY);
         assert_eq!(
             nat.accept(second_peer),
             Some(TcpFlow {
@@ -672,6 +682,41 @@ mod tests {
             .redirect(&Packet::parse(&probe_syn).unwrap(), after_rst)
             .unwrap();
         assert!(!nat.by_peer.contains_key(&peer2));
+        assert!(nat.closed.is_empty());
+    }
+
+    #[test]
+    fn full_table_only_evicts_closed_peers_and_preserves_reset_deadlines() {
+        let listener = "192.0.2.1:45000".parse().unwrap();
+        let destination = "198.51.100.1:443".parse().unwrap();
+        let mut nat = MixedTcp::new([TcpRedirect {
+            listener,
+            peer: "192.0.2.2".parse().unwrap(),
+        }])
+        .unwrap();
+        let now = Instant::now();
+        let open = |nat: &mut MixedTcp, index: usize| {
+            let source = SocketAddr::from(([192, 0, 2, 1], 10000 + index as u16));
+            let syn = tcp_test_packet(source, destination, 2);
+            nat.redirect(&Packet::parse(&syn).unwrap(), now)
+                .map(|frame| Packet::parse(&frame.unwrap()).unwrap().source())
+        };
+        let peer = open(&mut nat, 0).unwrap();
+        let live = open(&mut nat, 1).unwrap();
+        for i in 2..FLOW_LIMIT {
+            open(&mut nat, i).unwrap();
+        }
+        assert_eq!(open(&mut nat, FLOW_LIMIT), Err(RedirectError::Capacity));
+        let rst = tcp_test_packet(listener, peer, 4);
+        nat.redirect(&Packet::parse(&rst).unwrap(), now).unwrap();
+        nat.close(peer, now);
+        assert_eq!(nat.closed.len(), 1);
+        assert_ne!(open(&mut nat, FLOW_LIMIT).unwrap(), peer);
+        assert!(nat.closed.is_empty());
+        assert_eq!(nat.cooldown[&peer], now + RST_COOLDOWN);
+        assert!(nat.accept(peer).is_none());
+        assert!(nat.accept(live).is_some());
+        assert_eq!(nat.flows.len(), FLOW_LIMIT);
     }
 
     #[test]
