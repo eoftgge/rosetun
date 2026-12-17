@@ -1353,7 +1353,13 @@ fn server_button(ui: &mut egui::Ui, state: &State) -> ServerCardAction {
                                     .map_or_else(
                                         || state.text(&subscription.name),
                                         |via| {
-                                            tr!("proxy-via-summary", server = state.text(&via.name))
+                                            let (_, stripped) = display::leading_flag(&via.name);
+                                            let raw = if stripped.is_empty() {
+                                                via.name.as_str()
+                                            } else {
+                                                stripped
+                                            };
+                                            tr!("proxy-via-summary", server = state.text(raw))
                                         },
                                     );
                                     ui.add(

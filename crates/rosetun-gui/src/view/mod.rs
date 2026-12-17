@@ -148,18 +148,21 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &mut State) -> Vec<Action> {
                 .show(ui, |ui| {
                     if state.config_unreadable() {
                         config_unreadable_banner(ui, state, &mut actions);
-                    } else if let Some(error) = &state.config_error
-                        && widgets::dismissible_error(
+                        ui.add_space(theme::SECTION_GAP);
+                    } else if let Some(error) = &state.config_error {
+                        if widgets::dismissible_error(
                             ui,
                             &state.text(&errors::config_worker(crate::i18n::language(), error)),
-                        )
-                    {
-                        actions.push(Action::DismissConfigError);
+                        ) {
+                            actions.push(Action::DismissConfigError);
+                        }
+                        ui.add_space(theme::SECTION_GAP);
                     }
-                    if let Some(error) = &state.operation_error
-                        && widgets::dismissible_error(ui, &state.text(error))
-                    {
-                        actions.push(Action::DismissOperationError);
+                    if let Some(error) = &state.operation_error {
+                        if widgets::dismissible_error(ui, &state.text(error)) {
+                            actions.push(Action::DismissOperationError);
+                        }
+                        ui.add_space(theme::SECTION_GAP);
                     }
                     if let Some(error) = state.session.apply_failure() {
                         let (dismissed, restore) = widgets::dismissible_error_with_action(
@@ -176,6 +179,7 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &mut State) -> Vec<Action> {
                             actions
                                 .push(Action::Session(crate::state::SessionAction::RestoreMyEdits));
                         }
+                        ui.add_space(theme::SECTION_GAP);
                     }
                     widgets::appear(ui, screen_shown, |ui| match state.screen {
                         Screen::Connection => connection::show(ui, state, &mut actions),
@@ -403,11 +407,10 @@ fn settings_nav_item(
         },
     );
     if warning {
-        ui.painter().text(
-            egui::pos2(rect.right() - 12.0, rect.center().y),
-            egui::Align2::RIGHT_CENTER,
-            crate::constants::ERROR_MARK,
-            egui::TextStyle::Body.resolve(ui.style()),
+        crate::icons::paint(
+            ui.painter(),
+            egui::pos2(rect.right() - 16.0, rect.center().y),
+            crate::icons::Icon::Alert,
             theme::error(),
         );
     }

@@ -219,7 +219,15 @@ pub(super) fn subscription_card(
                 };
                 let expire = subscription.info.as_ref().and_then(|info| info.expire_unix);
                 let via_name = rosetun_core::subscription_via_node(&state.config, subscription)
-                    .map(|node| state.text(&node.name));
+                    .map(|node| {
+                        let (_, stripped) = display::leading_flag(&node.name);
+                        let raw = if stripped.is_empty() {
+                            node.name.as_str()
+                        } else {
+                            stripped
+                        };
+                        state.text(raw)
+                    });
                 ui.horizontal(|ui| {
                     ui.add_space(icons::ICON_BUTTON + ui.spacing().item_spacing.x);
                     ui.vertical(|ui| {

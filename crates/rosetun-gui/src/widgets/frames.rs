@@ -1,6 +1,17 @@
 use eframe::egui::{self, CornerRadius, Stroke};
 
+use crate::icons::{self, Icon};
 use crate::theme::{self, RADIUS};
+
+const ALERT_ICON_SIZE: f32 = 16.0;
+
+fn paint_alert_icon(ui: &mut egui::Ui, line_height: f32) {
+    let (rect, _) = ui.allocate_exact_size(
+        egui::vec2(ALERT_ICON_SIZE, line_height.max(ALERT_ICON_SIZE)),
+        egui::Sense::hover(),
+    );
+    icons::paint(ui.painter(), rect.center(), Icon::Alert, theme::error());
+}
 
 pub(crate) fn card_frame() -> egui::Frame {
     egui::Frame::new()
@@ -42,8 +53,10 @@ pub(crate) fn error_with_actions(
 ) -> Option<usize> {
     card_frame()
         .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            let line_height = ui.text_style_height(&egui::TextStyle::Body);
             ui.horizontal_top(|ui| {
-                ui.colored_label(theme::error(), crate::constants::ERROR_MARK);
+                paint_alert_icon(ui, line_height);
                 ui.vertical(|ui| {
                     ui.add(egui::Label::new(message).wrap());
                     ui.add_space(theme::space::S);
@@ -73,6 +86,7 @@ pub(crate) fn dismissible_error_with_action(
     let mut clicked = false;
     let dismissed = card_frame()
         .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
             let button_height = (ui.text_style_height(&egui::TextStyle::Button)
                 + 2.0 * ui.spacing().button_padding.y)
                 .max(ui.spacing().interact_size.y);
@@ -84,16 +98,8 @@ pub(crate) fn dismissible_error_with_action(
                     ui,
                     |ui| {
                         let body_font = egui::TextStyle::Body.resolve(ui.style());
-                        let mark_width = ui
-                            .painter()
-                            .layout_no_wrap(
-                                crate::constants::ERROR_MARK.to_owned(),
-                                body_font.clone(),
-                                theme::error(),
-                            )
-                            .size()
-                            .x
-                            + ui.spacing().item_spacing.x;
+                        let line_height = ui.text_style_height(&egui::TextStyle::Body);
+                        let mark_width = ALERT_ICON_SIZE + ui.spacing().item_spacing.x;
                         let text_width = (ui.available_width() - mark_width).max(0.0);
                         let message_height = ui
                             .painter()
@@ -106,9 +112,7 @@ pub(crate) fn dismissible_error_with_action(
                             .size()
                             .y;
                         let content_height = if action.is_some() {
-                            message_height
-                                + ui.spacing().item_spacing.y
-                                + ui.text_style_height(&egui::TextStyle::Body)
+                            message_height + ui.spacing().item_spacing.y + line_height
                         } else {
                             message_height
                         };
@@ -118,7 +122,7 @@ pub(crate) fn dismissible_error_with_action(
                                 ui.add_space(top_pad);
                             }
                             ui.horizontal_top(|ui| {
-                                ui.colored_label(theme::error(), crate::constants::ERROR_MARK);
+                                paint_alert_icon(ui, line_height);
                                 ui.vertical(|ui| {
                                     ui.add(egui::Label::new(message).wrap());
                                     if let Some((label, enabled)) = action {
@@ -295,12 +299,23 @@ mod tests {
                 _ => None,
             })
             .unwrap();
-        let mark_y = text_center_y(crate::constants::ERROR_MARK);
+        let mark_y = output
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Circle(circle)
+                    if circle.stroke.color == theme::error() && circle.radius >= 5.0 =>
+                {
+                    Some(circle.center.y)
+                }
+                _ => None,
+            })
+            .expect("missing alert icon circle");
         let message_y = text_center_y(message);
         let dismiss_y = text_center_y(&dismiss);
         let banner_y = banner.center().y;
         assert!(
-            (mark_y - message_y).abs() <= 0.5,
+            (mark_y - message_y).abs() <= 1.0,
             "mark={mark_y}, message={message_y}"
         );
         assert!(

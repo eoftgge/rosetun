@@ -24,6 +24,7 @@ pub(crate) enum Icon {
     Stack,
     List,
     Warning,
+    Alert,
     Chat,
     Play,
     Download,
@@ -248,6 +249,17 @@ pub(crate) fn paint(painter: &egui::Painter, center: egui::Pos2, icon: Icon, col
                 stroke,
             );
             painter.circle_filled(center + egui::vec2(0.0, 4.0), 0.8, color);
+        }
+        Icon::Alert => {
+            painter.circle_stroke(center, 7.0, stroke);
+            painter.line_segment(
+                [
+                    center + egui::vec2(0.0, -3.2),
+                    center + egui::vec2(0.0, 1.2),
+                ],
+                stroke,
+            );
+            painter.circle_filled(center + egui::vec2(0.0, 3.8), 0.95, color);
         }
         Icon::Chat => {
             let rect = egui::Rect::from_center_size(
