@@ -2997,7 +2997,7 @@ dependencies = [
 
 [[package]]
 name = "rosetun"
-version = "1.0.0-beta.1"
+version = "1.0.0"
 dependencies = [
  "rosetun-config",
  "rosetun-core",
@@ -3009,7 +3009,7 @@ dependencies = [
 
 [[package]]
 name = "rosetun-adapters"
-version = "1.0.0-beta.1"
+version = "1.0.0"
 dependencies = [
  "windows-sys 0.61.2",
  "zbus",
@@ -3017,7 +3017,7 @@ dependencies = [
 
 [[package]]
 name = "rosetun-config"
-version = "1.0.0-beta.1"
+version = "1.0.0"
 dependencies = [
  "rosetun-i18n",
  "serde",
@@ -3029,7 +3029,7 @@ dependencies = [
 
 [[package]]
 name = "rosetun-core"
-version = "1.0.0-beta.1"
+version = "1.0.0"
 dependencies = [
  "base64",
  "idna",
@@ -3056,7 +3056,7 @@ dependencies = [
 
 [[package]]
 name = "rosetun-dataplane"
-version = "1.0.0-beta.1"
+version = "1.0.0"
 dependencies = [
  "flate2",
  "getrandom 0.4.3",
@@ -3081,14 +3081,14 @@ dependencies = [
 
 [[package]]
 name = "rosetun-dns"
-version = "1.0.0-beta.1"
+version = "1.0.0"
 dependencies = [
  "windows-sys 0.61.2",
 ]
 
 [[package]]
 name = "rosetun-engine"
-version = "1.0.0-beta.1"
+version = "1.0.0"
 dependencies = [
  "getrandom 0.4.3",
  "libc",
@@ -3098,7 +3098,7 @@ dependencies = [
 
 [[package]]
 name = "rosetun-engine-singbox"
-version = "1.0.0-beta.1"
+version = "1.0.0"
 dependencies = [
  "rosetun-config",
  "rosetun-engine",
@@ -3111,7 +3111,7 @@ dependencies = [
 
 [[package]]
 name = "rosetun-engine-xray"
-version = "1.0.0-beta.1"
+version = "1.0.0"
 dependencies = [
  "getrandom 0.4.3",
  "rosetun-config",
@@ -3122,7 +3122,7 @@ dependencies = [
 
 [[package]]
 name = "rosetun-gui"
-version = "1.0.0-beta.1"
+version = "1.0.0"
 dependencies = [
  "arboard",
  "eframe",
@@ -3156,7 +3156,7 @@ dependencies = [
 
 [[package]]
 name = "rosetun-helper-privileged"
-version = "1.0.0-beta.1"
+version = "1.0.0"
 dependencies = [
  "base64",
  "libc",
@@ -3181,7 +3181,7 @@ dependencies = [
 
 [[package]]
 name = "rosetun-hwid"
-version = "1.0.0-beta.1"
+version = "1.0.0"
 dependencies = [
  "rosetun-config",
  "sha2",
@@ -3191,7 +3191,7 @@ dependencies = [
 
 [[package]]
 name = "rosetun-i18n"
-version = "1.0.0-beta.1"
+version = "1.0.0"
 dependencies = [
  "fluent-bundle",
  "tracing",
@@ -3199,7 +3199,7 @@ dependencies = [
 
 [[package]]
 name = "rosetun-ipc"
-version = "1.0.0-beta.1"
+version = "1.0.0"
 dependencies = [
  "libc",
  "rosetun-config",
@@ -3212,7 +3212,7 @@ dependencies = [
 
 [[package]]
 name = "rosetun-processes"
-version = "1.0.0-beta.1"
+version = "1.0.0"
 dependencies = [
  "thiserror 2.0.21",
  "windows-sys 0.61.2",
@@ -3220,7 +3220,7 @@ dependencies = [
 
 [[package]]
 name = "rosetun-routing"
-version = "1.0.0-beta.1"
+version = "1.0.0"
 dependencies = [
  "libc",
  "rosetun-config",
@@ -3231,7 +3231,7 @@ dependencies = [
 
 [[package]]
 name = "rosetun-shell"
-version = "1.0.0-beta.1"
+version = "1.0.0"
 dependencies = [
  "libc",
  "memmap2",
@@ -3245,7 +3245,7 @@ dependencies = [
 
 [[package]]
 name = "rosetun-subscription"
-version = "1.0.0-beta.1"
+version = "1.0.0"
 dependencies = [
  "base64",
  "percent-encoding",
