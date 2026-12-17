@@ -41,6 +41,8 @@ mod report;
 mod rose_icon;
 mod rose_shape;
 mod rules;
+#[cfg(feature = "screenshots")]
+mod screenshots;
 mod state;
 mod system_fonts;
 #[cfg(test)]
@@ -78,6 +80,10 @@ const AFTER_UPGRADE_ARG: &str = "--after-upgrade";
 const OPEN_URL_ARG: &str = "--open-url";
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    #[cfg(feature = "screenshots")]
+    if let Some(args) = screenshots::parse_args(std::env::args_os()) {
+        return screenshots::run(args);
+    }
     // First, before anything opens a socket: a socket keeps the cgroup it was
     // made in, and Lockdown permits the GUI by its scope.
     #[cfg(target_os = "linux")]
