@@ -293,6 +293,7 @@ fn probe(client: &mut HelperClient, request: ConnectRequest) -> ExitCode {
         .and_then(|config| config.interface.delay_url);
     match client.probe_nodes(ProbeRequest {
         nodes: vec![request.node],
+        via: request.primary_via,
         settings: request.settings,
         url,
     }) {

@@ -481,6 +481,7 @@ mod pending_notice_tests {
             web_page_url: None,
             announce: None,
             notices: vec![],
+            via: None,
         });
         config.active = Some(Selection {
             subscription: SubscriptionId::new("1"),

@@ -148,6 +148,7 @@ fn probes_render_all_proxy_protocols_and_reject_unsupported_tls() {
         .render_probe(&ProbeRenderRequest {
             nodes: &nodes,
             socks: &[],
+            detours: &[],
             control: &control,
             interface: None,
         })

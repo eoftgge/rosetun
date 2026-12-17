@@ -53,6 +53,7 @@ fn request(rules: Vec<Rule>) -> ConnectRequest {
             node: NodeId::new("node"),
         },
         node: trojan("node"),
+        primary_via: None,
         rule_set,
         extra_nodes: Vec::new(),
         temporary_rules: Vec::new(),

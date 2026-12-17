@@ -118,6 +118,7 @@ fn render_debug_omits_node_credentials_and_config_body() {
     let probe = ProbeRenderRequest {
         nodes: &nodes,
         socks: &[],
+        detours: &[],
         control: &control,
         interface: None,
     };
@@ -313,6 +314,7 @@ fn probe_config_contains_only_outbounds_route_and_control() {
         let config = render::render_probe(&ProbeRenderRequest {
             nodes: &nodes,
             socks: &[],
+            detours: &[],
             control: &control,
             interface,
         })

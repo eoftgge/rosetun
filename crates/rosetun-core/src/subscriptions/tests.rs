@@ -811,3 +811,61 @@ fn update_error_display_preserves_details_and_redacts_requested_url() {
     ));
     assert_eq!(std::fs::read(&path).unwrap(), before);
 }
+
+#[test]
+fn setting_proxy_via_validates_target_and_clears_on_parent_removal() {
+    let dir = TestDirectory::new();
+    let store = Store::at(dir.0.join("config.json"));
+    store
+        .modify(|config| -> Result<(), StoreError> {
+            *config = test_config();
+            Ok(())
+        })
+        .unwrap();
+
+    let proxy = rosetun_config::Node {
+        id: rosetun_config::NodeId::new("proxy"),
+        name: "Singapore".into(),
+        server: "198.51.100.20".into(),
+        port: 1080,
+        outbound: rosetun_config::Outbound::Socks5(Default::default()),
+        stream: rosetun_config::StreamSettings::default(),
+        raw: None,
+    };
+    let (saved, _) = save_proxy(&store, None, proxy).unwrap();
+    let parent_sel = rosetun_config::Selection {
+        subscription: SubscriptionId::new("1"),
+        node: rosetun_config::NodeId::new("old"),
+    };
+
+    // Valid first-hop succeeds.
+    set_subscription_via(&store, &saved.id, Some(parent_sel.clone())).unwrap();
+    let loaded = store.load().unwrap();
+    let proxy_sub = loaded
+        .subscriptions
+        .iter()
+        .find(|s| s.id == saved.id)
+        .unwrap();
+    assert_eq!(proxy_sub.via.as_ref(), Some(&parent_sel));
+    assert!(subscription_via_node(&loaded, proxy_sub).is_some());
+
+    // Self-reference is rejected.
+    let self_sel = rosetun_config::Selection {
+        subscription: saved.id.clone(),
+        node: saved.nodes[0].id.clone(),
+    };
+    assert!(matches!(
+        set_subscription_via(&store, &saved.id, Some(self_sel)),
+        Err(SetSubscriptionViaError::InvalidTarget)
+    ));
+
+    // Removing the parent subscription clears `via` automatically.
+    remove_subscription(&store, &SubscriptionId::new("1")).unwrap();
+    let after_remove = store.load().unwrap();
+    let proxy_sub = after_remove
+        .subscriptions
+        .iter()
+        .find(|s| s.id == saved.id)
+        .unwrap();
+    assert_eq!(proxy_sub.via, None);
+}

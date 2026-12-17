@@ -421,6 +421,7 @@ mod tests {
                 stream: Default::default(),
                 raw: None,
             },
+            primary_via: None,
             rule_set,
             extra_nodes: Vec::new(),
             temporary_rules: vec![rule(

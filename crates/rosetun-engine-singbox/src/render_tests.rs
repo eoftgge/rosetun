@@ -1327,6 +1327,7 @@ fn tuic_and_anytls_render_in_probes_and_as_first_hop_in_a_two_hop_chain() {
     let probe = render_probe(&ProbeRenderRequest {
         nodes: &nodes,
         socks: &[],
+        detours: &[],
         interface: None,
         control: &control,
     })
@@ -2052,6 +2053,7 @@ fn wireguard_renders_in_endpoints_probes_and_two_hop_without_duplicating_endpoin
     let probe = render_probe(&ProbeRenderRequest {
         nodes: &probe_nodes,
         socks: &[],
+        detours: &[],
         interface: None,
         control: &control,
     })
@@ -2061,4 +2063,54 @@ fn wireguard_renders_in_endpoints_probes_and_two_hop_without_duplicating_endpoin
     assert_eq!(probe_json["endpoints"][0]["tag"], "probe-0");
     assert_eq!(probe_json["endpoints"][0]["type"], "wireguard");
     assert_eq!(probe_json["outbounds"][0]["tag"], "direct");
+}
+
+#[test]
+fn primary_via_worker_and_probe_detour_render_correctly() {
+    let first_hop = shadowsocks_node("japan", "192.0.2.10");
+    let mut proxy = shadowsocks_node("singapore", "198.51.100.20");
+    proxy.outbound = Outbound::Socks5(Default::default());
+    proxy.stream = StreamSettings::default();
+
+    let worker = render_outbound_worker(
+        Some(&proxy),
+        Some(PrimaryViaOutbound {
+            node: &first_hop,
+            socks: None,
+        }),
+        &[],
+        &[],
+        false,
+        LogLevel::Warn,
+    )
+    .unwrap();
+    let json: Value = serde_json::from_slice(&worker.body).unwrap();
+    let outbounds = json["outbounds"].as_array().unwrap();
+    assert!(outbounds.iter().any(|o| o["tag"] == "hop-proxy"));
+    let main = outbounds.iter().find(|o| o["tag"] == "proxy").unwrap();
+    assert_eq!(main["detour"], "hop-proxy");
+    assert_eq!(main["network"], "tcp");
+
+    let control = rosetun_engine::ControlEndpoint::local().unwrap();
+    let probe_nodes = [
+        ("hop-probe".to_owned(), first_hop),
+        ("probe-0".to_owned(), proxy),
+    ];
+    let detours = [("probe-0".to_owned(), "hop-probe".to_owned())];
+    let probe = render_probe(&ProbeRenderRequest {
+        nodes: &probe_nodes,
+        socks: &[],
+        detours: &detours,
+        interface: None,
+        control: &control,
+    })
+    .unwrap();
+    let probe_json: Value = serde_json::from_slice(&probe.body).unwrap();
+    let probe_outbounds = probe_json["outbounds"].as_array().unwrap();
+    let probed = probe_outbounds
+        .iter()
+        .find(|o| o["tag"] == "probe-0")
+        .unwrap();
+    assert_eq!(probed["detour"], "hop-probe");
+    assert_eq!(probed["network"], "tcp");
 }

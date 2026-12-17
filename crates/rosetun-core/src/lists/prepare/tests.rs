@@ -55,6 +55,7 @@ fn request() -> ConnectRequest {
             stream: StreamSettings::default(),
             raw: None,
         },
+        primary_via: None,
         rule_set: RuleSet::new(RuleSetId::new("example"), "Example", RuleTarget::Proxy),
         extra_nodes: Vec::new(),
         temporary_rules: Vec::new(),

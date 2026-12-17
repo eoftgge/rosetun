@@ -37,7 +37,7 @@ use rosetun_engine::{
     UrlTestTarget, errors::EngineError,
 };
 
-pub use render::{render, render_outbound_worker};
+pub use render::{PrimaryViaOutbound, render, render_outbound_worker};
 pub use version::SUPPORTED_SING_BOX_VERSION;
 
 const BINARY: &str = if cfg!(windows) {

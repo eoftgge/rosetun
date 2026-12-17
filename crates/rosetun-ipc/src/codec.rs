@@ -113,6 +113,7 @@ mod tests {
                 },
                 rule_set: RuleSet::new(RuleSetId::new("rules"), "Rules", RuleTarget::Proxy),
                 extra_nodes: Vec::new(),
+                primary_via: None,
                 temporary_rules: vec![Rule {
                     id: RuleId::new("temporary"),
                     enabled: true,
@@ -207,6 +208,7 @@ mod tests {
                     stream: StreamSettings::default(),
                     raw: None,
                 }],
+                via: None,
                 settings: Settings::default(),
                 url: None,
             })),

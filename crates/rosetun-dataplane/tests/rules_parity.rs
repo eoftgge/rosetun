@@ -99,6 +99,7 @@ fn build_request(
             node: NodeId::new("node"),
         },
         node: sample_node("node"),
+        primary_via: None,
         rule_set,
         extra_nodes,
         temporary_rules,

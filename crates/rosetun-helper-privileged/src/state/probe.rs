@@ -6,7 +6,7 @@ use std::sync::{Arc, TryLockError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use rosetun_config::{ConnectionState, DelayMode, Node, uses_xray};
+use rosetun_config::{ConnectionState, DelayMode, EngineKind, Node, Outbound, uses_xray};
 use rosetun_engine::{
     ControlEndpoint, DelayInbound, EngineBackend, EngineProcess, PROBE_TIMEOUT, PROBE_URLS,
     ProbeRenderRequest, SocksProxy, UrlTestTarget, url_test_any_of,
@@ -37,6 +37,7 @@ const RESOLVE_TIMEOUT: Duration = Duration::from_secs(10);
 const APPLY_DNS_SLOT_POLL: Duration = Duration::from_millis(25);
 pub(super) const RESOLVE_WORKERS: usize = 8;
 const URL_TEST_WORKERS: usize = 16;
+const TAG_HOP_PROBE: &str = "hop-probe";
 static DNS_WORKERS: AtomicUsize = AtomicUsize::new(0);
 static APPLY_DNS_WORKER: AtomicBool = AtomicBool::new(false);
 
@@ -253,9 +254,30 @@ impl Helper {
             })
             .collect::<Vec<_>>();
 
+        let via_supported = request.via.as_ref().is_none_or(|via| {
+            request.settings.engine == EngineKind::SingBox
+                && !request.settings.tls_fragment.enabled
+                && !matches!(via.outbound, Outbound::Unknown { .. })
+        });
+        if !via_supported {
+            for result in &mut results {
+                result.outcome = ProbeOutcome::Unsupported;
+            }
+            return Ok(results);
+        }
+
         let mut items = Vec::with_capacity(request.nodes.len());
         for (index, node) in request.nodes.iter().enumerate() {
-            if let rosetun_config::Outbound::XrayBalancer(balancer) = &node.outbound {
+            if request.via.is_some() {
+                let chainable = matches!(node.outbound, Outbound::Http(_) | Outbound::Socks5(_))
+                    && node.server.parse::<IpAddr>().is_ok()
+                    && !uses_xray(node, &request.settings);
+                if !chainable {
+                    results[index].outcome = ProbeOutcome::Unsupported;
+                    continue;
+                }
+            }
+            if let Outbound::XrayBalancer(balancer) = &node.outbound {
                 if request.settings.xray == rosetun_config::XrayUse::Off {
                     results[index].outcome = ProbeOutcome::Unsupported;
                     continue;
@@ -299,6 +321,15 @@ impl Helper {
             lockdown::read(&self.lockdown).enabled,
             self.with_status(|status| status.state == ConnectionState::Connected),
         );
+        let resolved_via = match &request.via {
+            Some(via) => {
+                let Some(address) = resolve_nodes(std::slice::from_ref(via), lookup)[0] else {
+                    return Ok(results);
+                };
+                Some(node_with_endpoint(via, address))
+            }
+            None => None,
+        };
         let item_nodes = items
             .iter()
             .map(|item| item.node.clone())
@@ -322,10 +353,19 @@ impl Helper {
         if resolved_items.is_empty() {
             return Ok(results);
         }
-        let nodes = resolved_items
+        let mut nodes = resolved_items
             .iter()
             .map(|(_, _, tag, node)| (tag.clone(), node.clone()))
             .collect::<Vec<_>>();
+        let detours = if let Some(via) = &resolved_via {
+            nodes.push((TAG_HOP_PROBE.to_owned(), via.clone()));
+            resolved_items
+                .iter()
+                .map(|(_, _, tag, _)| (tag.clone(), TAG_HOP_PROBE.to_owned()))
+                .collect::<Vec<_>>()
+        } else {
+            Vec::new()
+        };
 
         let control = ControlEndpoint::local().map_err(|_| {
             HelperError::new(
@@ -343,7 +383,7 @@ impl Helper {
                 "physical interface is unavailable for server checks",
             ));
         }
-        let xray_nodes = resolved_items
+        let mut xray_nodes = resolved_items
             .iter()
             .filter(|(_, force_xray, _, node)| *force_xray || uses_xray(node, &request.settings))
             .map(|(_, _, tag, node)| {
@@ -357,6 +397,17 @@ impl Helper {
                     })
             })
             .collect::<Result<Vec<_>, _>>()?;
+        if let Some(via) = &resolved_via
+            && uses_xray(via, &request.settings)
+        {
+            let socks = SocksEndpoint::local().map_err(|_| {
+                HelperError::new(
+                    ErrorCode::XrayStartFailed,
+                    "Xray SOCKS endpoint is unavailable",
+                )
+            })?;
+            xray_nodes.push((TAG_HOP_PROBE.to_owned(), via.clone(), socks));
+        }
         let xray_config = if xray_nodes.is_empty() {
             None
         } else {
@@ -402,6 +453,7 @@ impl Helper {
             .render_probe(&ProbeRenderRequest {
                 nodes: &nodes,
                 socks: &socks,
+                detours: &detours,
                 control: &control,
                 interface: interface.as_deref(),
             })
@@ -412,6 +464,16 @@ impl Helper {
             config
                 .unsupported_probes
                 .extend(xray_config.unsupported_probes.iter().cloned());
+        }
+        if resolved_via.is_some()
+            && config
+                .unsupported_probes
+                .iter()
+                .any(|tag| tag == TAG_HOP_PROBE)
+        {
+            for (_, _, tag, _) in &resolved_items {
+                config.unsupported_probes.push(tag.clone());
+            }
         }
         let config_path = backend.probe_config_path(&config).ok_or_else(|| {
             HelperError::new(
@@ -782,7 +844,7 @@ pub(super) fn resolve_node_for_apply(
     cached: Option<&SuccessfulEndpoint>,
     lookup: NameLookup,
 ) -> Option<ResolvedNodeEndpoints> {
-    let rosetun_config::Outbound::XrayBalancer(balancer) = &node.outbound else {
+    let Outbound::XrayBalancer(balancer) = &node.outbound else {
         let ip = node
             .server
             .parse::<IpAddr>()
@@ -819,7 +881,7 @@ fn resolve_host_for_apply(server: &str, port: u16, lookup: NameLookup) -> Option
         name: String::new(),
         server: server.to_owned(),
         port,
-        outbound: rosetun_config::Outbound::Unknown {
+        outbound: Outbound::Unknown {
             scheme: String::new(),
             params: std::collections::BTreeMap::new(),
         },

@@ -89,7 +89,8 @@ impl Session {
                 )
         };
         let excluded = |address: &IpAddr| {
-            literal_matches(&request.node, address)
+            let outer = request.primary_via.as_ref().unwrap_or(&request.node);
+            literal_matches(outer, address)
                 || self
                     .last_endpoint
                     .as_ref()

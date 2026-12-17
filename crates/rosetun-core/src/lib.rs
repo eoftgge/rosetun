@@ -86,11 +86,12 @@ pub use subscription_url::{
 pub use subscriptions::{
     AddFromUrlError, AddOptions, AddSubscriptionError, CommitUpdateError, MoveSubscriptionError,
     PreparedSubscription, RemoveSubscriptionError, RenameSubscriptionError,
-    SUBSCRIPTION_NAME_LIMIT, SUBSCRIPTION_USER_AGENT_LIMIT, SubscriptionUpdateResult,
-    UpdateSubscriptionError, add_prepared_subscription, add_subscription,
+    SUBSCRIPTION_NAME_LIMIT, SUBSCRIPTION_USER_AGENT_LIMIT, SetSubscriptionViaError,
+    SubscriptionUpdateResult, UpdateSubscriptionError, add_prepared_subscription, add_subscription,
     commit_subscription_update, import_local_subscription, is_local_import, is_local_proxy,
     is_local_subscription, move_subscription, prepare_subscription, remove_subscription,
-    rename_subscription, save_proxy, update_all, update_subscription, update_subscription_settings,
+    rename_subscription, save_proxy, set_subscription_via, subscription_via_node, update_all,
+    update_subscription, update_subscription_settings,
 };
 #[cfg(feature = "system-checks")]
 pub use system_checks::{CheckDetail, CheckKind, CheckResult, CheckStatus, check_system};

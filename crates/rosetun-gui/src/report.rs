@@ -526,6 +526,7 @@ mod tests {
             web_page_url: None,
             announce: None,
             notices: Vec::new(),
+            via: None,
         });
         let example = config.subscriptions[0].nodes[0].clone();
         for name in ["1", "DE", "NL", "Amsterdam 3", "Amsterdam", "Server NL 2"] {

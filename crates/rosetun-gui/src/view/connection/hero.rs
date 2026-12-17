@@ -60,6 +60,7 @@ mod tests {
             web_page_url: None,
             announce: None,
             notices: vec![],
+            via: None,
         });
         state.status.state = if protected {
             ConnectionState::FailedProtected {
@@ -1345,7 +1346,16 @@ fn server_button(ui: &mut egui::Ui, state: &State) -> ServerCardAction {
                                 |ui| {
                                     ui.set_width(text_width);
                                     // No node address here: this screen ends up in screenshots.
-                                    let detail = state.text(&subscription.name);
+                                    let detail = rosetun_core::subscription_via_node(
+                                        &state.config,
+                                        subscription,
+                                    )
+                                    .map_or_else(
+                                        || state.text(&subscription.name),
+                                        |via| {
+                                            tr!("proxy-via-summary", server = state.text(&via.name))
+                                        },
+                                    );
                                     ui.add(
                                         egui::Label::new(
                                             RichText::new(detail)

@@ -701,8 +701,8 @@ impl App {
             Job::Subscriptions(crate::state::SubscriptionsJob::Add { input, options }) => {
                 self.workers.add(input, options);
             }
-            Job::Subscriptions(crate::state::SubscriptionsJob::SaveProxy(id, node)) => {
-                self.workers.save_proxy(id, *node);
+            Job::Subscriptions(crate::state::SubscriptionsJob::SaveProxy(id, node, via)) => {
+                self.workers.save_proxy(id, *node, via);
             }
             Job::Subscriptions(crate::state::SubscriptionsJob::ImportConfig {
                 body,

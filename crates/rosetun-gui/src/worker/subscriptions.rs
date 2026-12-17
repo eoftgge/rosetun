@@ -10,13 +10,26 @@ impl WorkerDispatcher {
         });
     }
 
-    pub(crate) fn save_proxy(&self, id: Option<SubscriptionId>, node: Node) {
+    pub(crate) fn save_proxy(
+        &self,
+        id: Option<SubscriptionId>,
+        node: Node,
+        via: Option<rosetun_config::Selection>,
+    ) {
         self.spawn_complete("rosetun-save-proxy", move |store| {
-            WorkerEvent::Subscriptions(SubscriptionsEvent::Add(rosetun_core::save_proxy(
-                store,
-                id.as_ref(),
-                node,
-            )))
+            let result = rosetun_core::save_proxy(store, id.as_ref(), node).and_then(
+                |(mut saved, report)| {
+                    if let Err(error) =
+                        rosetun_core::set_subscription_via(store, &saved.id, via.clone())
+                    {
+                        tracing::warn!(%error, "could not save proxy first hop");
+                        return Err(rosetun_core::AddFromUrlError::Proxy);
+                    }
+                    saved.via = via;
+                    Ok((saved, report))
+                },
+            );
+            WorkerEvent::Subscriptions(SubscriptionsEvent::Add(result))
         });
     }
 
@@ -180,8 +193,10 @@ impl WorkerDispatcher {
                         .take(MAX_PROBE_NODES)
                         .cloned()
                         .collect();
+                    let via = rosetun_core::subscription_via_node(&config, subscription).cloned();
                     let request = ProbeRequest {
                         nodes,
+                        via,
                         settings: config.settings.clone(),
                         url: config.interface.delay_url.clone(),
                     };
@@ -339,6 +354,7 @@ mod tests {
             web_page_url: None,
             announce: None,
             notices: vec![],
+            via: None,
         };
         assert_eq!(check_nodes(&subscription, None).len(), 2);
         assert_eq!(

@@ -314,12 +314,13 @@ impl Session {
             }
         };
         let lookup = NameLookup::new(state.enabled, false);
+        let outer = request.primary_via.as_ref().unwrap_or(&request.node);
         let endpoint = match options.endpoint {
             Some(endpoint) => endpoint,
             None if options.mode == StartMode::ProtectedReconnect => {
-                protected_endpoints(&request.node, self.last_endpoint.as_ref())?
+                protected_endpoints(outer, self.last_endpoint.as_ref())?
             }
-            None => self.resolve_node_endpoints(&request.node, lookup)?,
+            None => self.resolve_node_endpoints(outer, lookup)?,
         };
         let extra_endpoints = options.extra_endpoints.unwrap_or_else(|| {
             exits::start_endpoints(
@@ -922,11 +923,21 @@ impl Session {
         force_restart: bool,
     ) -> Result<WorkerUpdate, HelperError> {
         let settings = &request.settings;
-        let main = node_with_endpoints(&request.node, endpoint);
+        let (main, primary_via_node) = match &request.primary_via {
+            Some(via) => (
+                request.node.clone(),
+                Some(node_with_endpoints(via, endpoint)),
+            ),
+            None => (node_with_endpoints(&request.node, endpoint), None),
+        };
         let rules = request.effective_rule_set();
         let extra = ExtraNodes::new(&request.extra_nodes, endpoints, &rules);
         let extra = extra.slots();
-        let mut xray_nodes = std::iter::once((PROXY_TAG.to_owned(), &main))
+        let primary_xray = match &primary_via_node {
+            Some(via) => ("hop-proxy".to_owned(), via),
+            None => (PROXY_TAG.to_owned(), &main),
+        };
+        let mut xray_nodes = std::iter::once(primary_xray)
             .chain(
                 extra
                     .iter()
@@ -1001,6 +1012,13 @@ impl Session {
         let xray_sockets = xray.candidate(&previous.xray).map(|worker| &worker.sockets);
         let xray_main = xray_nodes.iter().any(|(tag, _)| tag == PROXY_TAG);
         let singbox_main = (!xray_main).then_some(&main);
+        let primary_via = primary_via_node.as_ref().map(|node| {
+            let socks = xray_sockets.and_then(|sockets| sockets.get("hop-proxy"));
+            rosetun_engine_singbox::PrimaryViaOutbound {
+                node,
+                socks: socks.map(socks_proxy),
+            }
+        });
         let sb_extra = extra
             .iter()
             .filter_map(|entry| {
@@ -1044,6 +1062,7 @@ impl Session {
                     .collect::<Vec<_>>();
                 rosetun_engine_singbox::render_outbound_worker(
                     singbox_main,
+                    primary_via,
                     &sb_extra,
                     &listeners,
                     verbose,
@@ -1127,7 +1146,8 @@ impl Session {
         extra: &[Option<ResolvedNodeEndpoints>],
         tags: ExitTags,
     ) {
-        self.last_endpoint = Some(endpoint.into_successful(&request.node.server));
+        let outer = request.primary_via.as_ref().unwrap_or(&request.node);
+        self.last_endpoint = Some(endpoint.into_successful(&outer.server));
         exits::remember(&mut self.last_extra_endpoints, &request.extra_nodes, extra);
         self.exit_tags = tags;
     }

@@ -41,8 +41,9 @@ pub(super) fn validate_request(request: &ConnectRequest) -> Result<(), HelperErr
             "native TUN is unavailable on this platform",
         ));
     }
-    for node in
-        std::iter::once(&request.node).chain(request.extra_nodes.iter().map(|extra| &extra.node))
+    for node in std::iter::once(&request.node)
+        .chain(request.primary_via.iter())
+        .chain(request.extra_nodes.iter().map(|extra| &extra.node))
     {
         node.validate_proxy()
             .map_err(|message| HelperError::new(ErrorCode::InvalidRequest, message))?;

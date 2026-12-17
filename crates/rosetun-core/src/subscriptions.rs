@@ -98,6 +98,7 @@ pub fn prepare_subscription(
         web_page_url: None,
         announce: None,
         notices: Vec::new(),
+        via: None,
     };
     Ok(PreparedSubscription {
         template,
@@ -314,6 +315,15 @@ pub fn remove_subscription(
             .is_some_and(|selection| &selection.subscription == id)
         {
             config.active = None;
+        }
+        for subscription in &mut config.subscriptions {
+            if subscription
+                .via
+                .as_ref()
+                .is_some_and(|via| &via.subscription == id)
+            {
+                subscription.via = None;
+            }
         }
 
         Ok(())
@@ -571,6 +581,7 @@ pub fn import_local_subscription(
                 web_page_url: None,
                 announce: None,
                 notices: Vec::new(),
+                via: None,
             };
             let index = config.subscriptions.len();
             config.subscriptions.push(template);
@@ -617,6 +628,9 @@ pub fn save_proxy(
             let previous = subscription.nodes.first().ok_or(AddFromUrlError::Proxy)?;
             node.id = previous.id.clone();
             subscription.name = node.name.clone();
+            if node.server.parse::<std::net::IpAddr>().is_err() {
+                subscription.via = None;
+            }
             subscription.nodes = vec![node.clone()];
             return Ok((subscription.clone(), report));
         }
@@ -646,10 +660,98 @@ pub fn save_proxy(
             web_page_url: None,
             announce: None,
             notices: Vec::new(),
+            via: None,
         };
         config.subscriptions.push(subscription.clone());
         Ok((subscription, report))
     })
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum SetSubscriptionViaError {
+    #[error(transparent)]
+    Store(#[from] StoreError),
+    #[error("subscription does not exist")]
+    NotFound,
+    #[error(
+        "only a local HTTP or SOCKS5 proxy with a literal IP address can chain through another server"
+    )]
+    NotChainable,
+    #[error("selected first-hop server is unavailable or cannot be chained")]
+    InvalidTarget,
+}
+
+/// Sets or clears the first-hop server (`via`) for a local HTTP/SOCKS5 proxy subscription.
+pub fn set_subscription_via(
+    store: &Store,
+    id: &SubscriptionId,
+    via: Option<rosetun_config::Selection>,
+) -> Result<(), SetSubscriptionViaError> {
+    store.modify(|config| {
+        let Some(index) = config
+            .subscriptions
+            .iter()
+            .position(|subscription| &subscription.id == id)
+        else {
+            return Err(SetSubscriptionViaError::NotFound);
+        };
+        if let Some(target) = &via {
+            let sub = &config.subscriptions[index];
+            let Some(node) = sub.nodes.first() else {
+                return Err(SetSubscriptionViaError::NotChainable);
+            };
+            let chainable = is_local_proxy(sub)
+                && matches!(
+                    node.outbound,
+                    rosetun_config::Outbound::Http(_) | rosetun_config::Outbound::Socks5(_)
+                )
+                && node.server.parse::<std::net::IpAddr>().is_ok();
+            if !chainable {
+                return Err(SetSubscriptionViaError::NotChainable);
+            }
+            if &target.subscription == id {
+                return Err(SetSubscriptionViaError::InvalidTarget);
+            }
+            let Some(parent) = config
+                .subscriptions
+                .iter()
+                .find(|candidate| candidate.id == target.subscription)
+            else {
+                return Err(SetSubscriptionViaError::InvalidTarget);
+            };
+            if parent.via.is_some() {
+                return Err(SetSubscriptionViaError::InvalidTarget);
+            }
+            let Some(parent_node) = parent
+                .nodes
+                .iter()
+                .find(|candidate| candidate.id == target.node)
+            else {
+                return Err(SetSubscriptionViaError::InvalidTarget);
+            };
+            if matches!(
+                parent_node.outbound,
+                rosetun_config::Outbound::Unknown { .. }
+            ) {
+                return Err(SetSubscriptionViaError::InvalidTarget);
+            }
+        }
+        config.subscriptions[index].via = via;
+        Ok(())
+    })
+}
+
+/// Resolves the first-hop node configured on `subscription.via`, if present.
+pub fn subscription_via_node<'a>(
+    config: &'a rosetun_config::AppConfig,
+    subscription: &Subscription,
+) -> Option<&'a rosetun_config::Node> {
+    let target = subscription.via.as_ref()?;
+    let parent = config
+        .subscriptions
+        .iter()
+        .find(|candidate| candidate.id == target.subscription)?;
+    parent.nodes.iter().find(|node| node.id == target.node)
 }
 
 #[cfg(test)]

@@ -1462,6 +1462,7 @@ fn connect_request() -> ConnectRequest {
             stream: Default::default(),
             raw: None,
         },
+        primary_via: None,
         rule_set: RuleSet::new(RuleSetId::new("base"), "base", RuleTarget::Proxy),
         extra_nodes: Vec::new(),
         temporary_rules: Vec::new(),
@@ -1782,6 +1783,7 @@ fn probe_request() -> rosetun_ipc::ProbeRequest {
     let node = connect_request().node;
     rosetun_ipc::ProbeRequest {
         nodes: vec![node],
+        via: None,
         settings,
         url: None,
     }

@@ -125,6 +125,7 @@ fn request(allow_lan: bool) -> ConnectRequest {
             stream: StreamSettings::default(),
             raw: None,
         },
+        primary_via: None,
         rule_set,
         extra_nodes: Vec::new(),
         temporary_rules: vec![rule(

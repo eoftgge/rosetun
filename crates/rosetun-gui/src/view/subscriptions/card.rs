@@ -218,10 +218,19 @@ pub(super) fn subscription_card(
                     state.best_ping(subscription)
                 };
                 let expire = subscription.info.as_ref().and_then(|info| info.expire_unix);
+                let via_name = rosetun_core::subscription_via_node(&state.config, subscription)
+                    .map(|node| state.text(&node.name));
                 ui.horizontal(|ui| {
                     ui.add_space(icons::ICON_BUTTON + ui.spacing().item_spacing.x);
                     ui.vertical(|ui| {
-                        subscription_summary(ui, subscription.nodes.len(), expire, now, best);
+                        subscription_summary(
+                            ui,
+                            subscription.nodes.len(),
+                            expire,
+                            now,
+                            best,
+                            via_name.as_deref(),
+                        );
                     });
                 });
                 if let Some(UpdateOutcome::Error(error)) =
@@ -284,6 +293,7 @@ fn subscription_summary(
     expire: Option<u64>,
     now: u64,
     best: Option<Duration>,
+    via_name: Option<&str>,
 ) {
     let muted = egui::TextFormat {
         font_id: egui::TextStyle::Small.resolve(ui.style()),
@@ -292,6 +302,10 @@ fn subscription_summary(
     };
     let mut summary = egui::text::LayoutJob::default();
     summary.append(&i18n::servers(servers), 0.0, muted.clone());
+    if let Some(via) = via_name {
+        summary.append(" • ", 0.0, muted.clone());
+        summary.append(&tr!("proxy-via-summary", server = via), 0.0, muted.clone());
+    }
     if let Some(expire) = expire {
         summary.append(" • ", 0.0, muted.clone());
         let (term, _) = i18n::term_left(expire, now);
@@ -716,6 +730,7 @@ mod tests {
             web_page_url: None,
             announce: None,
             notices: vec![],
+            via: None,
         }
     }
 
@@ -814,6 +829,7 @@ mod tests {
                             Some(expiry),
                             0,
                             Some(Duration::from_millis(ms)),
+                            None,
                         );
                     });
                     let shown = texts

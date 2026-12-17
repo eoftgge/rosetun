@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use std::fmt::Formatter;
 use std::time::Duration;
 
-pub const PROTOCOL_VERSION: u32 = 29;
+pub const PROTOCOL_VERSION: u32 = 30;
 const LOCAL_PROXY_PORT_BUSY: &str = "another program holds the local proxy port ";
 const TUNNEL_ADDRESS_IN_USE: &str = "the tunnel address is still held by the previous session";
 
@@ -199,6 +199,9 @@ pub struct ExitContext<'a> {
 pub struct ConnectRequest {
     pub selection: Selection,
     pub node: Node,
+    /// Optional first-hop node when the main server is a local proxy routed through another node.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub primary_via: Option<Node>,
     pub rule_set: RuleSet,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub extra_nodes: Vec<ExtraNode>,
@@ -283,9 +286,27 @@ impl ConnectRequest {
                 Vec::new(),
             ),
         };
+        let primary_via = match config
+            .subscriptions
+            .iter()
+            .find(|sub| sub.id == selection.subscription)
+            .and_then(|sub| sub.via.as_ref())
+        {
+            Some(via_sel) => {
+                let Some((parent_sub, parent_node)) = config.node_at(via_sel) else {
+                    return Err(ConnectRequestError::UnsupportedExitChain);
+                };
+                if parent_sub.id == selection.subscription || parent_sub.via.is_some() {
+                    return Err(ConnectRequestError::UnsupportedExitChain);
+                }
+                Some(parent_node.clone())
+            }
+            None => None,
+        };
         let mut request = Self {
             selection: selection.clone(),
             node: node.clone(),
+            primary_via,
             rule_set,
             extra_nodes: Vec::new(),
             temporary_rules,
@@ -375,6 +396,16 @@ impl ConnectRequest {
     /// Validates the actual endpoints and settings, never a client capability flag.
     /// Domain B is refused: remote resolution would leave no address for LAN exclusions.
     pub fn validate_exit_chains(&self) -> Result<(), ConnectRequestError> {
+        if let Some(parent) = &self.primary_via
+            && (self.settings.engine != rosetun_config::EngineKind::SingBox
+                || self.settings.tls_fragment.enabled
+                || rosetun_config::uses_xray(&self.node, &self.settings)
+                || !matches!(self.node.outbound, Outbound::Http(_) | Outbound::Socks5(_))
+                || matches!(parent.outbound, Outbound::Unknown { .. })
+                || self.node.server.parse::<std::net::IpAddr>().is_err())
+        {
+            return Err(ConnectRequestError::UnsupportedExitChain);
+        }
         for extra in &self.extra_nodes {
             if let Some(via) = &extra.via {
                 let parent = self
@@ -482,6 +513,9 @@ fn warn_blocked_exits(count: usize) {
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProbeRequest {
     pub nodes: Vec<Node>,
+    /// Optional first-hop node when probing a local proxy routed through another server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub via: Option<Node>,
     pub settings: Settings,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
@@ -795,6 +829,62 @@ mod tests {
     }
 
     #[test]
+    fn primary_via_is_built_from_subscription_and_validated() {
+        let mut config = selected_config();
+        let first_sub_id = config.subscriptions[0].id.clone();
+        let first_node_id = config.subscriptions[0].nodes[0].id.clone();
+        let mut proxy_node = config.subscriptions[0].nodes[0].clone();
+        proxy_node.id = NodeId::new("proxy-1");
+        proxy_node.name = "Singapore".into();
+        proxy_node.server = "198.51.100.2".into();
+        proxy_node.port = 1080;
+        proxy_node.outbound = Outbound::Socks5(Default::default());
+        proxy_node.stream = StreamSettings::default();
+        let proxy_sub_id = SubscriptionId::new("sub-proxy");
+        let mut proxy_sub = config.subscriptions[0].clone();
+        proxy_sub.id = proxy_sub_id.clone();
+        proxy_sub.name = "Singapore".into();
+        proxy_sub.nodes = vec![proxy_node];
+        proxy_sub.via = Some(Selection {
+            subscription: first_sub_id,
+            node: first_node_id,
+        });
+        config.subscriptions.push(proxy_sub);
+        config.active = Some(Selection {
+            subscription: proxy_sub_id,
+            node: NodeId::new("proxy-1"),
+        });
+
+        let request = ConnectRequest::from_config(&config).unwrap();
+        assert!(request.primary_via.is_some());
+        assert!(request.validate_exit_chains().is_ok());
+
+        let mut domain_proxy = request.clone();
+        domain_proxy.node.server = "proxy.example.com".into();
+        assert_eq!(
+            domain_proxy.validate_exit_chains(),
+            Err(ConnectRequestError::UnsupportedExitChain)
+        );
+
+        let mut fragmented = request.clone();
+        fragmented.settings.tls_fragment.enabled = true;
+        assert_eq!(
+            fragmented.validate_exit_chains(),
+            Err(ConnectRequestError::UnsupportedExitChain)
+        );
+
+        let mut non_proxy = request.clone();
+        non_proxy.node.outbound = Outbound::Vless(rosetun_config::VlessParams {
+            uuid: "00000000-0000-0000-0000-000000000000".into(),
+            flow: None,
+        });
+        assert_eq!(
+            non_proxy.validate_exit_chains(),
+            Err(ConnectRequestError::UnsupportedExitChain)
+        );
+    }
+
+    #[test]
     fn a_busy_port_error_names_its_port() {
         let error = super::HelperError::local_proxy_port_busy(10808);
         assert_eq!(error.code, super::ErrorCode::LocalProxyPortBusy);
@@ -841,7 +931,7 @@ mod tests {
             serde_json::to_string(&super::ErrorCode::AccessDenied).unwrap(),
             "\"access_denied\""
         );
-        assert_eq!(super::PROTOCOL_VERSION, 29);
+        assert_eq!(super::PROTOCOL_VERSION, 30);
         assert_eq!(
             serde_json::to_string(&Request::OpenNetwork).unwrap(),
             "\"open_network\""
@@ -1010,6 +1100,7 @@ mod tests {
                 web_page_url: None,
                 announce: None,
                 notices: Vec::new(),
+                via: None,
             }],
             rule_sets: vec![rule_set],
             active: Some(Selection {
@@ -1596,6 +1687,7 @@ mod tests {
         node.id = NodeId::new("secret-node-uuid");
         let request = ProbeRequest {
             nodes: vec![node.clone()],
+            via: None,
             settings: config.settings,
             url: None,
         };

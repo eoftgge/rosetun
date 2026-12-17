@@ -142,7 +142,11 @@ pub(crate) enum SubscriptionsJob {
         input: String,
         options: AddOptions,
     },
-    SaveProxy(Option<SubscriptionId>, Box<Node>),
+    SaveProxy(
+        Option<SubscriptionId>,
+        Box<Node>,
+        Option<rosetun_config::Selection>,
+    ),
     ImportConfig {
         body: String,
         name: Option<String>,

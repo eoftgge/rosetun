@@ -1618,7 +1618,7 @@ fn manual_proxy_submission_and_edit_keep_the_credentials() {
     };
     dialog.set_proxy(node.clone());
     state.subscriptions.add = Some(dialog);
-    let Some(Job::Subscriptions(SubscriptionsJob::SaveProxy(None, submitted))) =
+    let Some(Job::Subscriptions(SubscriptionsJob::SaveProxy(None, submitted, None))) =
         state.act(Action::Subscriptions(SubscriptionsAction::SubmitAdd))
     else {
         panic!("expected proxy save")
@@ -1675,7 +1675,11 @@ fn import_tabs_keep_independent_drafts_and_submit_the_selected_kind() {
     assert_eq!(dialog.proxy, saved_proxy);
     assert!(matches!(
         state.act(Action::Subscriptions(SubscriptionsAction::SubmitAdd)),
-        Some(Job::Subscriptions(SubscriptionsJob::SaveProxy(None, _)))
+        Some(Job::Subscriptions(SubscriptionsJob::SaveProxy(
+            None,
+            _,
+            None
+        )))
     ));
 }
 
@@ -1717,7 +1721,8 @@ fn the_proxy_port_must_be_plain_digits_from_1_to_65535() {
         let job = state.act(Action::Subscriptions(SubscriptionsAction::SubmitAdd));
         let dialog = state.subscriptions.add.as_ref().unwrap();
         if valid {
-            let Some(Job::Subscriptions(SubscriptionsJob::SaveProxy(None, node))) = job else {
+            let Some(Job::Subscriptions(SubscriptionsJob::SaveProxy(None, node, None))) = job
+            else {
                 panic!("a port of {text:?} should save");
             };
             assert_eq!(node.port.to_string(), text);
@@ -1859,7 +1864,7 @@ fn editing_a_manual_proxy_fills_every_field_and_keeps_its_id_and_selection() {
     assert_eq!(dialog.proxy.as_ref(), Some(&node));
     assert_eq!(dialog.proxy_port, "8443");
     assert!(dialog.proxy_ready());
-    let Some(Job::Subscriptions(SubscriptionsJob::SaveProxy(Some(id), saved))) =
+    let Some(Job::Subscriptions(SubscriptionsJob::SaveProxy(Some(id), saved, None))) =
         state.act(Action::Subscriptions(SubscriptionsAction::SubmitAdd))
     else {
         panic!("expected the edit to save");

@@ -35,6 +35,9 @@ pub struct Subscription {
     pub announce: Option<String>,
     #[serde(default)]
     pub notices: Vec<String>,
+    /// Optional first-hop server for a local proxy subscription (two-hop primary chain).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub via: Option<Selection>,
 }
 
 /// Which device ID requests for a subscription carry.

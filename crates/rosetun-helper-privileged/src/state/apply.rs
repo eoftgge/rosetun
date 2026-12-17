@@ -51,8 +51,9 @@ impl Helper {
             return Ok(());
         }
 
+        let outer = request.primary_via.as_ref().unwrap_or(&request.node);
         let endpoint = resolve_node_for_apply(
-            &request.node,
+            outer,
             session.last_endpoint.as_ref(),
             session.engine_lookup(),
         )
@@ -101,7 +102,8 @@ impl Helper {
             return published;
         }
 
-        let previous_endpoint = protected_endpoints(&current.node, session.last_endpoint.as_ref())
+        let previous_outer = current.primary_via.as_ref().unwrap_or(&current.node);
+        let previous_endpoint = protected_endpoints(previous_outer, session.last_endpoint.as_ref())
             .map_err(|_| {
                 HelperError::new(
                     ErrorCode::RoutingFailed,
@@ -117,7 +119,9 @@ impl Helper {
         );
         session.reserve_lists(request, Some(&current))?;
         tracing::info!(
-            server = current.node != request.node || current.selection != request.selection,
+            server = current.node != request.node
+                || current.primary_via != request.primary_via
+                || current.selection != request.selection,
             rules =
                 current.rule_set != request.rule_set || current.extra_nodes != request.extra_nodes,
             temporary = current.temporary_rules != request.temporary_rules,

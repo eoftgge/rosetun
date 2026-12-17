@@ -772,6 +772,7 @@ mod tests {
             web_page_url: None,
             announce: None,
             notices: Vec::new(),
+            via: None,
         }
     }
 

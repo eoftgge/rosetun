@@ -524,6 +524,8 @@ pub struct ProbeRenderRequest<'a> {
     pub nodes: &'a [(String, Node)],
     /// SOCKS endpoints for the tagged nodes handled by Xray.
     pub socks: &'a [(String, SocksProxy<'a>)],
+    /// Optional `(node_tag, detour_tag)` pairs for two-hop proxy probes.
+    pub detours: &'a [(String, String)],
     pub control: &'a ControlEndpoint,
     /// The physical interface to dial through; `None` lets the engine pick.
     pub interface: Option<&'a str>,

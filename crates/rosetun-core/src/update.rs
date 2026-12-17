@@ -112,6 +112,26 @@ pub(crate) fn apply_update(
     if selection_cleared {
         config.active = None;
     }
+    let kept_nodes: BTreeSet<String> = config
+        .subscriptions
+        .iter()
+        .find(|sub| &sub.id == id)
+        .map(|sub| {
+            sub.nodes
+                .iter()
+                .map(|node| node.id.as_str().to_owned())
+                .collect()
+        })
+        .unwrap_or_default();
+    for other in &mut config.subscriptions {
+        if other
+            .via
+            .as_ref()
+            .is_some_and(|via| &via.subscription == id && !kept_nodes.contains(via.node.as_str()))
+        {
+            other.via = None;
+        }
+    }
 
     report
 }
@@ -412,6 +432,7 @@ mod tests {
                 web_page_url: None,
                 announce: None,
                 notices: vec!["Old notice".to_owned()],
+                via: None,
             }],
             active: selected.map(|node_id| Selection {
                 subscription: id,

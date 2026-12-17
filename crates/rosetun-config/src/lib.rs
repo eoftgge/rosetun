@@ -62,7 +62,7 @@ use serde_json::{Map, Value};
 
 /// Bump for every serialized format change, including defaulted fields older releases drop on save.
 /// Add a Value migration and a new fixture; never edit fixtures of released formats.
-pub const CONFIG_VERSION: u32 = 15;
+pub const CONFIG_VERSION: u32 = 16;
 
 pub const EXIT_TRACE_IP: &str = "1.1.1.1";
 pub const EXIT_TRACE_PORT: u16 = 443;
@@ -540,6 +540,7 @@ pub fn from_json(bytes: &[u8]) -> Result<(AppConfig, Option<u32>), FormatError> 
             12 => migrate_12_to_13(config),
             13 => migrate_13_to_14(config),
             14 => migrate_14_to_15(config),
+            15 => migrate_15_to_16(config),
             _ => return Err(FormatError::UnexpectedValue),
         }
         version += 1;
@@ -697,6 +698,11 @@ fn migrate_14_to_15(config: &mut Map<String, Value>) {
     *accent_mut = Value::String(migrated.into());
 }
 
+fn migrate_15_to_16(_config: &mut Map<String, Value>) {
+    // New `via` field on subscriptions defaults to `None`; bumping the version stops older
+    // releases from silently dropping it on save.
+}
+
 impl AppConfig {
     pub fn validate(&self) -> Result<(), ConfigError> {
         for node in self
@@ -779,6 +785,20 @@ impl AppConfig {
             if let Some(via) = &exit.via {
                 let parent = self.exits.iter().find(|entry| &entry.id == via);
                 if via == &exit.id || parent.is_none_or(|entry| entry.via.is_some()) {
+                    return Err(ConfigError::InvalidExitDependency);
+                }
+            }
+        }
+        for subscription in &self.subscriptions {
+            if let Some(via) = &subscription.via {
+                let parent = self
+                    .subscriptions
+                    .iter()
+                    .find(|entry| entry.id == via.subscription);
+                if via.subscription == subscription.id
+                    || parent
+                        .is_none_or(|entry| entry.via.is_some() || entry.node(&via.node).is_none())
+                {
                     return Err(ConfigError::InvalidExitDependency);
                 }
             }

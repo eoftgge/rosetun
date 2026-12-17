@@ -420,6 +420,7 @@ fn sing_box_check_validates_local_rule_set_config() {
         .render_probe(&rosetun_engine::ProbeRenderRequest {
             nodes: &wg_probe_nodes,
             socks: &[],
+            detours: &[],
             interface: None,
             control: &probe_control,
         })

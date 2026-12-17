@@ -30,6 +30,7 @@ const V12: &[u8] = include_bytes!("fixtures/v12.json");
 const V13: &[u8] = include_bytes!("fixtures/v13.json");
 const V14: &[u8] = include_bytes!("fixtures/v14.json");
 const V15: &[u8] = include_bytes!("fixtures/v15.json");
+const V16: &[u8] = include_bytes!("fixtures/v16.json");
 
 #[test]
 fn subscription_vpn_updates_are_enabled_when_migrating_released_settings() {
@@ -251,7 +252,7 @@ fn migration_from_fourteen_remaps_accents_to_format_fifteen() {
     let (migrated, migrated_from) = from_json(V14).expect("version fourteen should migrate");
     let (current, current_migrated) = from_json(V15).expect("version fifteen should load");
     assert_eq!(migrated_from, Some(14));
-    assert_eq!(current_migrated, None);
+    assert_eq!(current_migrated, Some(15));
     assert_eq!(migrated.version, CONFIG_VERSION);
     assert_eq!(migrated, current);
 
@@ -296,7 +297,7 @@ fn migration_from_fourteen_remaps_accents_to_format_fifteen() {
 
         let (config, migrated_from) =
             from_json(&serde_json::to_vec(&input).unwrap()).expect("version fifteen loads");
-        assert_eq!(migrated_from, None);
+        assert_eq!(migrated_from, Some(15));
         assert_eq!(config.interface.accent, preset);
     }
 }
@@ -304,7 +305,7 @@ fn migration_from_fourteen_remaps_accents_to_format_fifteen() {
 #[test]
 fn released_configurations_migrate_to_the_expected_configuration() {
     assert_eq!(
-        CONFIG_VERSION, 15,
+        CONFIG_VERSION, 16,
         "update the current fixture when bumping the settings format"
     );
     let expected = expected_migrated_legacy_config();
@@ -539,7 +540,7 @@ fn current_configuration_fixture_guards_the_serialized_format() {
     });
     expected.interface.auto_update_lists = false;
     expected.lists[0].auto_update = false;
-    let (loaded, migrated_from) = from_json(V15).expect("current fixture should load");
+    let (loaded, migrated_from) = from_json(V16).expect("current fixture should load");
 
     assert_eq!(migrated_from, None);
     assert_eq!(loaded, expected);
@@ -571,7 +572,7 @@ fn current_configuration_fixture_guards_the_serialized_format() {
     );
     assert_eq!(
         serde_json::to_value(&expected).expect("serialize expected configuration"),
-        value(V15),
+        value(V16),
         "the serialized configuration shape changed; keep the current fixture in sync"
     );
 }
@@ -1283,4 +1284,57 @@ fn invalid_rule_groups_are_refused() {
             Err(ConfigError::InvalidRuleGroup)
         ));
     }
+}
+
+#[test]
+fn subscription_via_validation_guards_two_hop_chains() {
+    let (mut config, migrated_from) = from_json(V15).unwrap();
+    assert_eq!(migrated_from, Some(15));
+    assert_eq!(config.version, 16);
+
+    let first_sub_id = config.subscriptions[0].id.clone();
+    let first_node_id = config.subscriptions[0].nodes[0].id.clone();
+    let second_sub_id = config.subscriptions[1].id.clone();
+    let second_node_id = config.subscriptions[1].nodes[0].id.clone();
+
+    // Valid two-hop via another subscription's node.
+    config.subscriptions[1].via = Some(Selection {
+        subscription: first_sub_id.clone(),
+        node: first_node_id.clone(),
+    });
+    assert!(config.validate().is_ok());
+
+    // Self-reference is refused.
+    config.subscriptions[1].via = Some(Selection {
+        subscription: second_sub_id.clone(),
+        node: second_node_id.clone(),
+    });
+    assert!(matches!(
+        config.validate(),
+        Err(ConfigError::InvalidExitDependency)
+    ));
+
+    // Missing parent node is refused.
+    config.subscriptions[1].via = Some(Selection {
+        subscription: first_sub_id.clone(),
+        node: NodeId::new("missing"),
+    });
+    assert!(matches!(
+        config.validate(),
+        Err(ConfigError::InvalidExitDependency)
+    ));
+
+    // Chaining through a subscription that already has `via` (>2 hops) is refused.
+    config.subscriptions[1].via = Some(Selection {
+        subscription: first_sub_id,
+        node: first_node_id,
+    });
+    config.subscriptions[0].via = Some(Selection {
+        subscription: second_sub_id,
+        node: second_node_id,
+    });
+    assert!(matches!(
+        config.validate(),
+        Err(ConfigError::InvalidExitDependency)
+    ));
 }

@@ -157,6 +157,7 @@ pub(crate) struct AddDialog {
     /// The port as typed. Only digits that make 1 to 65535 count; the node takes the
     /// number when the dialog saves.
     pub(crate) proxy_port: String,
+    pub(crate) proxy_via: Option<rosetun_config::Selection>,
     pub(crate) editing_proxy: Option<SubscriptionId>,
     pub(crate) url: String,
     pub(crate) name: String,
@@ -184,6 +185,7 @@ impl Default for AddDialog {
             proxy_uri: String::new(),
             proxy: None,
             proxy_port: String::new(),
+            proxy_via: None,
             editing_proxy: None,
             url: String::new(),
             name: String::new(),
@@ -860,10 +862,16 @@ impl State {
                             return None;
                         }
                         dialog.busy = true;
+                        let via = if node.server.parse::<std::net::IpAddr>().is_ok() {
+                            dialog.proxy_via.clone()
+                        } else {
+                            None
+                        };
                         return Some(Job::Subscriptions(
                             crate::state::SubscriptionsJob::SaveProxy(
                                 dialog.editing_proxy.clone(),
                                 Box::new(node.clone()),
+                                via,
                             ),
                         ));
                     }
@@ -993,6 +1001,7 @@ impl State {
                 {
                     let mut dialog = AddDialog {
                         proxy_tab: true,
+                        proxy_via: subscription.via.clone(),
                         editing_proxy: Some(id),
                         ..AddDialog::default()
                     };

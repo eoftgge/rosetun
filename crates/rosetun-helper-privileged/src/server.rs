@@ -667,6 +667,7 @@ mod tests {
             },
             Request::ProbeNodes(Box::new(rosetun_ipc::ProbeRequest {
                 nodes: Vec::new(),
+                via: None,
                 settings: rosetun_config::Settings::default(),
                 url: None,
             })),
@@ -702,6 +703,7 @@ mod tests {
             },
             Request::ProbeNodes(Box::new(rosetun_ipc::ProbeRequest {
                 nodes: Vec::new(),
+                via: None,
                 settings: rosetun_config::Settings::default(),
                 url: None,
             })),
@@ -727,6 +729,7 @@ mod tests {
         let caller = Caller::fake(b"owner", false);
         let probe = Request::ProbeNodes(Box::new(rosetun_ipc::ProbeRequest {
             nodes: Vec::new(),
+            via: None,
             settings: rosetun_config::Settings::default(),
             url: None,
         }));

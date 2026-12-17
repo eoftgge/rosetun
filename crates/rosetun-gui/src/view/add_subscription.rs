@@ -33,7 +33,7 @@ pub(crate) fn show(
                 crate::motion::reduced(),
             );
             widgets::appear(ui, shown, |ui| match dialog.import_tab() {
-                ImportTab::Proxy => proxy_body(ui, dialog, actions),
+                ImportTab::Proxy => proxy_body(ui, config, dialog, actions),
                 ImportTab::Config => config_body(ui, ctx, dialog, actions),
                 ImportTab::Subscription => subscription_body(ui, ctx, config, dialog, actions),
             });
@@ -378,7 +378,12 @@ fn proxy_form_height(ctx: &egui::Context) -> f32 {
     (ctx.content_rect().height() - 2.0 * header::HEIGHT - PROXY_DIALOG_CHROME).max(MIN_PROXY_FORM)
 }
 
-fn proxy_body(ui: &mut egui::Ui, dialog: &mut AddDialog, actions: &mut Vec<Action>) {
+fn proxy_body(
+    ui: &mut egui::Ui,
+    config: &AppConfig,
+    dialog: &mut AddDialog,
+    actions: &mut Vec<Action>,
+) {
     if dialog.proxy.is_none() {
         return;
     }
@@ -389,7 +394,7 @@ fn proxy_body(ui: &mut egui::Ui, dialog: &mut AddDialog, actions: &mut Vec<Actio
             .id_salt("proxy_form")
             .max_height(height)
             .auto_shrink([false, true])
-            .show(ui, |ui| proxy_fields(ui, dialog));
+            .show(ui, |ui| proxy_fields(ui, config, dialog));
     });
     let ready = dialog.proxy_ready();
     if let Some(error) = &dialog.error {
@@ -415,7 +420,7 @@ fn proxy_body(ui: &mut egui::Ui, dialog: &mut AddDialog, actions: &mut Vec<Actio
     submit_or_cancel(ui, footer, actions);
 }
 
-fn proxy_fields(ui: &mut egui::Ui, dialog: &mut AddDialog) {
+fn proxy_fields(ui: &mut egui::Ui, config: &AppConfig, dialog: &mut AddDialog) {
     // A label sits close to its field; the groups are set apart by the gaps below.
     ui.spacing_mut().item_spacing.y = theme::space::XS;
     proxy_link_row(ui, dialog);
@@ -424,6 +429,8 @@ fn proxy_fields(ui: &mut egui::Ui, dialog: &mut AddDialog) {
     let AddDialog {
         proxy: Some(node),
         proxy_port,
+        proxy_via,
+        editing_proxy,
         error,
         ..
     } = dialog
@@ -511,6 +518,90 @@ fn proxy_fields(ui: &mut egui::Ui, dialog: &mut AddDialog) {
         .add(widgets::TextField::new(&mut node.name).hint(&default_name))
         .changed();
     ui.add_space(theme::space::L);
+
+    let candidates: Vec<_> = config
+        .subscriptions
+        .iter()
+        .filter(|sub| Some(&sub.id) != editing_proxy.as_ref() && sub.via.is_none())
+        .flat_map(|sub| {
+            sub.nodes
+                .iter()
+                .filter(|candidate| !matches!(candidate.outbound, Outbound::Unknown { .. }))
+                .map(move |candidate| {
+                    (
+                        rosetun_config::Selection {
+                            subscription: sub.id.clone(),
+                            node: candidate.id.clone(),
+                        },
+                        candidate,
+                    )
+                })
+        })
+        .collect();
+    if !candidates.is_empty() || proxy_via.is_some() {
+        let ip_literal = node.server.trim().parse::<std::net::IpAddr>().is_ok();
+        let flags = config.interface.show_country_flags;
+        let current = proxy_via.as_ref().and_then(|sel| {
+            candidates
+                .iter()
+                .find(|(candidate_sel, _)| candidate_sel == sel)
+                .map(|(_, candidate)| *candidate)
+        });
+        let (selected_country, selected_label) = match current {
+            Some(candidate) => {
+                let (flag, stripped) = display::leading_flag(&candidate.name);
+                let country = flag.or_else(|| {
+                    rosetun_config::node_country(&candidate.name)
+                        .map(|code| code.as_str().to_owned())
+                });
+                let name = display::safe_text(if flags && country.is_some() {
+                    stripped
+                } else {
+                    &candidate.name
+                });
+                (country, name)
+            }
+            None => (None, tr!("exit-via-direct")),
+        };
+        ui.label(tr!("exit-via"));
+        ui.add_enabled_ui(ip_literal, |ui| {
+            widgets::drop_down(
+                ui,
+                "proxy_via",
+                None,
+                widgets::country_label(selected_label, selected_country.as_deref(), flags, false),
+                |ui| {
+                    if ui
+                        .selectable_value(proxy_via, None, tr!("exit-via-direct"))
+                        .changed()
+                    {
+                        edited = true;
+                    }
+                    for (sel, candidate) in &candidates {
+                        let (flag, stripped) = display::leading_flag(&candidate.name);
+                        let country = flag.or_else(|| {
+                            rosetun_config::node_country(&candidate.name)
+                                .map(|code| code.as_str().to_owned())
+                        });
+                        let name = display::safe_text(if flags && country.is_some() {
+                            stripped
+                        } else {
+                            &candidate.name
+                        });
+                        let label = widgets::country_label(name, country.as_deref(), flags, false);
+                        if ui
+                            .selectable_value(proxy_via, Some(sel.clone()), label)
+                            .changed()
+                        {
+                            edited = true;
+                        }
+                    }
+                },
+            );
+        });
+        caption(ui, &tr!("proxy-via-note"));
+        ui.add_space(theme::space::L);
+    }
 
     caption(ui, &ProxyProtocol::of(node).note(i18n::language()));
     if edited {

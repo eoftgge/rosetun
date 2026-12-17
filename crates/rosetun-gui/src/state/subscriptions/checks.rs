@@ -69,6 +69,13 @@ impl State {
         node: Option<NodeId>,
         full: bool,
     ) -> Option<Job> {
+        let subscription = self
+            .config
+            .subscriptions
+            .iter()
+            .find(|subscription| subscription.id == id && !subscription.nodes.is_empty())?;
+        // A proxy chained through another server cannot be TCP-pinged directly from the ISP.
+        let full = full || subscription.via.is_some();
         if !(if full {
             self.can_full_check()
         } else {
@@ -78,11 +85,6 @@ impl State {
         {
             return None;
         }
-        let subscription = self
-            .config
-            .subscriptions
-            .iter()
-            .find(|subscription| subscription.id == id && !subscription.nodes.is_empty())?;
         if node
             .as_ref()
             .is_some_and(|selected| subscription.node(selected).is_none())

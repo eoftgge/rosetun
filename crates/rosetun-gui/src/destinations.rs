@@ -73,6 +73,7 @@ pub(crate) fn exit_path_supported(
     let request = rosetun_ipc::ConnectRequest {
         selection: first.selection.clone(),
         node: first.node.clone(),
+        primary_via: None,
         rule_set: rosetun_config::RuleSet::new(
             rosetun_config::RuleSetId::new("draft"),
             "Draft",
@@ -296,6 +297,7 @@ pub(crate) mod tests {
                 web_page_url: None,
                 announce: None,
                 notices: Vec::new(),
+                via: None,
             }],
             exits,
             ..AppConfig::default()

@@ -258,8 +258,28 @@ fn delay_entry(delay: &DelayInbound, extra: &[ExtraOutbound<'_>]) -> Option<(Val
     Some((inbound, rules))
 }
 
+/// First-hop outbound for a primary local proxy routed through another node.
+#[derive(Clone, Copy)]
+pub struct PrimaryViaOutbound<'a> {
+    pub node: &'a Node,
+    /// When the first hop runs through Xray, the loopback SOCKS5 endpoint Xray serves for it.
+    pub socks: Option<SocksProxy<'a>>,
+}
+
+impl std::fmt::Debug for PrimaryViaOutbound<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PrimaryViaOutbound")
+            .field("node_id", &self.node.id)
+            .field("via_xray", &self.socks.is_some())
+            .finish()
+    }
+}
+
+const TAG_PRIMARY_HOP: &str = "hop-proxy";
+
 pub fn render_outbound_worker(
     main: Option<&Node>,
+    primary_via: Option<PrimaryViaOutbound<'_>>,
     extra: &[ExtraOutbound<'_>],
     listeners: &[(&str, SocksProxy<'_>)],
     verbose: bool,
@@ -286,7 +306,23 @@ pub fn render_outbound_worker(
         }));
     }
     if let Some(node) = main {
-        if matches!(node.outbound, Outbound::WireGuard(_)) {
+        if let Some(via) = primary_via {
+            if via.socks.is_none() && matches!(via.node.outbound, Outbound::WireGuard(_)) {
+                endpoints.push(wireguard_endpoint(via.node, TAG_PRIMARY_HOP)?);
+            } else {
+                let hop = match via.socks {
+                    Some(socks) => socks_outbound(socks, TAG_PRIMARY_HOP),
+                    None => proxy_outbound(via.node, TAG_PRIMARY_HOP)?,
+                };
+                outbounds.push(hop);
+            }
+            let mut outbound = proxy_outbound(node, TAG_PROXY)?;
+            outbound["detour"] = TAG_PRIMARY_HOP.into();
+            if matches!(node.outbound, Outbound::Socks5(_)) {
+                outbound["network"] = "tcp".into();
+            }
+            outbounds.push(outbound);
+        } else if matches!(node.outbound, Outbound::WireGuard(_)) {
             endpoints.push(wireguard_endpoint(node, TAG_PROXY)?);
         } else {
             outbounds.push(proxy_outbound(node, TAG_PROXY)?);
@@ -362,7 +398,17 @@ pub(crate) fn render_probe(
                 }
             }
             None => match proxy_outbound(node, tag) {
-                Ok(outbound) => outbounds.push(outbound),
+                Ok(mut outbound) => {
+                    if let Some((_, detour)) =
+                        request.detours.iter().find(|(node_tag, _)| node_tag == tag)
+                    {
+                        outbound["detour"] = detour.as_str().into();
+                        if matches!(node.outbound, Outbound::Socks5(_)) {
+                            outbound["network"] = "tcp".into();
+                        }
+                    }
+                    outbounds.push(outbound);
+                }
                 Err(EngineError::Unsupported(_)) => unsupported_probes.push(tag.clone()),
                 Err(error) => return Err(error),
             },

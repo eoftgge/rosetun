@@ -196,6 +196,7 @@ mod tests {
         let request = ConnectRequest {
             selection: selection("main"),
             node: nodes[0].clone(),
+            primary_via: None,
             rule_set: RuleSet::new(RuleSetId::new("set"), "Set", RuleTarget::Proxy),
             extra_nodes: if with_exits {
                 vec![extra("a", 1), extra("b", 2), extra("c", 2)]
