@@ -311,11 +311,11 @@ fn subscription_summary(
     let mut summary = egui::text::LayoutJob::default();
     summary.append(&i18n::servers(servers), 0.0, muted.clone());
     if let Some(via) = via_name {
-        summary.append(" • ", 0.0, muted.clone());
+        summary.append(" · ", 0.0, muted.clone());
         summary.append(&tr!("proxy-via-summary", server = via), 0.0, muted.clone());
     }
     if let Some(expire) = expire {
-        summary.append(" • ", 0.0, muted.clone());
+        summary.append(" · ", 0.0, muted.clone());
         let (term, _) = i18n::term_left(expire, now);
         summary.append(
             &term,

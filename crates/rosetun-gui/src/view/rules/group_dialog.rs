@@ -253,7 +253,7 @@ pub(crate) fn group_editor_dialog(
                                     let matcher = RuleMatcher::Process(process);
                                     let mut checked = dialog.contains_item(&matcher);
                                     let label = format!(
-                                        "{} • {}",
+                                        "{} · {}",
                                         crate::display::safe_text(filter),
                                         tr!("typed-process")
                                     );
