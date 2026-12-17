@@ -2,14 +2,12 @@
 
 ## What’s new
 
-- **macOS desktop:** check VPN status, connect, disconnect, or reopen Rosetun from the menu bar. Enable **Start at sign-in** under **Settings → Interface**. VPN auto-connect is a separate setting.
-- **macOS protection:** the kill switch, DNS lock and boot-time Lockdown use `pf`. Change Lockdown in **Settings → Connection** with macOS administrator approval. If the service cannot start, use the [macOS emergency reset](https://eoftgge.github.io/rosetun/en/docs/troubleshooting/).
-- **Reconnect and live rules:** reconnecting preserves direct connections. Changing rules closes only connections whose routes changed. With Lockdown on, direct routes still work during an active TUN session.
-- **Performance and traffic:** faster data plane, parallel TUN queues on Linux, faster DNS with stale-answer fallback, and separate counters for VPN and direct traffic.
-- **Interface and diagnostics:** 10 colour themes, a refreshed connection screen, a configurable HTTPS delay-check URL (**Settings → Network & DNS** or `rosetun delay --url`), and delay checks on the **Exits** tab.
-- **Maintenance:** choose how often lists update. Logs are quieter unless **Verbose log** is on.
+- **Two-hop local proxies:** manual HTTP, HTTPS and SOCKS5 proxies with a literal IP address can now connect through another server (**Edit proxy → Connect through**). Both the main tunnel and server delay checks route through the chosen first hop, allowing blocked proxies to be used and tested directly from the server list.
+- **Predictable switching and settings:** selecting another server in the list now waits for an explicit **Reconnect** instead of interrupting the active session immediately. Settings changes no longer auto-apply on screen switches or window hide — apply or revert them explicitly from the bottom bar.
+- **Refreshed server list and visuals:** collapsible server search, cleaner server rows without per-row Xray badges, globe badges for proxies alongside flagged servers, smoother rose petal geometry, and fixes for rule chip controls and input focus.
+- **Reliability and diagnostics:** drop directed broadcast UDP packets inside the TUN subnet in the native data plane; removed obsolete Zapret/WinDivert checks on Windows; hardened QEMU qualification suites and macOS lab checks.
 
-sing-box {{sing_box_version}}, [Xray-core {{xray_version}}](https://github.com/XTLS/Xray-core/releases/tag/v{{xray_version}}). Rust 1.99+ to build. Settings upgrade to format 15 with a `config.v14.json` backup; older versions cannot open them.
+sing-box {{sing_box_version}}, [Xray-core {{xray_version}}](https://github.com/XTLS/Xray-core/releases/tag/v{{xray_version}}). Rust 1.99+ to build. Settings upgrade to format 16 with a `config.v15.json` backup; older versions cannot open them.
 
 ## Download
 

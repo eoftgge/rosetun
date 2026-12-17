@@ -8,7 +8,7 @@ overview = "Subscriptions and servers"
 +++
 
 - Provider subscriptions as plain or base64 link lists, Xray JSON, sing-box JSON and WireGuard `.conf` files. Add one by URL, from a QR code in a file or on the clipboard, or through a provider’s `rosetun://` link. Windows can also read a QR code from a selected region of the screen. On Linux an image file opens through the [desktop portal](../linux/).
-- HTTP, HTTPS and SOCKS5 proxies of your own, on the **Proxy** tab of the add dialog.
+- HTTP, HTTPS and SOCKS5 proxies of your own, on the **Proxy** tab of the add dialog. If a proxy is blocked directly and uses a literal IP address, you can pick a first-hop server under **Connect through** — both the tunnel and server checks will route through it.
 - **Send device ID** (HWID) is on by default: panels that limit devices answer "subscription not found" without it. Turn it off for a subscription in the add dialog (`--no-hwid` in the CLI). See [Privacy and network access](../privacy/).
 - **User-Agent** is chosen per subscription when adding or in **Edit subscription**: **Rosetun (default)**, **Happ** (`Happ/4.0.0`), or **Custom**. You need it when a provider returns different configs depending on the client.
 - **Nodes:** VLESS, VMess, Trojan, Shadowsocks, Hysteria2 (Salamander obfuscation and port hopping), TUIC v5, AnyTLS and WireGuard.
@@ -21,7 +21,7 @@ overview = "Subscriptions and servers"
   - **Without Xray**: sing-box connects to every server. Servers using XHTTP, Xray balancers or `finalmask` cannot connect in this mode.
   - **Xray for all servers**: like **Automatically**, every supported protocol goes through Xray except Hysteria2, TUIC, AnyTLS and WireGuard, which always use sing-box.
   
-  The server list marks servers that go through Xray.
+  The connection screen shows which core handles the current server.
 - **TLS fragmentation** (Settings → Advanced) splits the first packets to the server. This helps when a provider cuts the connection by its first packet. Servers that Xray carries (without TCP `finalmask`) go through Xray while it is on. The connection screen says whether it applies to the current server.
 - **DNS through the tunnel** via a configurable DNS-over-HTTPS resolver.
 - **Server checks:** **Quick check** (TCP ping to the server) and **Full check** (an HTTPS request through each server, even while connected, through the same chain as the connection).
