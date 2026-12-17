@@ -111,17 +111,18 @@ def _handle_client(conn: socket.socket, resolver: str) -> None:
 class LabSocks5Server:
     """Background SOCKS5 server serving the built-in sentinel HTTP echo."""
 
-    def __init__(self, resolver: str) -> None:
+    def __init__(self, resolver: str, *, bind_host: str = '127.0.0.1') -> None:
         address = ipaddress.ip_address(resolver)
         if not address.is_global or address.is_multicast or '%' in resolver:
             raise ValueError('macos.doh_ip must be a public unicast IP')
+        bind_addr = str(ipaddress.IPv4Address(bind_host))
         self._resolver = str(address)
         self._slots = threading.BoundedSemaphore(16)
         self._clients: set[socket.socket] = set()
         self._lock = threading.Lock()
         self._sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         self._sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        self._sock.bind(('127.0.0.1', 0))
+        self._sock.bind((bind_addr, 0))
         self._sock.listen(32)
         self._sock.settimeout(0.5)
         self.host, self.port = self._sock.getsockname()

@@ -328,7 +328,10 @@ def run_tunnel_checks(
         from .lab_proxy import LabSocks5Server
     else:
         from lab_proxy import LabSocks5Server
-    with guest_workspace(cfg, TUNNEL_SCRIPT, install_pkg) as directory, LabSocks5Server(cfg.doh_ip) as proxy:
+    bind_host = '127.0.0.1' if cfg.proxy_host == '10.0.2.2' else cfg.proxy_host
+    with guest_workspace(cfg, TUNNEL_SCRIPT, install_pkg) as directory, LabSocks5Server(
+        cfg.doh_ip, bind_host=bind_host,
+    ) as proxy:
         return poll_tunnel(
             cfg, target, directory, proxy.port, install_pkg, skip_uninstall, log_stream=log_stream,
         )

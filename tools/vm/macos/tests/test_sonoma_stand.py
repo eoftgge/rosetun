@@ -155,6 +155,23 @@ class SonomaStandTests(unittest.TestCase):
                 self.assertTrue(entry['all_findings_empty'])
                 self.assertTrue(entry['all_unproven_empty'])
 
+    def test_physical_mac_config_does_not_require_osx_kvm_dir(self) -> None:
+        cfg = sonoma_stand.load_macos_config({
+            'macos': {
+                'ssh_user': 'macuser',
+                'ssh_host': '192.0.2.50',
+                'ssh_port': 22,
+                'proxy_host': '192.0.2.10',
+                'stand_id': 'macos-physical',
+                'control_ip': '198.51.100.2',
+                'doh_ip': '198.51.100.53',
+            }
+        })
+        self.assertEqual(cfg.ssh_host, '192.0.2.50')
+        self.assertEqual(cfg.ssh_port, 22)
+        self.assertEqual(cfg.proxy_host, '192.0.2.10')
+        self.assertEqual(cfg.stand_id, 'macos-physical')
+
 
 if __name__ == '__main__':
     unittest.main()

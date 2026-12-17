@@ -59,13 +59,20 @@ identifier = "lab-v5o"
 path = "/home/user/qual-images/lab-v5o.qcow2"
 sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
 
-# Needed for macos-pf (existing OSX-KVM Sonoma image, run on a disposable CoW overlay):
+# Needed for macos-pf and macos-tunnel (QEMU Sonoma KVM on a disposable CoW overlay,
+# or a physical Mac over LAN when invoked with --connect-running):
 [macos]
 osx_kvm_dir = "/home/user/OSX-KVM"
 ssh_user = "user"
+# For a physical Mac with --connect-running, override ssh_host, ssh_port = 22,
+# and proxy_host (controller LAN IPv4 reachable from the Mac):
+# ssh_host = "192.0.2.50"
 ssh_port = 2222
-# Pin the guest key verified from the trusted image. Use [127.0.0.1]:2222 as host.
+# proxy_host = "192.0.2.10"
+# stand_id = "macos-sonoma"
+# Pin the target host key out-of-band. QEMU: [127.0.0.1]:2222, physical Mac: <ssh_host>.
 known_hosts = "/home/user/.ssh/sonoma_known_hosts"
+# ssh_key = "/home/user/.ssh/id_ed25519"
 # Required for both suites. Choose a reachable public HTTP server on TCP 80.
 # control_ip = "192.0.2.2" # Replace this documentation placeholder.
 # For macos-tunnel set doh_ip to the public numeric address of the configured
@@ -73,5 +80,5 @@ known_hosts = "/home/user/.ssh/sonoma_known_hosts"
 # doh_ip = "192.0.2.1" # Documentation placeholder, rejected at runtime.
 memory_mib = 4096
 vcpus = 4
-# Optional: path to a built macOS x86_64 .pkg to install before running checks.
-# pkg_path = "/home/user/rosetun-0.9.0-beta.1-macos-x86_64-experimental.pkg"
+# Optional: path to a built macOS .pkg to install before running checks (ignored with --build).
+# pkg_path = "/home/user/rosetun-1.0.0-macos-x86_64.pkg"
