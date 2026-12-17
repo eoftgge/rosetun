@@ -38,6 +38,7 @@ fn rule(id: &str, matcher: RuleMatcher, target: RuleTarget) -> Rule {
         matcher,
         target,
         exit: None,
+        priority: rosetun_config::FlowPriority::Normal,
     }
 }
 
@@ -48,6 +49,7 @@ fn exit_rule(id: &str, matcher: RuleMatcher, exit: &str) -> Rule {
         matcher,
         target: RuleTarget::Exit,
         exit: Some(ExitId::new(exit)),
+        priority: rosetun_config::FlowPriority::Normal,
     }
 }
 
@@ -181,6 +183,7 @@ fn rule_engine_matches_core_explain_across_full_rule_and_destination_table() {
             matcher: RuleMatcher::Domain(DomainMatch::Exact("exact.example.com".into())),
             target: RuleTarget::Block,
             exit: None,
+            priority: rosetun_config::FlowPriority::Normal,
         },
         exit_rule(
             "exit-absent",
@@ -263,6 +266,7 @@ fn rule_engine_matches_core_explain_across_full_rule_and_destination_table() {
             matcher: RuleMatcher::Domain(DomainMatch::Exact("exact.example.com".into())),
             target: RuleTarget::Block,
             exit: None,
+            priority: rosetun_config::FlowPriority::Normal,
         },
         rule(
             "temp-override",

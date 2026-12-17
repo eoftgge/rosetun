@@ -52,6 +52,7 @@ fn policy(with_process: bool) -> Arc<TunnelPolicy> {
             matcher: RuleMatcher::Process(ProcessMatch::Name("example.exe".into())),
             target: RuleTarget::Direct,
             exit: None,
+            priority: rosetun_config::FlowPriority::Normal,
         });
     }
     let rules = RuleEngine::compile(&RulePlan {
@@ -257,7 +258,7 @@ fn a_slow_udp_association_does_not_hold_up_the_tcp_device_reader() {
     let destination: SocketAddr = "198.51.100.2:443".parse().unwrap();
     let device = Arc::new(MockTun::default());
     let stopped = Arc::new(AtomicBool::new(false));
-    let (sender, receiver) = mpsc::sync_channel(UDP_QUEUE);
+    let udp_queue = Arc::new(PriorityQueue::new_udp());
     let table = ConnectionTable::new();
     let udp_pool = Arc::new(BufferPool::default());
     let udp_fast = Arc::new(UdpFastPath::default());
@@ -290,7 +291,7 @@ fn a_slow_udp_association_does_not_hold_up_the_tcp_device_reader() {
             .unwrap(),
         )),
         tcp_spawner,
-        udp: sender,
+        udp: Arc::clone(&udp_queue),
         udp_fast,
         udp_frame: Vec::new(),
         udp_pool,
@@ -300,11 +301,12 @@ fn a_slow_udp_association_does_not_hold_up_the_tcp_device_reader() {
         mtu: 1500,
         counters: PumpCounters::default(),
     };
-    let worker = thread::spawn(move || udp.run(&receiver));
+    let worker_queue = Arc::clone(&udp_queue);
+    let worker = thread::spawn(move || udp.run(&worker_queue));
     let mut datagram = udp_reply(client, destination, b"first datagram", 1500).unwrap();
     pump.dispatch(&mut datagram, Instant::now());
     opening.recv_timeout(Duration::from_secs(2)).unwrap();
-    for _ in 0..UDP_QUEUE {
+    for _ in 0..256 {
         pump.dispatch(&mut datagram, Instant::now());
     }
     assert_eq!(pump.counters.udp_queue_full, 0);
@@ -320,6 +322,7 @@ fn a_slow_udp_association_does_not_hold_up_the_tcp_device_reader() {
     pump.dispatch(&mut syn, Instant::now());
     let written = device.0.lock().unwrap().len();
     stopped.store(true, Ordering::Release);
+    udp_queue.close();
     release.send(()).unwrap();
     worker.join().unwrap();
     pump.dispatch(&mut datagram, Instant::now());
@@ -388,6 +391,7 @@ fn udp_flow_cache_reclassifies_when_later_datagram_carries_quic_sni() {
         )),
         target: RuleTarget::Block,
         exit: None,
+        priority: rosetun_config::FlowPriority::Normal,
     });
     let compiled = RuleEngine::compile(&RulePlan {
         rules,
@@ -466,6 +470,7 @@ fn outbound_target_passes_known_domain_for_proxy_and_exit_only() {
         generation: 0,
         dialer: Arc::new(DirectDialer::default()),
         domain_known,
+        priority: rosetun_config::FlowPriority::Normal,
         meta: crate::conntable::ConnectionMeta {
             process: None,
             host: host.to_owned(),
@@ -580,14 +585,20 @@ fn udp_cache_pressure() {
     let overflow = datagram(UDP_FLOW_CACHE_LIMIT);
     let generation = test_policy.generation();
     let mut frame = Vec::new();
-    assert!(!fast.try_send(overflow.flow, b"full", generation, &mut frame));
+    assert!(!matches!(
+        fast.try_send(overflow.flow, b"full", generation, &mut frame),
+        FastSend::Sent
+    ));
     assert!(table.close_connection(&evict));
     let later = now + Duration::from_secs(2);
     udp.sweep(later);
     for _ in 0..=UDP_RECLASSIFY_PACKETS {
         udp.send(&overflow, later);
     }
-    assert!(fast.try_send(overflow.flow, b"ok", generation, &mut frame));
+    assert!(matches!(
+        fast.try_send(overflow.flow, b"ok", generation, &mut frame),
+        FastSend::Sent
+    ));
     stopped.store(true, Ordering::Release);
     udp.shutdown_readers();
 }
@@ -623,7 +634,10 @@ fn udp_fast_path_sends_steady_state_datagrams_directly() {
     let generation = test_policy.generation();
     // Before reclassification budget is spent, fast path has not published the flow yet.
     let mut frame = Vec::new();
-    assert!(!fast.try_send(flow, b"early", generation, &mut frame));
+    assert!(!matches!(
+        fast.try_send(flow, b"early", generation, &mut frame),
+        FastSend::Sent
+    ));
     let mut recv_buf = [0u8; 64];
     for _ in 0..9 {
         udp.send(
@@ -637,12 +651,18 @@ fn udp_fast_path_sends_steady_state_datagrams_directly() {
         assert_eq!(&recv_buf[..len], b"warm");
     }
     // Now the steady-state flow is published and sends directly through `UdpFastPath`.
-    assert!(fast.try_send(flow, b"fast-tick", generation, &mut frame));
+    assert!(matches!(
+        fast.try_send(flow, b"fast-tick", generation, &mut frame),
+        FastSend::Sent
+    ));
     let (len, _) = upstream.recv_from(&mut recv_buf).unwrap();
     assert_eq!(&recv_buf[..len], b"fast-tick");
     assert_eq!(table.totals().direct_up, 9 * 4 + 9);
     // Stale generation is rejected by fast path.
-    assert!(!fast.try_send(flow, b"stale", generation + 1, &mut frame));
+    assert!(!matches!(
+        fast.try_send(flow, b"stale", generation + 1, &mut frame),
+        FastSend::Sent
+    ));
     stopped.store(true, Ordering::Release);
     udp.shutdown_readers();
 }
@@ -713,7 +733,7 @@ fn multi_queue_runtime_spawns_and_interrupts_every_queue_on_shutdown() {
         }])
         .unwrap(),
     ));
-    let (udp_tx, _udp_rx) = mpsc::sync_channel(UDP_QUEUE);
+    let udp_queue = Arc::new(PriorityQueue::new_udp());
     let (tcp_spawner, _tcp_spawn_rx) = mpsc::sync_channel(MAX_CLIENTS);
     let udp_fast = Arc::new(UdpFastPath::default());
     let udp_pool = Arc::new(BufferPool::default());
@@ -733,7 +753,7 @@ fn multi_queue_runtime_spawns_and_interrupts_every_queue_on_shutdown() {
             ipv4_broadcast: Some(Ipv4Addr::new(192, 0, 2, 3)),
             tcp: Arc::clone(&shared_tcp),
             tcp_spawner: tcp_spawner.clone(),
-            udp: udp_tx.clone(),
+            udp: Arc::clone(&udp_queue),
             udp_fast: Arc::clone(&udp_fast),
             udp_frame: Vec::new(),
             udp_pool: Arc::clone(&udp_pool),

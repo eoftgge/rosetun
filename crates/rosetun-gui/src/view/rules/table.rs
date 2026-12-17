@@ -1290,9 +1290,23 @@ fn rule_value(
             );
         });
     } else {
+        let mut caption_line = state.text(&caption);
+        if rule.target != RuleTarget::Block {
+            match rule.priority {
+                rosetun_config::FlowPriority::High => {
+                    caption_line.push_str(" · ");
+                    caption_line.push_str(&tr!("rule-priority-high-badge"));
+                }
+                rosetun_config::FlowPriority::Low => {
+                    caption_line.push_str(" · ");
+                    caption_line.push_str(&tr!("rule-priority-low-badge"));
+                }
+                rosetun_config::FlowPriority::Normal => {}
+            }
+        }
         ui.add(
             egui::Label::new(
-                RichText::new(state.text(&caption))
+                RichText::new(caption_line)
                     .small()
                     .color(theme::palette().text_dim),
             )

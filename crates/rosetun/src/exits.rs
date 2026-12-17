@@ -169,6 +169,7 @@ pub(crate) mod tests {
             matcher: RuleMatcher::IpCidr("198.51.100.0/24".into()),
             target: RuleTarget::Exit,
             exit: Some(ExitId::new("nl")),
+            priority: rosetun_config::FlowPriority::Normal,
         });
         AppConfig {
             subscriptions: vec![Subscription {

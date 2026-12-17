@@ -96,9 +96,25 @@ pub(crate) enum RulesJob {
     LoadProcesses(u64),
     #[cfg(windows)]
     BrowseExecutable,
-    AddRule(RuleSetId, RuleMatcher, RuleDestination),
-    AddRules(RuleSetId, Vec<RuleMatcher>, RuleDestination),
-    UpdateRule(RuleSetId, RuleId, RuleMatcher, RuleDestination),
+    AddRule(
+        RuleSetId,
+        RuleMatcher,
+        RuleDestination,
+        rosetun_config::FlowPriority,
+    ),
+    AddRules(
+        RuleSetId,
+        Vec<RuleMatcher>,
+        RuleDestination,
+        rosetun_config::FlowPriority,
+    ),
+    UpdateRule(
+        RuleSetId,
+        RuleId,
+        RuleMatcher,
+        RuleDestination,
+        rosetun_config::FlowPriority,
+    ),
     SetRuleTarget(RuleSetId, RuleId, RuleDestination),
     SetRuleEnabled(RuleSetId, RuleId, bool),
     MoveRule(RuleSetId, RuleId, usize),

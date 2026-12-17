@@ -600,6 +600,8 @@ mod tests {
             matcher,
             target,
             exit: exit.map(rosetun_config::ExitId::new),
+
+            priority: rosetun_config::FlowPriority::Normal,
         }
     }
 

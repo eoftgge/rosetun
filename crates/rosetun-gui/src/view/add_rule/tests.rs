@@ -231,8 +231,12 @@ fn the_title_stands_alone_and_the_destination_says_only_through_vpn() {
     let texts: Vec<_> = texts.into_iter().map(|(text, _)| text).collect();
     assert!(texts.contains(&tr!("edit-rule")));
     assert!(texts.contains(&tr!("save")));
-    assert!(!texts.contains(&tr!("section-advanced")));
+    assert!(texts.contains(&tr!("section-advanced")));
     assert!(!texts.contains(&tr!("temporary-only")));
+    dialog.target = RuleDestination::Block;
+    let (_, texts) = shown(&mut dialog, &AppConfig::default(), true, REGULAR);
+    let texts: Vec<_> = texts.into_iter().map(|(text, _)| text).collect();
+    assert!(!texts.contains(&tr!("section-advanced")));
 }
 
 #[test]

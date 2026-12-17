@@ -62,6 +62,7 @@ pub(crate) struct GroupEditorDialog {
     pub(crate) name: String,
     pub(crate) items: Vec<RuleMatcher>,
     pub(crate) target: RuleDestination,
+    pub(crate) priority: rosetun_config::FlowPriority,
     pub(crate) item_kind: GroupItemKind,
     pub(crate) subdomains: bool,
     pub(crate) list: Option<ListId>,
@@ -92,6 +93,7 @@ impl GroupEditorDialog {
             name: String::new(),
             items: Vec::new(),
             target: RuleDestination::Proxy,
+            priority: rosetun_config::FlowPriority::Normal,
             item_kind: GroupItemKind::Address,
             subdomains: true,
             list: None,
@@ -114,6 +116,7 @@ impl GroupEditorDialog {
             name: name.clone(),
             items: items.clone(),
             target: RuleDestination::of(rule),
+            priority: rule.priority,
             item_kind: GroupItemKind::Address,
             subdomains: true,
             list: None,
@@ -389,6 +392,7 @@ impl State {
                         set.id.clone(),
                         matcher,
                         destination,
+                        rosetun_config::FlowPriority::Normal,
                     )));
                 }
             }
@@ -552,6 +556,11 @@ impl State {
                         items: dialog.items.clone(),
                     };
                     let target = dialog.target.clone();
+                    let priority = if target == RuleDestination::Block {
+                        rosetun_config::FlowPriority::Normal
+                    } else {
+                        dialog.priority
+                    };
                     let set_id = dialog.set.clone();
                     let editing = dialog.editing.clone();
                     dialog.error = None;
@@ -560,17 +569,21 @@ impl State {
                             .selected_rules()
                             .and_then(|set| set.rules.iter().find(|rule| rule.id == id))
                             .is_some_and(|current| {
-                                current.matcher == matcher && RuleDestination::of(current) == target
+                                current.matcher == matcher
+                                    && RuleDestination::of(current) == target
+                                    && current.priority == priority
                             });
                         if unchanged {
                             self.rules.screen.group_editor = None;
                             return None;
                         }
                         Job::Rules(crate::state::RulesJob::UpdateRule(
-                            set_id, id, matcher, target,
+                            set_id, id, matcher, target, priority,
                         ))
                     } else {
-                        Job::Rules(crate::state::RulesJob::AddRule(set_id, matcher, target))
+                        Job::Rules(crate::state::RulesJob::AddRule(
+                            set_id, matcher, target, priority,
+                        ))
                     };
                     return self.start_rule_edit(job);
                 }

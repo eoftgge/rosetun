@@ -803,6 +803,8 @@ mod tests {
             matcher: RuleMatcher::Domain(DomainMatch::Exact("example.com".into())),
             target: RuleTarget::Exit,
             exit: Some(ExitId::new("1")),
+
+            priority: rosetun_config::FlowPriority::Normal,
         });
         config.rule_sets.push(set);
         let mut state = State::default();

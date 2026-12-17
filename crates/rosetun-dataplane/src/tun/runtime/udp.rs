@@ -4,13 +4,12 @@ use std::io;
 use std::net::SocketAddr;
 use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use polling::{Events, Poller};
-use rosetun_config::ConnectionNetwork;
+use rosetun_config::{ConnectionNetwork, FlowPriority};
 use rosetun_engine::EngineRoute;
 
 use super::super::packet::{UDP_HEADROOM, udp_reply_in_place};
@@ -20,6 +19,7 @@ use super::{FLOW_TIMEOUT, PACKET_BUDGET, WORKER_STACK_BYTES, target};
 use crate::conntable::{ConnectionMeta, ConnectionTable, Registration};
 use crate::net::UdpPath;
 use crate::poller::PolledUdpPath;
+use crate::priority::{PriorityQueue, RecvError, is_high_active, record_high_activity};
 use crate::sniff::sniff_quic_datagram;
 
 const UDP_IDLE: Duration = Duration::from_secs(60);
@@ -27,7 +27,9 @@ const UDP_REACTOR_TIMEOUT: Duration = Duration::from_millis(250);
 const UDP_SWEEP_INTERVAL: Duration = Duration::from_millis(100);
 pub(super) const UDP_MAPPINGS: usize = 512;
 const UDP_PEERS: usize = 32;
-const UDP_RECV_BUDGET: usize = 32;
+const UDP_RECV_BUDGET_HIGH: usize = 64;
+const UDP_RECV_BUDGET_NORMAL: usize = 32;
+const UDP_RECV_BUDGET_LOW_CONTENDED: usize = 8;
 pub(super) const UDP_FLOW_CACHE_LIMIT: usize = 4096;
 pub(super) const UDP_RECLASSIFY_PACKETS: u8 = 8;
 const UDP_BUFFER_POOL: usize = 64;
@@ -69,6 +71,7 @@ struct UdpSlot {
     peers: Arc<Mutex<HashMap<SocketAddr, Registration>>>,
     received: Arc<AtomicBool>,
     closed: Arc<AtomicBool>,
+    priority: FlowPriority,
 }
 
 enum ReactorCommand {
@@ -186,12 +189,18 @@ struct FastUdpEntry {
     counters: crate::conntable::Counters,
     closed: Arc<AtomicBool>,
     sent: Arc<AtomicBool>,
+    priority: FlowPriority,
+}
+
+pub(super) enum FastSend {
+    Sent,
+    Enqueue(FlowPriority),
 }
 
 /// Lock-free-on-hit table shared between `Pump` (single reader via `try_read`)
 /// and `UdpPump` (writer on cold-path flow setup / sweeps). Lets steady-state
 /// UDP flows (games, QUIC, voice) send directly from `Pump` without copying
-/// into the `BufferPool`, queuing on `mpsc`, or waking a second thread.
+/// into the `BufferPool`, queuing on `PriorityQueue`, or waking a second thread.
 #[derive(Default)]
 pub(super) struct UdpFastPath(RwLock<HashMap<TcpFlow, FastUdpEntry>>);
 
@@ -202,18 +211,21 @@ impl UdpFastPath {
         payload: &[u8],
         generation: u64,
         frame: &mut Vec<u8>,
-    ) -> bool {
+    ) -> FastSend {
         let Ok(guard) = self.0.try_read() else {
-            return false;
+            return FastSend::Enqueue(FlowPriority::Normal);
         };
         let Some(entry) = guard.get(&flow) else {
-            return false;
+            return FastSend::Enqueue(FlowPriority::Normal);
         };
         if entry.generation != generation
             || entry.closed.load(Ordering::Acquire)
             || entry.counters.is_closed()
         {
-            return false;
+            return FastSend::Enqueue(FlowPriority::Normal);
+        }
+        if entry.priority == FlowPriority::Low && is_high_active() {
+            return FastSend::Enqueue(FlowPriority::Low);
         }
         let remote = target(flow.destination);
         if entry
@@ -223,9 +235,12 @@ impl UdpFastPath {
         {
             entry.counters.add_up(payload.len() as u64);
             entry.sent.store(true, Ordering::Release);
-            true
+            if entry.priority == FlowPriority::High {
+                record_high_activity();
+            }
+            FastSend::Sent
         } else {
-            false
+            FastSend::Enqueue(entry.priority)
         }
     }
 
@@ -277,6 +292,7 @@ struct CachedUdpFlow {
     reclassify_budget: u8,
     published: bool,
     route: EngineRoute,
+    priority: FlowPriority,
     process: Option<String>,
     conn_id: String,
 }
@@ -337,31 +353,27 @@ impl UdpPump {
 }
 
 impl UdpPump {
-    pub(super) fn run(&mut self, receiver: &Receiver<Datagram>) {
+    pub(super) fn run(&mut self, queue: &PriorityQueue<Datagram>) {
         crate::thread_priority::boost_dataplane_thread();
         while !self.stopped.load(Ordering::Acquire) {
-            match receiver.recv_timeout(UDP_SWEEP_INTERVAL) {
+            match queue.recv_timeout(UDP_SWEEP_INTERVAL) {
                 Ok(datagram) if !self.stopped.load(Ordering::Acquire) => {
                     let now = Instant::now();
                     self.sweep(now);
                     self.send(&datagram, now);
                     self.pool.put(datagram.payload);
                     for _ in 1..PACKET_BUDGET {
-                        match receiver.try_recv() {
-                            Ok(datagram) if !self.stopped.load(Ordering::Acquire) => {
+                        match queue.try_recv() {
+                            Some(datagram) if !self.stopped.load(Ordering::Acquire) => {
                                 self.send(&datagram, Instant::now());
                                 self.pool.put(datagram.payload);
                             }
-                            Ok(datagram) => {
+                            Some(datagram) => {
                                 self.pool.put(datagram.payload);
                                 self.shutdown_readers();
                                 return;
                             }
-                            Err(mpsc::TryRecvError::Disconnected) => {
-                                self.shutdown_readers();
-                                return;
-                            }
-                            Err(mpsc::TryRecvError::Empty) => break,
+                            None => break,
                         }
                     }
                 }
@@ -369,8 +381,8 @@ impl UdpPump {
                     self.pool.put(datagram.payload);
                     break;
                 }
-                Err(RecvTimeoutError::Disconnected) => break,
-                Err(RecvTimeoutError::Timeout) => {
+                Err(RecvError::Disconnected) => break,
+                Err(RecvError::Timeout) => {
                     self.sweep(Instant::now());
                 }
             }
@@ -448,6 +460,7 @@ impl UdpPump {
                             Some(selected) if selected.meta.route == cached.route => {
                                 cached.domain_known = true;
                                 cached.reclassify_budget = 0;
+                                cached.priority = selected.priority;
                                 self.table.set_host(&cached.conn_id, selected.meta.host);
                             }
                             Some(selected) => {
@@ -472,6 +485,7 @@ impl UdpPump {
                                 counters: cached.counters.clone(),
                                 closed: Arc::clone(&cached.closed),
                                 sent: Arc::clone(&cached.sent),
+                                priority: cached.priority,
                             },
                         );
                     }
@@ -481,6 +495,9 @@ impl UdpPump {
                         .is_ok()
                     {
                         cached.counters.add_up(payload.len() as u64);
+                        if cached.priority == FlowPriority::High {
+                            record_high_activity();
+                        }
                     }
                     return;
                 }
@@ -532,6 +549,7 @@ impl UdpPump {
                     peers: Arc::clone(&peers),
                     received: Arc::clone(&received),
                     closed: Arc::clone(&closed),
+                    priority: selected.priority,
                 });
                 Ok(UdpMapping {
                     id: next_id,
@@ -547,6 +565,7 @@ impl UdpPump {
             return;
         };
         let domain_known = selected.domain_known;
+        let priority = selected.priority;
         let route = selected.meta.route.clone();
         let process = selected.meta.process.clone();
         let registration = {
@@ -568,6 +587,9 @@ impl UdpPump {
             .is_ok()
         {
             registration.add_up(payload.len() as u64);
+            if priority == FlowPriority::High {
+                record_high_activity();
+            }
         }
         let reclassify_budget = if domain_known {
             0
@@ -592,6 +614,7 @@ impl UdpPump {
                     counters: registration.clone(),
                     closed: Arc::clone(&closed),
                     sent: Arc::clone(&sent),
+                    priority,
                 },
             );
         self.flow_cache.insert(
@@ -609,6 +632,7 @@ impl UdpPump {
                 reclassify_budget,
                 published,
                 route,
+                priority,
                 process,
                 conn_id,
             },
@@ -649,6 +673,11 @@ fn run_udp_reactor(
     let mut events =
         Events::with_capacity(const { NonZeroUsize::new(128).expect("non-zero capacity") });
     let mut dead: Vec<usize> = Vec::new();
+    let mut ready_buckets: [Vec<(usize, bool)>; 3] = [
+        Vec::with_capacity(32),
+        Vec::with_capacity(64),
+        Vec::with_capacity(32),
+    ];
     // An IP-based SOCKS5 envelope (10 or 22 bytes) is shorter than the
     // replacement IP/UDP headers. A truncated full read always exceeds MTU.
     let mut response = vec![0; UDP_HEADROOM + mtu + 1];
@@ -664,58 +693,79 @@ fn run_udp_reactor(
             continue;
         }
         dead.clear();
+        for bucket in &mut ready_buckets {
+            bucket.clear();
+        }
         for ev in events.iter() {
             let slot_id = ev.key / 2;
             let is_v6 = ev.key % 2 == 1;
-            let Some(active) = slots.get_mut(&slot_id) else {
+            let Some(active) = slots.get(&slot_id) else {
                 continue;
             };
-            if active.slot.closed.load(Ordering::Acquire) {
-                dead.push(slot_id);
-                continue;
-            }
-            let mut failed = false;
-            for _ in 0..UDP_RECV_BUDGET {
-                match active
-                    .polled
-                    .path()
-                    .recv_ready(is_v6, &mut response[UDP_HEADROOM..])
-                {
-                    Ok(Some((remote, payload))) => {
-                        deliver_udp_datagram(
-                            &active.slot,
-                            &mut active.last_peer,
-                            remote,
-                            &mut response[..UDP_HEADROOM + payload.end],
-                            payload.len(),
-                            &delivery,
-                        );
-                    }
-                    Ok(None) => continue,
-                    Err(error)
-                        if matches!(
-                            error.kind(),
-                            io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
-                        ) =>
+            ready_buckets[active.slot.priority.index()].push((slot_id, is_v6));
+        }
+        let high_active = is_high_active();
+        for (class, bucket) in ready_buckets.iter().enumerate() {
+            let budget = match class {
+                0 => UDP_RECV_BUDGET_HIGH,
+                1 => UDP_RECV_BUDGET_NORMAL,
+                _ if high_active => UDP_RECV_BUDGET_LOW_CONTENDED,
+                _ => UDP_RECV_BUDGET_NORMAL,
+            };
+            for &(slot_id, is_v6) in bucket {
+                let Some(active) = slots.get_mut(&slot_id) else {
+                    continue;
+                };
+                if active.slot.closed.load(Ordering::Acquire) {
+                    dead.push(slot_id);
+                    continue;
+                }
+                let mut failed = false;
+                for _ in 0..budget {
+                    match active
+                        .polled
+                        .path()
+                        .recv_ready(is_v6, &mut response[UDP_HEADROOM..])
                     {
-                        break;
-                    }
-                    Err(error)
-                        if matches!(
-                            error.kind(),
-                            io::ErrorKind::Interrupted | io::ErrorKind::ConnectionReset
-                        ) || error.raw_os_error() == Some(10040) =>
-                    {
-                        continue;
-                    }
-                    Err(_) => {
-                        failed = true;
-                        break;
+                        Ok(Some((remote, payload))) => {
+                            if active.slot.priority == FlowPriority::High {
+                                record_high_activity();
+                            }
+                            deliver_udp_datagram(
+                                &active.slot,
+                                &mut active.last_peer,
+                                remote,
+                                &mut response[..UDP_HEADROOM + payload.end],
+                                payload.len(),
+                                &delivery,
+                            );
+                        }
+                        Ok(None) => continue,
+                        Err(error)
+                            if matches!(
+                                error.kind(),
+                                io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                            ) =>
+                        {
+                            break;
+                        }
+                        Err(error)
+                            if matches!(
+                                error.kind(),
+                                io::ErrorKind::Interrupted | io::ErrorKind::ConnectionReset
+                            ) || error.raw_os_error() == Some(10040) =>
+                        {
+                            continue;
+                        }
+                        Err(_) => {
+                            failed = true;
+                            break;
+                        }
                     }
                 }
-            }
-            if failed || active.polled.rearm(is_v6).is_err() {
-                dead.push(slot_id);
+                if failed || active.polled.rearm(is_v6).is_err() {
+                    dead.push(slot_id);
+                }
             }
         }
         for slot_id in dead.drain(..) {

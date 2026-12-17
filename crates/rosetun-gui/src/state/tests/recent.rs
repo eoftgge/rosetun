@@ -216,6 +216,8 @@ fn a_site_with_a_rule_in_the_set_is_marked() {
         matcher: RuleMatcher::Domain(DomainMatch::Suffix("example.com".into())),
         target: RuleTarget::Proxy,
         exit: None,
+
+        priority: rosetun_config::FlowPriority::Normal,
     });
     state.session.temporary_rules.push(Rule {
         id: RuleId::new("temporary"),
@@ -223,6 +225,8 @@ fn a_site_with_a_rule_in_the_set_is_marked() {
         matcher: RuleMatcher::IpCidr("198.51.100.7/32".into()),
         target: RuleTarget::Proxy,
         exit: None,
+
+        priority: rosetun_config::FlowPriority::Normal,
     });
     state.take_connections(100);
     state.reduce(answer(
@@ -277,6 +281,8 @@ fn without_a_tunnel_an_answer_or_a_new_rule_there_are_no_recent_sites() {
                 matcher: RuleMatcher::Domain(DomainMatch::Exact("example.org".into())),
                 target: RuleTarget::Proxy,
                 exit: None,
+
+                priority: rosetun_config::FlowPriority::Normal,
             },
         )
         .unwrap(),

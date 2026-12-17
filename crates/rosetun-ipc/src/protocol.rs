@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use std::fmt::Formatter;
 use std::time::Duration;
 
-pub const PROTOCOL_VERSION: u32 = 31;
+pub const PROTOCOL_VERSION: u32 = 32;
 const LOCAL_PROXY_PORT_BUSY: &str = "another program holds the local proxy port ";
 const TUNNEL_ADDRESS_IN_USE: &str = "the tunnel address is still held by the previous session";
 
@@ -959,7 +959,7 @@ mod tests {
             serde_json::to_string(&super::ErrorCode::AccessDenied).unwrap(),
             "\"access_denied\""
         );
-        assert_eq!(super::PROTOCOL_VERSION, 31);
+        assert_eq!(super::PROTOCOL_VERSION, 32);
         assert_eq!(
             serde_json::to_string(&Request::OpenNetwork).unwrap(),
             "\"open_network\""
@@ -1109,6 +1109,7 @@ mod tests {
             matcher: RuleMatcher::IpCidr("192.0.2.0/24".to_owned()),
             target: RuleTarget::Block,
             exit: None,
+            priority: rosetun_config::FlowPriority::Normal,
         });
 
         AppConfig {
@@ -1172,6 +1173,7 @@ mod tests {
                 matcher: RuleTemplate::Youtube.to_group("YouTube"),
                 target: RuleTarget::Exit,
                 exit: Some(id),
+                priority: rosetun_config::FlowPriority::Normal,
             });
         }
         assert!(matches!(
@@ -1208,6 +1210,7 @@ mod tests {
             matcher: RuleTemplate::Youtube.to_group("YouTube"),
             target: RuleTarget::Exit,
             exit: Some(child.clone()),
+            priority: rosetun_config::FlowPriority::Normal,
         };
         let request = ConnectRequest::for_apply(&config, None, vec![rule.clone()]).unwrap();
         assert_eq!(request.extra_nodes.len(), 2);
@@ -1245,6 +1248,7 @@ mod tests {
             matcher: RuleTemplate::Youtube.to_group("YouTube"),
             target: RuleTarget::Exit,
             exit: Some(exit_id.clone()),
+            priority: rosetun_config::FlowPriority::Normal,
         });
         assert!(config.validate().is_ok());
 
@@ -1270,6 +1274,7 @@ mod tests {
             matcher: RuleMatcher::IpCidr("198.51.100.0/24".into()),
             target: RuleTarget::Exit,
             exit: Some(exit_id),
+            priority: rosetun_config::FlowPriority::Normal,
         };
         let applied = ConnectRequest::for_apply(&config, None, vec![temporary]).unwrap();
         assert_eq!(applied.temporary_rules[0].target, RuleTarget::Block);
@@ -1298,6 +1303,7 @@ mod tests {
             matcher: RuleMatcher::IpCidr("198.51.100.0/24".into()),
             target: RuleTarget::Exit,
             exit: Some(exit.clone()),
+            priority: rosetun_config::FlowPriority::Normal,
         };
         config.rule_sets[0].rules.push(rule.clone());
         config.rule_sets[0].rules.push(Rule {
@@ -1343,6 +1349,7 @@ mod tests {
             matcher: RuleMatcher::IpCidr("203.0.113.0/24".into()),
             target: RuleTarget::Exit,
             exit: Some(exit.clone()),
+            priority: rosetun_config::FlowPriority::Normal,
         });
         let mut first = config.subscriptions[0].nodes[0].clone();
         first.id = NodeId::new("gb-first");
@@ -1403,6 +1410,7 @@ mod tests {
             matcher: RuleMatcher::IpCidr("203.0.113.0/24".into()),
             target: RuleTarget::Exit,
             exit: Some(exit),
+            priority: rosetun_config::FlowPriority::Normal,
         };
         config.rule_sets[0].rules.push(rule.clone());
         let request = ConnectRequest::for_apply(&config, None, vec![rule]).unwrap();
@@ -1471,6 +1479,7 @@ mod tests {
             matcher: RuleMatcher::IpCidr("198.51.100.0/24".to_owned()),
             target: RuleTarget::Direct,
             exit: None,
+            priority: rosetun_config::FlowPriority::Normal,
         };
 
         let request = ConnectRequest::for_apply(&config, None, vec![temporary.clone()]).unwrap();
@@ -1581,6 +1590,7 @@ mod tests {
             matcher: RuleTemplate::Torrents.to_group("Torrents"),
             target: RuleTarget::Block,
             exit: None,
+            priority: rosetun_config::FlowPriority::Normal,
         };
         config.rule_sets[0].rules.insert(0, group.clone());
         let request = ConnectRequest::from_config(&config).unwrap();
@@ -1665,6 +1675,7 @@ mod tests {
                 matcher: RuleMatcher::IpCidr("198.51.100.0/24".into()),
                 target: RuleTarget::Direct,
                 exit: None,
+                priority: rosetun_config::FlowPriority::Normal,
             },
             Rule {
                 id: RuleId::new("second"),
@@ -1672,6 +1683,7 @@ mod tests {
                 matcher: RuleMatcher::IpCidr("203.0.113.0/24".into()),
                 target: RuleTarget::Block,
                 exit: None,
+                priority: rosetun_config::FlowPriority::Normal,
             },
         ];
         let base = request.rule_set.clone();
@@ -1696,6 +1708,7 @@ mod tests {
             )),
             target: RuleTarget::Direct,
             exit: None,
+            priority: rosetun_config::FlowPriority::Normal,
         });
         for debug in [
             format!("{request:?}"),

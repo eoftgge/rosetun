@@ -110,6 +110,7 @@ fn sing_box_check_accepts_the_delay_entry_and_its_rules() {
         matcher: RuleMatcher::Domain(rosetun_config::DomainMatch::Suffix("example.com".into())),
         target: RuleTarget::Exit,
         exit: Some(last.clone()),
+        priority: rosetun_config::FlowPriority::Normal,
     });
     let mut settings = Settings {
         dns: DnsSettings {
@@ -192,6 +193,7 @@ fn sing_box_check_validates_local_rule_set_config() {
         },
         target: RuleTarget::Block,
         exit: None,
+        priority: rosetun_config::FlowPriority::Normal,
     });
     let node = example_node();
     let mut settings = Settings {

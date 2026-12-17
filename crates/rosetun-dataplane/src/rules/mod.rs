@@ -58,7 +58,8 @@ use std::fmt;
 use std::net::IpAddr;
 
 use rosetun_config::{
-    DomainMatch, ExitId, ProcessMatch, RuleId, RuleMatcher, RuleSet, RuleTarget, list_tag,
+    DomainMatch, ExitId, FlowPriority, ProcessMatch, RuleId, RuleMatcher, RuleSet, RuleTarget,
+    list_tag,
 };
 
 use crate::net::Resolve;
@@ -188,6 +189,7 @@ impl Route {
 pub struct Decision {
     pub route: Route,
     pub reason: Reason,
+    pub priority: FlowPriority,
 }
 
 /// Why [`RuleEngine::decide`] picked a [`Route`].
@@ -258,6 +260,7 @@ struct CompiledRule {
     id: RuleId,
     temporary: bool,
     route: Route,
+    priority: FlowPriority,
     matcher: CompiledMatcher,
 }
 
@@ -339,10 +342,17 @@ impl RuleEngine {
                     CompiledMatcher::List(idx)
                 }
             };
+            let route = Route::of(rule.target, rule.exit.as_ref());
+            let priority = if matches!(route, Route::Block) {
+                FlowPriority::Normal
+            } else {
+                rule.priority
+            };
             compiled_rules.push(CompiledRule {
                 id: rule.id.clone(),
                 temporary: index < plan.temporary_count,
-                route: Route::of(rule.target, rule.exit.as_ref()),
+                route,
+                priority,
                 matcher,
             });
         }
@@ -390,6 +400,7 @@ impl RuleEngine {
             return Decision {
                 route: Route::Direct,
                 reason: Reason::LocalNetwork,
+                priority: FlowPriority::Normal,
             };
         }
 
@@ -401,6 +412,7 @@ impl RuleEngine {
                         id: rule.id.clone(),
                         temporary: rule.temporary,
                     },
+                    priority: rule.priority,
                 };
             }
         }
@@ -416,12 +428,14 @@ impl RuleEngine {
             return Decision {
                 route: Route::Direct,
                 reason: Reason::PrivateNetwork,
+                priority: FlowPriority::Normal,
             };
         }
 
         Decision {
             route: self.default_route.clone(),
             reason: Reason::Default,
+            priority: FlowPriority::Normal,
         }
     }
 
@@ -633,6 +647,7 @@ mod tests {
             matcher,
             target,
             exit: None,
+            priority: FlowPriority::Normal,
         }
     }
 
@@ -733,6 +748,7 @@ mod tests {
                     id: RuleId::new("list-cidr"),
                     temporary: false,
                 },
+                priority: FlowPriority::Normal,
             }
         );
         assert_eq!(resolver.calls(), 1);
@@ -752,6 +768,7 @@ mod tests {
             Decision {
                 route: Route::Proxy,
                 reason: Reason::Default,
+                priority: FlowPriority::Normal,
             }
         );
         assert_eq!(failing.calls(), 1);
@@ -782,6 +799,7 @@ mod tests {
             Decision {
                 route: Route::Direct,
                 reason: Reason::PrivateNetwork,
+                priority: FlowPriority::Normal,
             }
         );
         assert_eq!(resolver.calls(), 1);
@@ -798,6 +816,7 @@ mod tests {
                 matcher: RuleMatcher::Domain(DomainMatch::Exact("example.com".into())),
                 target: RuleTarget::Block,
                 exit: None,
+                priority: FlowPriority::Normal,
             },
             Rule {
                 id: RuleId::new("absent-exit"),
@@ -805,6 +824,7 @@ mod tests {
                 matcher: RuleMatcher::Domain(DomainMatch::Exact("example.com".into())),
                 target: RuleTarget::Exit,
                 exit: Some(absent),
+                priority: FlowPriority::Normal,
             },
             make_rule(
                 "missing-list",
@@ -820,6 +840,7 @@ mod tests {
                 matcher: RuleMatcher::Domain(DomainMatch::Exact("example.com".into())),
                 target: RuleTarget::Exit,
                 exit: Some(present.clone()),
+                priority: FlowPriority::High,
             },
         ]);
         rule_plan.exits = vec![present.clone()];
@@ -842,6 +863,7 @@ mod tests {
                     id: RuleId::new("present-exit"),
                     temporary: false,
                 },
+                priority: FlowPriority::High,
             }
         );
     }

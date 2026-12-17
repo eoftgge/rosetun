@@ -1762,6 +1762,8 @@ fn system_proxy_mode_is_blocked_while_program_rules_are_enabled() {
         matcher: RuleMatcher::Process(ProcessMatch::Name("app.exe".into())),
         target: RuleTarget::Direct,
         exit: None,
+
+        priority: rosetun_config::FlowPriority::Normal,
     });
     assert!(!state.system_proxy_blocked_by_rules());
 
@@ -1774,6 +1776,8 @@ fn system_proxy_mode_is_blocked_while_program_rules_are_enabled() {
         },
         target: RuleTarget::Direct,
         exit: None,
+
+        priority: rosetun_config::FlowPriority::Normal,
     });
     assert!(state.system_proxy_blocked_by_rules());
     assert!(

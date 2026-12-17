@@ -24,7 +24,7 @@ use rosetun_engine::{EngineRoute, TrafficProbe};
 use active_tcp::ActiveTcpConnector;
 use dns_queue::DnsQueue;
 pub use policy::{ProcessLookup, TunnelPolicy};
-use udp::{BufferPool, Datagram, UDP_MAPPINGS, UdpFastPath, UdpPump};
+use udp::{BufferPool, Datagram, FastSend, UDP_MAPPINGS, UdpFastPath, UdpPump};
 
 use super::mixed::TcpAction;
 use super::packet::{MAX_TCP_RST_PACKET, tcp_rst_reply, udp_reply_into};
@@ -35,6 +35,7 @@ use super::{
 use crate::conntable::ConnectionTable;
 use crate::dns::DnsService;
 use crate::net::{Host, Target};
+use crate::priority::{PriorityQueue, PushError};
 use crate::proxy::relay::{relay as native_relay, with_handoff_guard};
 use crate::proxy::server::Clients;
 use crate::sniff::SniffLimits;
@@ -45,7 +46,6 @@ use crate::sniff::sniff_stream_ready as native_sniff;
 
 const PUMP_INTERVAL: Duration = Duration::from_millis(5);
 const FLOW_TIMEOUT: Duration = Duration::from_secs(5);
-const UDP_QUEUE: usize = 512;
 const WORKER_STACK_BYTES: usize = 256 * 1024;
 const MAX_CLIENTS: usize = 512;
 const DNS_WORKERS: usize = 4;
@@ -96,7 +96,7 @@ struct Pump {
     ipv4_broadcast: Option<Ipv4Addr>,
     tcp: Arc<Mutex<MixedTcp>>,
     tcp_spawner: SyncSender<PendingTcpWorker>,
-    udp: SyncSender<Datagram>,
+    udp: Arc<PriorityQueue<Datagram>>,
     udp_fast: Arc<UdpFastPath>,
     udp_frame: Vec<u8>,
     udp_pool: Arc<BufferPool>,
@@ -156,6 +156,7 @@ pub struct TunnelRuntime {
     tcp_spawn_thread: Option<JoinHandle<()>>,
     dns_queue: Arc<DnsQueue>,
     dns_threads: Vec<JoinHandle<()>>,
+    udp_queue: Arc<PriorityQueue<Datagram>>,
     udp_thread: Option<JoinHandle<()>>,
     clients: Arc<Clients>,
     redirects: Vec<TcpRedirect>,
@@ -215,6 +216,7 @@ impl TunnelRuntime {
             tcp_spawn_thread: None,
             dns_queue: Arc::new(DnsQueue::new(DNS_QUEUE_CAPACITY)),
             dns_threads: Vec::new(),
+            udp_queue: Arc::new(PriorityQueue::new_udp()),
             udp_thread: None,
             clients: Arc::new(Clients::default()),
             redirects,
@@ -299,8 +301,8 @@ impl TunnelRuntime {
         fast: Arc<UdpFastPath>,
         pool: Arc<BufferPool>,
         mtu: usize,
-    ) -> io::Result<SyncSender<Datagram>> {
-        let (sender, receiver) = mpsc::sync_channel(UDP_QUEUE);
+    ) -> io::Result<Arc<PriorityQueue<Datagram>>> {
+        let udp = Arc::new(PriorityQueue::new_udp());
         let mut pump = UdpPump::new(
             device,
             Arc::clone(policy),
@@ -311,13 +313,15 @@ impl TunnelRuntime {
             Arc::clone(&self.stopped),
             mtu,
         )?;
+        let worker_queue = Arc::clone(&udp);
         self.udp_thread = Some(
             thread::Builder::new()
                 .name("rosetun-tun-udp".into())
                 .stack_size(WORKER_STACK_BYTES)
-                .spawn(move || pump.run(&receiver))?,
+                .spawn(move || pump.run(&worker_queue))?,
         );
-        Ok(sender)
+        self.udp_queue = Arc::clone(&udp);
+        Ok(udp)
     }
 
     fn start_dns_workers(&mut self, dns: &Arc<DnsService>, mtu: usize) -> io::Result<()> {
@@ -389,6 +393,7 @@ impl TunnelRuntime {
         self.table.shutdown();
         self.stopped.store(true, Ordering::Release);
         self.dns_queue.shutdown();
+        self.udp_queue.close();
         let mut interrupted = Ok(());
         for queue in &self.queues {
             if let Err(error) = queue.interrupt()
@@ -655,26 +660,32 @@ impl Pump {
             return;
         }
         // Steady-state UDP flows send directly from `Pump` without copying or
-        // waking `UdpPump`; cold-path flows fall through to the worker queue.
-        if self
-            .udp_fast
-            .try_send(flow, payload, self.policy.generation(), &mut self.udp_frame)
-        {
-            return;
-        }
+        // waking `UdpPump`; cold-path or contended Low flows go to the priority queue.
+        let priority = match self.udp_fast.try_send(
+            flow,
+            payload,
+            self.policy.generation(),
+            &mut self.udp_frame,
+        ) {
+            FastSend::Sent => return,
+            FastSend::Enqueue(priority) => priority,
+        };
         // Opening a SOCKS association, looking up processes, and resolving
         // rule addresses can block. The device reader only queues a datagram.
         let buffered = self.udp_pool.take(payload);
-        let dropped = match self.udp.try_send(Datagram {
-            flow,
-            payload: buffered,
-        }) {
+        let dropped = match self.udp.try_push(
+            priority,
+            Datagram {
+                flow,
+                payload: buffered,
+            },
+        ) {
             Ok(()) => return,
-            Err(mpsc::TrySendError::Full(datagram)) => {
+            Err(PushError::Full(datagram)) => {
                 self.counters.udp_queue_full += 1;
                 datagram
             }
-            Err(mpsc::TrySendError::Disconnected(datagram)) => {
+            Err(PushError::Disconnected(datagram)) => {
                 self.counters.udp_queue_disconnected += 1;
                 datagram
             }
@@ -812,10 +823,11 @@ fn tunnel_tcp(
             "native direct TCP connected"
         );
     }
+    let priority = selected.priority;
     #[cfg(windows)]
     let guard = (guard, receive_buffers::tune(&stream, &upstream));
     with_handoff_guard(guard, || {
-        native_relay(stream, upstream, registration, sniffed.buffered);
+        native_relay(stream, upstream, registration, sniffed.buffered, priority);
     });
     Ok(())
 }

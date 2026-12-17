@@ -9,6 +9,30 @@ pub const RULE_GROUP_NAME_LIMIT: usize = 64;
 /// Maximum number of conditions inside a single rule group.
 pub const MAX_GROUP_ITEMS: usize = 256;
 
+/// Traffic scheduling priority applied to flows matched by a rule.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, Serialize, Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum FlowPriority {
+    High = 0,
+    #[default]
+    Normal = 1,
+    Low = 2,
+}
+
+impl FlowPriority {
+    pub const ALL: [Self; 3] = [Self::High, Self::Normal, Self::Low];
+
+    pub const fn is_normal(&self) -> bool {
+        matches!(self, Self::Normal)
+    }
+
+    pub const fn index(self) -> usize {
+        self as usize
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Rule {
     pub id: RuleId,
@@ -18,6 +42,8 @@ pub struct Rule {
     pub target: RuleTarget,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exit: Option<ExitId>,
+    #[serde(default, skip_serializing_if = "FlowPriority::is_normal")]
+    pub priority: FlowPriority,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -412,6 +438,7 @@ mod tests {
             matcher: RuleMatcher::Domain(DomainMatch::Exact("a.example".into())),
             target: RuleTarget::Block,
             exit: None,
+            priority: FlowPriority::Normal,
         };
         let group = Rule {
             id: RuleId::new("group"),
@@ -419,6 +446,7 @@ mod tests {
             matcher: RuleTemplate::Torrents.to_group("Torrents"),
             target: RuleTarget::Exit,
             exit: Some(ExitId::new("selected")),
+            priority: FlowPriority::Low,
         };
         let after = Rule {
             id: RuleId::new("b"),
@@ -426,6 +454,7 @@ mod tests {
             matcher: RuleMatcher::Process(ProcessMatch::Name("b.exe".into())),
             target: RuleTarget::Direct,
             exit: None,
+            priority: FlowPriority::High,
         };
         set.rules = vec![before.clone(), group.clone(), after.clone()];
         let expanded = set.with_groups_expanded();
@@ -444,6 +473,7 @@ mod tests {
             assert!(!rule.enabled);
             assert_eq!(rule.target, RuleTarget::Exit);
             assert_eq!(rule.exit, group.exit);
+            assert_eq!(rule.priority, FlowPriority::Low);
             assert_eq!(rule.matcher, matcher);
         }
         assert_eq!(set.rules[1], group);
@@ -462,6 +492,7 @@ mod tests {
             matcher: RuleMatcher::IpCidr("10.0.0.0/8".into()),
             target: RuleTarget::Block,
             exit: None,
+            priority: FlowPriority::Normal,
         });
         assert_eq!(set.with_groups_expanded(), set);
     }

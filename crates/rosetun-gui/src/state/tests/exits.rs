@@ -22,6 +22,8 @@ fn exit_rule(id: &str, exit: &str) -> Rule {
         matcher: RuleMatcher::Domain(DomainMatch::Exact(format!("{id}.example.com"))),
         target: RuleTarget::Exit,
         exit: Some(ExitId::new(exit)),
+
+        priority: rosetun_config::FlowPriority::Normal,
     }
 }
 

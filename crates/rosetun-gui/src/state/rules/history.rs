@@ -160,7 +160,7 @@ impl State {
             Job::Rules(crate::state::RulesJob::DeleteRuleSet(id)) => {
                 (Some(id), true, Some(UndoNotice::SetDeleted))
             }
-            Job::Rules(crate::state::RulesJob::AddRules(_, _, _))
+            Job::Rules(crate::state::RulesJob::AddRules(_, _, _, _))
                 if self.session.keep_temporary.is_some() =>
             {
                 return;
@@ -168,9 +168,9 @@ impl State {
             Job::Rules(
                 crate::state::RulesJob::RenameRuleSet(id, _)
                 | crate::state::RulesJob::SetDefaultTarget(id, _)
-                | crate::state::RulesJob::AddRule(id, _, _)
-                | crate::state::RulesJob::AddRules(id, _, _)
-                | crate::state::RulesJob::UpdateRule(id, _, _, _)
+                | crate::state::RulesJob::AddRule(id, _, _, _)
+                | crate::state::RulesJob::AddRules(id, _, _, _)
+                | crate::state::RulesJob::UpdateRule(id, _, _, _, _)
                 | crate::state::RulesJob::SetRuleTarget(id, _, _)
                 | crate::state::RulesJob::SetRuleEnabled(id, _, _)
                 | crate::state::RulesJob::MoveRule(id, _, _)

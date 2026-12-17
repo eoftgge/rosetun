@@ -11,6 +11,8 @@ fn rule(id: &str, matcher: RuleMatcher) -> Rule {
         matcher,
         target: RuleTarget::Direct,
         exit: None,
+
+        priority: rosetun_config::FlowPriority::Normal,
     }
 }
 

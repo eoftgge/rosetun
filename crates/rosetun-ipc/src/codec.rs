@@ -120,6 +120,7 @@ mod tests {
                     matcher: RuleMatcher::Domain(DomainMatch::Exact("example.com".into())),
                     target: RuleTarget::Direct,
                     exit: None,
+                    priority: rosetun_config::FlowPriority::High,
                 }],
                 lists: Vec::new(),
                 settings: Settings::default(),
@@ -144,6 +145,7 @@ mod tests {
                 matcher: RuleMatcher::IpCidr("192.0.2.0/24".into()),
                 target: RuleTarget::Block,
                 exit: None,
+                priority: rosetun_config::FlowPriority::Normal,
             }]),
         };
         assert_eq!(roundtrip(&response), response);

@@ -404,7 +404,8 @@ fn disconnect_resets_the_open_rule_dialog_to_permanent() {
         Some(Job::Rules(RulesJob::AddRules(
             _,
             _,
-            RuleDestination::Direct
+            RuleDestination::Direct,
+            _
         )))
     ));
 }
@@ -537,7 +538,7 @@ fn keeping_temporary_rule_saves_first_then_applies_without_the_overlay() {
     state.rules.screen.selected_set = Some(RuleSetId::new("1"));
     assert!(matches!(
         state.act(Action::Session(SessionAction::KeepTemporary(rule.id.clone()))),
-        Some(Job::Rules(RulesJob::AddRules(set, matchers, RuleDestination::Direct)))
+        Some(Job::Rules(RulesJob::AddRules(set, matchers, RuleDestination::Direct, _)))
             if set == RuleSetId::new("1") && matchers == vec![rule.matcher.clone()]
     ));
     assert!(state.take_keep_apply().is_none());
@@ -574,7 +575,7 @@ fn keep_failure_leaves_temporary_rule_in_place() {
         state.act(Action::Session(SessionAction::KeepTemporary(
             rule.id.clone()
         ))),
-        Some(Job::Rules(RulesJob::AddRules(_, _, _)))
+        Some(Job::Rules(RulesJob::AddRules(_, _, _, _)))
     ));
     state.reduce(WorkerEvent::Rules(crate::worker::RulesEvent::AddRules(
         Err(RuleSetError::DuplicateRule),
@@ -772,6 +773,8 @@ fn country_exit_uses_check_results_but_keeps_its_session_node() {
         matcher: RuleMatcher::IpCidr("203.0.113.0/24".into()),
         target: RuleTarget::Exit,
         exit: Some(exit),
+
+        priority: rosetun_config::FlowPriority::Normal,
     });
     state.config.rule_sets.push(set);
     state.config.active_rule_set = Some(RuleSetId::new("exits"));
@@ -1685,6 +1688,8 @@ fn can_show_apply_stays_true_while_apply_is_in_flight() {
         matcher: RuleMatcher::Domain(DomainMatch::Exact("example.org".into())),
         target: RuleTarget::Direct,
         exit: None,
+
+        priority: rosetun_config::FlowPriority::Normal,
     });
     assert!(state.pending_reconnect(SessionPart::Rules));
     assert!(state.can_show_apply());

@@ -464,11 +464,38 @@ fn same_matcher(a: &RuleMatcher, b: &RuleMatcher, names_ignore_case: bool) -> bo
     }
 }
 
+fn normalized_priority(
+    target: RuleTarget,
+    priority: rosetun_config::FlowPriority,
+) -> rosetun_config::FlowPriority {
+    if target == RuleTarget::Block {
+        rosetun_config::FlowPriority::Normal
+    } else {
+        priority
+    }
+}
+
 pub fn add_rule(
     store: &Store,
     set: &RuleSetId,
     matcher: RuleMatcher,
     destination: &RuleDestination,
+) -> Result<Rule, RuleSetError> {
+    add_rule_with_priority(
+        store,
+        set,
+        matcher,
+        destination,
+        rosetun_config::FlowPriority::Normal,
+    )
+}
+
+pub fn add_rule_with_priority(
+    store: &Store,
+    set: &RuleSetId,
+    matcher: RuleMatcher,
+    destination: &RuleDestination,
+    priority: rosetun_config::FlowPriority,
 ) -> Result<Rule, RuleSetError> {
     store.modify(|config| {
         let matcher = prepare_matcher(config, matcher)?;
@@ -488,6 +515,7 @@ pub fn add_rule(
             matcher,
             target,
             exit,
+            priority: normalized_priority(target, priority),
         };
         set.rules.insert(0, rule.clone());
         Ok(rule)
@@ -507,6 +535,22 @@ pub fn add_rules(
     matchers: Vec<RuleMatcher>,
     destination: &RuleDestination,
 ) -> Result<AddedRules, RuleSetError> {
+    add_rules_with_priority(
+        store,
+        set,
+        matchers,
+        destination,
+        rosetun_config::FlowPriority::Normal,
+    )
+}
+
+pub fn add_rules_with_priority(
+    store: &Store,
+    set: &RuleSetId,
+    matchers: Vec<RuleMatcher>,
+    destination: &RuleDestination,
+    priority: rosetun_config::FlowPriority,
+) -> Result<AddedRules, RuleSetError> {
     if matchers.is_empty() {
         return Ok(AddedRules {
             added: Vec::new(),
@@ -519,6 +563,7 @@ pub fn add_rules(
             prepared.push(prepare_matcher(config, matcher)?);
         }
         let (target, exit) = destination_in(config, destination)?;
+        let priority = normalized_priority(target, priority);
         let set = rule_set_mut(config, set)?;
         let mut added = Vec::new();
         let mut skipped = 0;
@@ -544,6 +589,7 @@ pub fn add_rules(
                 matcher,
                 target,
                 exit: exit.clone(),
+                priority,
             });
         }
         if added.is_empty() {
@@ -561,9 +607,24 @@ pub fn temporary_rules(
     matchers: Vec<RuleMatcher>,
     destination: &RuleDestination,
 ) -> Result<AddedRules, RuleSetError> {
+    temporary_rules_with_priority(
+        existing,
+        matchers,
+        destination,
+        rosetun_config::FlowPriority::Normal,
+    )
+}
+
+pub fn temporary_rules_with_priority(
+    existing: &[Rule],
+    matchers: Vec<RuleMatcher>,
+    destination: &RuleDestination,
+    priority: rosetun_config::FlowPriority,
+) -> Result<AddedRules, RuleSetError> {
     let (target, exit) = destination
         .settled()
         .ok_or(RuleSetError::Exit(ExitError::NotFound))?;
+    let priority = normalized_priority(target, priority);
     let mut added = Vec::new();
     let mut skipped = 0;
     let mut candidate = 1_u64;
@@ -593,6 +654,7 @@ pub fn temporary_rules(
             matcher,
             target,
             exit: exit.clone(),
+            priority,
         });
     }
     Ok(AddedRules { added, skipped })
@@ -623,6 +685,38 @@ pub fn update_rule(
         existing.matcher = matcher;
         existing.target = target;
         existing.exit = exit;
+        existing.priority = normalized_priority(target, existing.priority);
+        Ok(())
+    })
+}
+
+/// Replaces a rule's matcher, target, and priority, keeping its id, position and enabled flag.
+pub fn update_rule_with_priority(
+    store: &Store,
+    set: &RuleSetId,
+    rule: &RuleId,
+    matcher: RuleMatcher,
+    destination: &RuleDestination,
+    priority: rosetun_config::FlowPriority,
+) -> Result<(), RuleSetError> {
+    store.modify(|config| {
+        let matcher = prepare_matcher(config, matcher)?;
+        let rules = &rule_set_mut(config, set)?.rules;
+        if !rules.iter().any(|item| &item.id == rule) {
+            return Err(RuleSetError::RuleNotFound);
+        }
+        if rules
+            .iter()
+            .any(|item| &item.id != rule && same_matcher(&item.matcher, &matcher, cfg!(windows)))
+        {
+            return Err(RuleSetError::DuplicateRule);
+        }
+        let (target, exit) = destination_in(config, destination)?;
+        let existing = rule_mut(rule_set_mut(config, set)?, rule)?;
+        existing.matcher = matcher;
+        existing.target = target;
+        existing.exit = exit;
+        existing.priority = normalized_priority(target, priority);
         Ok(())
     })
 }
@@ -639,6 +733,20 @@ pub fn set_rule_target(
         let existing = rule_mut(rule_set_mut(config, set)?, rule)?;
         existing.target = target;
         existing.exit = exit;
+        existing.priority = normalized_priority(target, existing.priority);
+        Ok(())
+    })
+}
+
+pub fn set_rule_priority(
+    store: &Store,
+    set: &RuleSetId,
+    rule: &RuleId,
+    priority: rosetun_config::FlowPriority,
+) -> Result<(), RuleSetError> {
+    store.modify(|config| {
+        let existing = rule_mut(rule_set_mut(config, set)?, rule)?;
+        existing.priority = normalized_priority(existing.target, priority);
         Ok(())
     })
 }
@@ -818,6 +926,7 @@ pub fn group_rules(
             matcher,
             target,
             exit,
+            priority: rosetun_config::FlowPriority::Normal,
         };
         let index = insert_at.min(set.rules.len());
         set.rules.insert(index, group.clone());
@@ -948,6 +1057,7 @@ pub fn ungroup_rule(
                 matcher,
                 target: removed.target,
                 exit: removed.exit.clone(),
+                priority: removed.priority,
             });
         }
         set.rules.splice(index..index, expanded.iter().cloned());

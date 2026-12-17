@@ -11,6 +11,7 @@ fn apply_temporary_rule_precedes_base_and_survives_supervisor_restart() {
         matcher: RuleMatcher::Domain(DomainMatch::Exact("example.com".to_owned())),
         target: RuleTarget::Block,
         exit: None,
+        priority: rosetun_config::FlowPriority::Normal,
     };
     request.rule_set.rules.push(base.clone());
     helper.connect(&request).expect("connect");
@@ -341,6 +342,7 @@ fn invalid_extra_nodes_are_rejected_before_connect_and_apply() {
         matcher: RuleMatcher::IpCidr("192.0.2.0/24".into()),
         target: RuleTarget::Exit,
         exit: Some(extra.exit.clone()),
+        priority: rosetun_config::FlowPriority::Normal,
     });
     let invalid = [&too_many, &duplicate, &missing];
     for candidate in invalid {

@@ -394,6 +394,7 @@ mod tests {
             matcher,
             target: RuleTarget::Direct,
             exit: None,
+            priority: rosetun_config::FlowPriority::Normal,
         };
         let mut set = RuleSet::new(RuleSetId::new("set"), "Set", RuleTarget::Proxy);
         set.rules = vec![

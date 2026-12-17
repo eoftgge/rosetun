@@ -558,6 +558,7 @@ fn full_dataplane_stack_routes_dns_sniffing_rules_exits_and_delay_entry() {
             matcher: RuleMatcher::Domain(DomainMatch::Exact("direct.example.com".into())),
             target: RuleTarget::Direct,
             exit: None,
+            priority: rosetun_config::FlowPriority::High,
         },
         Rule {
             id: RuleId::new("r-block"),
@@ -565,6 +566,7 @@ fn full_dataplane_stack_routes_dns_sniffing_rules_exits_and_delay_entry() {
             matcher: RuleMatcher::Domain(DomainMatch::Suffix("blocked.example.com".into())),
             target: RuleTarget::Block,
             exit: None,
+            priority: rosetun_config::FlowPriority::Normal,
         },
         Rule {
             id: RuleId::new("r-exit"),
@@ -572,6 +574,7 @@ fn full_dataplane_stack_routes_dns_sniffing_rules_exits_and_delay_entry() {
             matcher: RuleMatcher::Domain(DomainMatch::Exact("exit.example.com".into())),
             target: RuleTarget::Exit,
             exit: Some(exit_id.clone()),
+            priority: rosetun_config::FlowPriority::Normal,
         },
         Rule {
             id: RuleId::new("r-sni"),
@@ -579,6 +582,7 @@ fn full_dataplane_stack_routes_dns_sniffing_rules_exits_and_delay_entry() {
             matcher: RuleMatcher::Domain(DomainMatch::Exact("sni.example.com".into())),
             target: RuleTarget::Exit,
             exit: Some(exit_id.clone()),
+            priority: rosetun_config::FlowPriority::Normal,
         },
         Rule {
             id: RuleId::new("r-app"),
@@ -586,6 +590,7 @@ fn full_dataplane_stack_routes_dns_sniffing_rules_exits_and_delay_entry() {
             matcher: RuleMatcher::Domain(DomainMatch::Exact("app.example.com".into())),
             target: RuleTarget::Exit,
             exit: Some(exit_id.clone()),
+            priority: rosetun_config::FlowPriority::Low,
         },
     ];
 

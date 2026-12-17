@@ -449,6 +449,7 @@ mod tests {
             matcher,
             target,
             exit: None,
+            priority: rosetun_config::FlowPriority::Normal,
         }
     }
 

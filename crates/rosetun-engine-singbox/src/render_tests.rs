@@ -272,6 +272,8 @@ fn the_exit_lookup_has_a_rule_only_where_it_can_name_the_gui() {
         matcher: RuleMatcher::Process(ProcessMatch::Name("curl".into())),
         target: RuleTarget::Direct,
         exit: None,
+
+        priority: rosetun_config::FlowPriority::Normal,
     });
     let rule = exit_trace_rule(&set).expect("this session reads programs");
     assert!(rule.get("process_path_regex").is_some());
@@ -331,6 +333,8 @@ fn process_names_match_complete_paths_without_case_sensitivity() {
         matcher: RuleMatcher::Process(ProcessMatch::Name("Telegram.exe".into())),
         target: RuleTarget::Direct,
         exit: None,
+
+        priority: rosetun_config::FlowPriority::Normal,
     };
     assert_eq!(
         route_rule(&rule).unwrap()["process_path_regex"],
@@ -357,6 +361,8 @@ fn process_names_match_complete_paths_in_their_own_case() {
         matcher: RuleMatcher::Process(ProcessMatch::Name("Telegram".into())),
         target: RuleTarget::Direct,
         exit: None,
+
+        priority: rosetun_config::FlowPriority::Normal,
     };
     assert_eq!(
         route_rule(&rule).unwrap()["process_path_regex"],
@@ -489,6 +495,8 @@ fn full_rendered_config_matches_golden() {
             matcher,
             target,
             exit: None,
+
+            priority: rosetun_config::FlowPriority::Normal,
         });
     }
     let rules = rules.with_groups_expanded();
@@ -596,6 +604,8 @@ fn exit_rule(id: &str, matcher: RuleMatcher, exit: &str) -> Rule {
         matcher,
         target: RuleTarget::Exit,
         exit: Some(ExitId::new(exit)),
+
+        priority: rosetun_config::FlowPriority::Normal,
     }
 }
 
@@ -771,6 +781,8 @@ fn local_proxy_rules() -> RuleSet {
             matcher: RuleMatcher::Domain(DomainMatch::Suffix("example.com".into())),
             target: RuleTarget::Direct,
             exit: None,
+
+            priority: rosetun_config::FlowPriority::Normal,
         },
         Rule {
             id: RuleId::new("program"),
@@ -778,6 +790,8 @@ fn local_proxy_rules() -> RuleSet {
             matcher: RuleMatcher::Process(ProcessMatch::Name("example".into())),
             target: RuleTarget::Direct,
             exit: None,
+
+            priority: rosetun_config::FlowPriority::Normal,
         },
         Rule {
             id: RuleId::new("network"),
@@ -785,6 +799,8 @@ fn local_proxy_rules() -> RuleSet {
             matcher: RuleMatcher::IpCidr("198.51.100.0/24".into()),
             target: RuleTarget::Block,
             exit: None,
+
+            priority: rosetun_config::FlowPriority::Normal,
         },
     ];
     rules
@@ -1401,6 +1417,8 @@ fn list_matcher_is_reported_without_a_match_all_route() {
         },
         target: RuleTarget::Direct,
         exit: None,
+
+        priority: rosetun_config::FlowPriority::Normal,
     };
     assert_eq!(route_rule(&list), None);
     set.rules.push(list.clone());
@@ -1429,6 +1447,8 @@ fn list_rules_share_one_local_rule_set_and_keep_their_actions() {
             },
             target,
             exit: None,
+
+            priority: rosetun_config::FlowPriority::Normal,
         });
     }
     let (route, unsupported) = route_section_with_lists(
@@ -1482,6 +1502,8 @@ fn exit_target_is_unsupported_until_renderer_can_route_it() {
         matcher: RuleMatcher::IpCidr("192.0.2.0/24".into()),
         target: RuleTarget::Exit,
         exit: Some(rosetun_config::ExitId::new("1")),
+
+        priority: rosetun_config::FlowPriority::Normal,
     });
     let (route, unsupported) = route_section(&set, RuleCapabilities::ALL, false);
     assert_eq!(unsupported, vec![RuleId::new("exit")]);
@@ -1507,6 +1529,8 @@ fn missing_list_reference_is_unsupported_without_affecting_other_list_rules() {
         },
         target: RuleTarget::Block,
         exit: None,
+
+        priority: rosetun_config::FlowPriority::Normal,
     });
     let remaining = ListId::new("still-present");
     let tag = list_tag(&remaining, None);
@@ -1519,6 +1543,8 @@ fn missing_list_reference_is_unsupported_without_affecting_other_list_rules() {
         },
         target: RuleTarget::Direct,
         exit: None,
+
+        priority: rosetun_config::FlowPriority::Normal,
     });
     let reference = ListRef {
         tag: tag.clone(),
@@ -1555,6 +1581,8 @@ fn unexpanded_group_is_reported_without_a_match_all_route() {
         matcher: RuleTemplate::RussianSites.to_group("Russian sites"),
         target: RuleTarget::Direct,
         exit: None,
+
+        priority: rosetun_config::FlowPriority::Normal,
     };
     assert_eq!(route_rule(&group), None);
     set.rules.push(group.clone());
@@ -1867,6 +1895,8 @@ fn macos_bundle_paths_and_helper_names_render_for_process_rules() {
             ))),
             target: RuleTarget::Direct,
             exit: None,
+
+            priority: rosetun_config::FlowPriority::Normal,
         },
         Rule {
             id: RuleId::new("helper"),
@@ -1874,6 +1904,8 @@ fn macos_bundle_paths_and_helper_names_render_for_process_rules() {
             matcher: RuleMatcher::Process(ProcessMatch::Name(helper_name.into())),
             target: RuleTarget::Block,
             exit: None,
+
+            priority: rosetun_config::FlowPriority::Normal,
         },
     ];
 
@@ -2010,6 +2042,8 @@ fn wireguard_renders_in_endpoints_probes_and_two_hop_without_duplicating_endpoin
         matcher: RuleMatcher::Domain(DomainMatch::Suffix("example.com".into())),
         target: RuleTarget::Exit,
         exit: Some(b.clone()),
+
+        priority: rosetun_config::FlowPriority::Normal,
     });
     let rendered = render(&RenderRequest {
         node: &wg,

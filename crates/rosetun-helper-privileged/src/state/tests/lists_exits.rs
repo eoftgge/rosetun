@@ -99,6 +99,7 @@ fn enabled_temporary_list_rule_without_reference_is_list_missing() {
         },
         target: RuleTarget::Block,
         exit: None,
+        priority: rosetun_config::FlowPriority::Normal,
     });
     assert_eq!(
         helper.connect(&request).unwrap_err().code,
@@ -121,6 +122,7 @@ fn skipped_category_rule_does_not_require_a_stored_list() {
         },
         target: RuleTarget::Block,
         exit: None,
+        priority: rosetun_config::FlowPriority::Normal,
     });
     helper
         .connect(&request)

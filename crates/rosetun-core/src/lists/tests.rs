@@ -127,6 +127,7 @@ fn missing_category_inspection_covers_every_set_and_temporary_rule_without_writi
         },
         target: RuleTarget::Direct,
         exit: None,
+        priority: rosetun_config::FlowPriority::Normal,
     };
     let mut config = store.load().unwrap();
     config.rule_sets = ["first", "second"]

@@ -6,7 +6,7 @@ use std::net::TcpStream;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, PoisonError, RwLock};
 
-use rosetun_config::ConnectionNetwork;
+use rosetun_config::{ConnectionNetwork, FlowPriority};
 
 use super::relay::relay;
 use super::{NameLookup, Outbounds, Policy, Query, RouterConfig, Sniffing, Verdict};
@@ -121,6 +121,17 @@ impl Router {
         sniffed: Option<&str>,
         network: ConnectionNetwork,
     ) -> (Verdict, Option<String>, Arc<Outbounds>) {
+        let (verdict, _priority, domain, outbounds) =
+            self.decide_with_priority(target, sniffed, network);
+        (verdict, domain, outbounds)
+    }
+
+    pub(crate) fn decide_with_priority(
+        &self,
+        target: &Target,
+        sniffed: Option<&str>,
+        network: ConnectionNetwork,
+    ) -> (Verdict, FlowPriority, Option<String>, Arc<Outbounds>) {
         let (domain, ip) = match &target.host {
             Host::Domain(name) => (sniffed.map_or_else(|| name.clone(), str::to_owned), None),
             Host::Ip(ip) => (
@@ -137,12 +148,12 @@ impl Router {
             .read()
             .unwrap_or_else(PoisonError::into_inner)
             .clone();
-        let verdict = policy.decide(&Query {
+        let (verdict, priority) = policy.decide_with_priority(&Query {
             domain: domain.as_deref(),
             ip,
             network,
         });
-        (verdict, domain, outbounds)
+        (verdict, priority, domain, outbounds)
     }
 
     pub(crate) fn meta(
@@ -225,9 +236,10 @@ impl Router {
             sniffed = result.domain;
             buffered = result.buffered;
         }
-        let (verdict, domain, outbounds) = match forced {
+        let (verdict, priority, domain, outbounds) = match forced {
             Some(verdict) => (
                 verdict.clone(),
+                FlowPriority::Normal,
                 None,
                 Arc::clone(
                     &self
@@ -237,7 +249,7 @@ impl Router {
                         .1,
                 ),
             ),
-            None => self.decide(
+            None => self.decide_with_priority(
                 target,
                 sniffed.as_deref().or(hint_domain),
                 ConnectionNetwork::Tcp,
@@ -282,7 +294,7 @@ impl Router {
         let mut head = Vec::with_capacity(preface.len() + buffered.len());
         head.extend_from_slice(preface);
         head.extend_from_slice(&buffered);
-        relay(client, upstream, registration, head);
+        relay(client, upstream, registration, head, priority);
         Ok(())
     }
 

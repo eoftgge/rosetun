@@ -636,14 +636,21 @@ impl App {
                 self.workers
                     .import_rules(set, preview, replace, default_target);
             }
-            Job::Rules(crate::state::RulesJob::AddRule(set, matcher, target)) => {
-                self.workers.add_rule(set, matcher, target);
+            Job::Rules(crate::state::RulesJob::AddRule(set, matcher, target, priority)) => {
+                self.workers.add_rule(set, matcher, target, priority);
             }
-            Job::Rules(crate::state::RulesJob::AddRules(set, matchers, target)) => {
-                self.workers.add_rules(set, matchers, target);
+            Job::Rules(crate::state::RulesJob::AddRules(set, matchers, target, priority)) => {
+                self.workers.add_rules(set, matchers, target, priority);
             }
-            Job::Rules(crate::state::RulesJob::UpdateRule(set, rule, matcher, target)) => {
-                self.workers.update_rule(set, rule, matcher, target);
+            Job::Rules(crate::state::RulesJob::UpdateRule(
+                set,
+                rule,
+                matcher,
+                target,
+                priority,
+            )) => {
+                self.workers
+                    .update_rule(set, rule, matcher, target, priority);
             }
             Job::Rules(crate::state::RulesJob::SetRuleTarget(set, rule, target)) => {
                 self.workers.set_rule_target(set, rule, target);

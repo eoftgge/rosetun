@@ -594,7 +594,12 @@ fn temporary_rule_line(rule: &Rule) -> String {
             format!("group \"{name}\" ({} items)", items.len())
         }
     };
-    format!("{target}: {}", terminal_text(&value))
+    let priority = match rule.priority {
+        rosetun_config::FlowPriority::High => " [priority=high]",
+        rosetun_config::FlowPriority::Normal => "",
+        rosetun_config::FlowPriority::Low => " [priority=low]",
+    };
+    format!("{target}: {}{priority}", terminal_text(&value))
 }
 
 fn reconnect(client: &mut HelperClient, current: bool) -> ExitCode {
@@ -1570,6 +1575,7 @@ mod tests {
             matcher: RuleMatcher::Domain(DomainMatch::Exact("example.com\nspoofed".into())),
             target: RuleTarget::Direct,
             exit: None,
+            priority: rosetun_config::FlowPriority::Normal,
         };
         assert_eq!(
             temporary_rule_line(&rule),

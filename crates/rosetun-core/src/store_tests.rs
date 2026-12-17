@@ -80,6 +80,7 @@ fn selected_config() -> AppConfig {
         matcher: RuleMatcher::IpCidr("192.0.2.0/24".to_owned()),
         target: RuleTarget::Block,
         exit: None,
+        priority: rosetun_config::FlowPriority::Normal,
     });
 
     AppConfig {
@@ -658,6 +659,7 @@ fn two_processes_preserve_concurrent_rules() {
                         ))),
                         target: RuleTarget::Direct,
                         exit: None,
+                        priority: rosetun_config::FlowPriority::Normal,
                     });
                     Ok::<_, StoreError>(())
                 })

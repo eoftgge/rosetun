@@ -1480,6 +1480,7 @@ fn request_with_new_rules(request: &ConnectRequest) -> ConnectRequest {
         matcher: RuleMatcher::IpCidr("192.0.2.0/24".to_owned()),
         target: RuleTarget::Block,
         exit: None,
+        priority: rosetun_config::FlowPriority::Normal,
     });
     updated
 }
@@ -1491,6 +1492,7 @@ fn temporary_rule() -> Rule {
         matcher: RuleMatcher::Domain(DomainMatch::Exact("example.com".to_owned())),
         target: RuleTarget::Direct,
         exit: None,
+        priority: rosetun_config::FlowPriority::Normal,
     }
 }
 
@@ -1570,6 +1572,7 @@ fn request_with_a_rule_by_program(request: &ConnectRequest) -> ConnectRequest {
         matcher: RuleMatcher::Process(rosetun_config::ProcessMatch::Name("example-app".to_owned())),
         target: RuleTarget::Direct,
         exit: None,
+        priority: rosetun_config::FlowPriority::Normal,
     });
     updated
 }
@@ -1809,6 +1812,7 @@ fn session_with_one_exit(
         matcher: RuleMatcher::IpCidr("198.51.100.0/24".into()),
         target: RuleTarget::Exit,
         exit: Some(ExitId::new("first")),
+        priority: rosetun_config::FlowPriority::Normal,
     });
     helper.connect(&request).unwrap();
     let entry = helper.session().unwrap().delay_entry().unwrap().clone();
@@ -1944,6 +1948,7 @@ fn with_list_rule(
         },
         target: RuleTarget::Direct,
         exit: None,
+        priority: rosetun_config::FlowPriority::Normal,
     });
     request.lists = vec![reference];
     request
@@ -1976,6 +1981,7 @@ fn exit_request(exit: &str, server: &str) -> ConnectRequest {
         matcher: RuleMatcher::IpCidr("198.51.100.0/24".into()),
         target: RuleTarget::Exit,
         exit: Some(ExitId::new(exit)),
+        priority: rosetun_config::FlowPriority::Normal,
     });
     request
 }

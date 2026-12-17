@@ -589,7 +589,7 @@ fn an_address_batch_requires_every_item_to_be_valid_and_obeys_the_subdomain_choi
             .set_addresses("https://www.youtube.com/watch?v=1, 192.0.2.1; instagram.com");
         assert!(matches!(
             state.act(Action::Rules(RulesAction::SubmitAddRule)),
-            Some(Job::Rules(RulesJob::AddRules(_, matchers, RuleDestination::Proxy))) if matchers == expected
+            Some(Job::Rules(RulesJob::AddRules(_, matchers, RuleDestination::Proxy, _))) if matchers == expected
         ));
     }
 }
@@ -629,7 +629,7 @@ fn the_address_field_adds_multiple_addresses_and_corrects_host_bits() {
         .set_addresses("192.0.2.0/24\n2001:db8::1\n198.51.100.0/24\n192.0.2.0/24");
     assert!(matches!(
         state.act(Action::Rules(RulesAction::SubmitAddRule)),
-        Some(Job::Rules(RulesJob::AddRules(_, matchers, RuleDestination::Proxy)))
+        Some(Job::Rules(RulesJob::AddRules(_, matchers, RuleDestination::Proxy, _)))
             if matchers == [
                 RuleMatcher::IpCidr("192.0.2.0/24".into()),
                 RuleMatcher::IpCidr("2001:db8::1/128".into()),
@@ -664,7 +664,7 @@ fn editing_an_ip_rule_opens_the_address_kind_and_updates_one_rule() {
         .set_addresses("203.0.113.1");
     assert!(matches!(
         state.act(Action::Rules(RulesAction::SubmitAddRule)),
-        Some(Job::Rules(RulesJob::UpdateRule(_, rule, RuleMatcher::IpCidr(cidr), RuleDestination::Proxy)))
+        Some(Job::Rules(RulesJob::UpdateRule(_, rule, RuleMatcher::IpCidr(cidr), RuleDestination::Proxy, _)))
             if rule == id && cidr == "203.0.113.1/32"
     ));
 }
@@ -728,7 +728,7 @@ fn editing_a_suffix_rule_populates_the_site_form_and_saves_only_changes() {
     state.rules.screen.add.as_mut().unwrap().target = RuleDestination::Direct;
     assert!(matches!(
         state.act(Action::Rules(RulesAction::SubmitAddRule)),
-        Some(Job::Rules(RulesJob::UpdateRule(set, rule, RuleMatcher::Domain(DomainMatch::Suffix(domain)), RuleDestination::Direct)))
+        Some(Job::Rules(RulesJob::UpdateRule(set, rule, RuleMatcher::Domain(DomainMatch::Suffix(domain)), RuleDestination::Direct, _)))
             if set == RuleSetId::new("2") && rule == id && domain == "example.com"
     ));
     assert!(state.rules.screen.add.as_ref().unwrap().busy);
@@ -767,7 +767,7 @@ fn editing_existing_suffixes_does_not_strip_www_or_reject_a_zone() {
         state.rules.screen.add.as_mut().unwrap().target = RuleDestination::Block;
         assert!(matches!(
             state.act(Action::Rules(RulesAction::SubmitAddRule)),
-            Some(Job::Rules(RulesJob::UpdateRule(_, _, RuleMatcher::Domain(DomainMatch::Suffix(value)), RuleDestination::Block)))
+            Some(Job::Rules(RulesJob::UpdateRule(_, _, RuleMatcher::Domain(DomainMatch::Suffix(value)), RuleDestination::Block, _)))
                 if value == domain
         ));
     }
@@ -858,7 +858,7 @@ fn add_rule_keeps_duplicate_error_in_dialog_and_resets_filters_on_success() {
     dialog.target = RuleDestination::Direct;
     assert!(matches!(
         state.act(Action::Rules(RulesAction::SubmitAddRule)),
-        Some(Job::Rules(RulesJob::AddRules(set, matchers, RuleDestination::Direct)))
+        Some(Job::Rules(RulesJob::AddRules(set, matchers, RuleDestination::Direct, _)))
             if set == RuleSetId::new("2") && matchers == vec![RuleMatcher::Domain(DomainMatch::Suffix("example.com".into()))]
     ));
     assert!(
@@ -881,7 +881,7 @@ fn add_rule_keeps_duplicate_error_in_dialog_and_resets_filters_on_success() {
     assert!(state.rules.screen.filter.is_active());
     assert!(matches!(
         state.act(Action::Rules(RulesAction::SubmitAddRule)),
-        Some(Job::Rules(RulesJob::AddRules(_, _, _)))
+        Some(Job::Rules(RulesJob::AddRules(_, _, _, _)))
     ));
     state.reduce(WorkerEvent::Rules(crate::worker::RulesEvent::AddRules(Ok(
         rosetun_core::AddedRules {
@@ -913,6 +913,7 @@ fn process_input_and_missing_set_guard_submission() {
         Some(Job::Rules(RulesJob::AddRule(
             _,
             RuleMatcher::Process(ProcessMatch::Path(_)),
+            _,
             _
         )))
     ));
@@ -961,7 +962,7 @@ fn add_preset_group_copies_items_into_editable_group_with_chosen_destination() {
             set,
             RuleMatcher::Group { name, items },
             RuleDestination::Block
-        ))) if set == RuleSetId::new("2") && name == expected_name && items == template.matchers()
+        , _))) if set == RuleSetId::new("2") && name == expected_name && items == template.matchers()
     ));
     assert!(
         state
@@ -1011,6 +1012,8 @@ fn group_selection_ungroup_and_remove_group_item_validate_and_dispatch_jobs() {
         matcher: RuleTemplate::Youtube.to_group("YouTube"),
         target: RuleTarget::Proxy,
         exit: None,
+
+        priority: rosetun_config::FlowPriority::Normal,
     };
     state.config.rule_sets[1].rules.push(grouped.clone());
     state.reduce(WorkerEvent::Rules(crate::worker::RulesEvent::GroupRules(
@@ -1117,7 +1120,7 @@ fn group_editor_creates_new_group_and_updates_existing_group() {
     dialog.input = "tool.exe".into();
     assert!(matches!(
         state.act(Action::Rules(RulesAction::SubmitGroupEditor)),
-        Some(Job::Rules(RulesJob::AddRule(set, RuleMatcher::Group { name, items }, RuleDestination::Proxy)))
+        Some(Job::Rules(RulesJob::AddRule(set, RuleMatcher::Group { name, items }, RuleDestination::Proxy, _)))
             if set == RuleSetId::new("2")
                 && name == "Custom"
                 && items == vec![
@@ -1300,6 +1303,8 @@ fn group_editor_reorders_items_and_saves_updated_order() {
         },
         target: RuleTarget::Proxy,
         exit: None,
+
+        priority: rosetun_config::FlowPriority::Normal,
     });
 
     state.act(Action::Rules(RulesAction::OpenRules));
@@ -1330,7 +1335,7 @@ fn group_editor_reorders_items_and_saves_updated_order() {
             id,
             RuleMatcher::Group { name, items: saved },
             RuleDestination::Proxy
-        ))) if set == RuleSetId::new("2")
+        , _))) if set == RuleSetId::new("2")
             && id == group_id
             && name == "Bundle"
             && saved == expected
@@ -1375,7 +1380,7 @@ fn group_editor_submit_ignores_category_search_query() {
             set,
             RuleMatcher::Group { name, items },
             RuleDestination::Proxy
-        ))) if set == RuleSetId::new("2") && name == "Media" && items == expected
+        , _))) if set == RuleSetId::new("2") && name == "Media" && items == expected
     ));
     assert!(
         state
@@ -1404,6 +1409,8 @@ fn add_rules_to_group_validates_target_and_selects_updated_group() {
         },
         target: RuleTarget::Direct,
         exit: None,
+
+        priority: rosetun_config::FlowPriority::Normal,
     };
     state.config.rule_sets[1].rules.push(group.clone());
 
@@ -1698,7 +1705,7 @@ fn rule_actions_reject_concurrent_changes_and_filtered_reordering() {
     dialog.target = RuleDestination::Block;
     assert!(matches!(
         state.act(Action::Rules(RulesAction::SubmitAddRule)),
-        Some(Job::Rules(RulesJob::AddRules(_, matchers, RuleDestination::Block)))
+        Some(Job::Rules(RulesJob::AddRules(_, matchers, RuleDestination::Block, _)))
             if matchers == vec![RuleMatcher::Domain(DomainMatch::Exact("new.example".into()))]
     ));
     state.reduce(WorkerEvent::Rules(crate::worker::RulesEvent::AddRules(Ok(
@@ -1754,7 +1761,7 @@ fn editing_an_exit_rule_keeps_its_exit() {
         .set_addresses("example.org");
     assert!(matches!(
         state.act(Action::Rules(RulesAction::SubmitAddRule)),
-        Some(Job::Rules(RulesJob::UpdateRule(_, rule, _, RuleDestination::Exit(kept)))) if rule == id && kept == exit
+        Some(Job::Rules(RulesJob::UpdateRule(_, rule, _, RuleDestination::Exit(kept), _))) if rule == id && kept == exit
     ));
 }
 
@@ -1908,7 +1915,7 @@ fn any_folder_or_only_this_folder_makes_a_name_or_a_path_rule() {
         dialog.set_process_match_mode(mode);
         assert!(matches!(
             state.act(Action::Rules(RulesAction::SubmitAddRule)),
-            Some(Job::Rules(RulesJob::AddRule(_, RuleMatcher::Process(process), _))) if process == expected
+            Some(Job::Rules(RulesJob::AddRule(_, RuleMatcher::Process(process), _, _))) if process == expected
         ));
     }
 }
@@ -1964,7 +1971,7 @@ fn several_ticked_programs_are_saved_as_one_rule_each_with_one_destination() {
     }
     dialog.set_process_match_mode(ProcessMatchMode::Path);
     assert_eq!(dialog.process_rule_count(), 3);
-    let Some(Job::Rules(RulesJob::AddRules(_, matchers, RuleDestination::Direct))) =
+    let Some(Job::Rules(RulesJob::AddRules(_, matchers, RuleDestination::Direct, _))) =
         state.act(Action::Rules(RulesAction::SubmitAddRule))
     else {
         panic!("several programs are added together");
@@ -2000,6 +2007,7 @@ fn programs_with_the_same_name_make_one_rule_for_any_folder() {
         Some(Job::Rules(RulesJob::AddRule(
             _,
             RuleMatcher::Process(ProcessMatch::Name(_)),
+            _,
             _
         )))
     ));
@@ -2113,6 +2121,8 @@ fn editing_a_program_rule_keeps_one_ticked_and_ticking_another_replaces_it() {
         target: RuleTarget::Proxy,
         enabled: true,
         exit: None,
+
+        priority: rosetun_config::FlowPriority::Normal,
     };
     let mut dialog = AddRuleDialog::for_rule(set, &rule).unwrap();
     dialog.processes = group_processes(vec![
@@ -2200,7 +2210,7 @@ fn the_address_kind_adds_domain_rules_and_ip_rules_from_one_field() {
         );
         assert_eq!(dialog.addresses.len(), 5);
         let count = dialog.address_rule_count();
-        let Some(Job::Rules(RulesJob::AddRules(_, matchers, RuleDestination::Proxy))) =
+        let Some(Job::Rules(RulesJob::AddRules(_, matchers, RuleDestination::Proxy, _))) =
             state.act(Action::Rules(RulesAction::SubmitAddRule))
         else {
             panic!("the field adds its rules in one job");
@@ -2240,7 +2250,7 @@ fn a_bad_or_repeated_address_never_reaches_the_rules() {
     dialog.address_input = "192.0.2.1".into();
     assert!(matches!(
         state.act(Action::Rules(RulesAction::SubmitAddRule)),
-        Some(Job::Rules(RulesJob::AddRules(_, matchers, _))) if matchers == [
+        Some(Job::Rules(RulesJob::AddRules(_, matchers, _, _))) if matchers == [
             RuleMatcher::Domain(DomainMatch::Suffix("example.com".into())),
             RuleMatcher::IpCidr("192.0.2.1/32".into()),
         ]
@@ -2296,7 +2306,7 @@ fn editing_a_domain_or_an_ip_rule_shows_one_chip_and_takes_one() {
         dialog.add_addresses("203.0.113.1 example.org");
         assert!(matches!(
             state.act(Action::Rules(RulesAction::SubmitAddRule)),
-            Some(Job::Rules(RulesJob::UpdateRule(_, rule, RuleMatcher::IpCidr(cidr), _)))
+            Some(Job::Rules(RulesJob::UpdateRule(_, rule, RuleMatcher::IpCidr(cidr), _, _)))
                 if rule == id && cidr == "203.0.113.1/32"
         ));
     }

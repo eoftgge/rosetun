@@ -66,7 +66,11 @@ pub(crate) enum ConnectionAction {
 pub(crate) enum SessionAction {
     #[cfg(windows)]
     WindowMinimized,
-    AddTemporary(Vec<RuleMatcher>, RuleDestination),
+    AddTemporary(
+        Vec<RuleMatcher>,
+        RuleDestination,
+        rosetun_config::FlowPriority,
+    ),
     RemoveTemporary(RuleId),
     KeepTemporary(RuleId),
     Apply,

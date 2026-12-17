@@ -17,6 +17,7 @@ pub mod net;
     reason = "polling requires registered sources to be deleted before drop, enforced by RAII wrappers"
 )]
 mod poller;
+pub(crate) mod priority;
 pub mod proxy;
 pub mod rules;
 pub mod sniff;

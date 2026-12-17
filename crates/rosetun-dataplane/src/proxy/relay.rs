@@ -14,17 +14,21 @@ use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, mpsc};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use polling::{Events, Poller};
+use rosetun_config::FlowPriority;
 
 use crate::conntable::{Counters, Registration};
 use crate::poller::PolledStream;
+use crate::priority::{LOW_THROTTLE_DELAY, is_high_active, record_high_activity};
 
 const BUFFER_BYTES: usize = 32 * 1024;
 const POOL_BUFFERS_PER_SHARD: usize = 64;
 const RELAY_SHARDS: usize = 2;
-const IO_BUDGET: usize = 16;
+const IO_BUDGET_HIGH: usize = 32;
+const IO_BUDGET_NORMAL: usize = 16;
+const IO_BUDGET_LOW_CONTENDED: usize = 4;
 const SAFETY_SWEEP: Duration = Duration::from_secs(1);
 
 type RelayBuf = Box<[u8; BUFFER_BYTES]>;
@@ -63,7 +67,8 @@ pub(crate) fn notify_cancellation() {
 }
 
 /// Copies both directions between `client` and `upstream`, sending `preface`
-/// to `upstream` first.
+/// to `upstream` first, with flow priority scheduling and active-high
+/// backpressure for `Low` flows.
 ///
 /// When called inside [`with_handoff_guard`], hands the sockets off to the
 /// background reactor pool and returns immediately so the caller thread exits.
@@ -74,6 +79,7 @@ pub(crate) fn relay(
     upstream: TcpStream,
     registration: Registration,
     preface: Vec<u8>,
+    priority: FlowPriority,
 ) {
     registration.attach(&client);
     registration.attach(&upstream);
@@ -90,6 +96,7 @@ pub(crate) fn relay(
             upstream,
             registration,
             preface,
+            priority,
             on_close: TaskCleanup::Guard(guard),
         }) {
             // Dropped `RelayTask` drops `registration` and `guard`; sockets close on drop.
@@ -103,6 +110,7 @@ pub(crate) fn relay(
         upstream,
         registration,
         preface,
+        priority,
         on_close: TaskCleanup::Waiter(done_tx),
     }) {
         let _ = done_rx.recv();
@@ -131,6 +139,7 @@ struct RelayTask {
     upstream: TcpStream,
     registration: Registration,
     preface: Vec<u8>,
+    priority: FlowPriority,
     on_close: TaskCleanup,
 }
 
@@ -244,6 +253,8 @@ struct Session {
     preface_pos: usize,
     c2u: DirPipe,
     u2c: DirPipe,
+    priority: FlowPriority,
+    throttle_until: Option<Instant>,
     _cleanup: TaskCleanup,
 }
 
@@ -302,67 +313,103 @@ fn run_shard(poller: Arc<Poller>, queue: Arc<Mutex<VecDeque<RelayTask>>>) {
     let mut slab = Slab::new();
     let mut buf_pool = BufPool::default();
     let mut scratch = Box::new([0u8; BUFFER_BYTES]);
-    let mut ready_indices: Vec<usize> = Vec::with_capacity(256);
+    let mut ready_buckets: [Vec<usize>; 3] = [
+        Vec::with_capacity(64),
+        Vec::with_capacity(128),
+        Vec::with_capacity(64),
+    ];
 
     loop {
         drain_new_tasks(&poller, &queue, &mut slab, &mut buf_pool, &mut scratch);
 
-        let timeout = (slab.active_count() > 0).then_some(SAFETY_SWEEP);
+        let now = Instant::now();
+        let timeout = next_wait_timeout(&slab, now);
         events.clear();
         if poller.wait(&mut events, timeout).is_err() {
             thread::sleep(Duration::from_millis(1));
             continue;
         }
 
-        ready_indices.clear();
+        let wake_now = Instant::now();
+        for bucket in &mut ready_buckets {
+            bucket.clear();
+        }
         for ev in events.iter() {
             let idx = ev.key / 2;
-            if !ready_indices.contains(&idx) {
-                ready_indices.push(idx);
+            let Some(Some(session)) = slab.entries.get(idx) else {
+                continue;
+            };
+            let bucket = &mut ready_buckets[session.priority.index()];
+            if !bucket.contains(&idx) {
+                bucket.push(idx);
+            }
+        }
+        // Wake any throttled Low sessions whose pause window has elapsed.
+        for (idx, entry) in slab.entries.iter().enumerate() {
+            if let Some(session) = entry
+                && let Some(until) = session.throttle_until
+                && wake_now >= until
+            {
+                let bucket = &mut ready_buckets[session.priority.index()];
+                if !bucket.contains(&idx) {
+                    bucket.push(idx);
+                }
             }
         }
 
-        if ready_indices.is_empty() {
+        if ready_buckets.iter().all(Vec::is_empty) {
             // Wakeup from `notify()` or periodic cancellation sweep.
-            for idx in 0..slab.entries.len() {
-                let closed = slab
-                    .entries
-                    .get(idx)
-                    .and_then(Option::as_ref)
-                    .is_some_and(|s| s.counters.is_closed());
-                if closed {
-                    if let Some(Some(session)) = slab.entries.get_mut(idx) {
-                        session.abort(&mut buf_pool);
-                    }
-                    slab.remove(idx, &mut buf_pool);
-                }
-            }
+            sweep_closed_sessions(&mut slab, &mut buf_pool);
             continue;
         }
 
-        for &idx in &ready_indices {
-            let keep = match slab.entries.get_mut(idx).and_then(Option::as_mut) {
-                Some(session) => drive_session(session, &mut buf_pool, &mut scratch),
-                None => continue,
-            };
-            if !keep {
-                slab.remove(idx, &mut buf_pool);
+        for bucket in &ready_buckets {
+            for &idx in bucket {
+                let keep = match slab.entries.get_mut(idx).and_then(Option::as_mut) {
+                    Some(session) => drive_session(session, &mut buf_pool, &mut scratch, wake_now),
+                    None => continue,
+                };
+                if !keep {
+                    slab.remove(idx, &mut buf_pool);
+                }
             }
         }
 
         // Also sweep any cancelled sessions that were woken via `notify_cancellation()`.
-        for idx in 0..slab.entries.len() {
-            let closed = slab
-                .entries
-                .get(idx)
-                .and_then(Option::as_ref)
-                .is_some_and(|s| s.counters.is_closed());
-            if closed {
-                if let Some(Some(session)) = slab.entries.get_mut(idx) {
-                    session.abort(&mut buf_pool);
-                }
-                slab.remove(idx, &mut buf_pool);
+        sweep_closed_sessions(&mut slab, &mut buf_pool);
+    }
+}
+
+fn next_wait_timeout(slab: &Slab, now: Instant) -> Option<Duration> {
+    if slab.active_count() == 0 {
+        return None;
+    }
+    let mut timeout = SAFETY_SWEEP;
+    for entry in &slab.entries {
+        if let Some(session) = entry
+            && let Some(until) = session.throttle_until
+        {
+            let remaining = until.saturating_duration_since(now);
+            if remaining < timeout {
+                timeout = remaining;
             }
+        }
+    }
+    Some(timeout)
+}
+
+fn sweep_closed_sessions(slab: &mut Slab, buf_pool: &mut BufPool) {
+    for idx in 0..slab.entries.len() {
+        let closed = slab
+            .entries
+            .get(idx)
+            .and_then(Option::as_ref)
+            .is_some_and(|s| s.counters.is_closed());
+        if closed {
+            if let Some(Some(session)) = slab.entries.get_mut(idx) {
+                session.abort(buf_pool);
+            }
+            slab.remove(idx, buf_pool);
         }
     }
 }
@@ -412,9 +459,11 @@ fn drain_new_tasks(
             preface_pos: 0,
             c2u: DirPipe::default(),
             u2c: DirPipe::default(),
+            priority: task.priority,
+            throttle_until: None,
             _cleanup: task.on_close,
         };
-        if drive_session(&mut session, buf_pool, scratch) {
+        if drive_session(&mut session, buf_pool, scratch, Instant::now()) {
             let inserted = slab.insert(session);
             debug_assert_eq!(inserted, slot);
         }
@@ -425,11 +474,24 @@ fn drive_session(
     session: &mut Session,
     buf_pool: &mut BufPool,
     scratch: &mut [u8; BUFFER_BYTES],
+    now: Instant,
 ) -> bool {
     if session.counters.is_closed() {
         session.abort(buf_pool);
         return false;
     }
+
+    if session.throttle_until.is_some_and(|until| now >= until) {
+        session.throttle_until = None;
+    }
+    let high_active = session.priority == FlowPriority::Low && is_high_active();
+    let budget = match session.priority {
+        FlowPriority::High => IO_BUDGET_HIGH,
+        FlowPriority::Normal => IO_BUDGET_NORMAL,
+        FlowPriority::Low if high_active => IO_BUDGET_LOW_CONTENDED,
+        FlowPriority::Low => IO_BUDGET_NORMAL,
+    };
+    let mut transferred: u64 = 0;
 
     // Flush any remaining sniffed/HTTP preface bytes before reading from `client`.
     while session.preface_pos < session.preface.len() {
@@ -445,6 +507,7 @@ fn drive_session(
             Ok(written) => {
                 session.preface_pos += written;
                 session.counters.add_up(written as u64);
+                transferred += written as u64;
                 if session.preface_pos == session.preface.len() {
                     session.preface = Vec::new();
                     session.preface_pos = 0;
@@ -459,6 +522,8 @@ fn drive_session(
         }
     }
 
+    let allow_reads = session.throttle_until.is_none();
+
     if session.preface_pos == session.preface.len()
         && !pump_direction(
             session.client.get(),
@@ -466,7 +531,12 @@ fn drive_session(
             &mut session.c2u,
             buf_pool,
             scratch,
-            |n| session.counters.add_up(n),
+            budget,
+            allow_reads,
+            |n| {
+                session.counters.add_up(n);
+                transferred += n;
+            },
         )
     {
         session.abort(buf_pool);
@@ -479,10 +549,23 @@ fn drive_session(
         &mut session.u2c,
         buf_pool,
         scratch,
-        |n| session.counters.add_down(n),
+        budget,
+        allow_reads,
+        |n| {
+            session.counters.add_down(n);
+            transferred += n;
+        },
     ) {
         session.abort(buf_pool);
         return false;
+    }
+
+    if transferred > 0 {
+        if session.priority == FlowPriority::High {
+            record_high_activity();
+        } else if high_active && session.throttle_until.is_none() {
+            session.throttle_until = Some(now + LOW_THROTTLE_DELAY);
+        }
     }
 
     if session.counters.is_closed() {
@@ -494,10 +577,13 @@ fn drive_session(
         return false;
     }
 
-    let client_read =
-        session.preface.is_empty() && !session.c2u.read_eof && !session.c2u.has_pending();
+    let throttled = session.throttle_until.is_some();
+    let client_read = !throttled
+        && session.preface.is_empty()
+        && !session.c2u.read_eof
+        && !session.c2u.has_pending();
     let client_write = session.u2c.has_pending();
-    let up_read = !session.u2c.read_eof && !session.u2c.has_pending();
+    let up_read = !throttled && !session.u2c.read_eof && !session.u2c.has_pending();
     let up_write = !session.preface.is_empty() || session.c2u.has_pending();
 
     if session.client.rearm(client_read, client_write).is_err()
@@ -510,15 +596,21 @@ fn drive_session(
     true
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "internal hot-path helper avoids allocating a parameter struct"
+)]
 fn pump_direction(
     mut from: &TcpStream,
     mut to: &TcpStream,
     pipe: &mut DirPipe,
     buf_pool: &mut BufPool,
     scratch: &mut [u8; BUFFER_BYTES],
+    budget: usize,
+    allow_reads: bool,
     mut count: impl FnMut(u64),
 ) -> bool {
-    for _ in 0..IO_BUDGET {
+    for _ in 0..budget {
         if let Some(buf) = pipe.buf.as_ref() {
             match to.write(&buf[pipe.pos..pipe.len]) {
                 Ok(0) => return false,
@@ -541,6 +633,10 @@ fn pump_direction(
                 let _ = to.shutdown(Shutdown::Write);
                 pipe.write_shut = true;
             }
+            return true;
+        }
+
+        if !allow_reads {
             return true;
         }
 

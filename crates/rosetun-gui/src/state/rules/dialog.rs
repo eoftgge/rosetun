@@ -109,6 +109,7 @@ pub(crate) struct AddRuleDialog {
     pub(crate) category_filter: String,
     pub(crate) subdomains: bool,
     pub(crate) temporary_only: bool,
+    pub(crate) priority: rosetun_config::FlowPriority,
     pub(crate) editing: Option<RuleId>,
     original_domain: Option<DomainMatch>,
     pub(crate) process_filter: String,
@@ -147,6 +148,7 @@ impl AddRuleDialog {
             category_filter: String::new(),
             subdomains: true,
             temporary_only: false,
+            priority: rosetun_config::FlowPriority::Normal,
             editing: None,
             original_domain: None,
             process_filter: String::new(),
@@ -169,6 +171,7 @@ impl AddRuleDialog {
         let mut dialog = Self::new(set).with_matcher(&rule.matcher)?;
         dialog.editing = Some(rule.id.clone());
         dialog.target = RuleDestination::of(rule);
+        dialog.priority = rule.priority;
         if let RuleMatcher::Domain(domain) = &rule.matcher {
             dialog.original_domain = Some(domain.clone());
         }
@@ -876,10 +879,18 @@ impl State {
                                 return self.start_rule_edit(job);
                             }
                             let target = dialog.target.clone();
+                            let priority = dialog.priority;
                             return self.act(Action::Session(
-                                crate::state::SessionAction::AddTemporary(matchers, target),
+                                crate::state::SessionAction::AddTemporary(
+                                    matchers, target, priority,
+                                ),
                             ));
                         }
+                        let effective_priority = if dialog.target == RuleDestination::Block {
+                            rosetun_config::FlowPriority::Normal
+                        } else {
+                            dialog.priority
+                        };
                         let job = if let Some(id) = &dialog.editing {
                             let current = self
                                 .selected_rules()
@@ -887,6 +898,7 @@ impl State {
                             let matcher = matchers.pop().unwrap();
                             if current.matcher == matcher
                                 && RuleDestination::of(current) == dialog.target
+                                && current.priority == effective_priority
                             {
                                 self.rules.screen.add = None;
                                 return None;
@@ -896,18 +908,21 @@ impl State {
                                 id.clone(),
                                 matcher,
                                 dialog.target.clone(),
+                                effective_priority,
                             ))
                         } else if dialog.kind != RuleInputKind::Process || matchers.len() > 1 {
                             Job::Rules(crate::state::RulesJob::AddRules(
                                 dialog.set.clone(),
                                 matchers,
                                 dialog.target.clone(),
+                                effective_priority,
                             ))
                         } else {
                             Job::Rules(crate::state::RulesJob::AddRule(
                                 dialog.set.clone(),
                                 matchers.pop().unwrap(),
                                 dialog.target.clone(),
+                                effective_priority,
                             ))
                         };
                         if let Some(dialog) = &mut self.rules.screen.add {

@@ -379,6 +379,8 @@ mod tests {
             },
             target: RuleTarget::Proxy,
             exit: None,
+
+            priority: rosetun_config::FlowPriority::Normal,
         });
         state.rules.screen.selected_set = Some(set.id.clone());
         state.config.active_rule_set = Some(set.id.clone());
@@ -434,6 +436,8 @@ mod tests {
             matcher: RuleMatcher::IpCidr("192.0.2.0/24".into()),
             target: RuleTarget::Block,
             exit: None,
+
+            priority: rosetun_config::FlowPriority::Normal,
         });
         state.config.rule_sets.push(other);
         state.act(Action::Rules(crate::state::RulesAction::ChooseRuleSet(

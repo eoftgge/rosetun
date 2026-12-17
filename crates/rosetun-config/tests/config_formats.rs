@@ -111,6 +111,7 @@ fn current_config() -> AppConfig {
         },
         target: RuleTarget::Direct,
         exit: None,
+        priority: rosetun_config::FlowPriority::Normal,
     });
     config
 }
@@ -537,6 +538,7 @@ fn current_configuration_fixture_guards_the_serialized_format() {
         },
         target: RuleTarget::Proxy,
         exit: None,
+        priority: rosetun_config::FlowPriority::Normal,
     });
     expected.interface.auto_update_lists = false;
     expected.lists[0].auto_update = false;
@@ -1278,6 +1280,7 @@ fn invalid_rule_groups_are_refused() {
             matcher,
             target: RuleTarget::Proxy,
             exit: None,
+            priority: rosetun_config::FlowPriority::Normal,
         });
         assert!(matches!(
             config.validate(),

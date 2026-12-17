@@ -71,6 +71,8 @@ fn rule_set(id: &str) -> RuleSet {
             matcher: RuleMatcher::Domain(DomainMatch::Exact(domain.into())),
             target: RuleTarget::Proxy,
             exit: None,
+
+            priority: rosetun_config::FlowPriority::Normal,
         });
     }
     set
@@ -161,6 +163,8 @@ fn temporary_rule(id: &str, domain: &str) -> Rule {
         matcher: RuleMatcher::Domain(DomainMatch::Exact(domain.into())),
         target: RuleTarget::Direct,
         exit: None,
+
+        priority: rosetun_config::FlowPriority::Normal,
     }
 }
 

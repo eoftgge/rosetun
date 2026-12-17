@@ -105,6 +105,7 @@ where
                         matcher,
                         target,
                         exit: None,
+                        priority: rosetun_config::FlowPriority::Normal,
                     });
                     next_rule_index += 1;
                 }
@@ -120,6 +121,7 @@ where
                         matcher,
                         target,
                         exit: None,
+                        priority: rosetun_config::FlowPriority::Normal,
                     });
                     next_rule_index += 1;
                 }

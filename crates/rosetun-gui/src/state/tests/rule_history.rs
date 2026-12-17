@@ -80,19 +80,21 @@ impl Saved {
                     ),
                 ))
             }
-            Job::Rules(RulesJob::AddRule(set, matcher, target)) => {
-                WorkerEvent::Rules(crate::worker::RulesEvent::AddRule(rosetun_core::add_rule(
-                    store, &set, matcher, &target,
-                )))
-            }
-            Job::Rules(RulesJob::AddRules(set, matchers, target)) => {
-                WorkerEvent::Rules(crate::worker::RulesEvent::AddRules(
-                    rosetun_core::add_rules(store, &set, matchers, &target),
+            Job::Rules(RulesJob::AddRule(set, matcher, target, priority)) => {
+                WorkerEvent::Rules(crate::worker::RulesEvent::AddRule(
+                    rosetun_core::add_rule_with_priority(store, &set, matcher, &target, priority),
                 ))
             }
-            Job::Rules(RulesJob::UpdateRule(set, rule, matcher, target)) => {
+            Job::Rules(RulesJob::AddRules(set, matchers, target, priority)) => {
+                WorkerEvent::Rules(crate::worker::RulesEvent::AddRules(
+                    rosetun_core::add_rules_with_priority(store, &set, matchers, &target, priority),
+                ))
+            }
+            Job::Rules(RulesJob::UpdateRule(set, rule, matcher, target, priority)) => {
                 WorkerEvent::Rules(crate::worker::RulesEvent::UpdateRule(
-                    rosetun_core::update_rule(store, &set, &rule, matcher, &target),
+                    rosetun_core::update_rule_with_priority(
+                        store, &set, &rule, matcher, &target, priority,
+                    ),
                 ))
             }
             Job::Rules(RulesJob::SetRuleTarget(set, rule, target)) => {
@@ -935,6 +937,8 @@ fn exported_list_links_require_an_explicit_choice() {
             },
             target: RuleTarget::Proxy,
             exit: None,
+
+            priority: rosetun_config::FlowPriority::Normal,
         });
     for consent in [false, true] {
         assert!(

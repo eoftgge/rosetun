@@ -74,6 +74,8 @@ struct SharedRule {
     target: RuleTarget,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     server: Option<Server>,
+    #[serde(default, skip_serializing_if = "crate::FlowPriority::is_normal")]
+    priority: crate::FlowPriority,
 }
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
@@ -206,6 +208,7 @@ pub fn export(
                 matcher,
                 target: rule.target,
                 server: rule.exit.as_ref().and_then(|id| server(config, id)),
+                priority: rule.priority,
             })
             .map_err(|_| ExchangeError::Invalid)?,
         );
@@ -652,6 +655,7 @@ pub fn preview(
                 matcher,
                 target,
                 exit,
+                priority: shared.priority,
             };
             if broad_direct(&rule) {
                 report.warnings.push(Warning::BroadDirect);
@@ -719,6 +723,7 @@ mod tests {
             matcher,
             target: RuleTarget::Proxy,
             exit: None,
+            priority: crate::FlowPriority::Normal,
         }
     }
     fn doc(rules: Vec<Value>) -> Document {

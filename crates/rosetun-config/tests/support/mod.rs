@@ -32,6 +32,7 @@ fn rule(id: &str, enabled: bool, matcher: RuleMatcher, target: RuleTarget) -> Ru
         matcher,
         target,
         exit: None,
+        priority: rosetun_config::FlowPriority::Normal,
     }
 }
 

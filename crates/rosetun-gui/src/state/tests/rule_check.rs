@@ -10,6 +10,8 @@ fn rule(id: &str, matcher: RuleMatcher, target: RuleTarget) -> Rule {
         matcher,
         target,
         exit: None,
+
+        priority: rosetun_config::FlowPriority::Normal,
     }
 }
 

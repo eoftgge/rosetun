@@ -765,6 +765,7 @@ mod tests {
             matcher,
             target: RuleTarget::Direct,
             exit: None,
+            priority: rosetun_config::FlowPriority::Normal,
         }
     }
 

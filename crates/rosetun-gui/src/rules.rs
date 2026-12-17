@@ -334,6 +334,8 @@ mod tests {
                     RuleTarget::Block
                 },
                 exit: None,
+
+                priority: rosetun_config::FlowPriority::Normal,
             })
             .collect();
         set
@@ -505,6 +507,8 @@ mod tests {
                 matcher: template.to_group(template.default_name(crate::i18n::Language::Russian)),
                 target: template.default_target(),
                 exit: None,
+
+                priority: rosetun_config::FlowPriority::Normal,
             })
             .collect();
         // RussianSites (domains), Messengers (mixed -> other), Youtube (domains), Torrents (processes).
@@ -565,6 +569,8 @@ mod tests {
             matcher: RuleMatcher::Domain(DomainMatch::Exact("session.example".into())),
             target: RuleTarget::Direct,
             exit: None,
+
+            priority: rosetun_config::FlowPriority::Normal,
         }];
         assert_eq!(rule_counts_slice(&rules).domains, 1);
         let filter = RuleFilter {
@@ -618,6 +624,8 @@ mod tests {
                 RuleTarget::Proxy
             },
             exit: exit.map(ExitId::new),
+
+            priority: rosetun_config::FlowPriority::Normal,
         };
         let rules = vec![rule("a", Some("1")), rule("b", Some("2")), rule("c", None)];
         let filter = RuleFilter {

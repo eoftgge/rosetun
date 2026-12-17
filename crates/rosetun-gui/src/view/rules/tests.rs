@@ -18,6 +18,8 @@ fn drag_set() -> RuleSet {
             matcher: RuleMatcher::Domain(DomainMatch::Exact(format!("{index}.example"))),
             target: RuleTarget::Proxy,
             exit: None,
+
+            priority: rosetun_config::FlowPriority::Normal,
         })
         .collect();
     set
@@ -122,6 +124,8 @@ fn toolbar_controls_do_not_overlap_at_minimum_window_scales() {
         matcher: RuleMatcher::IpCidr("192.0.2.0/24".to_owned()),
         target: RuleTarget::Direct,
         exit: None,
+
+        priority: rosetun_config::FlowPriority::Normal,
     });
     for language in [i18n::Language::English, i18n::Language::Russian] {
         for (width, scale) in [
@@ -766,6 +770,8 @@ fn starter_cards_keep_a_row_of_equal_sized_non_overlapping_cards() {
                     matcher: template.to_group(i18n::template_name(template)),
                     target: template.default_target(),
                     exit: None,
+
+                    priority: rosetun_config::FlowPriority::Normal,
                 })
                 .collect();
         }
@@ -836,6 +842,8 @@ fn group_row_expands_drawer_and_renders_items_inline() {
         },
         target: RuleTarget::Proxy,
         exit: None,
+
+        priority: rosetun_config::FlowPriority::Normal,
     });
     let mut screen = crate::test_ui::TestScreen::new(egui::vec2(800.0, 400.0));
     let render = |state: &State, ui: &mut egui::Ui, actions: &mut Vec<Action>| {
@@ -961,6 +969,8 @@ fn exit_rules_read_through_their_exit_in_their_own_colour() {
         matcher: RuleMatcher::Domain(DomainMatch::Exact("example.com".into())),
         target: RuleTarget::Exit,
         exit: Some(exit.id.clone()),
+
+        priority: rosetun_config::FlowPriority::Normal,
     };
     assert_eq!(
         rule_label(&rule, std::slice::from_ref(&exit)),
@@ -1653,6 +1663,8 @@ fn context_menu_add_to_group_submenu_emits_add_rules_to_group() {
                     matcher: RuleMatcher::Domain(DomainMatch::Suffix("0.example".into())),
                     target: RuleTarget::Proxy,
                     exit: None,
+
+                    priority: rosetun_config::FlowPriority::Normal,
                 },
                 Rule {
                     id: RuleId::new("1"),
@@ -1660,6 +1672,8 @@ fn context_menu_add_to_group_submenu_emits_add_rules_to_group() {
                     matcher: RuleMatcher::Domain(DomainMatch::Suffix("1.example".into())),
                     target: RuleTarget::Proxy,
                     exit: None,
+
+                    priority: rosetun_config::FlowPriority::Normal,
                 },
                 Rule {
                     id: group_id.clone(),
@@ -1672,6 +1686,8 @@ fn context_menu_add_to_group_submenu_emits_add_rules_to_group() {
                     },
                     target: RuleTarget::Direct,
                     exit: None,
+
+                    priority: rosetun_config::FlowPriority::Normal,
                 },
             ];
             // Add enough groups (> 8) to exercise the ScrollArea submenu path too,
@@ -1688,6 +1704,8 @@ fn context_menu_add_to_group_submenu_emits_add_rules_to_group() {
                     },
                     target: RuleTarget::Direct,
                     exit: None,
+
+                    priority: rosetun_config::FlowPriority::Normal,
                 });
             }
             let set = RuleSet {

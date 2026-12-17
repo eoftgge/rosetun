@@ -42,8 +42,8 @@ pub use report::{
     hide_public_addresses, ip_literals, is_public_ip, redact_log_credentials, redact_report_text,
 };
 pub use rule::{
-    DomainMatch, MAX_GROUP_ITEMS, ProcessMatch, RULE_GROUP_NAME_LIMIT, Rule, RuleMatcher, RuleSet,
-    RuleTarget, RuleTemplate,
+    DomainMatch, FlowPriority, MAX_GROUP_ITEMS, ProcessMatch, RULE_GROUP_NAME_LIMIT, Rule,
+    RuleMatcher, RuleSet, RuleTarget, RuleTemplate,
 };
 pub use runtime::{
     ConnectStage, ConnectionNetwork, ConnectionRoute, ConnectionState, FailureKind,

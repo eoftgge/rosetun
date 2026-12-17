@@ -1,7 +1,7 @@
 use std::fmt;
 use std::sync::{Arc, PoisonError, RwLock};
 
-use rosetun_config::ConnectionNetwork;
+use rosetun_config::{ConnectionNetwork, FlowPriority};
 
 use super::super::TcpFlow;
 use crate::conntable::ConnectionMeta;
@@ -115,6 +115,7 @@ impl TunnelPolicy {
             rules.decide_lazy(domain.as_deref(), Some(ip), self.dns.as_ref(), &mut || {
                 self.process.image(flow, network)
             });
+        let priority = decision.priority;
         let verdict = match decision.route {
             Route::Direct => Verdict::Direct,
             Route::Proxy => Verdict::Proxy,
@@ -128,6 +129,7 @@ impl TunnelPolicy {
             generation,
             dialer,
             domain_known,
+            priority,
             meta: ConnectionMeta {
                 process,
                 host: domain.unwrap_or_else(|| ip.to_string()),
@@ -154,17 +156,16 @@ impl TunnelPolicy {
             )
         };
         let ip = flow.destination.ip();
-        let verdict = match rules
-            .decide(
-                &Flow {
-                    domain: Some(&domain),
-                    ip: Some(ip),
-                    process: known_process.as_deref(),
-                },
-                self.dns.as_ref(),
-            )
-            .route
-        {
+        let decision = rules.decide(
+            &Flow {
+                domain: Some(&domain),
+                ip: Some(ip),
+                process: known_process.as_deref(),
+            },
+            self.dns.as_ref(),
+        );
+        let priority = decision.priority;
+        let verdict = match decision.route {
             Route::Direct => Verdict::Direct,
             Route::Proxy => Verdict::Proxy,
             Route::Exit(exit) => Verdict::Exit(exit),
@@ -175,6 +176,7 @@ impl TunnelPolicy {
             generation,
             dialer,
             domain_known: true,
+            priority,
             meta: ConnectionMeta {
                 process: known_process,
                 host: domain,
@@ -191,5 +193,6 @@ pub(super) struct Selected {
     pub(super) generation: u64,
     pub(super) dialer: Arc<dyn Dialer>,
     pub(super) domain_known: bool,
+    pub(super) priority: FlowPriority,
     pub(super) meta: ConnectionMeta,
 }

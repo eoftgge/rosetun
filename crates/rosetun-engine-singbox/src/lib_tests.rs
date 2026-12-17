@@ -154,6 +154,8 @@ fn rules() -> RuleSet {
                 matcher: RuleMatcher::Domain(DomainMatch::Suffix("google.com".to_owned())),
                 target: RuleTarget::Proxy,
                 exit: None,
+
+                priority: rosetun_config::FlowPriority::Normal,
             },
             Rule {
                 id: RuleId::new("r2"),
@@ -161,6 +163,8 @@ fn rules() -> RuleSet {
                 matcher: RuleMatcher::Process(ProcessMatch::Name("steam.exe".to_owned())),
                 target: RuleTarget::Direct,
                 exit: None,
+
+                priority: rosetun_config::FlowPriority::Normal,
             },
             Rule {
                 id: RuleId::new("r3"),
@@ -168,6 +172,8 @@ fn rules() -> RuleSet {
                 matcher: RuleMatcher::Domain(DomainMatch::Exact("blocked.test".to_owned())),
                 target: RuleTarget::Block,
                 exit: None,
+
+                priority: rosetun_config::FlowPriority::Normal,
             },
         ],
         default_target: RuleTarget::Proxy,
@@ -967,6 +973,8 @@ fn every_advertised_matcher_is_rendered_after_sniff() {
             matcher: matcher.clone(),
             target: RuleTarget::Direct,
             exit: None,
+
+            priority: rosetun_config::FlowPriority::Normal,
         })
         .collect();
 
@@ -1075,6 +1083,8 @@ fn exit_lookup_precedes_user_rules_and_all_default_targets() {
         matcher: RuleMatcher::Process(ProcessMatch::Name(render::GUI_PROCESS.into())),
         target: RuleTarget::Direct,
         exit: None,
+
+        priority: rosetun_config::FlowPriority::Normal,
     });
     for target in [RuleTarget::Proxy, RuleTarget::Direct, RuleTarget::Block] {
         rule_set.default_target = target;
@@ -1131,6 +1141,8 @@ fn sniff_precedes_every_domain_rule() {
             matcher: RuleMatcher::Domain(DomainMatch::Exact("direct.example".to_owned())),
             target: RuleTarget::Direct,
             exit: None,
+
+            priority: rosetun_config::FlowPriority::Normal,
         },
         Rule {
             id: RuleId::new("suffix"),
@@ -1138,6 +1150,8 @@ fn sniff_precedes_every_domain_rule() {
             matcher: RuleMatcher::Domain(DomainMatch::Suffix("proxy.example".to_owned())),
             target: RuleTarget::Proxy,
             exit: None,
+
+            priority: rosetun_config::FlowPriority::Normal,
         },
         Rule {
             id: RuleId::new("keyword"),
@@ -1145,6 +1159,8 @@ fn sniff_precedes_every_domain_rule() {
             matcher: RuleMatcher::Domain(DomainMatch::Keyword("blocked".to_owned())),
             target: RuleTarget::Block,
             exit: None,
+
+            priority: rosetun_config::FlowPriority::Normal,
         },
     ];
     rule_set.default_target = RuleTarget::Proxy;
@@ -1510,6 +1526,8 @@ fn the_local_network_goes_direct_before_a_users_rule_sends_its_address_to_the_vp
             matcher: RuleMatcher::IpCidr("192.0.2.10/32".into()),
             target: RuleTarget::Proxy,
             exit: None,
+
+            priority: rosetun_config::FlowPriority::Normal,
         },
     );
     let node = node();

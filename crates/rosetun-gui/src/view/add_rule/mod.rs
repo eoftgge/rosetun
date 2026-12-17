@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use eframe::egui::{self, Color32, RichText, Stroke};
-use rosetun_config::{AppConfig, ExitTarget, List, ListId, ProcessMatch, RuleTarget};
+use rosetun_config::{AppConfig, ExitTarget, FlowPriority, List, ListId, ProcessMatch, RuleTarget};
 use rosetun_core::{IpCidrError, NewExit, RuleDestination};
 
 use crate::display;
@@ -42,7 +42,7 @@ const MIN_CONTENT_HEIGHT: f32 = 160.0;
 /// The rest of the dialog: its frame, the title, the kinds, the destination row and the
 /// footer, with the gaps between them, and room above and below it.
 const DIALOG_CHROME: f32 = 320.0;
-const ADVANCED_POPOVER_WIDTH: f32 = 280.0;
+pub(crate) const ADVANCED_POPOVER_WIDTH: f32 = 280.0;
 /// The rows of chips the address field grows to before it scrolls.
 const ADDRESS_ROWS: usize = 5;
 /// The rows of chips the address field is tall enough for while it is empty.
@@ -297,12 +297,20 @@ fn destination_row(
     ui.separator();
     let show_folder = dialog.kind == RuleInputKind::Process;
     let show_temporary = dialog.editing.is_none();
+    let show_priority = dialog.target != RuleDestination::Block;
     ui.allocate_ui_with_layout(
         egui::vec2(ui.available_width(), widgets::field_height(ui)),
         egui::Layout::right_to_left(egui::Align::Center),
         |ui| {
-            if show_folder || show_temporary {
-                advanced_options_button(ui, dialog, can_temporary, show_folder, show_temporary);
+            if show_folder || show_temporary || show_priority {
+                advanced_options_button(
+                    ui,
+                    dialog,
+                    can_temporary,
+                    show_folder,
+                    show_temporary,
+                    show_priority,
+                );
                 ui.add_space(theme::space::M);
             }
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
@@ -314,20 +322,48 @@ fn destination_row(
     );
 }
 
-/// Popover panel for less-frequent rule options (folder match mode and temporary rule).
+/// Shared traffic-priority selector used inside the "Advanced" popover of rule
+/// and group dialogs.
+pub(crate) fn priority_picker(ui: &mut egui::Ui, priority: &mut FlowPriority, enabled: bool) {
+    ui.label(RichText::new(tr!("rule-priority")).color(theme::palette().text));
+    ui.add_space(theme::space::XS);
+    let options = [
+        (FlowPriority::High, tr!("rule-priority-high")),
+        (FlowPriority::Normal, tr!("rule-priority-normal")),
+        (FlowPriority::Low, tr!("rule-priority-low")),
+    ];
+    if let Some(chosen) =
+        widgets::segmented(ui, "rule_priority", *priority, &options, true, enabled)
+    {
+        *priority = chosen;
+    }
+    ui.add_space(theme::space::XS);
+    ui.add(
+        egui::Label::new(
+            RichText::new(tr!("rule-priority-hint"))
+                .small()
+                .color(theme::palette().text_dim),
+        )
+        .wrap(),
+    );
+}
+
+/// Popover panel for less-frequent rule options (folder match mode, temporary rule, priority).
 fn advanced_options_button(
     ui: &mut egui::Ui,
     dialog: &mut AddRuleDialog,
     can_temporary: bool,
     show_folder: bool,
     show_temporary: bool,
+    show_priority: bool,
 ) {
     let label = tr!("section-advanced");
     let button = widgets::outline_button_menu(ui, &label, !dialog.busy);
     let folder_non_default = show_folder
         && (dialog.match_mode == ProcessMatchMode::Path
             || (!dialog.chosen.is_empty() && !dialog.folder_setting_applies()));
-    if dialog.temporary_only || folder_non_default {
+    let priority_non_default = show_priority && dialog.priority != FlowPriority::Normal;
+    if dialog.temporary_only || folder_non_default || priority_non_default {
         ui.painter().circle_filled(
             egui::pos2(button.rect.right() - 7.0, button.rect.top() + 7.0),
             3.0,
@@ -378,7 +414,7 @@ fn advanced_options_button(
                                 ProcessMatchMode::Name
                             });
                         }
-                        if show_temporary {
+                        if show_temporary || show_priority {
                             ui.add_space(theme::space::XS);
                             ui.separator();
                             ui.add_space(theme::space::XS);
@@ -398,6 +434,14 @@ fn advanced_options_button(
                             &mut dialog.temporary_only,
                             can_temporary && !dialog.busy,
                         );
+                        if show_priority {
+                            ui.add_space(theme::space::XS);
+                            ui.separator();
+                            ui.add_space(theme::space::XS);
+                        }
+                    }
+                    if show_priority {
+                        priority_picker(ui, &mut dialog.priority, !dialog.busy);
                     }
                 });
         });

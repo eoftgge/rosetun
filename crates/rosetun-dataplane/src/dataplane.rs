@@ -192,17 +192,23 @@ struct RulePolicy {
 
 impl Policy for RulePolicy {
     fn decide(&self, query: &Query<'_>) -> Verdict {
+        self.decide_with_priority(query).0
+    }
+
+    fn decide_with_priority(&self, query: &Query<'_>) -> (Verdict, rosetun_config::FlowPriority) {
         let flow = Flow {
             domain: query.domain,
             ip: query.ip,
             process: None,
         };
-        match self.engine.decide(&flow, self.resolver.as_ref()).route {
+        let decision = self.engine.decide(&flow, self.resolver.as_ref());
+        let verdict = match decision.route {
             Route::Direct => Verdict::Direct,
             Route::Block => Verdict::Block,
             Route::Proxy => Verdict::Proxy,
             Route::Exit(exit) => Verdict::Exit(exit),
-        }
+        };
+        (verdict, decision.priority)
     }
 }
 
@@ -684,6 +690,7 @@ mod tests {
             matcher: RuleMatcher::Domain(DomainMatch::Suffix(domain.to_owned())),
             target,
             exit: exit.map(ExitId::new),
+            priority: rosetun_config::FlowPriority::Normal,
         }
     }
 

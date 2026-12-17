@@ -52,7 +52,7 @@ fn selected_list_categories_submit_one_ordered_batch() {
     }
     dialog.toggle_category("beta");
     assert_eq!(dialog.selected_categories, ["google", "alpha", "beta"]);
-    let Some(Job::Rules(RulesJob::AddRules(_, matchers, RuleDestination::Proxy))) =
+    let Some(Job::Rules(RulesJob::AddRules(_, matchers, RuleDestination::Proxy, _))) =
         state.act(Action::Rules(RulesAction::SubmitAddRule))
     else {
         panic!("list categories must produce one batch job");
@@ -73,7 +73,7 @@ fn attribute_category_from_search_submits_and_invalid_batch_stays_open() {
     dialog.category_filter = "google@cn".into();
     dialog.toggle_category("google@cn");
     assert!(
-        matches!(state.act(Action::Rules(RulesAction::SubmitAddRule)), Some(Job::Rules(RulesJob::AddRules(_, rules, _)))
+        matches!(state.act(Action::Rules(RulesAction::SubmitAddRule)), Some(Job::Rules(RulesJob::AddRules(_, rules, _, _)))
         if matches!(&rules[0], RuleMatcher::List { category: Some(category), .. } if category == "google@cn"))
     );
 
@@ -114,6 +114,8 @@ fn list_batch_limit_includes_existing_rules_in_the_selected_set() {
             },
             target: RuleTarget::Proxy,
             exit: None,
+
+            priority: rosetun_config::FlowPriority::Normal,
         });
     }
     let existing = state.selected_list_rule_count();
@@ -137,7 +139,7 @@ fn list_batch_limit_includes_existing_rules_in_the_selected_set() {
         .toggle_category("beta");
     assert!(matches!(
         state.act(Action::Rules(RulesAction::SubmitAddRule)),
-        Some(Job::Rules(RulesJob::AddRules(_, _, _)))
+        Some(Job::Rules(RulesJob::AddRules(_, _, _, _)))
     ));
 }
 
@@ -155,6 +157,8 @@ fn editing_list_rule_keeps_one_category() {
         },
         target: RuleTarget::Proxy,
         exit: None,
+
+        priority: rosetun_config::FlowPriority::Normal,
     });
     state.act(Action::Rules(RulesAction::OpenEditRule(id)));
     let dialog = state.rules.screen.add.as_mut().unwrap();
@@ -162,7 +166,7 @@ fn editing_list_rule_keeps_one_category() {
     dialog.toggle_category("beta");
     assert_eq!(dialog.selected_categories, ["beta"]);
     assert!(
-        matches!(state.act(Action::Rules(RulesAction::SubmitAddRule)), Some(Job::Rules(RulesJob::UpdateRule(_, _, RuleMatcher::List { category: Some(category), .. }, _))) if category == "beta")
+        matches!(state.act(Action::Rules(RulesAction::SubmitAddRule)), Some(Job::Rules(RulesJob::UpdateRule(_, _, RuleMatcher::List { category: Some(category), .. }, _, _))) if category == "beta")
     );
 }
 
@@ -381,7 +385,7 @@ fn list_rule_requires_a_dat_category_and_submits_a_valid_matcher() {
         .unwrap()
         .selected_categories
         .push("example@cn".into());
-    let Some(Job::Rules(RulesJob::AddRules(set, mut matchers, RuleDestination::Proxy))) =
+    let Some(Job::Rules(RulesJob::AddRules(set, mut matchers, RuleDestination::Proxy, _))) =
         state.act(Action::Rules(RulesAction::SubmitAddRule))
     else {
         panic!("a valid category must produce a list rule job");
@@ -404,6 +408,8 @@ fn list_rule_requires_a_dat_category_and_submits_a_valid_matcher() {
             matcher,
             target: RuleTarget::Proxy,
             exit: None,
+
+            priority: rosetun_config::FlowPriority::Normal,
         });
     state.reduce(WorkerEvent::Config {
         generation: 1,
@@ -662,6 +668,8 @@ fn background_update_of_temporary_list_needs_an_enabled_rule() {
         },
         target: RuleTarget::Block,
         exit: None,
+
+        priority: rosetun_config::FlowPriority::Normal,
     });
     background_update_list(&mut state, temporary.clone());
     assert!(matches!(
@@ -714,6 +722,8 @@ fn manual_update_of_temporary_list_can_be_applied() {
         },
         target: RuleTarget::Block,
         exit: None,
+
+        priority: rosetun_config::FlowPriority::Normal,
     });
     state.reduce(WorkerEvent::Lists(crate::worker::ListsEvent::UpdateList {
         id: temporary.id.clone(),

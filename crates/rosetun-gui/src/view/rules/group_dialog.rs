@@ -831,23 +831,61 @@ pub(crate) fn group_editor_dialog(
                 }
             });
             ui.separator();
+            let show_priority = dialog.target != RuleDestination::Block;
             ui.allocate_ui_with_layout(
                 egui::vec2(ui.available_width(), widgets::field_height(ui)),
-                egui::Layout::left_to_right(egui::Align::Center),
+                egui::Layout::right_to_left(egui::Align::Center),
                 |ui| {
-                    ui.label(
-                        RichText::new(tr!("where-to-route")).color(theme::palette().text_muted),
-                    );
-                    ui.add_space(theme::space::S);
-                    if let Some(target) = table::target_field(
-                        ui,
-                        "group_editor_target",
-                        &TargetChoice::of(dialog.target.clone(), &exits),
-                        &target_choices,
-                        !busy,
-                    ) {
-                        dialog.target = target;
+                    if show_priority {
+                        let label = tr!("section-advanced");
+                        let button = widgets::outline_button_menu(ui, &label, !busy);
+                        if dialog.priority != rosetun_config::FlowPriority::Normal {
+                            ui.painter().circle_filled(
+                                egui::pos2(button.rect.right() - 7.0, button.rect.top() + 7.0),
+                                3.0,
+                                theme::palette().accent_base,
+                            );
+                        }
+                        if !busy {
+                            widgets::menu_popup(&button)
+                                .align(egui::RectAlign::TOP_END)
+                                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                                .show(|ui| {
+                                    egui::Frame::NONE
+                                        .inner_margin(theme::margin::symmetric(
+                                            theme::space::S,
+                                            theme::space::XS,
+                                        ))
+                                        .show(ui, |ui| {
+                                            ui.set_width(
+                                                crate::view::add_rule::ADVANCED_POPOVER_WIDTH,
+                                            );
+                                            ui.spacing_mut().item_spacing.y = theme::space::XS;
+                                            crate::view::add_rule::priority_picker(
+                                                ui,
+                                                &mut dialog.priority,
+                                                !busy,
+                                            );
+                                        });
+                                });
+                        }
+                        ui.add_space(theme::space::M);
                     }
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        ui.label(
+                            RichText::new(tr!("where-to-route")).color(theme::palette().text_muted),
+                        );
+                        ui.add_space(theme::space::S);
+                        if let Some(target) = table::target_field(
+                            ui,
+                            "group_editor_target",
+                            &TargetChoice::of(dialog.target.clone(), &exits),
+                            &target_choices,
+                            !busy,
+                        ) {
+                            dialog.target = target;
+                        }
+                    });
                 },
             );
             if let Some(error) = &dialog.error {

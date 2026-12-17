@@ -835,7 +835,11 @@ impl State {
             Action::Session(crate::state::SessionAction::WindowMinimized) => {
                 return None;
             }
-            Action::Session(crate::state::SessionAction::AddTemporary(matchers, target)) => {
+            Action::Session(crate::state::SessionAction::AddTemporary(
+                matchers,
+                target,
+                priority,
+            )) => {
                 if self.can_change_temporary()
                     && self.can_edit_rules()
                     && let Some(dialog) = &self.rules.screen.add
@@ -853,8 +857,10 @@ impl State {
                         .chain(set.rules.iter())
                         .cloned()
                         .collect();
-                    let added = rosetun_core::temporary_rules(&existing, matchers, &target)
-                        .map_or_else(|_| Vec::new(), |rules| rules.added);
+                    let added = rosetun_core::temporary_rules_with_priority(
+                        &existing, matchers, &target, priority,
+                    )
+                    .map_or_else(|_| Vec::new(), |rules| rules.added);
                     if added.is_empty() {
                         let message = self.text(&errors::rule_set(
                             crate::i18n::language(),
@@ -920,6 +926,7 @@ impl State {
                         set.id.clone(),
                         vec![rule.matcher.clone()],
                         RuleDestination::of(rule),
+                        rule.priority,
                     ));
                     self.session.keep_temporary = Some(id);
                     return self.start_rule_edit(job);

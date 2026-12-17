@@ -67,6 +67,11 @@ impl fmt::Debug for Query<'_> {
 /// Decides where a flow goes.
 pub trait Policy: Send + Sync {
     fn decide(&self, query: &Query<'_>) -> Verdict;
+
+    /// Returns both the routing verdict and the flow's scheduling priority.
+    fn decide_with_priority(&self, query: &Query<'_>) -> (Verdict, rosetun_config::FlowPriority) {
+        (self.decide(query), rosetun_config::FlowPriority::Normal)
+    }
 }
 
 impl<F> Policy for F

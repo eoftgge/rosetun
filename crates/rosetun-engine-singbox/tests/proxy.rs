@@ -104,6 +104,7 @@ fn proxy_routes_preserve_direct_rules_and_never_skip_udp_to_a_fallback() {
             matcher: RuleMatcher::IpCidr("198.51.100.0/24".into()),
             target,
             exit,
+            priority: rosetun_config::FlowPriority::Normal,
         });
     }
     let rendered = backend
