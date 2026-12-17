@@ -1901,3 +1901,29 @@ fn a_settings_caption_opens_the_screen_and_the_requested_section() {
     assert_eq!(state.screen, Screen::Settings);
     assert_eq!(state.settings.screen.section, SettingsSection::Connection);
 }
+
+#[test]
+fn unrelated_config_reload_keeps_custom_dns_selected() {
+    let mut state = State::default();
+    let config = AppConfig::default();
+    state.reduce(WorkerEvent::Config {
+        generation: 1,
+        config: config.clone(),
+    });
+    state.act(Action::Settings(SettingsAction::OpenSettings));
+    assert!(!state.settings.screen.custom_dns);
+
+    state.act(Action::Settings(SettingsAction::SelectCustomDns));
+    assert!(state.settings.screen.custom_dns);
+    assert!(!state.settings.screen.dirty);
+
+    // A background config reload with unchanged DNS (e.g. update check or another setting)
+    // must not flip the DNS selector back to the saved preset.
+    let mut reloaded = config;
+    reloaded.settings.auto_reconnect = !reloaded.settings.auto_reconnect;
+    state.reduce(WorkerEvent::Config {
+        generation: 2,
+        config: reloaded,
+    });
+    assert!(state.settings.screen.custom_dns);
+}

@@ -333,6 +333,10 @@ impl State {
                 if generation <= self.config_generation {
                     return;
                 }
+                let dns_changed =
+                    !self.config_ready || self.config.settings.dns != config.settings.dns;
+                let fragment_changed = !self.config_ready
+                    || self.config.settings.tls_fragment != config.settings.tls_fragment;
                 self.config_generation = generation;
                 self.config = config;
                 self.restart_delay_after_mode_change();
@@ -342,10 +346,13 @@ impl State {
                 }
                 self.config_ready = true;
                 self.config_error = None;
-                if self.settings.screen.opened && !self.settings.screen.dirty {
+                if self.settings.screen.opened && !self.settings.screen.dirty && dns_changed {
                     self.settings.screen.sync_dns(&self.config.settings.dns);
                 }
-                if self.settings.screen.opened && !self.settings.screen.fragment_dirty {
+                if self.settings.screen.opened
+                    && !self.settings.screen.fragment_dirty
+                    && fragment_changed
+                {
                     self.settings
                         .screen
                         .sync_fragment(&self.config.settings.tls_fragment);
