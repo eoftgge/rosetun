@@ -1823,6 +1823,7 @@ fn finish_probe_fixture(helper: &Helper, dir: PathBuf) {
 
 #[derive(Debug)]
 struct CancellableEngine {
+    spawned: Option<Sender<()>>,
     ready: Arc<AtomicBool>,
     stopped: Arc<AtomicUsize>,
     dns: Option<SocketAddr>,
@@ -1848,6 +1849,9 @@ impl EngineBackend for CancellableEngine {
         StubEngine.render(request)
     }
     fn spawn(&self, _: &Path, _: &RenderedConfig) -> Result<Box<dyn EngineProcess>, EngineError> {
+        if let Some(spawned) = &self.spawned {
+            let _ = spawned.send(());
+        }
         Ok(Box::new(CancellableProcess {
             ready: Arc::clone(&self.ready),
             stopped: Arc::clone(&self.stopped),
@@ -2011,6 +2015,7 @@ fn network_wait_helper(
 ) -> Arc<Helper> {
     let mut engines = EngineRegistry::new();
     engines.register(Box::new(CancellableEngine {
+        spawned: None,
         ready: Arc::new(AtomicBool::new(true)),
         stopped: Arc::new(AtomicUsize::new(0)),
         dns: None,

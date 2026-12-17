@@ -961,7 +961,9 @@ fn cancellation_at_each_stage_releases_the_session_and_guard() {
         let stopped = Arc::new(AtomicUsize::new(0));
         let reverted = Arc::new(AtomicUsize::new(0));
         let mut engines = EngineRegistry::new();
+        let (started, spawned) = channel();
         engines.register(Box::new(CancellableEngine {
+            spawned: Some(started),
             ready: Arc::clone(&ready),
             stopped: Arc::clone(&stopped),
             dns: (stage == ConnectStage::CheckingServer).then_some(dns.address()),
@@ -984,6 +986,12 @@ fn cancellation_at_each_stage_releases_the_session_and_guard() {
             thread::spawn(move || helper.connect(&request))
         };
         wait_for_stage(&helper, stage);
+        // StartingEngine is first published before the routing guard is installed.
+        if stage == ConnectStage::StartingEngine {
+            spawned
+                .recv_timeout(Duration::from_secs(3))
+                .expect("engine spawned under protection");
+        }
         helper
             .disconnect()
             .expect("cancellation is accepted while startup owns session");
@@ -1018,7 +1026,9 @@ fn shutdown_cancels_a_running_connect_before_waiting_for_session() {
     let ready = Arc::new(AtomicBool::new(false));
     let reverted = Arc::new(AtomicUsize::new(0));
     let mut engines = EngineRegistry::new();
+    let (started, spawned) = channel();
     engines.register(Box::new(CancellableEngine {
+        spawned: Some(started),
         ready: Arc::clone(&ready),
         stopped: Arc::new(AtomicUsize::new(0)),
         dns: None,
@@ -1038,6 +1048,9 @@ fn shutdown_cancels_a_running_connect_before_waiting_for_session() {
         thread::spawn(move || connect_tx.send(helper.connect(&request)).unwrap())
     };
     wait_for_stage(&helper, ConnectStage::StartingEngine);
+    spawned
+        .recv_timeout(Duration::from_secs(3))
+        .expect("engine spawned under protection");
 
     let started = Instant::now();
     let (shutdown_tx, shutdown_rx) = channel();
