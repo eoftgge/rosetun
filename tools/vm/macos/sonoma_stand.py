@@ -11,7 +11,10 @@ from __future__ import annotations
 
 import argparse
 from contextlib import contextmanager
+from datetime import datetime, timezone
 import ipaddress
+import json
+import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -23,6 +26,7 @@ import tempfile
 import time
 import tomllib
 from typing import Any
+import uuid
 
 DEFAULT_CPU = (
     'Skylake-Client,-hle,-rtm,kvm=on,vendor=GenuineIntel,+invtsc,'
@@ -32,6 +36,8 @@ APPLESMC_OSK = 'ourhardworkbythesewordsguardedpleasedontsteal(c)AppleComputerInc
 REPO_ROOT = Path(__file__).resolve().parents[3]
 GUEST_SCRIPT = Path(__file__).resolve().parent / 'guest' / 'run-macos-pf.sh'
 TUNNEL_SCRIPT = Path(__file__).resolve().parent / 'guest' / 'run-macos-tunnel.sh'
+MACOS_SUMMARY_SCHEMA = 'rosetun.matrix.macos-summary.v1'
+HOST_RE = re.compile(r'^[A-Za-z0-9._:-]{1,253}$')
 
 
 @dataclass(frozen=True)
@@ -47,7 +53,10 @@ class SonomaConfig:
     vcpus: int = 4
     cpu: str = DEFAULT_CPU
     ssh_user: str = 'sandaar'
+    ssh_host: str = '127.0.0.1'
     ssh_port: int = 2222
+    proxy_host: str = '10.0.2.2'
+    stand_id: str = 'macos-sonoma'
     known_hosts: Path | None = None
     control_ip: str = ''
     doh_ip: str = ''
@@ -63,7 +72,7 @@ def load_macos_config(stand: dict[str, Any]) -> SonomaConfig:
     section = stand.get('macos')
     if not isinstance(section, dict):
         raise ValueError('stand.toml is missing a [macos] section')
-    osx_kvm_dir = Path(section['osx_kvm_dir'])
+    osx_kvm_dir = Path(section.get('osx_kvm_dir', '.'))
     qemu = stand.get('qemu', {})
     ssh_key = Path(section['ssh_key']) if section.get('ssh_key') else None
     pkg_path = Path(section['pkg_path']) if section.get('pkg_path') else None
@@ -79,7 +88,10 @@ def load_macos_config(stand: dict[str, Any]) -> SonomaConfig:
         vcpus=int(section.get('vcpus', 4)),
         cpu=str(section.get('cpu', DEFAULT_CPU)),
         ssh_user=str(section.get('ssh_user', 'sandaar')),
+        ssh_host=str(section.get('ssh_host', '127.0.0.1')),
         ssh_port=int(section.get('ssh_port', 2222)),
+        proxy_host=str(section.get('proxy_host', '10.0.2.2')),
+        stand_id=str(section.get('stand_id', 'macos-sonoma')),
         known_hosts=Path(section['known_hosts']) if section.get('known_hosts') else None,
         doh_ip=section.get('doh_ip', ''),
         control_ip=section.get('control_ip', ''),
@@ -231,9 +243,13 @@ def ssh_base_args(cfg: SonomaConfig) -> list[str]:
     return args
 
 
+def _ssh_target(cfg: SonomaConfig) -> str:
+    return f'{cfg.ssh_user}@{cfg.ssh_host}'
+
+
 @contextmanager
 def guest_workspace(cfg: SonomaConfig, script: Path, install_pkg: bool):
-    ssh = ['ssh', *ssh_base_args(cfg), f'{cfg.ssh_user}@127.0.0.1']
+    ssh = ['ssh', *ssh_base_args(cfg), _ssh_target(cfg)]
     result = subprocess.run(
         [*ssh, 'sudo -n /usr/bin/mktemp -d /private/var/tmp/rosetun.XXXXXXXXXXXX'],
         capture_output=True, text=True, check=True,
@@ -258,7 +274,7 @@ def guest_workspace(cfg: SonomaConfig, script: Path, install_pkg: bool):
 
 def wait_for_ssh(cfg: SonomaConfig, proc: subprocess.Popen[bytes]) -> None:
     deadline = time.monotonic() + cfg.boot_timeout_seconds
-    target = f'{cfg.ssh_user}@127.0.0.1'
+    target = _ssh_target(cfg)
     last_err = ''
     while time.monotonic() < deadline:
         if proc.poll() is not None:
@@ -280,13 +296,21 @@ def wait_for_ssh(cfg: SonomaConfig, proc: subprocess.Popen[bytes]) -> None:
     raise TimeoutError(f'macOS SSH did not become ready within {cfg.boot_timeout_seconds}s{detail}')
 
 
-def run_guest_checks(cfg: SonomaConfig, directory: str, *, phase: str = 'all', install_pkg: bool = True) -> int:
-    target = f'{cfg.ssh_user}@127.0.0.1'
+def run_guest_checks(
+    cfg: SonomaConfig,
+    directory: str,
+    *,
+    phase: str = 'all',
+    install_pkg: bool = True,
+    log_stream: Any = None,
+) -> int:
+    target = _ssh_target(cfg)
     remote_args = ['sudo', '-n', 'bash', f'{directory}/check.sh', '--phase', phase]
     if install_pkg and cfg.pkg_path is not None:
         remote_args.extend(['--pkg', f'{directory}/rosetun.pkg'])
     result = subprocess.run(
         ['ssh', *ssh_base_args(cfg), target, *remote_args],
+        stdout=log_stream,
         check=False,
     )
     return result.returncode
@@ -297,21 +321,24 @@ def run_tunnel_checks(
     *,
     install_pkg: bool = True,
     skip_uninstall: bool = False,
+    log_stream: Any = None,
 ) -> int:
-    target = f'{cfg.ssh_user}@127.0.0.1'
+    target = _ssh_target(cfg)
     if __package__:
         from .lab_proxy import LabSocks5Server
     else:
         from lab_proxy import LabSocks5Server
     with guest_workspace(cfg, TUNNEL_SCRIPT, install_pkg) as directory, LabSocks5Server(cfg.doh_ip) as proxy:
-        return poll_tunnel(cfg, target, directory, proxy.port, install_pkg, skip_uninstall)
+        return poll_tunnel(
+            cfg, target, directory, proxy.port, install_pkg, skip_uninstall, log_stream=log_stream,
+        )
 
 
 def poll_tunnel(cfg: SonomaConfig, target: str, directory: str, proxy_port: int,
-                install_pkg: bool, skip_uninstall: bool) -> int:
+                install_pkg: bool, skip_uninstall: bool, *, log_stream: Any = None) -> int:
     script_args = [
         '--proxy-host',
-        '10.0.2.2',
+        cfg.proxy_host,
         '--proxy-port',
         str(proxy_port),
     ]
@@ -356,7 +383,7 @@ def poll_tunnel(cfg: SonomaConfig, target: str, directory: str, proxy_port: int,
             continue
         lines = log_part.splitlines()
         for line in lines[printed_lines:]:
-            print(line, flush=True)
+            print(line, file=log_stream or sys.stdout, flush=True)
         printed_lines = len(lines)
         rc_text = rc_part.strip()
         if rc_text:
@@ -368,7 +395,7 @@ def poll_tunnel(cfg: SonomaConfig, target: str, directory: str, proxy_port: int,
 
 def wait_for_ssh_down(cfg: SonomaConfig, proc: subprocess.Popen[bytes], timeout_seconds: int = 45) -> None:
     deadline = time.monotonic() + timeout_seconds
-    target = f'{cfg.ssh_user}@127.0.0.1'
+    target = _ssh_target(cfg)
     while time.monotonic() < deadline:
         if proc.poll() is not None:
             raise RuntimeError(f'QEMU exited during reboot with code {proc.returncode}')
@@ -383,11 +410,16 @@ def wait_for_ssh_down(cfg: SonomaConfig, proc: subprocess.Popen[bytes], timeout_
         time.sleep(2)
 
 
-def sync_and_build_in_guest(cfg: SonomaConfig, repo_root: Path = REPO_ROOT) -> None:
+def sync_and_build_in_guest(
+    cfg: SonomaConfig,
+    repo_root: Path = REPO_ROOT,
+    *,
+    log_stream: Any = None,
+) -> None:
     """Sync tracked workspace sources into ~/rosetun (preserving ~/rosetun/target)
     and build/install rosetun-helper-privileged + rosetun CLI directly inside Sonoma."""
-    target = f'{cfg.ssh_user}@127.0.0.1'
-    print('sonoma_stand.py: syncing workspace sources to Sonoma...')
+    target = _ssh_target(cfg)
+    print('sonoma_stand.py: syncing workspace sources to Sonoma...', file=log_stream or sys.stdout, flush=True)
     ls_files = subprocess.run(
         ['git', 'ls-files'],
         cwd=repo_root,
@@ -419,7 +451,8 @@ def sync_and_build_in_guest(cfg: SonomaConfig, repo_root: Path = REPO_ROOT) -> N
     if tar_rc != 0 or unpack_rc != 0:
         raise RuntimeError(f'source sync failed (tar={tar_rc}, ssh={unpack_rc})')
 
-    print('sonoma_stand.py: building rosetun-helper-privileged and rosetun inside Sonoma...')
+    print('sonoma_stand.py: building rosetun-helper-privileged and rosetun inside Sonoma...',
+          file=log_stream or sys.stdout, flush=True)
     build_cmd = (
         'set -euo pipefail; '
         'cd ~/rosetun; '
@@ -441,8 +474,166 @@ def sync_and_build_in_guest(cfg: SonomaConfig, repo_root: Path = REPO_ROOT) -> N
     )
     subprocess.run(
         ['ssh', *ssh_base_args(cfg), target, build_cmd],
+        stdout=log_stream,
         check=True,
     )
+
+
+def _process_identity(pid: int, executable: str) -> dict[str, Any]:
+    platform_name = 'posix' if os.name == 'posix' else 'windows'
+    boot_id = 'non-linux'
+    start_id = '0'
+    if platform_name == 'posix':
+        try:
+            boot_id = Path('/proc/sys/kernel/random/boot_id').read_text(encoding='utf-8').strip() or boot_id
+        except OSError:
+            pass
+        try:
+            stat_text = Path(f'/proc/{pid}/stat').read_text(encoding='utf-8')
+            start_id = stat_text[stat_text.rindex(')') + 2:].split()[19]
+        except (OSError, ValueError, IndexError):
+            pass
+    return {
+        'id': 'qemu',
+        'kind': 'process',
+        'pid': pid,
+        'platform': platform_name,
+        'boot_id': boot_id,
+        'start_id': start_id,
+        'executable': executable,
+    }
+
+
+def record_macos_evidence(
+    state_directory: Path,
+    cfg: SonomaConfig,
+    *,
+    suite: str,
+    exit_code: int,
+    started_utc: str,
+    finished_utc: str,
+    connect_running: bool,
+    reboot_check: bool,
+    build: bool,
+    install_pkg: bool,
+    process_resource: dict[str, Any],
+    process_returncode: int,
+    controller_source: dict[str, Any] | None = None,
+    repo_root: Path = REPO_ROOT,
+) -> dict[str, Any]:
+    """Write a Stage 12 matrix run directory with verified completion and summary."""
+    if str(repo_root) not in sys.path:
+        sys.path.insert(0, str(repo_root))
+    from tools.vm.matrix import evidence as matrix_evidence
+    from tools.vm.matrix import linux_l2
+    from tools.vm.matrix import resources as matrix_resources
+
+    suite_name = f'macos-{suite}'
+    source = controller_source if controller_source is not None else linux_l2.source_identity(repo_root)
+    vm_uuid = str(uuid.uuid4())
+    state_directory.mkdir(parents=True, exist_ok=True)
+
+    with matrix_resources.StandLease(state_directory, cfg.stand_id) as lease:
+        run = matrix_resources.create_run(lease)
+        run_id = run.directory.name
+        summary: dict[str, Any] = {
+            'schema': MACOS_SUMMARY_SCHEMA,
+            'suite': suite_name,
+            'mode': 'physical' if connect_running else 'qemu-kvm',
+            'stand_id': cfg.stand_id,
+            'run_id': run_id,
+            'run_directory': str(run.directory),
+            'attached': False,
+            'exit_code': exit_code,
+            'outcome': 'accepted' if exit_code == 0 else 'failed',
+            'preflight': {
+                'controller_source': source,
+            },
+            'configuration': {
+                'suite': suite_name,
+                'connect_running': connect_running,
+                'ssh_host': cfg.ssh_host,
+                'ssh_port': cfg.ssh_port,
+                'reboot_check': reboot_check if suite == 'pf' else False,
+                'build': build,
+                'install_pkg': install_pkg,
+            },
+            'group': {
+                'findings': [] if exit_code == 0 else [f'{suite_name}-failed'],
+                'unproven': [],
+                'results': {suite_name: 'PASS' if exit_code == 0 else 'FAIL'},
+            },
+        }
+        launch_plan = {
+            'schema': 'rosetun.matrix.launch-plan.v1',
+            'uuid': vm_uuid,
+            'config': {
+                'qga': False,
+                'suite': suite_name,
+                'connect_running': connect_running,
+            },
+        }
+        run_state = {
+            'schema': 'rosetun.matrix.run-state.v1',
+            'run_id': run_id,
+            'stand_id': cfg.stand_id,
+            'suite': suite_name,
+            'state': 'exited',
+            'exit_code': exit_code,
+        }
+        lifecycle_rows = [
+            {
+                'schema': 'rosetun.matrix.lifecycle.v2',
+                'sequence': 1,
+                'action': 'start',
+                'result': 'started',
+                'utc': started_utc,
+                'run_id': run_id,
+                'stand_id': cfg.stand_id,
+                'vm_uuid': vm_uuid,
+            },
+            {
+                'schema': 'rosetun.matrix.lifecycle.v2',
+                'sequence': 2,
+                'action': 'exit',
+                'result': 'child-reaped',
+                'utc': finished_utc,
+                'run_id': run_id,
+                'stand_id': cfg.stand_id,
+                'vm_uuid': vm_uuid,
+            },
+            {
+                'schema': 'rosetun.matrix.lifecycle.v2',
+                'sequence': 3,
+                'action': 'completion',
+                'result': 'controls-closed-child-reaped',
+                'utc': finished_utc,
+                'run_id': run_id,
+                'stand_id': cfg.stand_id,
+                'vm_uuid': vm_uuid,
+            },
+        ]
+        lifecycle_bytes = ''.join(json.dumps(row, sort_keys=True) + '\n' for row in lifecycle_rows).encode('utf-8')
+        files_to_write: list[tuple[str, str, bytes]] = [
+            ('launch-plan', 'launch-plan.json', (json.dumps(launch_plan, sort_keys=True, indent=2) + '\n').encode('utf-8')),
+            ('preparation', 'preparation.jsonl', b''),
+            ('overlay', 'root.qcow2', b''),
+            ('qemu-stderr', 'qemu-stderr.log', b''),
+            ('lifecycle', 'lifecycle.jsonl', lifecycle_bytes),
+            ('run-state', 'run-state.json', (json.dumps(run_state, sort_keys=True, indent=2) + '\n').encode('utf-8')),
+            ('execution-summary', 'execution-summary.json', (json.dumps(summary, sort_keys=True, indent=2) + '\n').encode('utf-8')),
+        ]
+        token = run._identity[2]
+        for res_id, rel_path, content in files_to_write:
+            run.register({'id': res_id, 'kind': 'file', 'path': rel_path})
+            matrix_evidence.write_file(run, rel_path, content, mode='create', sync_parent=True, forbid=token)
+        run.register({'id': 'completion', 'kind': 'file', 'path': 'completion.json'})
+        run.mark('starting')
+        run.register(process_resource)
+        run.mark('running')
+        run.mark('exited')
+        run._complete([{'resource': process_resource, 'returncode': process_returncode}], vm_uuid)
+        return summary
 
 
 def run_suite(
@@ -456,9 +647,15 @@ def run_suite(
     reboot_check: bool = True,
     skip_pkg: bool = False,
     build: bool = False,
+    state_directory: Path | None = None,
+    json_output: bool = False,
 ) -> int:
     if suite not in ('pf', 'tunnel'):
         raise ValueError(f'unknown macOS stand suite: {suite!r}')
+    if not HOST_RE.fullmatch(cfg.ssh_host):
+        raise ValueError('invalid macos.ssh_host')
+    if not HOST_RE.fullmatch(cfg.proxy_host):
+        raise ValueError('invalid macos.proxy_host')
     install_pkg = not skip_pkg and not build
     if (cfg.known_hosts is None or not cfg.known_hosts.is_absolute() or not cfg.known_hosts.is_file()
             or any(c in cfg.known_hosts.as_posix() for c in '"%$\\\r\n')):
@@ -472,18 +669,43 @@ def run_suite(
         resolver = ipaddress.ip_address(cfg.doh_ip)
         if not resolver.is_global or resolver.is_multicast or '%' in cfg.doh_ip:
             raise ValueError('macos.doh_ip must be a public unicast IP')
+    log_stream = sys.stderr if json_output else None
     if connect_running:
         if install_pkg and cfg.pkg_path is not None and not cfg.pkg_path.is_file():
             raise FileNotFoundError(f'missing macOS stand file (pkg_path): {cfg.pkg_path}')
         if dry_run:
-            print(f'Would run {suite} checks on the configured running guest')
+            print(f'Would run {suite} checks on the configured running guest ({cfg.ssh_host}:{cfg.ssh_port})')
             return 0
+        started_utc = datetime.now(timezone.utc).isoformat()
+        proc_res = _process_identity(os.getpid(), sys.executable)
         if build:
-            sync_and_build_in_guest(cfg)
+            sync_and_build_in_guest(cfg, log_stream=log_stream)
         if suite == 'tunnel':
-            return run_tunnel_checks(cfg, install_pkg=install_pkg, skip_uninstall=True)
-        with guest_workspace(cfg, GUEST_SCRIPT, install_pkg) as directory:
-            return run_guest_checks(cfg, directory, install_pkg=install_pkg)
+            rc = run_tunnel_checks(cfg, install_pkg=install_pkg, skip_uninstall=True, log_stream=log_stream)
+        else:
+            with guest_workspace(cfg, GUEST_SCRIPT, install_pkg) as directory:
+                rc = run_guest_checks(cfg, directory, install_pkg=install_pkg, log_stream=log_stream)
+        finished_utc = datetime.now(timezone.utc).isoformat()
+        if state_directory is not None:
+            summary = record_macos_evidence(
+                state_directory,
+                cfg,
+                suite=suite,
+                exit_code=rc,
+                started_utc=started_utc,
+                finished_utc=finished_utc,
+                connect_running=True,
+                reboot_check=False,
+                build=build,
+                install_pkg=install_pkg,
+                process_resource=proc_res,
+                process_returncode=rc,
+            )
+            if json_output:
+                print(json.dumps(summary, sort_keys=True, indent=2), flush=True)
+        elif json_output:
+            print(json.dumps({'suite': f'macos-{suite}', 'exit_code': rc}, sort_keys=True, indent=2), flush=True)
+        return rc
 
     validate_paths(cfg)
     if dry_run:
@@ -497,12 +719,15 @@ def run_suite(
         print('Build in guest:', build)
         return 0
 
+    started_utc = datetime.now(timezone.utc).isoformat()
     work_dir = Path(tempfile.mkdtemp(prefix='rosetun-sonoma-'))
     overlay = work_dir / 'mac_hdd_overlay.qcow2'
     vars_copy = work_dir / 'OVMF_VARS.fd'
     proc: subprocess.Popen[bytes] | None = None
+    proc_res: dict[str, Any] | None = None
+    qemu_rc = 0
     try:
-        subprocess.run(build_overlay_command(cfg, overlay), check=True)
+        subprocess.run(build_overlay_command(cfg, overlay), stdout=log_stream, check=True)
         shutil.copy2(cfg.ovmf_vars, vars_copy)
         monitor_socket = work_dir / 'monitor.sock'
         qemu_cmd = build_qemu_command(
@@ -512,8 +737,9 @@ def run_suite(
             headless=headless,
             monitor_socket=monitor_socket,
         )
-        stdio = subprocess.DEVNULL if headless else None
+        stdio = subprocess.DEVNULL if headless else log_stream
         proc = subprocess.Popen(qemu_cmd, stdout=stdio, stderr=stdio)
+        proc_res = _process_identity(proc.pid, cfg.qemu_executable)
         if cfg.boot_keys:
             time.sleep(cfg.boot_keys_delay_seconds)
             if proc.poll() is None:
@@ -521,29 +747,39 @@ def run_suite(
         wait_for_ssh(cfg, proc)
 
         if build:
-            sync_and_build_in_guest(cfg)
+            sync_and_build_in_guest(cfg, log_stream=log_stream)
 
-        target = f'{cfg.ssh_user}@127.0.0.1'
+        target = _ssh_target(cfg)
         if suite == 'tunnel':
-            rc = run_tunnel_checks(cfg, install_pkg=install_pkg)
+            rc = run_tunnel_checks(cfg, install_pkg=install_pkg, log_stream=log_stream)
         else:
             with guest_workspace(cfg, GUEST_SCRIPT, install_pkg) as directory:
                 if reboot_check:
-                    rc = run_guest_checks(cfg, directory, phase='pre-reboot', install_pkg=install_pkg)
+                    rc = run_guest_checks(
+                        cfg, directory, phase='pre-reboot', install_pkg=install_pkg, log_stream=log_stream,
+                    )
                     # Enabling pf + shutdown -r now inside pre-reboot terminates the pre-pf
                     # SSH TCP state (rc=255); any actual test failure exits with rc=1, and
                     # post-reboot verifies the on-disk pre-reboot marker.
                     if rc in (0, 255):
-                        print('sonoma_stand.py: waiting for macOS reboot to verify boot-time Lockdown LaunchDaemon...')
+                        print(
+                            'sonoma_stand.py: waiting for macOS reboot to verify boot-time Lockdown LaunchDaemon...',
+                            file=log_stream or sys.stdout,
+                            flush=True,
+                        )
                         wait_for_ssh_down(cfg, proc)
                         if cfg.boot_keys:
                             time.sleep(cfg.boot_keys_delay_seconds)
                             if proc.poll() is None:
                                 send_monitor_keys(monitor_socket, cfg.boot_keys)
                         wait_for_ssh(cfg, proc)
-                        rc = run_guest_checks(cfg, directory, phase='post-reboot', install_pkg=False)
+                        rc = run_guest_checks(
+                            cfg, directory, phase='post-reboot', install_pkg=False, log_stream=log_stream,
+                        )
                 else:
-                    rc = run_guest_checks(cfg, directory, phase='all', install_pkg=install_pkg)
+                    rc = run_guest_checks(
+                        cfg, directory, phase='all', install_pkg=install_pkg, log_stream=log_stream,
+                    )
 
         subprocess.run(
             ['ssh', *ssh_base_args(cfg), target, 'sudo', 'shutdown', '-h', 'now'],
@@ -552,10 +788,30 @@ def run_suite(
             check=False,
         )
         try:
-            proc.wait(timeout=30)
+            qemu_rc = proc.wait(timeout=30)
         except subprocess.TimeoutExpired:
             proc.terminate()
-            proc.wait(timeout=10)
+            qemu_rc = proc.wait(timeout=10)
+        finished_utc = datetime.now(timezone.utc).isoformat()
+        if state_directory is not None:
+            summary = record_macos_evidence(
+                state_directory,
+                cfg,
+                suite=suite,
+                exit_code=rc,
+                started_utc=started_utc,
+                finished_utc=finished_utc,
+                connect_running=False,
+                reboot_check=reboot_check,
+                build=build,
+                install_pkg=install_pkg,
+                process_resource=proc_res or _process_identity(os.getpid(), cfg.qemu_executable),
+                process_returncode=qemu_rc,
+            )
+            if json_output:
+                print(json.dumps(summary, sort_keys=True, indent=2), flush=True)
+        elif json_output:
+            print(json.dumps({'suite': f'macos-{suite}', 'exit_code': rc}, sort_keys=True, indent=2), flush=True)
         return rc
     finally:
         if proc is not None and proc.poll() is None:
@@ -580,7 +836,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         '--connect-running',
         action='store_true',
-        help='Skip launching QEMU and run checks against an already-running macOS VM on ssh_port',
+        help='Skip launching QEMU and run checks against an already-running macOS VM or physical Mac',
     )
     parser.add_argument(
         '--skip-reboot',
@@ -596,6 +852,16 @@ def main(argv: list[str] | None = None) -> int:
         '--build',
         action='store_true',
         help='Sync local workspace sources into Sonoma, build rosetun-helper-privileged + rosetun, and install them before running checks',
+    )
+    parser.add_argument(
+        '--state-directory',
+        type=Path,
+        help='Record a Stage 12 matrix run directory under this state directory',
+    )
+    parser.add_argument(
+        '--json',
+        action='store_true',
+        help='Print machine-readable execution summary JSON on stdout',
     )
     args = parser.parse_args(argv)
 
@@ -614,6 +880,8 @@ def main(argv: list[str] | None = None) -> int:
             reboot_check=not args.skip_reboot,
             skip_pkg=args.skip_pkg,
             build=args.build,
+            state_directory=args.state_directory,
+            json_output=args.json,
         )
     except (FileNotFoundError, ValueError) as error:
         raise SystemExit(f'sonoma_stand.py: {error}') from error

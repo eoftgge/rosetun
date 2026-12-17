@@ -40,7 +40,7 @@ def _write_complete_pack(
     commit: str = COMMIT_A,
     overrides: dict | None = None,
 ) -> Path:
-    """Build a synthetic complete Stage 12 evidence pack covering all 20 required sets."""
+    """Build a synthetic complete Stage 12 evidence pack covering all 22 required sets."""
     pack_dir.mkdir(parents=True, exist_ok=True)
     files: dict[str, bytes] = {}
     sets: dict[str, dict] = {}

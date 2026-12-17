@@ -1,8 +1,9 @@
 """Stage 12 release gate verification and owner signing for QEMU evidence packs.
 
-Verifies that a built evidence pack covers every required Linux and Windows suite
-for a single clean commit, has intact file hashes, zero findings/unverified items,
-and a valid prehashed minisign signature bound to that commit.
+Verifies that a built evidence pack covers every required Linux, Windows, and
+macOS suite for a single clean commit, has intact file hashes, zero
+findings/unverified items, and a valid prehashed minisign signature bound to
+that commit.
 """
 
 from __future__ import annotations
@@ -34,12 +35,17 @@ SHA256_RE = re.compile(r'^[0-9a-f]{64}$')
 
 LINUX_MIN_RUNS = 1
 WINDOWS_MIN_RUNS = 3
+MACOS_MIN_RUNS = 1
 
 REQUIRED_LINUX_SETS: tuple[str, ...] = (
     'linux-l3',
     'linux-l4',
     'linux-l5',
     'linux-proxy',
+)
+REQUIRED_MACOS_SETS: tuple[str, ...] = (
+    'macos-pf',
+    'macos-tunnel',
 )
 REQUIRED_WINDOWS_SINGLE_SETS: tuple[str, ...] = (
     'windows-list',
@@ -71,6 +77,7 @@ REQUIRED_WINDOWS_SETS: tuple[str, ...] = (
 REQUIRED_SETS: dict[str, int] = {
     **{name: LINUX_MIN_RUNS for name in REQUIRED_LINUX_SETS},
     **{name: WINDOWS_MIN_RUNS for name in REQUIRED_WINDOWS_SETS},
+    **{name: MACOS_MIN_RUNS for name in REQUIRED_MACOS_SETS},
 }
 
 

@@ -106,6 +106,55 @@ class SonomaStandTests(unittest.TestCase):
                 reply = sock.recv(10)
                 self.assertEqual(reply[:2], b'\x05\x02')
 
+    def test_record_macos_evidence_produces_verified_packable_runs(self) -> None:
+        from tools.vm.matrix import release_evidence, resources as matrix_resources
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cfg = sonoma_stand.load_macos_config(self._make_stand(root))
+            state_dir = root / 'state'
+            out_dir = root / 'pack'
+            source = {
+                'source_sha': 'a' * 40,
+                'source_dirty': False,
+                'source_dirty_digest': '0' * 64,
+            }
+            run_ids: list[str] = []
+            for suite in ('pf', 'tunnel'):
+                summary = sonoma_stand.record_macos_evidence(
+                    state_dir,
+                    cfg,
+                    suite=suite,
+                    exit_code=0,
+                    started_utc='2026-12-17T00:00:00+00:00',
+                    finished_utc='2026-12-17T00:01:00+00:00',
+                    connect_running=True,
+                    reboot_check=False,
+                    build=False,
+                    install_pkg=False,
+                    process_resource=sonoma_stand._process_identity(12345, '/usr/bin/python3'),
+                    process_returncode=0,
+                    controller_source=source,
+                )
+                run_id = summary['run_id']
+                run_ids.append(run_id)
+                run_dir = state_dir / 'runs' / run_id
+                manifest = matrix_resources.read_manifest(run_dir, run_id=run_id)
+                self.assertTrue(matrix_resources.completion_verified(run_dir, manifest))
+
+            result = release_evidence.build_pack(state_dir, run_ids, out_dir)
+            self.assertTrue(result['built'])
+            pack_manifest = release_evidence._parse((out_dir / 'manifest.json').read_bytes())
+            self.assertIn('macos-pf', pack_manifest['sets'])
+            self.assertIn('macos-tunnel', pack_manifest['sets'])
+            for set_name in ('macos-pf', 'macos-tunnel'):
+                entry = pack_manifest['sets'][set_name]
+                self.assertEqual(entry['run_count'], 1)
+                self.assertTrue(entry['all_exit_zero'])
+                self.assertTrue(entry['all_windows_as_expected'])
+                self.assertTrue(entry['all_findings_empty'])
+                self.assertTrue(entry['all_unproven_empty'])
+
 
 if __name__ == '__main__':
     unittest.main()

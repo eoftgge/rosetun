@@ -28,9 +28,13 @@ RESULT_SCHEMA = 'rosetun.matrix.release-evidence-result.v1'
 MAX_FILE_BYTES = 16 * 1024 * 1024
 ALWAYS = ('execution-summary.json', 'completion.json', 'run-state.json', 'lifecycle.jsonl')
 REPORT = 'report.json'
-SUITE_DIRECTORY = re.compile(r'(linux|windows)-[a-z0-9-]{1,40}')
+SUITE_DIRECTORY = re.compile(r'(linux|windows|macos)-[a-z0-9-]{1,40}')
 SHA = re.compile(r'[0-9a-f]{40}')
 CASE_NAME = re.compile(r'[a-z0-9-]{1,32}')
+MACOS_MATRIX_SCHEMAS = {
+    'macos-pf': 'rosetun.matrix.macos-summary.v1',
+    'macos-tunnel': 'rosetun.matrix.macos-summary.v1',
+}
 WINDOWS_MATRIX_SCHEMAS = {
     'windows-list': 'rosetun.matrix.windows-list-summary.v1',
     'windows-failure': 'rosetun.matrix.windows-failure-summary.v1',
@@ -72,6 +76,12 @@ def _is_windows_matrix(summary: dict[str, Any]) -> bool:
     return (suite in WINDOWS_MATRIX_SCHEMAS
             and summary.get('schema') == WINDOWS_MATRIX_SCHEMAS[suite]
             and summary.get('mode') == 'lab')
+
+
+def _is_macos_matrix(summary: dict[str, Any]) -> bool:
+    suite = summary.get('suite')
+    return (suite in MACOS_MATRIX_SCHEMAS
+            and summary.get('schema') == MACOS_MATRIX_SCHEMAS[suite])
 
 
 def _suite_case(summary):
@@ -325,6 +335,8 @@ def _window_verdicts(summary):
 
 
 def _windows_as_expected(summary):
+    if _is_macos_matrix(summary):
+        return summary.get('exit_code') == 0
     lab = summary.get('lab') if type(summary.get('lab')) is dict else {}
     counts = lab.get('window_counts')
     if counts is not None:

@@ -38,6 +38,7 @@ python3 -B -m tools.vm.matrix evidence \
 | Linux lab | `linux-l3`, `linux-proxy`, `linux-l4`, `linux-l5` | `parity-l3.tsv`, `parity-proxy.tsv`, `parity-l4.tsv`, `parity-l5.tsv` |
 | Windows lab (single-case) | `windows-list`, `windows-proxy`, `windows-lan`, `windows-upgrade`, `windows-protocols`, `windows-twohop` | `parity-<suite>.tsv` |
 | Windows lab (per-case) | `windows-failure` (`engine-killed`, `helper-killed`, `no-network`, `apply-rules`, `reconnect`, `temporary`, `dns-lock`), `windows-lockdown` (`core`, `reboot`, `full`) | `parity-windows-failure-<case>.tsv`, `parity-windows-lockdown-<case>.tsv` |
+| macOS stand (QEMU KVM or physical `--connect-running`) | `macos-pf`, `macos-tunnel` | `parity-macos-pf.tsv`, `parity-macos-tunnel.tsv` |
 
 Diagnostic infrastructure smokes (`windows-boot-smoke`, `windows-reboot-smoke`,
 `windows-lab-smoke`, `linux-reboot-smoke`) are refused with `diagnostic-run`.
@@ -109,12 +110,14 @@ missing `attached: false` on non-lab runs), `pcap-does-not-match-its-record`, `s
 `gate` verifies an evidence pack (`rosetun.matrix.release-gate.v1`) and fails closed unless every
 requirement holds:
 
-- **Required sets (20 total):**
+- **Required sets (22 total):**
   - Linux (`>= 1` clean run each): `linux-l3`, `linux-l4`, `linux-l5`, `linux-proxy`.
   - Windows (`>= 3` consecutive clean runs each): `windows-list`, `windows-proxy`, `windows-lan`,
     `windows-upgrade`, `windows-protocols`, `windows-twohop`, all 7 `windows-failure` cases
     (`engine-killed`, `helper-killed`, `no-network`, `apply-rules`, `reconnect`, `temporary`,
     `dns-lock`), and all 3 `windows-lockdown` cases (`core`, `reboot`, `full`).
+  - macOS (`>= 1` clean run each): `macos-pf`, `macos-tunnel` (from QEMU KVM or a physical macOS
+    machine via `--connect-running`).
 - **Single clean commit:** every set and run shares one 40-hex commit SHA (`source_dirty: false`),
   matching `--commit` when supplied.
 - **File integrity:** every file in `manifest.json` matches its recorded size and SHA-256 on disk,

@@ -48,6 +48,7 @@ SUITES = (
     'macos-tunnel',
 )
 LINUX_LAB_SUITES = {'linux-l3', 'linux-l4', 'linux-l5', 'linux-proxy'}
+MACOS_SUITES = {'macos-pf', 'macos-tunnel'}
 LINUX_CONTENT_KEYS = {
     'linux-l3': 'linux_l3_content',
     'linux-l4': 'linux_l4_content',
@@ -59,6 +60,10 @@ QUALIFY_LINUX_SUITES: tuple[tuple[str, str | None], ...] = (
     ('linux-l4', None),
     ('linux-l5', None),
     ('linux-proxy', None),
+)
+QUALIFY_MACOS_SUITES: tuple[tuple[str, str | None], ...] = (
+    ('macos-pf', None),
+    ('macos-tunnel', None),
 )
 QUALIFY_WINDOWS_SUITES: tuple[tuple[str, str | None], ...] = (
     ('windows-list', None),
@@ -583,7 +588,7 @@ def build_and_stage(suite: str, stand: dict[str, Any], repo_root: Path) -> None:
 
 
 def qualification_steps(*, platform: str = 'all', windows_runs: int = 3) -> list[tuple[str, str | None, int]]:
-    if platform not in ('all', 'linux', 'windows'):
+    if platform not in ('all', 'linux', 'windows', 'macos'):
         raise ValueError(f'unsupported qualification platform: {platform}')
     if windows_runs < 1:
         raise ValueError('windows_runs must be at least 1')
@@ -592,6 +597,8 @@ def qualification_steps(*, platform: str = 'all', windows_runs: int = 3) -> list
         steps.extend((suite, case, 1) for suite, case in QUALIFY_LINUX_SUITES)
     if platform in ('all', 'windows'):
         steps.extend((suite, case, windows_runs) for suite, case in QUALIFY_WINDOWS_SUITES)
+    if platform in ('all', 'macos'):
+        steps.extend((suite, case, 1) for suite, case in QUALIFY_MACOS_SUITES)
     return steps
 
 
@@ -674,6 +681,8 @@ def run_qualification(
     windows_runs: int = 3,
     out_dir: Path | None = None,
     state_dir: Path | None = None,
+    stand_path: Path | None = None,
+    macos_connect_running: bool = False,
     dry_run: bool = False,
     build: bool = False,
     expected_commit: str | None = None,
@@ -702,6 +711,48 @@ def run_qualification(
             label = f'{suite}:{case}' if case else suite
             print(f'stand.py qualify: [{label}] run {attempt}/{count}' + (' (dry-run)' if dry_run else ''),
                   file=sys.stderr, flush=True)
+            if suite in MACOS_SUITES:
+                if not isinstance(stand.get('macos'), dict):
+                    msg = f'[{label}] missing stand.toml section: [macos]'
+                    print(f'stand.py qualify: {msg}', file=sys.stderr, flush=True)
+                    if dry_run:
+                        dry_run_failures.append(msg)
+                        continue
+                    return 2
+                macos_suite = 'tunnel' if suite == 'macos-tunnel' else 'pf'
+                cmd = [
+                    sys.executable,
+                    '-B',
+                    str(repo_root / 'tools' / 'vm' / 'macos' / 'sonoma_stand.py'),
+                    '--stand',
+                    str(stand_path if stand_path is not None else qual_state / 'stand.toml'),
+                    '--suite',
+                    macos_suite,
+                ]
+                if macos_connect_running:
+                    cmd.append('--connect-running')
+                if build and not dry_run:
+                    cmd.append('--build')
+                if dry_run:
+                    cmd.append('--dry-run')
+                    res = runner(cmd, cwd=repo_root, check=False)
+                    if res.returncode != 0:
+                        dry_run_failures.append(f'[{label}] dry-run failed (exit {res.returncode})')
+                else:
+                    cmd.extend(['--state-directory', str(qual_state), '--json'])
+                    res = runner(cmd, cwd=repo_root, check=False, capture_output=True, text=True)
+                    if res.returncode != 0:
+                        if res.stdout:
+                            sys.stdout.write(res.stdout)
+                        if res.stderr:
+                            sys.stderr.write(res.stderr)
+                        return res.returncode
+                    run_token = _extract_run_token(res.stdout)
+                    archive_code = _archive_finished_run(qual_state, run_token, repo_root, runner=runner)
+                    if archive_code != 0:
+                        return archive_code
+                    collected_runs.append(run_token)
+                continue
             try:
                 rendered = render_config(suite, stand, qual_state, case=case)
             except KeyError as error:
@@ -812,10 +863,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument('--json', action='store_true', help='Print the full machine-readable result')
     parser.add_argument('--print-config', action='store_true', help='Print generated TOML and exit')
     parser.add_argument('--recover', action='store_true', help='Inspect stuck runs for this suite')
-    parser.add_argument('--platform', choices=('all', 'linux', 'windows'), default='all',
+    parser.add_argument('--platform', choices=('all', 'linux', 'windows', 'macos'), default='all',
                         help='Qualification scope for "qualify" (default: all)')
     parser.add_argument('--windows-runs', type=int, default=3,
                         help='Consecutive runs per Windows set in "qualify" (default: 3)')
+    parser.add_argument('--connect-running', action='store_true',
+                        help='Run macOS suites against an already-running VM or physical Mac')
     parser.add_argument('--out', type=Path, help='Evidence pack output directory for "qualify"')
     parser.add_argument('--state-dir', type=Path, help='Override qualification state directory for "qualify"')
     parser.add_argument('--commit', help='Expected 40-hex commit SHA for final unsigned gate check in "qualify"')
@@ -838,6 +891,8 @@ def main(argv: list[str] | None = None) -> int:
             windows_runs=args.windows_runs,
             out_dir=args.out,
             state_dir=args.state_dir,
+            stand_path=args.stand,
+            macos_connect_running=args.connect_running,
             dry_run=args.dry_run,
             build=args.build,
             expected_commit=args.commit,
@@ -853,6 +908,12 @@ def main(argv: list[str] | None = None) -> int:
             '--suite',
             macos_suite,
         ]
+        if args.connect_running:
+            cmd.append('--connect-running')
+        if args.state_dir is not None:
+            cmd.extend(['--state-directory', str(args.state_dir)])
+        if args.json:
+            cmd.append('--json')
         if args.dry_run:
             cmd.append('--dry-run')
         if args.build:

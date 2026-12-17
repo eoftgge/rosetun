@@ -92,6 +92,13 @@ class StandLauncherTests(unittest.TestCase):
                 'path = "/srv/images/lab-v5o.qcow2"',
                 'size_bytes = 1',
                 f'sha256 = "{HEX_D}"',
+                '',
+                '[macos]',
+                f'osx_kvm_dir = "{(root / "osx-kvm").as_posix()}"',
+                'ssh_user = "testuser"',
+                'ssh_port = 2222',
+                'control_ip = "203.0.113.10"',
+                'doh_ip = "203.0.113.53"',
             ]) + '\n',
             encoding='utf-8',
         )
@@ -197,6 +204,11 @@ class StandLauncherTests(unittest.TestCase):
                     (qual_state / 'runs' / f'{token}-lab').mkdir(parents=True, exist_ok=True)
                     (qual_state / 'runs' / f'{token}-test').mkdir(parents=True, exist_ok=True)
                     return subprocess.CompletedProcess(cmd, 0, json.dumps({'run_id': token}), '')
+                if any('sonoma_stand.py' in arg for arg in cmd):
+                    run_counter += 1
+                    token = f'run-{run_counter:03d}'
+                    (qual_state / 'runs' / token).mkdir(parents=True, exist_ok=True)
+                    return subprocess.CompletedProcess(cmd, 0, json.dumps({'run_id': token}), '')
                 return subprocess.CompletedProcess(cmd, 0, '', '')
 
             code = stand.run_qualification(
@@ -206,16 +218,19 @@ class StandLauncherTests(unittest.TestCase):
                 windows_runs=3,
                 out_dir=out_dir,
                 state_dir=qual_state,
+                stand_path=stand_toml,
                 expected_commit='a' * 40,
                 runner=fake_runner,
             )
             self.assertEqual(0, code)
             run_calls = [c for c in calls if 'run' in c]
+            macos_calls = [c for c in calls if any('sonoma_stand.py' in arg for arg in c)]
             recover_calls = [c for c in calls if 'recover' in c]
             evidence_calls = [c for c in calls if 'evidence' in c]
             gate_calls = [c for c in calls if 'gate' in c]
             self.assertEqual(4 + 16 * 3, len(run_calls))
-            self.assertEqual((4 + 16 * 3) * 2, len(recover_calls))
+            self.assertEqual(2, len(macos_calls))
+            self.assertEqual((4 + 16 * 3) * 2 + 2, len(recover_calls))
             self.assertEqual(1, len(evidence_calls))
             self.assertIn('--include-archive', evidence_calls[0])
             self.assertEqual(1, len(gate_calls))
