@@ -214,6 +214,44 @@ fn subscription_body(length: usize) -> Vec<u8> {
 }
 
 #[test]
+fn saved_network_settings_round_trip_and_invalid_input_preserves_them() {
+    let directory = TestDirectory::new();
+    for args in [
+        &["kill-switch", "on"][..],
+        &["mode", "proxy"],
+        &["proxy", "port", "10809"],
+        &["settings", "set", "auto-reconnect", "off"],
+        &[
+            "dns",
+            "set",
+            "192.0.2.1",
+            "example.com",
+            "443",
+            "/private-token",
+        ],
+    ] {
+        assert_success(&directory.run(args));
+    }
+    let result = directory.run(&["settings", "show"]);
+    assert_success(&result);
+    let output = text(&result);
+    for line in [
+        "mode: proxy",
+        "kill-switch: on",
+        "proxy port: 10809",
+        "auto-reconnect: off",
+        "example.com",
+    ] {
+        assert!(output.contains(line), "{output}");
+    }
+    let before = directory.read_config();
+    let invalid = directory.run(&["proxy", "port", "0"]);
+    assert!(!invalid.status.success());
+    assert_eq!(before, directory.read_config());
+    assert_success(&directory.run(&["dns", "show"]));
+}
+
+#[test]
 fn base64_add_select_and_remove_preserve_independent_rules() {
     let directory = TestDirectory::new();
     let server = Server::start(

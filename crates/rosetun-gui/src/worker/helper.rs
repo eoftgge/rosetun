@@ -202,17 +202,21 @@ impl WorkerDispatcher {
     pub(crate) fn set_lockdown(&self, enabled: bool) {
         self.spawn_task("rosetun-set-lockdown", move |publisher| {
             tracing::info!(enabled, "Lockdown command started");
-            let result = publisher
-                .store
-                .load()
-                .map_err(HelperCommandError::Store)
-                .and_then(|config| {
-                    run_lockdown_command(
-                        enabled,
-                        config.settings.allow_lan,
-                        config.settings.private_networks,
-                    )
-                });
+            let result = if enabled {
+                publisher
+                    .store
+                    .load()
+                    .map_err(HelperCommandError::Store)
+                    .and_then(|config| {
+                        run_lockdown_command(
+                            true,
+                            config.settings.allow_lan,
+                            config.settings.private_networks,
+                        )
+                    })
+            } else {
+                run_lockdown_command(false, false, false)
+            };
             match &result {
                 Ok(LockdownChange::Done) => tracing::info!(enabled, "Lockdown command succeeded"),
                 #[cfg(any(windows, target_os = "linux", target_os = "macos", test))]
@@ -225,6 +229,27 @@ impl WorkerDispatcher {
                 &publisher.tx,
                 &publisher.repaint,
                 WorkerEvent::Connection(ConnectionEvent::SetLockdown { enabled, result }),
+            );
+        });
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn set_server_ports(&self, ports: Vec<u16>) {
+        self.spawn_task("rosetun-server-ports", move |publisher| {
+            let value = if ports.is_empty() {
+                "off".to_owned()
+            } else {
+                ports
+                    .iter()
+                    .map(u16::to_string)
+                    .collect::<Vec<_>>()
+                    .join(",")
+            };
+            let result = run_elevated_lockdown(&format!("lockdown server-ports {value}"));
+            emit(
+                &publisher.tx,
+                &publisher.repaint,
+                WorkerEvent::Connection(ConnectionEvent::ServerPorts(result)),
             );
         });
     }
@@ -306,11 +331,15 @@ fn run_lockdown_command(
     allow_lan: bool,
     private_networks: bool,
 ) -> Result<LockdownChange, HelperCommandError> {
+    run_elevated_lockdown(&lockdown_arguments(enabled, allow_lan, private_networks))
+}
+
+#[cfg(windows)]
+fn run_elevated_lockdown(arguments: &str) -> Result<LockdownChange, HelperCommandError> {
     let cli = std::env::current_exe()
         .map_err(HelperCommandError::LockdownLaunch)?
         .with_file_name(format!("rosetun{}", std::env::consts::EXE_SUFFIX));
-    let arguments = lockdown_arguments(enabled, allow_lan, private_networks);
-    match rosetun_shell::run_elevated(&cli, &arguments) {
+    match rosetun_shell::run_elevated(&cli, arguments) {
         Ok(None) => Ok(LockdownChange::Declined),
         Ok(Some(0)) => Ok(LockdownChange::Done),
         Ok(Some(code)) => Err(HelperCommandError::LockdownCommand(code)),
@@ -437,7 +466,7 @@ fn lockdown_arguments(enabled: bool, allow_lan: bool, private_networks: bool) ->
             (true, false) => "on",
             (true, true) => "private",
         };
-        format!("lockdown on --lan {lan}")
+        format!("lockdown on --lan {lan} --no-save")
     } else {
         "lockdown off".to_owned()
     }
@@ -501,15 +530,15 @@ mod lockdown_command_tests {
     fn the_elevated_command_carries_the_lan_value_only_when_turning_on() {
         assert_eq!(
             lockdown_arguments(true, true, false),
-            "lockdown on --lan on"
+            "lockdown on --lan on --no-save"
         );
         assert_eq!(
             lockdown_arguments(true, true, true),
-            "lockdown on --lan private"
+            "lockdown on --lan private --no-save"
         );
         assert_eq!(
             lockdown_arguments(true, false, true),
-            "lockdown on --lan off"
+            "lockdown on --lan off --no-save"
         );
         assert_eq!(lockdown_arguments(false, true, false), "lockdown off");
     }

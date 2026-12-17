@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use std::fmt::Formatter;
 use std::time::Duration;
 
-pub const PROTOCOL_VERSION: u32 = 30;
+pub const PROTOCOL_VERSION: u32 = 31;
 const LOCAL_PROXY_PORT_BUSY: &str = "another program holds the local proxy port ";
 const TUNNEL_ADDRESS_IN_USE: &str = "the tunnel address is still held by the previous session";
 
@@ -41,6 +41,7 @@ pub enum Request {
     Status,
     TemporaryRules,
     SessionExits,
+    SessionInputs,
     /// Credentials for the main outbound, for the connected session's owner only.
     SubscriptionProxy,
     DiagnosticLog,
@@ -79,6 +80,8 @@ pub enum Request {
     /// native TUN adapter and direct flows alive when possible (protocol 29).
     ReconnectWith(Box<ConnectRequest>),
     Apply(Box<ConnectRequest>),
+    /// Temporary inbound TCP permits for the current Windows Lockdown session.
+    SetServerPorts(Vec<u16>),
     /// Turns Lockdown on (or updates its LAN permits) or off (protocol 12).
     SetLockdown {
         enabled: bool,
@@ -126,6 +129,7 @@ impl std::fmt::Debug for Request {
             Self::Status => f.write_str("Status"),
             Self::TemporaryRules => f.write_str("TemporaryRules"),
             Self::SessionExits => f.write_str("SessionExits"),
+            Self::SessionInputs => f.write_str("SessionInputs"),
             Self::SubscriptionProxy => f.write_str("SubscriptionProxy"),
             Self::DiagnosticLog => f.write_str("DiagnosticLog"),
             Self::ForeignRules => f.write_str("ForeignRules"),
@@ -140,6 +144,7 @@ impl std::fmt::Debug for Request {
                 .debug_tuple("ReconnectWith")
                 .field(&request.node.id)
                 .finish(),
+            Self::SetServerPorts(_) => f.write_str("SetServerPorts(..)"),
             Self::SetLockdown {
                 enabled,
                 allow_lan,
@@ -437,6 +442,20 @@ impl ConnectRequest {
         Self::for_apply_with_exits(config, running, temporary_rules, ExitContext::default())
     }
 
+    /// Ordinary Apply keeps the session mode. Reconnect takes the saved mode.
+    pub fn for_session_update(
+        config: &AppConfig,
+        running: Option<&Settings>,
+        temporary_rules: Vec<Rule>,
+        exits: ExitContext<'_>,
+    ) -> Result<Self, ConnectRequestError> {
+        let mut request = Self::for_apply_with_exits(config, running, temporary_rules, exits)?;
+        if let Some(running) = running {
+            request.settings.connection_mode = running.connection_mode;
+        }
+        Ok(request)
+    }
+
     pub fn for_apply_with_exits(
         config: &AppConfig,
         running: Option<&Settings>,
@@ -572,6 +591,14 @@ pub struct TunnelDelays {
     pub exits: Vec<ExitDelay>,
 }
 
+/// A single session read for Apply and Reconnect, without node credentials.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionInputs {
+    pub settings: Settings,
+    pub temporary_rules: Vec<Rule>,
+    pub exits: Vec<SessionExit>,
+}
+
 /// The node an exit of the running session goes through.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionExit {
@@ -597,6 +624,7 @@ pub enum Response {
     Status(Status),
     TemporaryRules(Vec<Rule>),
     SessionExits(Vec<SessionExit>),
+    SessionInputs(Box<SessionInputs>),
     SubscriptionProxy(Option<SubscriptionProxy>),
     DiagnosticLog {
         text: String,
@@ -931,7 +959,7 @@ mod tests {
             serde_json::to_string(&super::ErrorCode::AccessDenied).unwrap(),
             "\"access_denied\""
         );
-        assert_eq!(super::PROTOCOL_VERSION, 30);
+        assert_eq!(super::PROTOCOL_VERSION, 31);
         assert_eq!(
             serde_json::to_string(&Request::OpenNetwork).unwrap(),
             "\"open_network\""

@@ -54,6 +54,10 @@ pub(crate) enum ConnectionAction {
     SetKillSwitch(bool),
     ConfirmProxyKillSwitch,
     CancelProxyKillSwitch,
+    #[cfg(windows)]
+    EditServerPorts(String),
+    #[cfg(windows)]
+    SetServerPorts(Vec<u16>),
     RequestLockdown(bool),
     CancelLockdown,
     ConfirmLockdown,

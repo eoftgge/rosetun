@@ -291,6 +291,13 @@ pub struct Status {
     /// Lockdown's persistent block is installed (protocol 12).
     #[serde(default)]
     pub lockdown: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub server_ports: Vec<u16>,
+    /// Active LAN policy, including the persistent policy between sessions.
+    #[serde(default)]
+    pub allow_lan: bool,
+    #[serde(default)]
+    pub private_networks: bool,
     /// The installer holds the network closed after an upgrade until a
     /// connect, a disconnect or `OpenNetwork` lifts it (protocol 16). It is
     /// Lockdown's block, but not reported as `lockdown`.
@@ -308,6 +315,8 @@ pub struct Status {
 impl Status {
     /// Records which engine chain carries the session that just came up.
     pub fn record_chain(&mut self, node: &Node, settings: &Settings) {
+        self.allow_lan = settings.allow_lan;
+        self.private_networks = settings.allow_lan && settings.private_networks;
         self.xray = uses_xray(node, settings);
         self.xray_use = Some(settings.xray);
         self.xray_stopped = false;

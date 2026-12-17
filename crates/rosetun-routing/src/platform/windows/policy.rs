@@ -131,6 +131,16 @@ impl std::fmt::Debug for AddressRange {
 
 const TCP: u8 = 6;
 
+pub(super) fn server_port_rule(port: u16) -> Rule {
+    // A soft permit leaves Windows Firewall and other providers in control.
+    Rule::allow(
+        AddressFamily::Ipv4,
+        vec![Condition::Protocol(TCP), Condition::LocalPort(port)],
+        BOOTSTRAP_ALLOW_WEIGHT,
+    )
+    .inbound()
+}
+
 /// IP protocol numbers of the private DNS block, in this order: UDP, TCP.
 pub(super) const DNS_PROTOCOLS: [u8; 2] = [17, 6];
 
@@ -1562,6 +1572,19 @@ pub(super) mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn server_ports_only_relax_the_inbound_ipv4_tcp_block() {
+        let rule = super::server_port_rule(25565);
+        assert_eq!(rule.layer, Layer::RecvAccept);
+        assert_eq!(rule.family, AddressFamily::Ipv4);
+        assert_eq!(rule.action, Action::Allow);
+        assert!(!rule.hard);
+        assert_eq!(
+            rule.conditions,
+            [Condition::Protocol(6), Condition::LocalPort(25565)]
+        );
     }
 
     #[test]

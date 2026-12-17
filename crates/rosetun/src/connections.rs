@@ -99,7 +99,7 @@ impl SessionRules {
                 return rules;
             }
         };
-        let Ok(request) = crate::apply_request(&config, temporary, pinned) else {
+        let Ok(request) = crate::apply_request(&config, None, temporary, pinned) else {
             return rules;
         };
         match rosetun_core::read_session_lists(&store, &request) {

@@ -81,6 +81,8 @@ pub(crate) enum ConnectionEvent {
     SelectNode(Result<String, SelectNodeError>),
     SelectRuleSet(Result<(), SelectRuleSetError>),
     SetKillSwitch(Result<(), StoreError>),
+    #[cfg(windows)]
+    ServerPorts(Result<LockdownChange, HelperCommandError>),
     SetLockdown {
         enabled: bool,
         result: Result<LockdownChange, HelperCommandError>,

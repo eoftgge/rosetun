@@ -84,6 +84,52 @@ fn routing_failed(error: RoutingError) -> HelperError {
 }
 
 impl Helper {
+    pub(crate) fn set_server_ports_as(
+        &self,
+        caller: &Caller,
+        ports: &[u16],
+    ) -> Result<(), HelperError> {
+        if !caller.administrator {
+            return Err(HelperError::new(
+                ErrorCode::AccessDenied,
+                "only an administrator can change server ports",
+            ));
+        }
+        if !rosetun_ipc::valid_server_ports(ports) {
+            return Err(HelperError::new(
+                ErrorCode::InvalidRequest,
+                "invalid server ports",
+            ));
+        }
+        let mut session = self.session_for(SessionHolder::Lockdown)?;
+        if ports.is_empty() {
+            session.close_server_ports();
+            return Ok(());
+        }
+        let lockdown = read(&session.lockdown);
+        if !lockdown.enabled
+            || lockdown.upgrade_hold
+            || session.stopping
+            || !self
+                .with_status(|status| status.state == rosetun_config::ConnectionState::Connected)
+        {
+            return Err(HelperError::new(
+                ErrorCode::InvalidState,
+                "server ports require a connected Lockdown session",
+            ));
+        }
+        if session.server_permit.is_some() {
+            return Err(HelperError::new(
+                ErrorCode::InvalidState,
+                "close the current server ports first",
+            ));
+        }
+        session.server_permit =
+            Some(rosetun_routing::lockdown::permit_server_ports(ports).map_err(routing_failed)?);
+        self.with_status(|status| status.server_ports = ports.to_vec());
+        Ok(())
+    }
+
     pub(crate) fn set_lockdown_as(
         &self,
         caller: &Caller,
@@ -351,7 +397,17 @@ impl Session {
 
     /// The session's filters move back to the Rosetun sublayer first, so
     /// removing the Lockdown sublayer does not fail with FWP_E_IN_USE.
+    pub(super) fn close_server_ports(&mut self) {
+        self.server_permit = None;
+        self.status
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .server_ports
+            .clear();
+    }
+
     fn disable_lockdown(&mut self) -> Result<(), HelperError> {
+        self.close_server_ports();
         self.protection.leave_lockdown()?;
         let removed = match self.routing.disable_lockdown() {
             Ok(removed) => removed,
@@ -1031,6 +1087,34 @@ mod tests {
             .lockdown_probe_routing(Path::new("engine.exe"))
             .unwrap_err();
         assert_eq!(error.code, ErrorCode::Busy);
+    }
+
+    #[test]
+    fn server_ports_require_an_administrator_and_a_live_lockdown_session() {
+        let helper = lockdown_helper(&Arc::new(Calls::default()));
+        let user = Caller::fake(b"user", false);
+        let admin = Caller::fake(b"admin", true);
+        assert_eq!(
+            helper
+                .set_server_ports_as(&user, &[25565])
+                .unwrap_err()
+                .code,
+            ErrorCode::AccessDenied
+        );
+        assert_eq!(
+            helper.set_server_ports_as(&admin, &[53]).unwrap_err().code,
+            ErrorCode::InvalidRequest
+        );
+        helper.set_lockdown_as(&admin, true, false, false).unwrap();
+        assert_eq!(
+            helper
+                .set_server_ports_as(&admin, &[25565])
+                .unwrap_err()
+                .code,
+            ErrorCode::InvalidState
+        );
+        helper.set_server_ports_as(&admin, &[]).unwrap();
+        assert!(helper.status().server_ports.is_empty());
     }
 
     #[test]

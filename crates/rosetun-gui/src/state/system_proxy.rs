@@ -153,10 +153,10 @@ impl State {
         }
     }
 
-    /// Lockdown keeps its own "Local network", which follows this setting
-    /// unless the last change could not reach it.
+    /// An administrator may have changed the policy from another client.
     pub(crate) fn lockdown_lan_open(&self) -> bool {
-        self.config.settings.allow_lan && !self.lockdown_lan_kept
+        self.visible_status()
+            .is_some_and(|status| status.lockdown && status.allow_lan)
     }
 
     /// Whether other devices can use the session's proxy, as far as the settings say.

@@ -692,6 +692,10 @@ impl App {
             Job::Connection(crate::state::ConnectionJob::SetKillSwitch(enabled)) => {
                 self.workers.set_kill_switch(enabled);
             }
+            #[cfg(windows)]
+            Job::Connection(crate::state::ConnectionJob::SetServerPorts(ports)) => {
+                self.workers.set_server_ports(ports);
+            }
             Job::Connection(crate::state::ConnectionJob::SetLockdown(enabled)) => {
                 self.workers.set_lockdown(enabled);
             }

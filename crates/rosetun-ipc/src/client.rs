@@ -127,6 +127,13 @@ impl HelperClient {
         }
     }
 
+    pub fn session_inputs(&mut self) -> Result<crate::SessionInputs, ClientError> {
+        match self.request(Request::SessionInputs)? {
+            Response::SessionInputs(inputs) => Ok(*inputs),
+            _ => Err(ClientError::Unexpected),
+        }
+    }
+
     pub fn session_exits(&mut self) -> Result<Vec<SessionExit>, ClientError> {
         match self.request(Request::SessionExits)? {
             Response::SessionExits(exits) => Ok(exits),
@@ -209,6 +216,10 @@ impl HelperClient {
 
     pub fn reconnect_tunnel_with(&mut self, request: ConnectRequest) -> Result<(), ClientError> {
         self.expect_ok(Request::ReconnectWith(Box::new(request)))
+    }
+
+    pub fn set_server_ports(&mut self, ports: Vec<u16>) -> Result<(), ClientError> {
+        self.expect_ok(Request::SetServerPorts(ports))
     }
 
     /// `private_networks` counts only with `allow_lan`.

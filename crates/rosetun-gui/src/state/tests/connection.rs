@@ -843,6 +843,42 @@ fn state_with_lockdown(lockdown: bool) -> State {
 }
 
 #[test]
+#[cfg(windows)]
+fn server_ports_follow_the_helper_and_require_a_connected_session() {
+    let mut state = state_with_lockdown(true);
+    let enable = || Action::Connection(ConnectionAction::SetServerPorts(vec![25565]));
+    assert!(state.act(enable()).is_none());
+    state.status.state = ConnectionState::Connected;
+    assert!(
+        matches!(state.act(enable()), Some(Job::Connection(ConnectionJob::SetServerPorts(ports))) if ports == [25565])
+    );
+    assert!(state.act(enable()).is_none());
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::ServerPorts(Ok(LockdownChange::Declined)),
+    ));
+    assert_eq!(state.server_ports(), Some([].as_slice()));
+    state.status.server_ports = vec![25565];
+    assert!(
+        matches!(state.act(Action::Connection(ConnectionAction::SetServerPorts(vec![]))), Some(Job::Connection(ConnectionJob::SetServerPorts(ports))) if ports.is_empty())
+    );
+}
+
+#[test]
+fn lockdown_uses_service_lan_policy_and_can_be_lifted_without_settings() {
+    let mut state = state_with_lockdown(true);
+    state.config.settings.allow_lan = true;
+    state.status.allow_lan = false;
+    assert!(!state.lockdown_lan_open());
+    state.config.settings.allow_lan = false;
+    state.status.allow_lan = true;
+    assert!(state.lockdown_lan_open());
+    state.config_ready = false;
+    assert!(state.can_change_lockdown());
+    state.status.lockdown = false;
+    assert!(!state.can_change_lockdown());
+}
+
+#[test]
 fn lockdown_changes_only_after_confirmation() {
     let mut state = state_with_lockdown(false);
     assert!(

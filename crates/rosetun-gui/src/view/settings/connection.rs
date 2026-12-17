@@ -234,10 +234,7 @@ pub(crate) fn delay_mode_hint(mode: DelayMode) -> String {
 
 /// `None` for what the port field holds and cannot be saved.
 pub(super) fn parse_local_proxy_port(text: &str) -> Option<u16> {
-    text.trim()
-        .parse()
-        .ok()
-        .filter(|port| LocalProxySettings::port_is_valid(*port))
+    rosetun_core::parse_local_proxy_port(text)
 }
 
 /// What the user has to know or do about the proxy right now: where other devices
@@ -461,9 +458,16 @@ pub(super) fn connection(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Act
             ));
         }
         let interval_hours = state.config.interface.list_auto_update_hours;
-        card.row(
+        let interval_enabled = editable && auto_update_lists;
+        let interval_hint = if auto_update_lists {
+            tr!("list-auto-update-interval-detail")
+        } else {
+            tr!("list-auto-update-interval-disabled")
+        };
+        card.nested_field_row(
             tr!("list-auto-update-interval"),
-            Some(&tr!("list-auto-update-interval-detail")),
+            &interval_hint,
+            interval_enabled,
             |ui| {
                 if let Some(hours) = widgets::segmented(
                     ui,
@@ -477,7 +481,7 @@ pub(super) fn connection(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Act
                         (168, tr!("list-interval-7d")),
                     ],
                     false,
-                    editable && auto_update_lists,
+                    interval_enabled,
                 ) {
                     actions.push(Action::Settings(
                         crate::state::SettingsAction::SetListAutoUpdateHours(hours),

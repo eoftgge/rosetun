@@ -357,16 +357,13 @@ impl State {
 
     pub(in crate::state) fn apply_request(&self) -> Option<ConnectRequest> {
         let session = self.session.session_request.as_ref()?;
-        let mut request = ConnectRequest::for_apply_with_exits(
+        ConnectRequest::for_session_update(
             &self.config,
             Some(&session.settings),
             self.session.temporary_rules.clone(),
             self.request_inputs().context(),
         )
-        .ok()?;
-        // Ordinary applies, including leaving Settings, keep the current session's mode.
-        request.settings.connection_mode = session.settings.connection_mode;
-        Some(request)
+        .ok()
     }
 
     pub(crate) fn can_change_temporary(&self) -> bool {
@@ -387,7 +384,7 @@ impl State {
             return None;
         }
         let inputs = self.request_inputs();
-        ConnectRequest::for_apply_with_exits(
+        ConnectRequest::for_session_update(
             &self.config,
             None,
             self.session.temporary_rules.clone(),

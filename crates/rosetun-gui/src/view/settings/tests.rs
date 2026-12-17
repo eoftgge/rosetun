@@ -525,6 +525,44 @@ mod pending_notice_tests {
     }
 
     #[test]
+    #[cfg(windows)]
+    fn server_access_is_grouped_in_advanced_settings() {
+        for language in LANGUAGES {
+            i18n::in_language(language, || {
+                for (size, nav) in WINDOWS {
+                    let mut state = connected(ConnectionState::Connected);
+                    state.status.lockdown = true;
+                    assert!(
+                        !drawn(&state, size, nav)
+                            .iter()
+                            .any(|(text, _)| text == &tr!("server-access"))
+                    );
+                    for open in [false, true] {
+                        state.status.server_ports = if open { vec![8080, 25565] } else { vec![] };
+                        let mut screen = TestScreen::new(size);
+                        let mut actions = Vec::new();
+                        let mut show = |ui: &mut egui::Ui| {
+                            page(ui, nav, |ui| advanced(ui, &mut state, &mut actions));
+                        };
+                        let shown = screen.settle(&mut show);
+                        let rect = |title: String| {
+                            shown.iter().find(|(text, _)| *text == title).unwrap().1
+                        };
+                        let access = rect(tr!("server-access"));
+                        let ports = rect(tr!("server-ports"));
+                        assert!(ports.left() > access.left() && ports.top() > access.bottom());
+                        assert!(ports.bottom() < size.y && ports.right() < size.x);
+                        screen.click_text(&tr!("server-access"), &mut show);
+                        let expected = if open { vec![] } else { vec![25565] };
+                        assert!(actions.iter().any(|action| matches!(action,
+                            Action::Connection(crate::state::ConnectionAction::SetServerPorts(ports)) if *ports == expected)));
+                    }
+                }
+            });
+        }
+    }
+
+    #[test]
     fn lockdown_is_indented_inside_the_kill_switch_block() {
         for language in LANGUAGES {
             i18n::in_language(language, || {
@@ -966,6 +1004,51 @@ mod pending_notice_tests {
                 .any(|(text, _)| text.contains(&tr!("delay-url-invalid")))
         );
         assert!(with_note(&shown).is_empty());
+    }
+
+    #[test]
+    fn list_update_interval_belongs_to_the_automatic_update_switch() {
+        for language in LANGUAGES {
+            i18n::in_language(language, || {
+                for (size, nav) in WINDOWS {
+                    for enabled in [false, true] {
+                        let mut state = connected(ConnectionState::Disconnected);
+                        state.config.interface.auto_update_lists = enabled;
+                        state.config.interface.list_auto_update_hours = 24;
+                        let mut actions = Vec::new();
+                        let mut screen = TestScreen::new(size);
+                        let mut show = |ui: &mut egui::Ui| {
+                            page(ui, nav, |ui| {
+                                egui::ScrollArea::vertical()
+                                    .stick_to_bottom(true)
+                                    .show(ui, |ui| {
+                                        connection(ui, &state, &mut actions);
+                                    });
+                            });
+                        };
+                        let shown = screen.settle(&mut show);
+                        let rect = |title: String| {
+                            shown.iter().find(|(text, _)| *text == title).unwrap().1
+                        };
+                        let parent = rect(tr!("auto-update-lists"));
+                        let child = rect(tr!("list-auto-update-interval"));
+                        assert_eq!(child.left() - parent.left(), theme::space::XL);
+                        assert!(child.top() > parent.bottom());
+                        assert!(child.right() < rect(tr!("list-interval-6h")).left());
+                        screen.click_text(&tr!("list-interval-6h"), &mut show);
+                        assert_eq!(
+                            actions.iter().any(|action| matches!(
+                                action,
+                                Action::Settings(
+                                    crate::state::SettingsAction::SetListAutoUpdateHours(6)
+                                )
+                            )),
+                            enabled
+                        );
+                    }
+                }
+            });
+        }
     }
 
     #[test]

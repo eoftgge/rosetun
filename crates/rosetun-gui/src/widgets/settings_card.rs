@@ -84,6 +84,31 @@ impl SettingsCard<'_> {
         self.row_inner(title.as_ref(), None, detail, options, control);
     }
 
+    pub(crate) fn nested_field_row(
+        &mut self,
+        title: impl AsRef<str>,
+        detail: &str,
+        enabled: bool,
+        control: impl FnOnce(&mut egui::Ui),
+    ) {
+        let options = RowOptions {
+            nested: true,
+            control_height: Some(field_height(self.ui)),
+            ..RowOptions::default()
+        };
+        let color = if enabled {
+            theme::palette().text
+        } else {
+            theme::palette().text_muted
+        };
+        self.row_parts(
+            |ui| title_with_tag(ui, RichText::new(title.as_ref()).color(color).into(), None),
+            Some(detail),
+            options,
+            control,
+        );
+    }
+
     fn row_inner(
         &mut self,
         title: &str,

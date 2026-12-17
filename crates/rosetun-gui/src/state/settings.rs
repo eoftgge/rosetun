@@ -47,6 +47,8 @@ pub(crate) struct SettingsScreen {
     pub(crate) local_proxy_port_dirty: bool,
     pub(crate) delay_url: String,
     pub(crate) delay_url_dirty: bool,
+    #[cfg(windows)]
+    pub(crate) server_ports: Option<String>,
     pub(crate) connect_after_xray_change: bool,
     pub(crate) xray_connect_ready: bool,
     pub(crate) config_folder: Option<PathBuf>,
@@ -853,6 +855,7 @@ impl State {
                     rosetun_config::LIST_AUTO_UPDATE_HOURS_MAX,
                 );
                 if self.can_edit_settings()
+                    && self.config.interface.auto_update_lists
                     && self.config.interface.list_auto_update_hours != clamped
                 {
                     return self.start_settings(Job::Settings(crate::state::SettingsJob::Setting(

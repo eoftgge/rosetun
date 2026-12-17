@@ -343,6 +343,29 @@ fn the_owner_closes_a_connection_and_an_unknown_id_is_not_an_error() {
 }
 
 #[test]
+fn session_inputs_belong_to_the_connected_account() {
+    let (helper, _) = closing_helper();
+    let owner = Caller::fake(b"owner", false);
+    let mut request = connect_request();
+    request.settings.kill_switch = false;
+    helper.connect_as(&owner, &request).unwrap();
+    let inputs = helper.session_inputs_as(&owner).unwrap();
+    assert_eq!(inputs.settings, request.settings);
+    assert_eq!(inputs.temporary_rules, request.temporary_rules);
+    for caller in [Caller::fake(b"other", false), Caller::fake(b"admin", true)] {
+        assert_eq!(
+            helper.session_inputs_as(&caller).unwrap_err().code,
+            ErrorCode::AccessDenied
+        );
+    }
+    helper.disconnect_as(&owner).unwrap();
+    assert_eq!(
+        helper.session_inputs_as(&owner).unwrap_err().code,
+        ErrorCode::InvalidState
+    );
+}
+
+#[test]
 fn only_the_session_owner_closes_connections() {
     let (helper, closed) = closing_helper();
     let owner = Caller::fake(b"owner", false);

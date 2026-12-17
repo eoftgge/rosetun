@@ -1,6 +1,7 @@
 mod connections;
 mod exits;
 mod rules;
+mod settings;
 mod subcommands;
 mod subscriptions;
 
@@ -23,6 +24,12 @@ use rosetun_ipc::{
 #[derive(Debug, PartialEq, Eq)]
 enum Command {
     Status,
+    StatusJson,
+    Help,
+    Settings(settings::Command),
+    LanPrivate,
+    ReconnectCurrent,
+    SyncLockdownLan(bool, bool),
     Temporary,
     Connect {
         request_path: Option<String>,
@@ -55,6 +62,7 @@ enum Command {
     Xray(XrayUse),
     Lan(bool),
     Lockdown(bool),
+    ServerPorts(Vec<u16>),
     /// Lockdown on with this LAN access instead of the saved one: the GUI
     /// runs the command elevated, possibly as another account with other
     /// settings.
@@ -85,7 +93,11 @@ fn main() -> ExitCode {
 
     tracing_subscriber::registry()
         .with(env_filter)
-        .with(tracing_subscriber::fmt::layer().with_filter(safe_targets))
+        .with(
+            tracing_subscriber::fmt::layer()
+                .with_writer(std::io::stderr)
+                .with_filter(safe_targets),
+        )
         .init();
 
     let command = match parse_command() {
@@ -112,14 +124,34 @@ fn main() -> ExitCode {
             local_result(subscriptions::nodes(subscription_id.as_deref()))
         }
         Command::Config => local_result(print_config()),
+        Command::Help => {
+            print_usage();
+            ExitCode::SUCCESS
+        }
         Command::Xray(setting) => local_result(set_xray(setting)),
-        Command::Lan(enabled) => match set_lan(enabled).and_then(|()| saved_lan()) {
-            Ok((_, private_networks)) => update_lockdown_lan(enabled, private_networks),
-            Err(message) => local_result(Err(message)),
-        },
+        Command::Settings(command) => local_result(settings::run(command)),
+        Command::LanPrivate => change_lan(true, true),
+        Command::Lan(enabled) => change_lan(enabled, false),
+        Command::SyncLockdownLan(lan, private) => {
+            with_helper(|client| lockdown(client, true, lan, private))
+        }
         // The local network matters only to Lockdown going on, and the way out must
         // not depend on finding the settings of whoever runs it.
         Command::Lockdown(false) => with_helper(|client| lockdown(client, false, false, false)),
+        Command::ServerPorts(_) if !cfg!(windows) => local_result(Err(
+            "Lockdown server ports are available only on Windows".to_owned(),
+        )),
+        Command::ServerPorts(ports) => with_helper(|client| match client.set_server_ports(ports) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) if lockdown_denied(&error) => {
+                eprintln!("{LOCKDOWN_DENIED}");
+                ExitCode::FAILURE
+            }
+            Err(error) => {
+                eprintln!("Failed to change Lockdown server ports: {error}");
+                ExitCode::FAILURE
+            }
+        }),
         Command::Lockdown(true) => match saved_lan() {
             Ok((allow_lan, private_networks)) => {
                 with_helper(|client| lockdown(client, true, allow_lan, private_networks))
@@ -143,16 +175,20 @@ fn main() -> ExitCode {
             Ok(request) => with_helper(|client| connect(client, request)),
             Err(message) => local_result(Err(message)),
         },
-        Command::Apply { request_path } => match request_path {
-            Some(path) => match prepare_list_request(Some(&path)) {
-                Ok(request) => with_helper(|client| apply(client, request)),
-                Err(message) => local_result(Err(message)),
-            },
-            None => with_helper(|client| match prepare_apply_request(client) {
-                Ok(request) => apply(client, request),
-                Err(message) => local_result(Err(message)),
-            }),
-        },
+        Command::Apply { request_path } => {
+            match request_path {
+                Some(path) => match prepare_list_request(Some(&path)) {
+                    Ok(request) => with_helper(|client| apply(client, request)),
+                    Err(message) => local_result(Err(message)),
+                },
+                None => with_helper(|client| {
+                    match prepare_session_request(client, ListOperation::Apply) {
+                        Ok(request) => apply(client, request),
+                        Err(message) => local_result(Err(message)),
+                    }
+                }),
+            }
+        }
         Command::Probe { request_path } => match prepare_connect_request(request_path.as_deref()) {
             Ok(request) => with_helper(|client| probe(client, request)),
             Err(message) => local_result(Err(message)),
@@ -163,10 +199,12 @@ fn main() -> ExitCode {
         Command::Connections => with_helper(connections::run),
         Command::CloseConnection { id } => with_helper(|client| connections::close(client, &id)),
         Command::Status => with_helper(status),
+        Command::StatusJson => with_helper(status_json),
         Command::Temporary => with_helper(temporary),
         Command::OpenNetwork => with_helper(open_network),
         Command::Disconnect => with_helper(disconnect),
-        Command::Reconnect => with_helper(reconnect),
+        Command::Reconnect => with_helper(|client| reconnect(client, false)),
+        Command::ReconnectCurrent => with_helper(|client| reconnect(client, true)),
         Command::Shutdown => with_helper(shutdown),
     }
 }
@@ -207,7 +245,7 @@ fn apply_error_message(error: &ClientError) -> Option<&'static str> {
             if helper.code == ErrorCode::InvalidState
                 && helper.message == "reconnect to change protection settings" =>
         {
-            Some("protection settings changed; run `rosetun connect`")
+            Some("protection settings changed; run `rosetun reconnect`")
         }
         _ => access_denied_message(error),
     }
@@ -410,6 +448,47 @@ fn protection_lines(protection: &ProtectionState) -> Vec<String> {
     lines
 }
 
+fn status_json(client: &mut HelperClient) -> ExitCode {
+    match client.status() {
+        Ok(status) => match serde_json::to_string(&status) {
+            Ok(json) => {
+                println!("{json}");
+                ExitCode::SUCCESS
+            }
+            Err(error) => local_result(Err(error.to_string())),
+        },
+        Err(error) => {
+            report_helper_error(&error, "failed to get status");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn network_lines(status: &Status) -> Vec<String> {
+    let mut lines = vec![format!(
+        "LAN policy: {}",
+        settings::lan(status.allow_lan, status.private_networks)
+    )];
+    if status.protection.connection_mode == Some(ConnectionMode::Tun) {
+        lines.push("connection mode: tun".to_owned());
+    }
+    if let Some(port) = status.running_local_proxy() {
+        lines.push(format!("local proxy port: {port}"));
+    }
+    if !status.server_ports.is_empty() {
+        let ports = status
+            .server_ports
+            .iter()
+            .map(u16::to_string)
+            .collect::<Vec<_>>()
+            .join(", ");
+        lines.push(format!("inbound TCP ports (IPv4): {ports}"));
+    } else if cfg!(windows) && status.lockdown {
+        lines.push("inbound TCP ports (IPv4): off".to_owned());
+    }
+    lines
+}
+
 fn status(client: &mut HelperClient) -> ExitCode {
     let result = client.status().and_then(|status| {
         temporary_rules_status(client.temporary_rules())
@@ -429,7 +508,10 @@ fn status(client: &mut HelperClient) -> ExitCode {
             if status.tunnel_dns_unregistered {
                 println!("warning: the tunnel DNS is missing from systemd-resolved");
             }
-            for line in protection_lines(&status.protection) {
+            for line in network_lines(&status)
+                .into_iter()
+                .chain(protection_lines(&status.protection))
+            {
                 println!("{line}");
             }
             if status.upgrade_hold {
@@ -515,8 +597,16 @@ fn temporary_rule_line(rule: &Rule) -> String {
     format!("{target}: {}", terminal_text(&value))
 }
 
-fn reconnect(client: &mut HelperClient) -> ExitCode {
-    match client.reconnect_tunnel() {
+fn reconnect(client: &mut HelperClient, current: bool) -> ExitCode {
+    let result = if current {
+        client.reconnect_tunnel()
+    } else {
+        match prepare_session_request(client, ListOperation::Reconnect) {
+            Ok(request) => send_connection(client, request, ListOperation::Reconnect),
+            Err(message) => return local_result(Err(message)),
+        }
+    };
+    match result {
         Ok(()) => {
             println!("tunnel reconnected");
             ExitCode::SUCCESS
@@ -620,16 +710,23 @@ fn prepare_list_request(request_path: Option<&str>) -> Result<PreparedCliRequest
         .map_err(|error| error.to_string())
 }
 
-fn prepare_apply_request(client: &mut HelperClient) -> Result<PreparedCliRequest, String> {
-    let helper_error = |error: ClientError| {
+fn prepare_session_request(
+    client: &mut HelperClient,
+    operation: ListOperation,
+) -> Result<PreparedCliRequest, String> {
+    let inputs = client.session_inputs().map_err(|error| {
         access_denied_message(&error).map_or_else(|| error.to_string(), str::to_owned)
-    };
-    let temporary = client.temporary_rules().map_err(helper_error)?;
-    let session = client.session_exits().map_err(helper_error)?;
+    })?;
     let store = rosetun_core::Store::open_default().map_err(|error| error.to_string())?;
     let config = store.load().map_err(|error| error.to_string())?;
-    let request =
-        apply_request(&config, temporary, exits::pinned(session)).map_err(connect_request_error)?;
+    let running = matches!(operation, ListOperation::Apply).then_some(&inputs.settings);
+    let request = apply_request(
+        &config,
+        running,
+        inputs.temporary_rules,
+        exits::pinned(inputs.exits),
+    )
+    .map_err(connect_request_error)?;
     rosetun_core::prepare_lists(&store, request)
         .map(PreparedCliRequest::Lists)
         .map_err(|error| error.to_string())
@@ -638,12 +735,13 @@ fn prepare_apply_request(client: &mut HelperClient) -> Result<PreparedCliRequest
 /// Like the GUI, `apply` keeps each exit on the node the session already uses.
 fn apply_request(
     config: &rosetun_config::AppConfig,
+    running: Option<&rosetun_config::Settings>,
     temporary: Vec<Rule>,
     pinned: Vec<(rosetun_config::ExitId, rosetun_config::Selection)>,
 ) -> Result<ConnectRequest, rosetun_ipc::ConnectRequestError> {
-    ConnectRequest::for_apply_with_exits(
+    ConnectRequest::for_session_update(
         config,
-        None,
+        running,
         temporary,
         rosetun_ipc::ExitContext {
             delays: &[],
@@ -748,10 +846,11 @@ fn set_xray(setting: XrayUse) -> Result<(), String> {
         .map_err(|error| error.to_string())
 }
 
-fn set_lan(enabled: bool) -> Result<(), String> {
-    let store = rosetun_core::Store::open_default().map_err(|error| error.to_string())?;
-    rosetun_core::change_setting(&store, rosetun_core::SettingChange::AllowLan(enabled))
-        .map_err(|error| error.to_string())
+fn change_lan(enabled: bool, private: bool) -> ExitCode {
+    match save_lan(enabled, private) {
+        Ok(()) => update_lockdown_lan(enabled, private),
+        Err(error) => local_result(Err(error)),
+    }
 }
 
 /// The saved "Local network" and "Private networks behind the router".
@@ -767,13 +866,13 @@ fn save_lan_to(
     allow_lan: bool,
     private_networks: bool,
 ) -> Result<(), String> {
-    for change in [
-        rosetun_core::SettingChange::AllowLan(allow_lan),
-        rosetun_core::SettingChange::PrivateNetworks(private_networks),
-    ] {
-        rosetun_core::change_setting(store, change).map_err(|error| error.to_string())?;
-    }
-    Ok(())
+    store
+        .modify(|config| {
+            config.settings.allow_lan = allow_lan;
+            config.settings.private_networks = private_networks;
+            Ok::<_, rosetun_core::StoreError>(())
+        })
+        .map_err(|error| error.to_string())
 }
 
 fn saved_lan() -> Result<(bool, bool), String> {
@@ -989,6 +1088,11 @@ fn parse_command_arguments(arguments: &[String]) -> Result<Command, String> {
 
     match arguments.as_slice() {
         [] | ["status"] => Ok(Command::Status),
+        ["--help" | "-h" | "help"] => Ok(Command::Help),
+        ["status", "--json"] => Ok(Command::StatusJson),
+        ["settings" | "mode" | "kill-switch" | "proxy" | "dns", ..] => {
+            settings::parse(&arguments).map(Command::Settings)
+        }
         ["temporary"] => Ok(Command::Temporary),
         ["connect"] => Ok(Command::Connect { request_path: None }),
         ["connect", path] => Ok(Command::Connect {
@@ -1024,17 +1128,27 @@ fn parse_command_arguments(arguments: &[String]) -> Result<Command, String> {
         ["xray", "auto"] => Ok(Command::Xray(XrayUse::Auto)),
         ["xray", "off"] => Ok(Command::Xray(XrayUse::Off)),
         ["xray", "always"] => Ok(Command::Xray(XrayUse::Always)),
+        ["lan", "private"] => Ok(Command::LanPrivate),
         ["lan", "on"] => Ok(Command::Lan(true)),
         ["lan", "off"] => Ok(Command::Lan(false)),
+        ["lockdown", "server-ports", "off"] => Ok(Command::ServerPorts(Vec::new())),
+        ["lockdown", "server-ports", value] => rosetun_ipc::parse_server_ports(value)
+            .map(Command::ServerPorts)
+            .ok_or_else(|| {
+                "expected 1–16 distinct TCP ports (1024–65535), separated by commas".to_owned()
+            }),
         ["lockdown", "on"] => Ok(Command::Lockdown(true)),
         ["lockdown", "off"] => Ok(Command::Lockdown(false)),
-        ["lockdown", "on", "--lan", value] => {
+        ["lockdown", "on", "--lan", value] | ["lockdown", "on", "--lan", value, "--no-save"] => {
             let (allow_lan, private_networks) = match *value {
                 "off" => (false, false),
                 "on" => (true, false),
                 "private" => (true, true),
                 _ => return Err("--lan takes on, off or private".to_owned()),
             };
+            if arguments.last() == Some(&"--no-save") {
+                return Ok(Command::SyncLockdownLan(allow_lan, private_networks));
+            }
             Ok(Command::LockdownWithLan {
                 allow_lan,
                 private_networks,
@@ -1044,6 +1158,7 @@ fn parse_command_arguments(arguments: &[String]) -> Result<Command, String> {
         ["open-network"] => Ok(Command::OpenNetwork),
         ["disconnect"] => Ok(Command::Disconnect),
         ["reconnect"] => Ok(Command::Reconnect),
+        ["reconnect", "--current"] => Ok(Command::ReconnectCurrent),
         ["shutdown"] => Ok(Command::Shutdown),
         ["connect", ..] => Err("connect accepts zero or one request JSON path".to_owned()),
         ["apply", ..] => Err("apply accepts zero or one request JSON path".to_owned()),
@@ -1057,14 +1172,14 @@ fn parse_command_arguments(arguments: &[String]) -> Result<Command, String> {
         ["select", ..] => Err("select requires exactly a subscription ID and a node ID".to_owned()),
         ["config", ..] => Err("config does not accept arguments".to_owned()),
         ["xray", ..] => Err("xray requires auto, off or always".to_owned()),
-        ["lan", ..] => Err("lan requires on or off".to_owned()),
-        ["lockdown", ..] => Err("lockdown requires on or off".to_owned()),
+        ["lan", ..] => Err("lan requires on, off or private".to_owned()),
+        ["lockdown", ..] => Err("use lockdown on, off or server-ports <ports|off>".to_owned()),
         ["reset-firewall", ..] => Err("reset-firewall does not accept arguments".to_owned()),
-        ["status", ..] => Err("status does not accept arguments".to_owned()),
+        ["status", ..] => Err("status accepts only --json".to_owned()),
         ["temporary", ..] => Err("temporary does not accept arguments".to_owned()),
         ["open-network", ..] => Err("open-network does not accept arguments".to_owned()),
         ["disconnect", ..] => Err("disconnect does not accept arguments".to_owned()),
-        ["reconnect", ..] => Err("reconnect does not accept arguments".to_owned()),
+        ["reconnect", ..] => Err("reconnect accepts only --current".to_owned()),
         ["shutdown", ..] => Err("shutdown does not accept arguments".to_owned()),
         [_, ..] => Err("unknown command".to_owned()),
     }
@@ -1085,7 +1200,17 @@ fn print_usage() {
     eprintln!(
         "\
 Usage:
-  rosetun [status]
+  rosetun [status] [--json]
+  rosetun settings show
+  rosetun settings set <auto-reconnect|subscriptions-via-vpn> <on|off>
+  rosetun settings set delay-mode <full|repeated>
+  rosetun kill-switch <on|off>
+  rosetun mode <tun|proxy>
+  rosetun proxy port <1024-65535>
+  rosetun proxy share <on|off>
+  rosetun dns show
+  rosetun dns set <cloudflare|google|quad9>
+  rosetun dns set <ip> <tls-name> [port [path]]
   rosetun temporary
   rosetun connect [request.json]
   rosetun apply [request.json]
@@ -1103,15 +1228,19 @@ Usage:
   rosetun nodes [<sub-id>]
   rosetun config
   rosetun xray <auto|off|always>
-  rosetun lan <on|off>
+  rosetun lan <on|off|private>
   rosetun lockdown <on|off>
-  rosetun lockdown on --lan <on|off|private>
+  rosetun lockdown server-ports <25565,8080|off>  (Windows, IPv4 TCP, current connection)
+  rosetun lockdown on --lan <on|off|private> [--no-save]
   rosetun reset-firewall
   rosetun open-network
   rosetun disconnect
-  rosetun reconnect
+  rosetun reconnect [--current]
   rosetun shutdown
 
+Settings are saved locally. Apply keeps the current mode and protection.
+Reconnect reads saved settings. Use --current to repeat the running session.
+Only the desktop client manages the system proxy preferences.
 Subscription and node commands are local and do not require the helper.
 connections lists the tunnel's connections for the account that connected it;
 close ends one of them by its ID (the 8 characters shown, or the full ID).
@@ -1307,6 +1436,15 @@ mod tests {
         assert_eq!(parse(&["lan", "on"]), Ok(Command::Lan(true)));
         assert_eq!(parse(&["lan", "off"]), Ok(Command::Lan(false)));
         assert!(parse(&["lan", "unknown"]).is_err());
+        assert_eq!(
+            parse(&["lockdown", "server-ports", "25565"]),
+            Ok(Command::ServerPorts(vec![25565]))
+        );
+        assert_eq!(
+            parse(&["lockdown", "server-ports", "off"]),
+            Ok(Command::ServerPorts(vec![]))
+        );
+        assert!(parse(&["lockdown", "server-ports", "0"]).is_err());
         assert_eq!(parse(&["lockdown", "on"]), Ok(Command::Lockdown(true)));
         assert_eq!(parse(&["lockdown", "off"]), Ok(Command::Lockdown(false)));
         assert_eq!(
@@ -1349,7 +1487,7 @@ mod tests {
         ));
         assert_eq!(
             apply_error_message(&reconnect),
-            Some("protection settings changed; run `rosetun connect`")
+            Some("protection settings changed; run `rosetun reconnect`")
         );
         assert_eq!(
             apply_error_message(&ClientError::Helper(HelperError::new(
@@ -1534,13 +1672,13 @@ mod tests {
         use rosetun_ipc::SessionExit;
 
         let config = config();
-        let unpinned = super::apply_request(&config, Vec::new(), Vec::new()).unwrap();
+        let unpinned = super::apply_request(&config, None, Vec::new(), Vec::new()).unwrap();
         assert_eq!(unpinned.extra_nodes[0].selection, selection("nl-1"));
         let pinned = crate::exits::pinned(vec![SessionExit {
             exit: ExitId::new("nl"),
             selection: selection("nl-2"),
         }]);
-        let request = super::apply_request(&config, Vec::new(), pinned).unwrap();
+        let request = super::apply_request(&config, None, Vec::new(), pinned).unwrap();
         assert_eq!(request.extra_nodes.len(), 1);
         assert_eq!(request.extra_nodes[0].selection, selection("nl-2"));
     }
@@ -1555,7 +1693,7 @@ mod tests {
         };
         let mut config = crate::exits::tests::config();
         config.settings.kill_switch = true;
-        let request = super::apply_request(&config, Vec::new(), Vec::new()).unwrap();
+        let request = super::apply_request(&config, None, Vec::new(), Vec::new()).unwrap();
 
         let (kept, warning) = super::limit_to_protection(request.clone(), full);
         assert_eq!(kept, request);
@@ -1571,7 +1709,7 @@ mod tests {
         assert!(config.settings.kill_switch, "the saved setting is kept");
 
         config.settings.kill_switch = false;
-        let request = super::apply_request(&config, Vec::new(), Vec::new()).unwrap();
+        let request = super::apply_request(&config, None, Vec::new(), Vec::new()).unwrap();
         let (left, warning) =
             super::limit_to_protection(request, ProtectionCapabilities::default());
         assert!(!left.settings.kill_switch);
@@ -1623,12 +1761,10 @@ mod tests {
     #[test]
     fn commands_without_parameters_reject_extra_arguments() {
         for command in [
-            "status",
             "temporary",
             "config",
             "open-network",
             "disconnect",
-            "reconnect",
             "shutdown",
         ] {
             for arguments in [vec![command, "extra"], vec![command, "extra", "another"]] {
@@ -1638,6 +1774,70 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn settings_and_session_options_are_explicit() {
+        assert_eq!(parse(&["status", "--json"]), Ok(Command::StatusJson));
+        assert_eq!(
+            parse(&["reconnect", "--current"]),
+            Ok(Command::ReconnectCurrent)
+        );
+        assert_eq!(parse(&["lan", "private"]), Ok(Command::LanPrivate));
+        assert_eq!(
+            parse(&["lockdown", "on", "--lan", "private", "--no-save"]),
+            Ok(Command::SyncLockdownLan(true, true))
+        );
+        for args in [
+            vec!["status", "extra"],
+            vec!["reconnect", "extra"],
+            vec!["lockdown", "on", "--lan", "on", "--other"],
+        ] {
+            assert!(parse(&args).is_err());
+        }
+    }
+
+    #[test]
+    fn saved_changes_wait_for_reconnect_without_displacing_running_protection() {
+        use rosetun_config::ConnectionMode;
+        let mut config = crate::exits::tests::config();
+        let mut running = config.settings.clone();
+        running.connection_mode = ConnectionMode::Tun;
+        running.kill_switch = true;
+        running.allow_lan = false;
+        config.settings.connection_mode = ConnectionMode::SystemProxy;
+        config.settings.kill_switch = false;
+        config.settings.allow_lan = true;
+        config.settings.auto_reconnect = !running.auto_reconnect;
+        let applied = super::apply_request(&config, Some(&running), vec![], vec![]).unwrap();
+        assert_eq!(applied.settings.connection_mode, ConnectionMode::Tun);
+        assert!(applied.settings.kill_switch);
+        assert!(!applied.settings.allow_lan);
+        assert_eq!(
+            applied.settings.auto_reconnect,
+            config.settings.auto_reconnect
+        );
+        let reconnected = super::apply_request(&config, None, vec![], vec![]).unwrap();
+        assert_eq!(reconnected.settings, config.settings);
+    }
+
+    #[test]
+    fn network_status_lists_runtime_ports_and_lan_policy() {
+        let status = Status {
+            state: ConnectionState::Connected,
+            lockdown: true,
+            allow_lan: true,
+            private_networks: true,
+            server_ports: vec![8080, 25565],
+            local_proxy_port: Some(10808),
+            ..Default::default()
+        };
+        let lines = super::network_lines(&status);
+        assert!(lines.iter().any(|line| line == "LAN policy: private"));
+        assert!(lines.iter().any(|line| line.contains("8080, 25565")));
+        assert!(lines.iter().any(|line| line.contains("10808")));
+        let json = serde_json::to_value(status).unwrap();
+        assert_eq!(json["server_ports"], serde_json::json!([8080, 25565]));
     }
 
     #[test]

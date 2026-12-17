@@ -398,6 +398,11 @@ fn dispatch(
             Ok(rules) => Response::TemporaryRules(rules),
             Err(error) => Response::Error(error),
         },
+        // All requests beyond the public status query passed the caller check above.
+        Request::SessionInputs => match helper.session_inputs_as(caller.expect("caller checked")) {
+            Ok(inputs) => Response::SessionInputs(Box::new(inputs)),
+            Err(error) => Response::Error(error),
+        },
         Request::SessionExits => match helper.session_exits_as(caller.expect("caller checked")) {
             Ok(exits) => Response::SessionExits(exits),
             Err(error) => Response::Error(error),
@@ -467,6 +472,18 @@ fn dispatch(
             match helper.reconnect_with_as(caller.expect("caller checked"), request) {
                 Ok(()) => Response::Ok,
                 Err(error) => Response::Error(error),
+            }
+        }
+        Request::SetServerPorts(ports) => {
+            // The dispatcher authenticates every request that changes protection.
+            match caller {
+                Some(caller) => match helper.set_server_ports_as(caller, ports) {
+                    Ok(()) => Response::Ok,
+                    Err(error) => Response::Error(error),
+                },
+                None => {
+                    Response::Error(HelperError::new(ErrorCode::AccessDenied, "missing caller"))
+                }
             }
         }
         Request::SetLockdown {
@@ -638,6 +655,7 @@ mod tests {
         ));
         for request in [
             Request::TemporaryRules,
+            Request::SessionInputs,
             Request::SessionExits,
             Request::SubscriptionProxy,
             Request::DiagnosticLog,
@@ -650,6 +668,7 @@ mod tests {
             },
             Request::Disconnect,
             Request::Reconnect,
+            Request::SetServerPorts(vec![25565]),
             Request::OpenNetwork,
             Request::SetLockdown {
                 enabled: true,

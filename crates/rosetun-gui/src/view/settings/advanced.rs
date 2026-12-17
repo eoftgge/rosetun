@@ -4,6 +4,83 @@ pub(super) fn advanced(ui: &mut egui::Ui, state: &mut State, actions: &mut Vec<A
     xray(ui, state, actions);
     ui.add_space(theme::space::M);
     fragment(ui, state, actions);
+    #[cfg(windows)]
+    {
+        ui.add_space(theme::space::M);
+        server_access(ui, state, actions);
+    }
+}
+
+#[cfg(windows)]
+fn server_access(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) {
+    use crate::state::ConnectionAction;
+
+    widgets::settings_card(ui, |card| {
+        let Some(active) = state.server_ports() else {
+            card.toggle(
+                tr!("server-access"),
+                Some(&tr!("lockdown")),
+                tr!("server-access-unavailable"),
+                &mut false,
+                false,
+            );
+            return;
+        };
+        let open = !active.is_empty();
+        let editable = state.can_change_lockdown();
+        let mut value = if open {
+            active
+                .iter()
+                .map(u16::to_string)
+                .collect::<Vec<_>>()
+                .join(", ")
+        } else {
+            state
+                .settings
+                .screen
+                .server_ports
+                .clone()
+                .unwrap_or_else(|| "25565".to_owned())
+        };
+        let parsed = rosetun_ipc::parse_server_ports(&value);
+        let valid = parsed.is_some();
+        let mut enabled = open;
+        if card
+            .toggle(
+                tr!("server-access"),
+                Some(&tr!("lockdown")),
+                tr!("server-access-detail"),
+                &mut enabled,
+                editable && (open || valid),
+            )
+            .changed()
+        {
+            let ports = if enabled { parsed } else { Some(Vec::new()) };
+            if let Some(ports) = ports {
+                actions.push(Action::Connection(ConnectionAction::SetServerPorts(ports)));
+            }
+        }
+        let hint = if open {
+            tr!("server-ports-locked")
+        } else if valid {
+            tr!("server-ports-hint")
+        } else {
+            tr!("server-ports-invalid")
+        };
+        card.nested_field_row(tr!("server-ports"), &hint, editable && !open, |ui| {
+            if ui
+                .add(
+                    widgets::TextField::new(&mut value)
+                        .width(200.0)
+                        .enabled(editable && !open)
+                        .invalid(!valid),
+                )
+                .changed()
+            {
+                actions.push(Action::Connection(ConnectionAction::EditServerPorts(value)));
+            }
+        });
+    });
 }
 
 pub(super) fn fragment(ui: &mut egui::Ui, state: &mut State, actions: &mut Vec<Action>) {

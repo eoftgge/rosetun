@@ -132,6 +132,13 @@ pub enum DnsInputError {
     InvalidPath,
 }
 
+pub fn parse_local_proxy_port(text: &str) -> Option<u16> {
+    text.trim()
+        .parse()
+        .ok()
+        .filter(|port| rosetun_config::LocalProxySettings::port_is_valid(*port))
+}
+
 pub fn parse_dns_input(
     server: &str,
     server_name: &str,

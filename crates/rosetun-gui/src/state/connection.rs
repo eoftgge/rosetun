@@ -250,13 +250,19 @@ impl State {
             .is_some_and(|protection| !protection.lockdown)
     }
 
+    #[cfg(windows)]
+    pub(crate) fn server_ports(&self) -> Option<&[u16]> {
+        self.visible_status()
+            .filter(|status| status.lockdown && status.state == ConnectionState::Connected)
+            .map(|status| status.server_ports.as_slice())
+    }
+
     pub(crate) fn can_change_lockdown(&self) -> bool {
         self.can_set_lockdown(!self.lockdown_active())
     }
 
     fn can_set_lockdown(&self, enabled: bool) -> bool {
-        self.config_ready
-            && (!enabled || !self.lockdown_unavailable())
+        (!enabled || (self.config_ready && !self.lockdown_unavailable()))
             && self.helper_available
             && self.status_received
             && !self.operations.helper
@@ -711,6 +717,17 @@ impl State {
                     .err()
                     .map(|error| self.text(&errors::store(crate::i18n::language(), &error)));
             }
+            #[cfg(windows)]
+            WorkerEvent::Connection(crate::worker::ConnectionEvent::ServerPorts(result)) => {
+                self.operations.lockdown = false;
+                match result {
+                    Ok(_) => self.operation_error = None,
+                    Err(error) => {
+                        tracing::warn!(%error, "could not change server ports");
+                        self.operation_error = Some(tr!("server-ports-failed"));
+                    }
+                }
+            }
             WorkerEvent::Connection(crate::worker::ConnectionEvent::SetLockdown {
                 enabled,
                 result,
@@ -841,6 +858,13 @@ impl State {
         }
         if self.status.state != status.state {
             self.failure_details_open = false;
+        }
+        if !status.lockdown
+            || (status.allow_lan == self.config.settings.allow_lan
+                && (!status.allow_lan
+                    || status.private_networks == self.config.settings.private_networks))
+        {
+            self.lockdown_lan_kept = false;
         }
         self.status = status;
     }
@@ -1045,6 +1069,25 @@ impl State {
             }
             Action::Connection(crate::state::ConnectionAction::CancelProxyKillSwitch) => {
                 self.proxy_kill_switch_confirmation = false;
+            }
+            #[cfg(windows)]
+            Action::Connection(crate::state::ConnectionAction::EditServerPorts(value)) => {
+                self.settings.screen.server_ports = Some(value);
+            }
+            #[cfg(windows)]
+            Action::Connection(crate::state::ConnectionAction::SetServerPorts(ports)) => {
+                if self.can_change_lockdown()
+                    && rosetun_ipc::valid_server_ports(&ports)
+                    && self
+                        .server_ports()
+                        .is_some_and(|active| active.is_empty() != ports.is_empty())
+                {
+                    self.operations.lockdown = true;
+                    self.operation_error = None;
+                    return Some(Job::Connection(
+                        crate::state::ConnectionJob::SetServerPorts(ports),
+                    ));
+                }
             }
             Action::Connection(crate::state::ConnectionAction::RequestLockdown(enabled)) => {
                 if self.can_set_lockdown(enabled) && enabled != self.lockdown_active() {

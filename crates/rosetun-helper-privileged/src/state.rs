@@ -293,6 +293,7 @@ impl XrayRunner for XrayHelper {
 }
 
 struct Session {
+    server_permit: Option<rosetun_routing::RoutingGuard>,
     engines: Arc<EngineRegistry>,
     routing: Box<dyn RoutingBackend>,
     gate: VerboseGate,
@@ -412,6 +413,7 @@ impl Helper {
             cancelled: Arc::clone(&cancelled),
             session_holder: AtomicU8::new(SessionHolder::Nobody as u8),
             session: Mutex::new(Session {
+                server_permit: None,
                 engines,
                 routing,
                 gate,
@@ -634,6 +636,13 @@ impl Helper {
         let mut status = self.with_status(|status| status.clone());
         let lockdown = lockdown::read(&self.lockdown);
         status.lockdown = lockdown.enabled && !lockdown.upgrade_hold;
+        if lockdown.enabled {
+            status.allow_lan = lockdown.allow_lan;
+            status.private_networks = lockdown.allow_lan && lockdown.private_networks;
+        } else if status.state != ConnectionState::Connected {
+            status.allow_lan = false;
+            status.private_networks = false;
+        }
         status.upgrade_hold = lockdown.enabled && lockdown.upgrade_hold;
         status.protection = self
             .protection_report
@@ -654,6 +663,34 @@ impl Helper {
             .unwrap_or_default())
     }
 
+    pub(crate) fn session_inputs_as(
+        &self,
+        caller: &Caller,
+    ) -> Result<rosetun_ipc::SessionInputs, HelperError> {
+        self.check_owner(caller)?;
+        let session = self.session_for(SessionHolder::Query)?;
+        // Custom DNS settings may include a private resolver path.
+        let owner = self.owner.lock().map_err(|_| access_denied())?;
+        if owner
+            .as_ref()
+            .is_some_and(|account| account != &caller.account)
+        {
+            return Err(access_denied());
+        }
+        let request = session
+            .request
+            .as_ref()
+            .filter(|_| owner.is_some())
+            .ok_or_else(|| {
+                HelperError::new(ErrorCode::InvalidState, "the tunnel is not connected")
+            })?;
+        Ok(rosetun_ipc::SessionInputs {
+            settings: request.settings.clone(),
+            temporary_rules: request.temporary_rules.clone(),
+            exits: session_exits(request),
+        })
+    }
+
     pub(crate) fn session_exits_as(
         &self,
         caller: &Caller,
@@ -664,16 +701,7 @@ impl Helper {
         Ok(session
             .request
             .as_ref()
-            .map(|request| {
-                request
-                    .extra_nodes
-                    .iter()
-                    .map(|extra| SessionExit {
-                        exit: extra.exit.clone(),
-                        selection: extra.selection.clone(),
-                    })
-                    .collect()
-            })
+            .map(session_exits)
             .unwrap_or_default())
     }
 
@@ -1579,6 +1607,17 @@ fn slept(previous: SystemTime, now: SystemTime) -> bool {
         .is_ok_and(|gap| gap > SLEEP_GAP)
 }
 
+fn session_exits(request: &ConnectRequest) -> Vec<SessionExit> {
+    request
+        .extra_nodes
+        .iter()
+        .map(|extra| SessionExit {
+            exit: extra.exit.clone(),
+            selection: extra.selection.clone(),
+        })
+        .collect()
+}
+
 impl Session {
     pub(super) fn effective_tun_name<'a>(
         &'a self,
@@ -2029,6 +2068,7 @@ impl Session {
     }
 
     fn stop_engine(&mut self) -> Result<(), HelperError> {
+        self.close_server_ports();
         self.bypass.reset();
         self.tunnel_egress = None;
         self.active_tun_name = None;

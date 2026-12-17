@@ -25,6 +25,11 @@ pub use route::route_interface;
 pub mod lockdown {
     use crate::{LockdownApps, LockdownStatus, RoutingError};
 
+    /// Only the connected session owns this guard. No persistent or boot permits.
+    pub fn permit_server_ports(ports: &[u16]) -> Result<crate::RoutingGuard, RoutingError> {
+        crate::platform::permit_server_ports(ports)
+    }
+
     /// Reads which Lockdown objects exist.
     pub fn status() -> Result<LockdownStatus, RoutingError> {
         crate::platform::lockdown_status()

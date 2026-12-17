@@ -920,7 +920,29 @@ pub(in crate::platform) fn permit_programs(
     }))
 }
 
-/// The guard of `permit_programs`. Its permits disappear with the handle.
+pub(in crate::platform) fn permit_server_ports(
+    ports: &[u16],
+) -> Result<RoutingGuard, RoutingError> {
+    let engine = Engine::dynamic()?;
+    let transaction = engine.transaction()?;
+    let placement = Placement {
+        provider: PROVIDER_KEY,
+        sublayer: SUBLAYER_KEY,
+        key: None,
+        flags: 0,
+        name: "Rosetun Lockdown: temporary inbound TCP server",
+    };
+    for &port in ports {
+        filters::add_rule(&engine, &super::policy::server_port_rule(port), &placement)?;
+    }
+    transaction.commit()?;
+    Ok(RoutingGuard::from_session(LockdownPermit {
+        engine: Some(engine),
+        extra: None,
+    }))
+}
+
+/// Dynamic permits disappear with the handle.
 #[derive(Debug)]
 struct LockdownPermit {
     engine: Option<Engine>,

@@ -37,7 +37,10 @@ pub(crate) enum ConnectionJob {
     SyncSystemProxy(SystemProxyWish),
     ReadLanAddress,
     Connect(RequestInputs),
-    CheckFailureInterference { request: u64, own_alias: String },
+    CheckFailureInterference {
+        request: u64,
+        own_alias: String,
+    },
     Disconnect,
     Reconnect(Option<Box<ConnectRequest>>),
     OpenNetwork,
@@ -46,8 +49,13 @@ pub(crate) enum ConnectionJob {
     SelectRuleSet(Option<RuleSetId>),
     SetKillSwitch(bool),
     SetLockdown(bool),
+    #[cfg(windows)]
+    SetServerPorts(Vec<u16>),
     TunnelDelay(DelayMode),
-    LookupExit { generation: u64, route: ExitRoute },
+    LookupExit {
+        generation: u64,
+        route: ExitRoute,
+    },
 }
 
 pub(crate) enum SessionJob {
