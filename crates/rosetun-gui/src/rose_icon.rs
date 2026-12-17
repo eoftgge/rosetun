@@ -4,8 +4,22 @@ use eframe::egui::Color32;
 use crate::rose_shape::PETALS;
 use crate::theme::Palette;
 
-const SAMPLES_PER_AXIS: usize = 4;
 const DISTANCE_INFINITY: u32 = u32::MAX / 4;
+
+/// Higher supersampling for desktop app icons at 16–64 px smooths curved outer rims
+/// while keeping tray/emblem pixel-grid invariants at 4×4 and 256–512 px fast.
+fn samples_per_axis(size: u32, icon: RoseIcon) -> usize {
+    if !matches!(icon, RoseIcon::App) {
+        return 4;
+    }
+    if size <= 64 {
+        8
+    } else if size <= 128 {
+        6
+    } else {
+        4
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RoseIcon {
@@ -204,25 +218,26 @@ pub(crate) fn rose_icon_rgba(size: u32, icon: RoseIcon, palette: &Palette) -> Ve
 }
 
 /// Design-unit coordinate of sample `sub` inside pixel `pixel`.
-fn sample_coordinate(pixel: usize, sub: usize, scale: f32) -> f32 {
-    (pixel as f32 + (sub as f32 + 0.5) / SAMPLES_PER_AXIS as f32) * scale
+fn sample_coordinate(pixel: usize, sub: usize, samples: usize, scale: f32) -> f32 {
+    (pixel as f32 + (sub as f32 + 0.5) / samples as f32) * scale
 }
 
 /// Which samples the icon draws, petals and the tray badge alike, at the
 /// positions `rasterize` uses.
 fn drawn_mask(size: u32, icon: RoseIcon, palette: &Palette) -> Vec<bool> {
     let scale = 48.0 / size as f32;
-    let side = size as usize * SAMPLES_PER_AXIS;
+    let samples = samples_per_axis(size, icon);
+    let side = size as usize * samples;
     #[cfg(any(windows, target_os = "linux", target_os = "macos", test))]
     let grid = BadgeGrid::new(size);
     let mut mask = vec![false; side * side];
     let mut intersections = Vec::new();
     for y in 0..side {
-        let sample_y = sample_coordinate(y / SAMPLES_PER_AXIS, y % SAMPLES_PER_AXIS, scale);
+        let sample_y = sample_coordinate(y / samples, y % samples, samples, scale);
         scanline(sample_y, &mut intersections);
         let mut crossing = 0;
         for x in 0..side {
-            let sample_x = sample_coordinate(x / SAMPLES_PER_AXIS, x % SAMPLES_PER_AXIS, scale);
+            let sample_x = sample_coordinate(x / samples, x % samples, samples, scale);
             while crossing < intersections.len() && intersections[crossing] <= sample_x {
                 crossing += 1;
             }
@@ -316,9 +331,10 @@ fn distance_transform(seeds: &[bool], side: usize) -> Vec<u32> {
 /// The gaps are channels open to the outside; a closing (grow, flood the
 /// outside, grow it back) tells them from the outside itself.
 fn back(size: u32, icon: RoseIcon, palette: &Palette) -> Vec<bool> {
-    let sample_side = size as usize * SAMPLES_PER_AXIS;
-    let radius = (size as usize / 16).max(1) * SAMPLES_PER_AXIS;
-    let rim = (size as usize / 32).max(1) * SAMPLES_PER_AXIS;
+    let samples = samples_per_axis(size, icon);
+    let sample_side = size as usize * samples;
+    let radius = (size as usize / 16).max(1) * samples;
+    let rim = (size as usize / 32).max(1) * samples;
     // A margin beyond the edges ensures the flood can reach every exterior cell.
     let pad = radius + rim + 1;
     let side = sample_side + 2 * pad;
@@ -373,7 +389,9 @@ fn back(size: u32, icon: RoseIcon, palette: &Palette) -> Vec<bool> {
 
 fn rasterize(size: u32, icon: RoseIcon, plate: Option<&[bool]>, palette: &Palette) -> Vec<u8> {
     let scale = 48.0 / size as f32;
-    let sample_side = size as usize * SAMPLES_PER_AXIS;
+    let samples = samples_per_axis(size, icon);
+    let samples_sq = (samples * samples) as u32;
+    let sample_side = size as usize * samples;
     #[cfg(any(windows, target_os = "linux", target_os = "macos", test))]
     let grid = BadgeGrid::new(size);
     let mut rgba = Vec::with_capacity(size as usize * size as usize * 4);
@@ -381,13 +399,13 @@ fn rasterize(size: u32, icon: RoseIcon, plate: Option<&[bool]>, palette: &Palett
     let mut intersections = Vec::new();
     for y in 0..size {
         row.fill([0; 4]);
-        for j in 0..SAMPLES_PER_AXIS {
-            let sample_y = sample_coordinate(y as usize, j, scale);
+        for j in 0..samples {
+            let sample_y = sample_coordinate(y as usize, j, samples, scale);
             scanline(sample_y, &mut intersections);
             let mut crossing = 0;
             for (x, pixel) in row.iter_mut().enumerate() {
-                for i in 0..SAMPLES_PER_AXIS {
-                    let sample_x = sample_coordinate(x, i, scale);
+                for i in 0..samples {
+                    let sample_x = sample_coordinate(x, i, samples, scale);
                     while crossing < intersections.len() && intersections[crossing] <= sample_x {
                         crossing += 1;
                     }
@@ -401,9 +419,7 @@ fn rasterize(size: u32, icon: RoseIcon, plate: Option<&[bool]>, palette: &Palett
                         palette,
                     );
                     let backed = plate.is_some_and(|plate| {
-                        plate[(y as usize * SAMPLES_PER_AXIS + j) * sample_side
-                            + x * SAMPLES_PER_AXIS
-                            + i]
+                        plate[(y as usize * samples + j) * sample_side + x * samples + i]
                     });
                     if backed {
                         let background = palette.bg;
@@ -432,11 +448,12 @@ fn rasterize(size: u32, icon: RoseIcon, plate: Option<&[bool]>, palette: &Palett
         }
         for &[red, green, blue, alpha] in &row {
             let divisor = alpha.max(1);
+            let half = divisor / 2;
             rgba.extend_from_slice(&[
-                (red / divisor) as u8,
-                (green / divisor) as u8,
-                (blue / divisor) as u8,
-                (alpha / (SAMPLES_PER_AXIS * SAMPLES_PER_AXIS) as u32) as u8,
+                ((red + half) / divisor).min(255) as u8,
+                ((green + half) / divisor).min(255) as u8,
+                ((blue + half) / divisor).min(255) as u8,
+                ((alpha + samples_sq / 2) / samples_sq).min(255) as u8,
             ]);
         }
     }
@@ -666,15 +683,17 @@ mod tests {
     fn tray_badge_discs_lie_entirely_on_the_plate() {
         for size in [16, 20, 24, 32, 48] {
             let scale = 48.0 / size as f32;
-            let side = size as usize * SAMPLES_PER_AXIS;
             let grid = BadgeGrid::new(size);
             for state in TRAY_STATES {
-                let plate = back(size, RoseIcon::Tray(state), &Palette::ROSE);
+                let icon = RoseIcon::Tray(state);
+                let samples = samples_per_axis(size, icon);
+                let side = size as usize * samples;
+                let plate = back(size, icon, &Palette::ROSE);
                 for (index, &backed) in plate.iter().enumerate() {
                     let (x, y) = (index % side, index / side);
                     let point = (
-                        sample_coordinate(x / SAMPLES_PER_AXIS, x % SAMPLES_PER_AXIS, scale),
-                        sample_coordinate(y / SAMPLES_PER_AXIS, y % SAMPLES_PER_AXIS, scale),
+                        sample_coordinate(x / samples, x % samples, samples, scale),
+                        sample_coordinate(y / samples, y % samples, samples, scale),
                     );
                     let on_disc = matches!(
                         sample_badge(point, state, grid, &Palette::ROSE),
