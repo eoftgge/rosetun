@@ -725,8 +725,13 @@ fn target_filter(
         }
         for exit in exits {
             let picked = selected_exit.as_ref() == Some(&exit.id);
-            let label = RichText::new(exit_label(&exit.id)).color(target_color(RuleTarget::Exit));
-            if ui.selectable_label(picked, label).clicked() {
+            let full = exit_label(&exit.id);
+            let label = RichText::new(&full).color(target_color(RuleTarget::Exit));
+            if ui
+                .selectable_label(picked, label)
+                .on_hover_text(&full)
+                .clicked()
+            {
                 selected = Some(RuleTarget::Exit);
                 selected_exit = Some(exit.id.clone());
             }

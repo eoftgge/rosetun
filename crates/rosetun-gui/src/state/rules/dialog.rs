@@ -89,8 +89,10 @@ pub(crate) struct AddRuleDialog {
     pub(crate) set: RuleSetId,
     pub(crate) kind: RuleInputKind,
     pub(crate) target: RuleDestination,
-    /// The "Specific server" search in the destination picker.
+    /// The search filter inside the destination picker (exits or new-exit server search).
     pub(crate) node_search: String,
+    /// Showing the "New exit" (country / server) step inside the destination picker.
+    pub(crate) picking_new_exit: bool,
     /// A temporary rule's new exit was saved; submit again with it.
     pub(crate) resubmit: bool,
     pub(crate) addresses: Vec<AddressChip>,
@@ -134,6 +136,7 @@ impl AddRuleDialog {
             kind: RuleInputKind::Process,
             target: RuleDestination::Proxy,
             node_search: String::new(),
+            picking_new_exit: false,
             resubmit: false,
             addresses: Vec::new(),
             address_input: String::new(),

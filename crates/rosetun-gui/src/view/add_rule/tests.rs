@@ -602,10 +602,37 @@ fn destination_items_span_the_open_menu() {
         target_label(RuleTarget::Direct),
         target_label(RuleTarget::Block),
         "Example exit".to_owned(),
+        tr!("new-exit-button"),
+    ] {
+        assert!(texts.contains(&label), "{label} in {texts:?}");
+    }
+
+    // Switching to the "New exit" step shows countries and specific servers.
+    dialog.picking_new_exit = true;
+    for _ in 0..3 {
+        shapes = run(&mut dialog);
+    }
+    let menu = ctx
+        .memory(|memory| memory.area_rect(destination_popup_id()))
+        .expect("the destination list stays open");
+    let new_exit_texts: Vec<String> = shapes
+        .iter()
+        .filter_map(|shape| match &shape.shape {
+            egui::Shape::Text(text) if menu.contains(text.pos) => {
+                Some(text.galley.text().to_owned())
+            }
+            _ => None,
+        })
+        .collect();
+    for label in [
+        tr!("where-exit-back"),
         i18n::country_name(&CountryCode::parse("DE").unwrap()),
         "NL One".to_owned(),
     ] {
-        assert!(texts.contains(&label), "{label} in {texts:?}");
+        assert!(
+            new_exit_texts.contains(&label),
+            "{label} in {new_exit_texts:?}"
+        );
     }
 }
 

@@ -53,8 +53,12 @@ pub(crate) fn drop_down<'a>(
                 })
                 .show_ui(ui, |ui| {
                     // The combo's scroll area starts a new layout. Full-width menu rows
-                    // need its content width before the first item is placed.
-                    ui.set_min_width(ui.available_width());
+                    // need its content width before the first item is placed, and long labels
+                    // must truncate instead of stretching the popup beyond the field width.
+                    let popup_width = ui.available_width();
+                    ui.set_min_width(popup_width);
+                    ui.set_max_width(popup_width);
+                    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
                     // A chosen item is filled with the accent itself, not the faint wash
                     // behind selected text.
                     let visuals = ui.visuals_mut();
@@ -162,6 +166,8 @@ pub(crate) fn filter_combo_icon(
                     .show(ui, |ui| {
                         ui.with_layout(egui::Layout::top_down_justified(egui::Align::LEFT), |ui| {
                             ui.set_min_width(popup_width);
+                            ui.set_max_width(popup_width);
+                            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
                             let visuals = ui.visuals_mut();
                             visuals.override_text_color = None;
                             visuals.widgets.inactive.fg_stroke.color = palette.text;

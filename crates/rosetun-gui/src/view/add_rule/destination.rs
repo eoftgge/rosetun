@@ -43,6 +43,10 @@ pub(super) fn destination_picker(
     let spoken = widgets::spoken_with_country(&label, country.as_deref());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, enabled, &spoken));
     let open = egui::Popup::is_id_open(ui.ctx(), destination_popup_id());
+    if !open && dialog.picking_new_exit {
+        dialog.picking_new_exit = false;
+        dialog.node_search.clear();
+    }
     if ui.is_rect_visible(rect) {
         let painter = ui.painter();
         painter.rect(
@@ -127,6 +131,8 @@ pub(super) fn destination_picker(
         });
     if let Some(destination) = chosen {
         dialog.target = destination;
+        dialog.picking_new_exit = false;
+        dialog.node_search.clear();
         dialog.error = None;
     }
 }
@@ -218,6 +224,9 @@ fn destination_menu(
     dialog: &mut AddRuleDialog,
     config: &AppConfig,
 ) -> Option<RuleDestination> {
+    if dialog.picking_new_exit {
+        return new_exit_menu(ui, dialog, config);
+    }
     let mut chosen = None;
     let flags = config.interface.show_country_flags;
     for target in [RuleTarget::Proxy, RuleTarget::Direct, RuleTarget::Block] {
@@ -238,7 +247,23 @@ fn destination_menu(
     }
     if !config.exits.is_empty() {
         destination_section(ui, tr!("where-section-exits"));
+        let show_search = config.exits.len() > 6;
+        if show_search {
+            let width = ui.available_width();
+            widgets::search_field(
+                ui,
+                &mut dialog.node_search,
+                &tr!("where-exit-search"),
+                width,
+            );
+        }
+        let needle = dialog.node_search.trim().to_lowercase();
+        let mut shown = 0;
         for exit in &config.exits {
+            if show_search && !needle.is_empty() && !exit.name.to_lowercase().contains(&needle) {
+                continue;
+            }
+            shown += 1;
             let name = display::safe_text(&exit.name);
             let country = destinations::exit_display_country(config, exit);
             let destination = RuleDestination::Exit(exit.id.clone());
@@ -255,6 +280,85 @@ fn destination_menu(
                 chosen = Some(destination);
             }
         }
+        if show_search && shown == 0 {
+            destination_note(ui, tr!("where-node-none"));
+        }
+    }
+    let has_nodes = config
+        .subscriptions
+        .iter()
+        .any(|subscription| !subscription.nodes.is_empty());
+    if has_nodes {
+        let full = destinations::exits_full(config);
+        ui.add_space(theme::space::XS);
+        ui.separator();
+        let full_hint = full.then(|| {
+            tr!(
+                "where-exits-full",
+                count = rosetun_ipc::MAX_EXTRA_NODES.to_string()
+            )
+        });
+        let width = ui.min_rect().width().max(ui.available_width());
+        let button = ui
+            .scope(|ui| {
+                ui.set_min_width(width);
+                ui.visuals_mut().override_text_color = Some(if full {
+                    theme::disabled()
+                } else {
+                    theme::exit()
+                });
+                widgets::menu_item(
+                    ui,
+                    widgets::MenuItem {
+                        label: &tr!("new-exit-button"),
+                        enabled: !full,
+                        selected: matches!(dialog.target, RuleDestination::NewExit(_)),
+                        danger: false,
+                        note: None,
+                    },
+                )
+            })
+            .inner;
+        let button = match full_hint {
+            Some(hint) => button.on_disabled_hover_text(hint),
+            None => button,
+        };
+        if button.clicked() {
+            dialog.picking_new_exit = true;
+            dialog.node_search.clear();
+        }
+    }
+    chosen
+}
+
+fn new_exit_menu(
+    ui: &mut egui::Ui,
+    dialog: &mut AddRuleDialog,
+    config: &AppConfig,
+) -> Option<RuleDestination> {
+    let mut chosen = None;
+    let flags = config.interface.show_country_flags;
+    let width = ui.min_rect().width().max(ui.available_width());
+    let back = ui
+        .scope(|ui| {
+            ui.set_min_width(width);
+            ui.visuals_mut().override_text_color = Some(theme::palette().text_muted);
+            widgets::menu_item(
+                ui,
+                widgets::MenuItem {
+                    label: &tr!("where-exit-back"),
+                    enabled: true,
+                    selected: false,
+                    danger: false,
+                    note: None,
+                },
+            )
+        })
+        .inner;
+    if back.clicked() {
+        dialog.picking_new_exit = false;
+        dialog.node_search.clear();
+        return None;
     }
     let full = destinations::exits_full(config);
     let countries = destinations::new_countries(config);
