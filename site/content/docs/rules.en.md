@@ -40,8 +40,6 @@ If a short connection closes before its program can be identified, it matches no
 
 ## Two-hop exits {#two-hop}
 
-Experimental.
-
 An exit can reach its server through another exit, so traffic goes A → B. Both are proxy exits of the same connection.
 
 1. Add servers A and B, then create their exits on the **Exits** tab.

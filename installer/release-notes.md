@@ -2,7 +2,7 @@
 
 ## What’s new
 
-- **Two-hop local proxies:** manual HTTP, HTTPS and SOCKS5 proxies with a literal IP address can now connect through another server (**Edit proxy → Connect through**). Both the main tunnel and server delay checks route through the chosen first hop, allowing blocked proxies to be used and tested directly from the server list.
+- **Two-hop proxies and exits:** manual HTTP, HTTPS and SOCKS5 proxies with a literal IP address can now connect through another server (**Edit proxy → Connect through**). Both the main tunnel and server delay checks route through the chosen first hop, allowing blocked proxies to be used and tested directly from the server list. Two-hop exits are no longer marked experimental.
 - **Predictable switching and settings:** selecting another server in the list now waits for an explicit **Reconnect** instead of interrupting the active session immediately. Settings changes no longer auto-apply on screen switches or window hide — apply or revert them explicitly from the bottom bar.
 - **Refreshed server list and visuals:** collapsible server search, cleaner server rows without per-row Xray badges, globe badges for proxies alongside flagged servers, smoother rose petal geometry, and fixes for rule chip controls and input focus.
 - **Reliability and diagnostics:** drop directed broadcast UDP packets inside the TUN subnet in the native data plane; removed obsolete Zapret/WinDivert checks on Windows; hardened QEMU qualification suites and macOS lab checks.
