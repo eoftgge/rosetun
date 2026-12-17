@@ -13,8 +13,32 @@ overview = "Everyday use"
 - **Quitting** while connected asks whether to disconnect or keep the VPN. The service holds the VPN without the window. The answer can be remembered (Settings › General › **When quitting Rosetun**).
 - **New versions** are offered on the connection screen, in the tray menu and by one notification per version, until you update or skip it. Nothing downloads by itself. On Windows (`.exe`), Debian/Ubuntu (`.deb`) and macOS (`.pkg`) the notice downloads the installer, checks it against the signed `SHA256SUMS.txt` and starts the update with **Install and restart**. On Arch Linux and archive builds, update by hand.
 - **Look.** English and Russian interface, ten colour themes (8 dark, 2 light), **Country display** as flags or two-letter codes, **Reduce motion**. Emoji in server names come from the bundled Noto Color Emoji, other scripts from system fonts. Right-to-left text shows without shaping.
-- **Lists** update automatically. The interval is configurable, from 6 hours to 7 days.
-- **Delay** on the connection screen and on the **Exits** tab is measured in two ways. The choice is in **Settings → Network & DNS**, saved at once, and the hint on the number says which one is in use. **Repeated request** (the default) times a second request over a connection that is already open, so it is close to a ping. **Full request** opens a site from scratch, with encryption to the server and to the site, so the number is higher. You can also set a custom **Check URL** (`https://`) there; leaving it empty uses Cloudflare and Google. `rosetun delay --mode full|repeated --url <URL>` measures either way against any URL; without flags it uses the saved settings.
+- **List updates.** In **Settings → Connection**, choose an interval from 6 hours to 7 days under **Update lists automatically**. Turning updates off keeps the selected interval.
+- **Delay** on the connection screen and on the **Exits** tab is measured in two ways. The choice is in **Settings → Network & DNS**, saved at once, and the hint on the number says which one is in use. **Repeated request** (the default) times a second request over a connection that is already open, so it is close to a ping. **Full request** opens a site from scratch, with encryption to the server and to the site, so the number is higher. You can also set a custom **Check URL** (`https://`) there; leaving it empty uses Cloudflare and Google. Run `rosetun delay` to use the saved mode and URL. `rosetun delay --mode full` or `rosetun delay --mode repeated` overrides the mode for one check.
 - **System check** (Settings → Service and log) looks for a wrong clock, other VPN clients or their adapters, a network that replaces DNS answers, and on Windows a system proxy. It runs by itself after a failed connection and changes nothing.
 - **Collect report** (Settings → Service and log) saves one text file for a bug report: versions, settings without secrets, connection state, system check and logs. IP addresses, links, domains, email addresses, keys and passwords, server, subscription, list and rule set names, and your account name are removed. On Linux the file is chosen in the desktop’s own dialog; without one it is saved next to the settings.
-- **Command line:** `rosetun status`, `temporary`, `connect`, `apply`, `probe`, `delay`, `exits`, `select`, `sub add|update|list|remove`, `rules test|export|import`, `nodes`, `config`, `connections`, `connections close`, `xray auto|off|always`, `lan on|off`, `lockdown on|off`, `reconnect`, `open-network`, `reset-firewall`, `disconnect`, `shutdown`.
+
+## Command line {#cli}
+
+Run `rosetun --help` for all commands. Compare saved preferences with the running session before making changes.
+
+| Command | What it shows |
+| --- | --- |
+| `rosetun settings show` | Saved connection and update preferences |
+| `rosetun dns show` | Saved DNS resolver, with the custom path hidden |
+| `rosetun status` | Current mode, protection, LAN policy and active ports |
+| `rosetun status --json` | Service status as JSON on standard output |
+
+These examples save preferences. Pick only the ones you need.
+
+```
+rosetun kill-switch on
+rosetun settings set auto-reconnect on
+rosetun settings set subscriptions-via-vpn on
+rosetun settings set delay-mode repeated
+rosetun dns set quad9
+```
+
+Use `rosetun apply` for live changes such as DNS and rules. It keeps the current connection mode and protection. In 1.0, **`rosetun reconnect` reads saved settings**, including changes to the kill switch and mode. To restart the existing session with its current settings, use `rosetun reconnect --current`. Run Apply and Reconnect from the account that connected.
+
+Choose `rosetun mode tun` or `rosetun mode proxy`. Set the local port with `rosetun proxy port 10808`. Only the desktop app manages the [system proxy preferences](../modes/). For a server that needs incoming connections, see [Windows Lockdown](../protection/#server-ports).

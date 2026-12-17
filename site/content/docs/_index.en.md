@@ -8,6 +8,13 @@ page_template = "doc.html"
 toc_labels = { "history" = "History" }
 +++
 
+## New in 1.0 {#new-in-10}
+
+- Choose a [first hop for a manual proxy](../docs/subscriptions/). Rosetun uses it for both the tunnel and server checks.
+- On Windows, allow [incoming TCP connections](../docs/protection/#server-ports) while Lockdown is on.
+- [Configure Rosetun from the command line](../docs/everyday/#cli) and read the connection status as JSON. If a script needs the previous reconnect behaviour, use `rosetun reconnect --current`.
+- [Upgrading from 0.9](../docs/install/#update) changes the settings format. Back up your settings first.
+
 ## New in 0.9 {#new-in-09}
 
 - **Reconnect** button on the connection screen. Direct connections stay up. [Connection and protection](../docs/protection/)
@@ -18,6 +25,7 @@ toc_labels = { "history" = "History" }
 
 ## Documentation history {#history}
 
+- [0.9.0 release notes](https://github.com/eoftgge/rosetun/releases/tag/v0.9.0)
 - [0.8.0 release notes](https://github.com/eoftgge/rosetun/releases/tag/v0.8.0)
 - [0.7.0 release notes](https://github.com/eoftgge/rosetun/releases/tag/v0.7.0)
 - [0.6.0 release notes](https://github.com/eoftgge/rosetun/releases/tag/v0.6.0)

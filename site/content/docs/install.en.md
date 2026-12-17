@@ -145,18 +145,22 @@ sudo /usr/local/libexec/rosetun/uninstall.sh
 
 The script stops the `launchd` service and removes `Rosetun.app`, the CLI, helper, engines, socket, `/private/var/log/rosetun-helper.log` and the `pkgutil` receipt. Settings in `~/.config/rosetun` stay. With `--purge` it also removes helper state and lists in `/Library/Application Support/Rosetun`.
 
-## Updating from 0.8 to 0.9 {#update}
+## Updating from 0.9 to 1.0 {#update}
 
 First copy your settings folder: `%APPDATA%\Rosetun` on Windows, `~/.config/rosetun` on Linux and macOS. The copy contains your subscription URLs, so keep it private.
 
-Update as described above for your system. On the first save, 0.9 converts the settings from format 14 to **format 15** and keeps the old file beside it as `config.v14.json`. Rosetun 0.8 cannot open format 15.
+Update the desktop app, CLI and helper together. Version 1.0 uses IPC 31. A 0.9 client and a 1.0 helper cannot communicate.
 
-## Going back to 0.8 {#rollback}
+Update as described above for your system. On the first save, 1.0 converts the settings from format 15 to **format 16** and keeps the old file beside it as `config.v15.json`. Rosetun 0.9 cannot open format 16.
 
-1. Disconnect in 0.9 to restore your system proxy settings.
-2. Uninstall 0.9, keeping your settings. On Debian use `apt remove`: `apt purge` would delete data.
-3. If 0.9 has already saved your settings, restore your old `config.json` from the backup, or copy `config.v14.json` to `config.json`. Keep the format 15 file separately if you want your 0.9 changes.
-4. Install 0.8.
+If you upgrade directly from 0.8, your original settings use format 14. Look for `config.v14.json` instead. The backup name follows the original file format.
+
+## Going back to 0.9 {#rollback}
+
+1. Disconnect in 1.0 to restore your system proxy settings.
+2. Uninstall 1.0, keeping your settings. On Debian use `apt remove`: `apt purge` would delete data.
+3. If 1.0 has already saved your settings, restore your old `config.json` from the backup, or copy `config.v15.json` to `config.json`. Keep the format 16 file separately if you want your 1.0 changes.
+4. Install 0.9.
 5. Re-enable autostart and Lockdown if you used them.
 
 ## Verify the download {#verify-the-download}

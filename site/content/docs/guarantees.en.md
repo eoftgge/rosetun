@@ -19,6 +19,8 @@ What stays closed outside the tunnel at each moment:
 
 ## Windows {#windows}
 
+The table describes outbound traffic. [Temporary server ports](../protection/#server-ports) allow incoming TCP over IPv4 during a Lockdown session. They close if the service stops or crashes. The Lockdown block remains in place.
+
 | Event | No protection | DNS lock | Kill switch | Lockdown | Proxy | Proxy, kill switch |
 |---|---|---|---|---|---|---|
 | Disconnected | open | open | open | closed | open | open\* |

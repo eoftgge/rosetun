@@ -29,3 +29,7 @@ Notes:
   `InterfaceAlias` must be your Ethernet or Wi-Fi adapter, not `rosetun0`, and `IPAddress` this computer's address on that network.
 
 With **Lockdown** on, the same networks are open while disconnected too, and devices on them can connect to this computer. `rosetun lockdown on --lan private` turns Lockdown on with private networks behind the router. `--lan` also saves the choice in the settings of whoever runs the command, so that account's next connect keeps it.
+
+Use `rosetun lan on` for the connected network, `rosetun lan private` to include private networks behind the router, or `rosetun lan off` to disable LAN access. Under Lockdown, changing the active policy requires administrator rights. Compare `rosetun settings show` with `rosetun status` to check what is saved and what is active.
+
+For connections from the internet to a Windows server, see [Incoming connections](../protection/#server-ports).

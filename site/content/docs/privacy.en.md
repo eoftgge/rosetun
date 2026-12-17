@@ -34,6 +34,8 @@ Rosetun makes these network requests:
 
 **Subscriptions while connected** use the main VPN server by default, regardless of rules, in TUN and system proxy mode. The provider sees the VPN address. A failure is never retried directly. Turning off **Update subscriptions through VPN** restores the ordinary path, and a **Direct** rule in TUN can then show your real IP to the provider. Without a connection the ordinary path is used. See [Updates through VPN](../subscriptions/#updates).
 
+**Incoming connections on Windows.** [Allowing a server port](../protection/#server-ports) makes your real IP address visible to clients that connect directly. The exception covers any service listening on that port, even if you replace the original server.
+
 **With Lockdown on and no connection,** Rosetun itself (the app and the `rosetun` command) still reaches the internet directly: your subscription provider, list addresses, `cp.cloudflare.com` for **System check**, and the other requests above that go directly when disconnected (server checks, the public IP, the update check). Other programs do not. Your subscription provider then sees your real IP address, just as without Lockdown.
 
 **Logs** stay on this computer.

@@ -271,6 +271,19 @@ class SiteBuild(unittest.TestCase):
                         self.assertIn('Apple Silicon, Intel', install)
                         self.assertIn('config.v14.json', install)
 
+    def test_version_one_upgrade_and_session_commands_in_both_languages(self):
+        output = self.built(preview_values('1.0.0', True, True))
+        for prefix in ('en/', ''):
+            with self.subTest(prefix=prefix):
+                install = read(output, f'{prefix}docs/install/index.html')
+                self.assertIn('config.v15.json', install)
+                everyday = read(output, f'{prefix}docs/everyday/index.html')
+                self.assertIn('rosetun reconnect --current', everyday)
+                self.assertIn('rosetun status --json', everyday)
+                self.assertNotIn('--url', everyday)
+                protection = read(output, f'{prefix}docs/protection/index.html')
+                self.assertIn('rosetun lockdown server-ports off', protection)
+
     def test_rendered_site_passes_and_gate_rejects_bad_links_and_resources(self):
         output = self.built()
         quiet_check(output, rendered=True)

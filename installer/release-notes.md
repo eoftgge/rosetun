@@ -2,12 +2,14 @@
 
 ## What’s new
 
-- **Two-hop proxies and exits:** manual HTTP, HTTPS and SOCKS5 proxies with a literal IP address can now connect through another server (**Edit proxy → Connect through**). Both the main tunnel and server delay checks route through the chosen first hop, allowing blocked proxies to be used and tested directly from the server list. Two-hop exits are no longer marked experimental.
-- **Predictable switching and settings:** selecting another server in the list now waits for an explicit **Reconnect** instead of interrupting the active session immediately. Settings changes no longer auto-apply on screen switches or window hide — apply or revert them explicitly from the bottom bar.
-- **Refreshed server list and visuals:** collapsible server search, cleaner server rows without per-row Xray badges, globe badges for proxies alongside flagged servers, smoother rose petal geometry, and fixes for rule chip controls and input focus.
-- **Reliability and diagnostics:** drop directed broadcast UDP packets inside the TUN subnet in the native data plane; removed obsolete Zapret/WinDivert checks on Windows; hardened QEMU qualification suites and macOS lab checks.
+- **Two-hop proxies and exits.** In **Edit proxy → Connect through**, choose a first hop for a manual HTTP, HTTPS or SOCKS5 proxy with a numeric IP address. Both tunnel traffic and server delay checks use that hop. Two-hop exits are now stable.
+- **Windows Lockdown.** In **Settings → Advanced → Incoming connections**, allow up to 16 TCP ports over IPv4 for the current VPN session. Administrator approval is required. Anyone permitted by Windows Firewall can reach services on those ports and see your real IP address. Disconnecting the VPN closes the exception.
+- **CLI and desktop settings.** Use `rosetun status --json` for scripts and `rosetun settings show` for saved preferences. New commands configure the kill switch, connection mode, local proxy, LAN access and DNS. Run `rosetun --help` for the full list.
+- **Applying changes.** Selecting a server now waits for **Reconnect**. Switching screens or hiding the window leaves pending changes in the bottom bar. Use **Apply now** or **Revert**. The list update interval now sits under its automatic update switch.
+- **Desktop improvements.** Server search collapses, proxy rows have globe icons, and adding an exit has a separate selection step. Custom DNS stays selected when unrelated settings reload. The app icon, error messages and rule editor have also been refined.
+- **Networking.** The native tunnel processes TCP and UDP packets more efficiently and drops directed UDP broadcasts to its own subnet. Windows diagnostics no longer check for Zapret or WinDivert.
 
-sing-box {{sing_box_version}}, [Xray-core {{xray_version}}](https://github.com/XTLS/Xray-core/releases/tag/v{{xray_version}}). Rust 1.99+ to build. Settings upgrade to format 16 with a `config.v15.json` backup; older versions cannot open them.
+Includes sing-box {{sing_box_version}} and [Xray-core {{xray_version}}](https://github.com/XTLS/Xray-core/releases/tag/v{{xray_version}}). Building from source requires Rust 1.99 or later.
 
 ## Download
 
