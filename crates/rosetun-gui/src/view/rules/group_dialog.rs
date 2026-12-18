@@ -105,7 +105,9 @@ pub(crate) fn group_editor_dialog(
             );
             let list_height = (ctx.content_rect().height() - 566.0).clamp(66.0, 144.0);
             let content_height = editor_height + list_height;
-            let input_height = if dialog.item_kind == crate::state::GroupItemKind::Address {
+            let input_height = if dialog.item_kind == crate::state::GroupItemKind::Address
+                && !dialog.items.is_empty()
+            {
                 widgets::field_height(ui) * 2.0 + theme::space::S
             } else {
                 editor_height
@@ -429,77 +431,33 @@ pub(crate) fn group_editor_dialog(
                                 .unwrap_or(&lists[0]);
                             if selected.format.has_categories() {
                                 ui.add_space(theme::space::XS);
-                                let mut commit_list = false;
-                                ui.horizontal(|ui| {
-                                    ui.spacing_mut().item_spacing.x = gap;
-                                    let cat_field = ui.add(
-                                        widgets::TextField::new(&mut dialog.category)
-                                            .id(ui.scope_id().with("group_list_category"))
-                                            .hint(&tr!("group-list-category-hint"))
-                                            .width(input_width)
-                                            .invalid(dialog.input_error.is_some())
-                                            .enabled(!busy),
-                                    );
-                                    if cat_field.changed() {
-                                        dialog.input_error = None;
-                                    }
-                                    if !busy
-                                        && !dialog.category.trim().is_empty()
-                                        && cat_field.lost_focus()
-                                        && ui.input(|input| input.key_pressed(egui::Key::Enter))
-                                    {
-                                        commit_list = true;
-                                        cat_field.request_focus();
-                                    }
-                                    if widgets::outline_button(
-                                        ui,
-                                        add_label.as_str(),
-                                        !busy && !dialog.category.trim().is_empty(),
-                                    )
-                                    .clicked()
-                                    {
-                                        commit_list = true;
-                                    }
-                                });
-                                if commit_list {
-                                    dialog.commit_list(selected);
+                                let input = dialog.category.trim().to_owned();
+                                let matches = crate::view::add_rule::list::category_matches(
+                                    &selected.categories, &input,
+                                );
+                                let custom = crate::view::add_rule::list::category_is_custom(
+                                    &selected.categories, &input,
+                                );
+                                let selected_count = dialog.items.iter().filter(|item| matches!(
+                                    item, RuleMatcher::List { list, category: Some(_) } if list == &selected.id
+                                )).count();
+                                if widgets::category_search(ui, &mut dialog.category, selected_count,
+                                    matches.len() - usize::from(custom), selected.categories.len(), !busy) {
+                                    dialog.items.retain(|item| !matches!(
+                                        item, RuleMatcher::List { list, category: Some(_) } if list == &selected.id
+                                    ));
+                                    dialog.input_error = None;
+                                    dialog.error = None;
                                 }
-                                if !selected.categories.is_empty() {
-                                    let matches = crate::view::add_rule::list::category_matches(
-                                        &selected.categories,
-                                        &dialog.category,
-                                    );
-                                    let mut toggled = None;
-                                    let row = crate::view::add_rule::CATEGORY_ROW_HEIGHT;
-                                    ui.spacing_mut().item_spacing.y = 0.0;
-                                    egui::ScrollArea::vertical()
-                                        .id_salt((
-                                            "group_categories",
-                                            &selected.id,
-                                            &dialog.category,
-                                        ))
-                                        .max_height(ui.available_height())
-                                        .auto_shrink([false, false])
-                                        .show_rows(ui, row, matches.len(), |ui, rows| {
-                                            for index in rows {
-                                                let category = matches[index];
-                                                let mut checked = dialog
-                                                    .contains_list_category(&selected.id, category);
-                                                if crate::view::add_rule::list::category_checkbox(
-                                                    ui,
-                                                    &mut checked,
-                                                    &crate::display::safe_text(category),
-                                                    !busy,
-                                                )
-                                                .changed()
-                                                {
-                                                    toggled = Some(category.to_owned());
-                                                }
-                                            }
-                                        });
-                                    if let Some(category) = toggled {
-                                        dialog.toggle_list_category(selected, &category);
-                                    }
+                                let response = widgets::CategoryGrid {
+                                    id: ui.scope_id().with(("group_categories", &selected.id)),
+                                    matches: &matches,
+                                    custom,
+                                    height: ui.available_height(),
+                                    enabled: !busy,
+                                }.show(ui, |category| dialog.contains_list_category(&selected.id, category));
+                                if let Some(category) = response.inner {
+                                    dialog.toggle_list_category(selected, &category);
                                 }
                             }
                         }
@@ -540,6 +498,7 @@ pub(crate) fn group_editor_dialog(
                     theme::palette().border_strong,
                 ))
                 .inner_margin(theme::margin::same(theme::space::XS));
+            let items_height = if dialog.items.is_empty() { items_height.min(64.0) } else { items_height };
             let items_height = items_height - frame.total_margin().sum().y;
             frame.show(ui, |ui| {
                 if dialog.items.is_empty() {

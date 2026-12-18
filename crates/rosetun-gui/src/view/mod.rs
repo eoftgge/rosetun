@@ -158,11 +158,32 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &mut State) -> Vec<Action> {
                         }
                         ui.add_space(theme::SECTION_GAP);
                     }
-                    if let Some(error) = &state.operation_error {
-                        if widgets::dismissible_error(ui, &state.text(error)) {
-                            actions.push(Action::DismissOperationError);
+                    let notice_id = ui.scope_id().with("operation_error");
+                    let message = state
+                        .operation_error
+                        .as_ref()
+                        .map(|error| state.text(error));
+                    if let Some(message) = &message {
+                        ui.data_mut(|data| data.insert_temp(notice_id, message.clone()));
+                    }
+                    let progress = widgets::reveal_progress(
+                        ui.ctx(),
+                        notice_id.with("visible"),
+                        message.is_some(),
+                        state.config.interface.reduce_motion,
+                    );
+                    widgets::reveal_full(ui, notice_id, progress, |ui| {
+                        if let Some(message) = ui.data(|data| data.get_temp::<String>(notice_id)) {
+                            widgets::appear(ui, progress, |ui| {
+                                if widgets::dismissible_error(ui, &message) {
+                                    actions.push(Action::DismissOperationError);
+                                }
+                            });
+                            ui.add_space(theme::SECTION_GAP);
                         }
-                        ui.add_space(theme::SECTION_GAP);
+                    });
+                    if progress == 0.0 {
+                        ui.data_mut(|data| data.remove::<String>(notice_id));
                     }
                     if let Some(error) = state.session.apply_failure() {
                         let (dismissed, restore) = widgets::dismissible_error_with_action(

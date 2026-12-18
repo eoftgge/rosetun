@@ -293,6 +293,39 @@ mod tests {
     }
 
     #[test]
+    fn notice_and_hero_have_the_same_horizontal_bounds() {
+        let state = delay_state(rosetun_config::DelayMode::default());
+        let mut screen = crate::test_ui::TestScreen::new(egui::vec2(800.0, 848.0));
+        for _ in 0..8 {
+            let shapes = screen.paint(Vec::new(), |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    egui::ScrollArea::vertical().show(ui, |ui| {
+                        widgets::reveal_full(ui, egui::Id::unique("notice"), 1.0, |ui| {
+                            widgets::appear(ui, 1.0, |ui| {
+                                widgets::dismissible_error(ui, "Check already running");
+                            });
+                        });
+                        widgets::appear(ui, 1.0, |ui| hero_card(ui, &state, &mut Vec::new()));
+                    });
+                });
+            });
+            let cards: Vec<_> = shapes
+                .iter()
+                .filter_map(|shape| match shape {
+                    egui::Shape::Rect(rect)
+                        if rect.fill == theme::palette().card && rect.rect.width() > 500.0 =>
+                    {
+                        Some(rect.rect)
+                    }
+                    _ => None,
+                })
+                .collect();
+            assert!(cards.len() >= 2, "{cards:?}");
+            assert_eq!(cards[0].x_range(), cards[1].x_range(), "{cards:?}");
+        }
+    }
+
+    #[test]
     fn the_delay_row_shows_the_number_without_the_way_of_measuring() {
         use rosetun_config::DelayMode;
 
@@ -397,7 +430,7 @@ pub(super) fn hero_card(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Acti
                 },
                 |ui| {
                     ui.allocate_ui_with_layout(
-                        egui::vec2(204.0, 224.0),
+                        egui::vec2(240.0, 240.0),
                         egui::Layout::top_down(egui::Align::Center),
                         |ui| {
                             if !narrow {
@@ -1232,7 +1265,7 @@ fn server_button(ui: &mut egui::Ui, state: &State) -> ServerCardAction {
         .active_node()
         .and_then(|(_, node)| display::leading_flag(&node.name).0);
     let width = ui.available_width();
-    let inner_width = (width - 2.0 * theme::space::M).max(0.0);
+    let inner_width = (width - 2.0 * (theme::space::M + theme::stroke::HAIRLINE)).max(0.0);
     let badge_size = egui::Vec2::from(theme::country_badge::SERVER_SIZE);
     let badge = country
         .map(|code| (code, true))

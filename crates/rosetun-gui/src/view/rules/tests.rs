@@ -1307,7 +1307,7 @@ fn destination_caption_is_centered_with_the_picker_in_both_editors() {
 }
 
 #[test]
-fn group_conditions_keep_the_same_frame_when_the_list_fills_and_clears() {
+fn group_conditions_expand_on_selection_and_restore_the_compact_empty_frame() {
     let mut state = State::default();
     state.config_ready = true;
     state.config.rule_sets.push(drag_set());
@@ -1315,7 +1315,8 @@ fn group_conditions_keep_the_same_frame_when_the_list_fills_and_clears() {
     state.act(Action::Rules(crate::state::RulesAction::OpenNewGroup));
     let ctx = egui::Context::default();
     theme::apply(&ctx);
-    let mut initial = None;
+    let mut empty = None;
+    let mut populated = None;
     for count in [0, 1, 12, 0] {
         let dialog = state.rules.screen.group_editor.as_mut().unwrap();
         dialog.set_item_kind(crate::state::GroupItemKind::Process);
@@ -1350,7 +1351,12 @@ fn group_conditions_keep_the_same_frame_when_the_list_fills_and_clears() {
             });
         }
         let frame = frame.expect("the conditions panel must be visible");
-        assert_eq!(*initial.get_or_insert(frame), frame, "{count} conditions");
+        if count == 0 {
+            assert_eq!(*empty.get_or_insert(frame), frame);
+        } else {
+            assert_eq!(*populated.get_or_insert(frame), frame, "{count} conditions");
+            assert!(frame.height() > empty.unwrap().height());
+        }
     }
 }
 
@@ -1389,7 +1395,11 @@ fn group_program_row_adds_and_removes_a_condition() {
             .unwrap()
             .1;
         let first = section.get_or_insert(heading);
-        assert_eq!(*first, heading, "the conditions section moved");
+        if expected == 0 {
+            assert_eq!(*first, heading, "the empty conditions section moved");
+        } else {
+            assert!(heading.top() <= first.top());
+        }
         if expected > 0 {
             assert!(visible(i18n::group_items_count(expected)));
         }
@@ -1403,10 +1413,14 @@ fn group_program_row_adds_and_removes_a_condition() {
             .center()
             .y;
         let initial = footer.get_or_insert(y);
-        assert!(
-            (y - *initial).abs() <= 1.0,
-            "footer moved from {initial} to {y}"
-        );
+        if expected == 0 {
+            assert!(
+                (y - *initial).abs() <= 1.0,
+                "empty footer moved from {initial} to {y}"
+            );
+        } else {
+            assert!(y >= *initial);
+        }
         assert_eq!(
             state
                 .rules

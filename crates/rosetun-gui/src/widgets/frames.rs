@@ -176,6 +176,7 @@ mod tests {
             let width = 960.0 / scale;
             let ctx = egui::Context::default();
             theme::apply(&ctx);
+            let mut expected = egui::Rangef::NOTHING;
             let mut output = ctx.run_ui(
                 egui::RawInput {
                     screen_rect: Some(egui::Rect::from_min_size(
@@ -186,6 +187,7 @@ mod tests {
                 },
                 |ctx| {
                     egui::CentralPanel::default().show(ctx, |ui| {
+                        expected = ui.available_rect_before_wrap().x_range();
                         dismissible_error_with_action(ui, message, Some((action, true)));
                     });
                 },
@@ -215,6 +217,7 @@ mod tests {
                 })
                 .unwrap();
             let line_height = message_shape.galley.rows[0].rect().height();
+            assert_eq!(banner.x_range(), expected);
             assert!(
                 banner.height() <= 3.0 * line_height + action_shape.galley.size().y + 48.0,
                 "{scale}: {banner:?}"
@@ -265,6 +268,7 @@ mod tests {
         theme::apply(&ctx);
         let message = "Изменения не применены: служба закрыла соединение";
         let dismiss = tr!("dismiss");
+        let mut expected = egui::Rangef::NOTHING;
         let mut output = ctx.run_ui(
             egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
@@ -275,10 +279,20 @@ mod tests {
             },
             |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| {
+                    expected = ui.available_rect_before_wrap().x_range();
                     dismissible_error(ui, message);
                 });
             },
         );
+        let banner = output
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Rect(rect) if rect.fill == theme::palette().card => Some(rect.rect),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(banner.x_range(), expected);
         let text_center_y = |value: &str| {
             output
                 .shapes

@@ -33,7 +33,6 @@ const PROCESS_TILE_SIDE: f32 = 28.0;
 /// The tick box of a program row.
 const PROCESS_TICK_SIDE: f32 = 20.0;
 const PROCESS_ROW_GAP: f32 = theme::space::XS;
-pub(super) const CATEGORY_ROW_HEIGHT: f32 = 22.0;
 const CATEGORY_VIEW_HEIGHT: f32 = 120.0;
 /// The content area of every kind: the list kind with its categories is the tallest.
 const CONTENT_HEIGHT: f32 = 300.0;
@@ -56,10 +55,12 @@ pub(crate) use destination::destination_popup_id;
 use destination::{destination_note, destination_picker};
 use list::list_input;
 #[cfg(test)]
-use list::{category_checkbox, category_matches, category_row, category_view};
+use list::{category_matches, category_view};
 use process::process_input;
 #[cfg(test)]
 use process::tile_color;
+#[cfg(test)]
+use widgets::{category_cell, category_checkbox};
 
 /// The height of the content area in a window `window` points high: the same for every kind
 /// and every state of the dialog, so the dialog never changes its height while it is open.

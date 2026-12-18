@@ -355,11 +355,6 @@ fn new_exit_menu(
             )
         })
         .inner;
-    if back.clicked() {
-        dialog.picking_new_exit = false;
-        dialog.node_search.clear();
-        return None;
-    }
     let full = destinations::exits_full(config);
     let countries = destinations::new_countries(config);
     let has_country_exit = config
@@ -444,6 +439,13 @@ fn new_exit_menu(
                 });
             }
         }
+    }
+    // egui uses this frame's height to place the popup on the next frame.
+    // Finish laying out the submenu before switching back.
+    if back.clicked() {
+        dialog.picking_new_exit = false;
+        dialog.node_search.clear();
+        return None;
     }
     chosen
 }

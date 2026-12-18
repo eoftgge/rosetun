@@ -1025,7 +1025,6 @@ group-process-hint-windows = app.exe или C:\Path\app.exe
 group-process-hint-unix = firefox, python3.12 или /usr/bin/app
 group-process-tip-windows = Имя файла (game.exe) или полный путь к программе
 group-process-tip-unix = Имя процесса (python3.12, game.x86_64) или полный путь
-group-list-category-hint = Категория, например youtube или ru
 group-add-item-button = Добавить
 group-move-item-up = Поднять выше
 group-move-item-down = Опустить ниже

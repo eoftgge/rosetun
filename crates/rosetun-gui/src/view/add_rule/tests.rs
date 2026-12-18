@@ -556,8 +556,9 @@ fn destination_items_span_the_open_menu() {
     theme::apply(&ctx);
     let mut dialog = AddRuleDialog::new(RuleSetId::new("set"));
     dialog.kind = RuleInputKind::Address;
-    let run = |dialog: &mut AddRuleDialog| {
+    let frame = |dialog: &mut AddRuleDialog, events| {
         let input = egui::RawInput {
+            events,
             screen_rect: Some(egui::Rect::from_min_size(
                 egui::Pos2::ZERO,
                 egui::vec2(1200.0, 900.0),
@@ -570,6 +571,7 @@ fn destination_items_span_the_open_menu() {
         output.textures_delta.clear();
         output.shapes
     };
+    let run = |dialog: &mut AddRuleDialog| frame(dialog, Vec::new());
     run(&mut dialog);
     egui::Popup::open_id(&ctx, destination_popup_id());
     let mut shapes = Vec::new();
@@ -611,6 +613,7 @@ fn destination_items_span_the_open_menu() {
         assert!(texts.contains(&label), "{label} in {texts:?}");
     }
 
+    let original_height = menu.height();
     // Switching to the "New exit" step shows countries and specific servers.
     dialog.picking_new_exit = true;
     for _ in 0..3 {
@@ -638,6 +641,30 @@ fn destination_items_span_the_open_menu() {
             "{label} in {new_exit_texts:?}"
         );
     }
+
+    let pos = menu.center_top() + egui::vec2(0.0, 20.0);
+    for pressed in [true, false] {
+        frame(
+            &mut dialog,
+            vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+        );
+    }
+    assert!(!dialog.picking_new_exit);
+    for _ in 0..3 {
+        run(&mut dialog);
+    }
+    let restored = ctx
+        .memory(|memory| memory.area_rect(destination_popup_id()))
+        .unwrap();
+    assert_eq!(restored.height(), original_height);
 }
 
 #[test]
@@ -751,16 +778,14 @@ fn category_checkboxes_have_rounded_corners_and_distinct_selection_colours() {
 #[test]
 fn selected_category_row_has_input_background() {
     use super::*;
-    use rosetun_config::RuleSetId;
 
     let ctx = egui::Context::default();
     theme::apply(&ctx);
-    let mut dialog = AddRuleDialog::new(RuleSetId::new("set"));
-    dialog.selected_categories.push("alpha".into());
     let mut output = ctx.run_ui(egui::RawInput::default(), |ctx| {
         egui::CentralPanel::default().show(ctx, |ui| {
             ui.set_width(widgets::DialogWidth::Wide.points());
-            category_row(ui, &mut dialog, "alpha", false);
+            let mut checked = true;
+            category_cell(ui, &mut checked, "alpha", false, true);
         });
     });
     assert!(output.shapes.iter().any(|shape| matches!(

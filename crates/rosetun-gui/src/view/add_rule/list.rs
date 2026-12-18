@@ -1,11 +1,20 @@
 use super::*;
 
+pub(in crate::view) fn category_is_custom(categories: &[String], query: &str) -> bool {
+    let query = query.trim().to_ascii_lowercase();
+    query.contains('@')
+        || (!query.is_empty()
+            && !categories
+                .iter()
+                .any(|category| category.to_ascii_lowercase().contains(&query)))
+}
+
 pub(in crate::view) fn category_matches<'a>(
     categories: &'a [String],
     query: &'a str,
 ) -> Vec<&'a str> {
     let query = query.trim();
-    let custom = query.contains('@');
+    let custom = category_is_custom(categories, query);
     let base = query.split_once('@').map_or(query, |(base, _)| base);
     let filter = base.to_ascii_lowercase();
     std::iter::once(query)
@@ -142,94 +151,29 @@ fn list_picker(
     });
 }
 
-pub(in crate::view) fn category_checkbox(
-    ui: &mut egui::Ui,
-    checked: &mut bool,
-    label: &str,
-    enabled: bool,
-) -> egui::Response {
-    ui.scope(|ui| {
-        ui.spacing_mut().interact_size.y = CATEGORY_ROW_HEIGHT;
-        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
-        widgets::checkbox(ui, checked, label, enabled)
-    })
-    .inner
-}
-
-pub(super) fn category_row(
-    ui: &mut egui::Ui,
-    dialog: &mut AddRuleDialog,
-    category: &str,
-    attribute: bool,
-) {
-    let selected = dialog
-        .selected_categories
-        .iter()
-        .any(|item| item == category);
-    let mut checked = selected;
-    let response = egui::Frame::new()
-        .fill(if selected {
-            theme::palette().input
-        } else {
-            theme::palette().card
-        })
-        .corner_radius(theme::RADIUS_INNER)
-        .inner_margin(theme::margin::symmetric(theme::space::XS, 0.0))
-        .show(ui, |ui| {
-            ui.set_min_width(ui.available_width());
-            ui.set_min_height(CATEGORY_ROW_HEIGHT);
-            ui.horizontal(|ui| {
-                let response = category_checkbox(
-                    ui,
-                    &mut checked,
-                    &display::safe_text(category),
-                    !dialog.busy,
-                );
-                if attribute {
-                    ui.label(
-                        RichText::new(tr!("rule-list-attribute"))
-                            .small()
-                            .color(theme::palette().text_dim),
-                    );
-                }
-                response
-            })
-            .inner
-        })
-        .inner;
-    if response.changed() {
-        dialog.toggle_category(category);
-    }
-}
-
 pub(super) fn category_view(
     ui: &mut egui::Ui,
     dialog: &mut AddRuleDialog,
     matches: &[&str],
     custom: bool,
 ) -> egui::Response {
-    egui::Frame::new()
-        .fill(theme::palette().card)
-        .stroke(Stroke::new(
-            theme::stroke::HAIRLINE,
-            theme::palette().border,
-        ))
-        .corner_radius(theme::RADIUS)
-        .inner_margin(theme::margin::same(theme::space::XS))
-        .show(ui, |ui| {
-            ui.set_min_width(ui.available_width());
-            ui.spacing_mut().item_spacing.y = 0.0;
-            egui::ScrollArea::vertical()
-                .id_salt("rule_list_categories")
-                .max_height(CATEGORY_VIEW_HEIGHT - 10.0)
-                .auto_shrink([false, false])
-                .show_rows(ui, CATEGORY_ROW_HEIGHT, matches.len(), |ui, rows| {
-                    for index in rows {
-                        category_row(ui, dialog, matches[index], custom && index == 0);
-                    }
-                });
-        })
-        .response
+    let response = widgets::CategoryGrid {
+        id: ui.scope_id().with("rule_list_categories"),
+        matches,
+        custom,
+        height: CATEGORY_VIEW_HEIGHT,
+        enabled: !dialog.busy,
+    }
+    .show(ui, |category| {
+        dialog
+            .selected_categories
+            .iter()
+            .any(|item| item == category)
+    });
+    if let Some(category) = response.inner {
+        dialog.toggle_category(&category);
+    }
+    response.response
 }
 
 pub(super) fn list_input(
@@ -274,59 +218,20 @@ pub(super) fn list_input(
         .unwrap_or(&lists[0]);
     if selected.format.has_categories() {
         ui.add_space(theme::space::S);
-        let selected_count = dialog.selected_categories.len();
-        egui::Sides::new().show(
-            ui,
-            |ui| {
-                ui.label(
-                    RichText::new(tr!("rule-list-categories"))
-                        .small()
-                        .color(theme::palette().text_dim),
-                );
-            },
-            |ui| {
-                if selected_count == 0 {
-                    ui.label(
-                        RichText::new(tr!("rule-list-none-selected"))
-                            .small()
-                            .color(theme::palette().text_dim),
-                    );
-                } else {
-                    ui.horizontal(|ui| {
-                        if widgets::link(ui, &tr!("rule-list-clear"), !dialog.busy).clicked() {
-                            dialog.selected_categories.clear();
-                            dialog.error = None;
-                        }
-                        ui.label(
-                            RichText::new(tr!(
-                                "rule-list-selected",
-                                n = selected_count.to_string()
-                            ))
-                            .small()
-                            .color(theme::palette().accent_light),
-                        );
-                    });
-                }
-            },
-        );
         let input = dialog.category_filter.trim().to_owned();
-        let custom = input.contains('@');
+        let custom = category_is_custom(&selected.categories, &input);
         let matches = category_matches(&selected.categories, &input);
-        let count = tr!(
-            "rule-list-match-count",
-            shown = matches.len() - usize::from(custom),
-            total = selected.categories.len()
-        );
-        ui.add_enabled_ui(!dialog.busy, |ui| {
-            let width = ui.available_width();
-            widgets::search_field_with_suffix(
-                ui,
-                &mut dialog.category_filter,
-                &tr!("rule-list-category-search-hint"),
-                width,
-                &count,
-            )
-        });
+        if widgets::category_search(
+            ui,
+            &mut dialog.category_filter,
+            dialog.selected_categories.len(),
+            matches.len() - usize::from(custom),
+            selected.categories.len(),
+            !dialog.busy,
+        ) {
+            dialog.selected_categories.clear();
+            dialog.error = None;
+        }
         category_view(ui, dialog, &matches, custom);
         ui.label(
             RichText::new(tr!("rule-list-per-category"))

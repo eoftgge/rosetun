@@ -389,13 +389,16 @@ pub(crate) fn paint(painter: &egui::Painter, center: egui::Pos2, icon: Icon, col
                 })
                 .collect();
             if progress > 0.0 {
-                for i in 0..10 {
-                    painter.add(egui::Shape::convex_polygon(
-                        vec![center, points[i], points[(i + 1) % 10]],
-                        color.linear_multiply(progress),
-                        egui::Stroke::NONE,
-                    ));
+                let mut mesh = egui::Mesh::default();
+                let fill = color.linear_multiply(progress);
+                mesh.colored_vertex(center, fill);
+                for point in &points {
+                    mesh.colored_vertex(*point, fill);
                 }
+                for i in 0..10 {
+                    mesh.add_triangle(0, i + 1, (i + 1) % 10 + 1);
+                }
+                painter.add(egui::Shape::mesh(mesh));
             }
             painter.add(egui::Shape::closed_line(
                 points,

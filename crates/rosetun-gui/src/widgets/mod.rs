@@ -1,5 +1,6 @@
 mod action_notice;
 mod buttons;
+mod category_grid;
 mod checkbox;
 mod chips_field;
 mod choice_card;
@@ -24,6 +25,9 @@ pub(crate) use buttons::{
     icon_label_width, link, link_body, outline_button, outline_button_compact, outline_button_full,
     outline_button_icon, outline_button_menu,
 };
+pub(crate) use category_grid::{CategoryGrid, category_search};
+#[cfg(test)]
+pub(crate) use category_grid::{category_cell, category_checkbox};
 pub(crate) use checkbox::checkbox;
 #[cfg(test)]
 pub(crate) use chips_field::chips_input_id;
