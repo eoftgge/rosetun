@@ -1172,6 +1172,117 @@ mod pending_notice_tests {
     }
 
     #[test]
+    fn dns_preset_highlight_follows_the_choice_before_the_save_finishes() {
+        let mut state = State::default();
+        state.config_ready = true;
+        state.act(Action::Settings(crate::state::SettingsAction::OpenSettings));
+        let mut screen = TestScreen::new(egui::vec2(1200.0, 900.0));
+        screen.settle(|ui| {
+            page(ui, 240.0, |ui| dns(ui, &mut state, &mut Vec::new()));
+        });
+        state.act(Action::Settings(
+            crate::state::SettingsAction::SelectCustomDns,
+        ));
+        screen.settle(|ui| {
+            page(ui, 240.0, |ui| dns(ui, &mut state, &mut Vec::new()));
+        });
+        let saved = state.config.settings.dns.clone();
+        let job = state.act(Action::Settings(
+            crate::state::SettingsAction::SetDnsPreset(DnsPreset::Quad9),
+        ));
+        assert!(matches!(job, Some(crate::state::Job::Settings(_))));
+        assert_eq!(state.config.settings.dns, saved);
+        let shapes = screen.paint(Vec::new(), |ui| {
+            page(ui, 240.0, |ui| dns(ui, &mut state, &mut Vec::new()));
+        });
+        let quad9 = shapes
+            .iter()
+            .find_map(|shape| match shape {
+                egui::Shape::Text(text) if text.galley.text() == "Quad9" => {
+                    Some(text.galley.rect.translate(text.pos.to_vec2()))
+                }
+                _ => None,
+            })
+            .unwrap();
+        let selected: Vec<_> = shapes
+            .iter()
+            .filter_map(|shape| match shape {
+                egui::Shape::Rect(rect) if rect.stroke.color == theme::palette().accent_base => {
+                    Some(rect.rect)
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(selected.len(), 1, "{selected:?}");
+        assert!(
+            selected[0].contains_rect(quad9),
+            "{selected:?} vs {quad9:?}"
+        );
+    }
+
+    #[test]
+    fn custom_dns_form_animates_in_both_directions_and_respects_reduced_motion() {
+        for reduced in [false, true] {
+            let mut state = State::default();
+            state.config_ready = true;
+            state.config.interface.reduce_motion = reduced;
+            state.act(Action::Settings(crate::state::SettingsAction::OpenSettings));
+            let mut screen = TestScreen::new(egui::vec2(1200.0, 900.0));
+            let frame = |screen: &mut TestScreen, state: &mut State| {
+                screen
+                    .paint(Vec::new(), |ui| {
+                        page(ui, 240.0, |ui| dns(ui, state, &mut Vec::new()));
+                    })
+                    .iter()
+                    .filter_map(|shape| match shape {
+                        egui::Shape::Rect(rect) if rect.fill == theme::palette().card => {
+                            Some(rect.rect.height())
+                        }
+                        _ => None,
+                    })
+                    .fold(0.0_f32, f32::max)
+            };
+            let closed = frame(&mut screen, &mut state);
+            state.act(Action::Settings(
+                crate::state::SettingsAction::SelectCustomDns,
+            ));
+            let opening = frame(&mut screen, &mut state);
+            let halfway_open = frame(&mut screen, &mut state);
+            let mut open = halfway_open;
+            for _ in 0..4 {
+                open = frame(&mut screen, &mut state);
+            }
+            assert!(open > closed);
+            if reduced {
+                assert_eq!(opening, open);
+            } else {
+                assert!(
+                    halfway_open > closed && halfway_open < open,
+                    "{closed} < {halfway_open} < {open}"
+                );
+            }
+            state.act(Action::Settings(
+                crate::state::SettingsAction::SetDnsPreset(DnsPreset::Quad9),
+            ));
+            let closing = frame(&mut screen, &mut state);
+            let halfway_closed = frame(&mut screen, &mut state);
+            let mut restored = halfway_closed;
+            for _ in 0..4 {
+                restored = frame(&mut screen, &mut state);
+            }
+            assert_eq!(restored, closed);
+            if reduced {
+                assert_eq!(closing, closed);
+            } else {
+                assert!(
+                    halfway_closed > closed && halfway_closed < open,
+                    "{closed} < {halfway_closed} < {open}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn dns_choice_cards_share_height_and_center_text_vertically() {
         for language in LANGUAGES {
             i18n::in_language(language, || {

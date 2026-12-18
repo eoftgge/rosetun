@@ -1307,6 +1307,111 @@ fn destination_caption_is_centered_with_the_picker_in_both_editors() {
 }
 
 #[test]
+fn group_dialog_resizes_smoothly_when_conditions_are_added_and_cleared() {
+    for reduced in [false, true] {
+        for size in [egui::vec2(960.0, 640.0), egui::vec2(1128.0, 848.0)] {
+            let mut state = State::default();
+            state.config_ready = true;
+            state.config.interface.reduce_motion = reduced;
+            state.config.rule_sets.push(drag_set());
+            state.rules.screen.selected_set = Some(state.config.rule_sets[0].id.clone());
+            state.act(Action::Rules(crate::state::RulesAction::OpenNewGroup));
+            state
+                .rules
+                .screen
+                .group_editor
+                .as_mut()
+                .unwrap()
+                .set_item_kind(crate::state::GroupItemKind::Process);
+            let ctx = egui::Context::default();
+            theme::apply(&ctx);
+            let mut time = 0.0;
+            let mut frames = 0;
+            let mut frame = |state: &mut State| {
+                time += 0.05;
+                frames += 1;
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                        time: Some(time),
+                        ..Default::default()
+                    },
+                    |ui| group_editor_dialog(ui.ctx(), state, &mut Vec::new()),
+                );
+                output.textures_delta.clear();
+                let rect = ctx
+                    .memory(|memory| memory.area_rect(egui::Id::unique("group_editor")))
+                    .unwrap();
+                assert!(rect.height() <= size.y, "{size:?}: {rect:?}");
+                if frames > 8 {
+                    assert!(
+                        rect.top() >= 0.0 && rect.bottom() <= size.y,
+                        "{size:?}: {rect:?}"
+                    );
+                }
+                rect.height()
+            };
+            let mut closed = 0.0;
+            for _ in 0..8 {
+                closed = frame(&mut state);
+            }
+            state
+                .rules
+                .screen
+                .group_editor
+                .as_mut()
+                .unwrap()
+                .items
+                .push(RuleMatcher::Domain(DomainMatch::Exact(
+                    "example.com".into(),
+                )));
+            let opening: Vec<_> = (0..8).map(|_| frame(&mut state)).collect();
+            let open = *opening.last().unwrap();
+            assert!(open > closed, "{closed} -> {open}");
+            if reduced {
+                assert!(
+                    opening.iter().all(|height| (*height - open).abs() < 1.0),
+                    "{opening:?}"
+                );
+            } else {
+                assert!(
+                    opening
+                        .iter()
+                        .any(|height| *height > closed + 1.0 && *height < open - 1.0),
+                    "{closed} -> {opening:?}"
+                );
+            }
+            state
+                .rules
+                .screen
+                .group_editor
+                .as_mut()
+                .unwrap()
+                .items
+                .clear();
+            let closing: Vec<_> = (0..8).map(|_| frame(&mut state)).collect();
+            assert!(
+                (closing.last().unwrap() - closed).abs() < 1.0,
+                "{closing:?} vs {closed}"
+            );
+            if reduced {
+                assert!(
+                    closing.iter().all(|height| (*height - closed).abs() < 1.0),
+                    "{closing:?}"
+                );
+            } else {
+                assert!(
+                    closing
+                        .iter()
+                        .any(|height| *height > closed + 1.0 && *height < open - 1.0),
+                    "{open} -> {closing:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn group_conditions_expand_on_selection_and_restore_the_compact_empty_frame() {
     let mut state = State::default();
     state.config_ready = true;
@@ -1475,7 +1580,8 @@ fn group_editor_dialog_renders_all_item_kinds_in_both_languages() {
                         .unwrap()
                         .set_item_kind(kind);
                     let mut texts = Vec::new();
-                    for _ in 0..3 {
+                    let mut geometry = Vec::new();
+                    for _ in 0..10 {
                         let mut actions = Vec::new();
                         let mut output = ctx.run_ui(
                             egui::RawInput {
@@ -1498,6 +1604,11 @@ fn group_editor_dialog_renders_all_item_kinds_in_both_languages() {
                                 _ => None,
                             })
                             .collect();
+                        geometry = output
+                            .shapes
+                            .iter()
+                            .map(|shape| shape.shape.clone())
+                            .collect();
                     }
                     let area = ctx
                         .memory(|memory| memory.area_rect(egui::Id::unique("group_editor")))
@@ -1506,6 +1617,39 @@ fn group_editor_dialog_renders_all_item_kinds_in_both_languages() {
                         area.top() >= 0.0 && area.bottom() <= size.y && area.width() <= size.x,
                         "{language:?} {kind:?} {size:?}: {area:?}"
                     );
+                    if kind == crate::state::GroupItemKind::Address
+                        || (cfg!(windows) && kind == crate::state::GroupItemKind::Process)
+                    {
+                        let label = if kind == crate::state::GroupItemKind::Address {
+                            tr!("group-add-item-button")
+                        } else {
+                            tr!("other-program")
+                        };
+                        let text = geometry
+                            .iter()
+                            .find_map(|shape| match shape {
+                                egui::Shape::Text(text) if text.galley.text() == label => {
+                                    Some(text.galley.rect.translate(text.pos.to_vec2()))
+                                }
+                                _ => None,
+                            })
+                            .unwrap();
+                        let button = geometry
+                            .iter()
+                            .filter_map(|shape| match shape {
+                                egui::Shape::Rect(rect) if rect.rect.contains_rect(text) => {
+                                    Some(rect.rect)
+                                }
+                                _ => None,
+                            })
+                            .min_by(|a, b| a.area().total_cmp(&b.area()))
+                            .unwrap();
+                        let right = area.right() - widgets::modal_frame().total_margin().right;
+                        assert!(
+                            (button.right() - right).abs() < 1.0,
+                            "{language:?} {kind:?}: {button:?}, expected right edge {right}"
+                        );
+                    }
                     let height = first_height.get_or_insert(area.height());
                     assert!(
                         (area.height() - *height).abs() < 1.0,

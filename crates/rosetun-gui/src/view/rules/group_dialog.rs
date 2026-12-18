@@ -26,7 +26,15 @@ pub(crate) fn group_editor_dialog(
     let response =
         widgets::Dialog::new("group_editor", widgets::DialogWidth::Wide).show(ctx, |ui| {
             ui.spacing_mut().item_spacing.y = theme::space::XS;
-            let editor_height = (ctx.content_rect().height() - 480.0).clamp(150.0, 224.0);
+            let list_height = (ctx.content_rect().height() - 566.0).clamp(66.0, 144.0);
+            let editor_height =
+                (ctx.content_rect().height() - list_height - 448.0).clamp(150.0, 300.0);
+            let populated = widgets::reveal_progress(
+                ctx,
+                ui.scope_id().with("group_editor_populated"),
+                !dialog.items.is_empty(),
+                reduce_motion,
+            );
             let title = if editing {
                 tr!("group-edit")
             } else {
@@ -83,19 +91,7 @@ pub(crate) fn group_editor_dialog(
             ui.add_space(theme::space::S);
 
             let add_label = tr!("group-add-item-button");
-            let add_width = ui
-                .painter()
-                .layout_no_wrap(
-                    add_label.clone(),
-                    egui::TextStyle::Button.resolve(ui.style()),
-                    theme::palette().text,
-                )
-                .size()
-                .x
-                + 2.0 * ui.spacing().button_padding.x
-                + 16.0;
             let gap = theme::space::S;
-            let input_width = (ui.available_width() - add_width - gap).max(120.0);
 
             let kind_appear = widgets::appear_progress(
                 ui.ctx(),
@@ -103,29 +99,30 @@ pub(crate) fn group_editor_dialog(
                 dialog.item_kind,
                 reduce_motion,
             );
-            let list_height = (ctx.content_rect().height() - 566.0).clamp(66.0, 144.0);
             let content_height = editor_height + list_height;
-            let input_height = if dialog.item_kind == crate::state::GroupItemKind::Address
-                && !dialog.items.is_empty()
-            {
+            let expanded_input_height = if dialog.item_kind == crate::state::GroupItemKind::Address {
                 widgets::field_height(ui) * 2.0 + theme::space::S
             } else {
                 editor_height
             };
-            let items_height = content_height - input_height;
+            let input_height = egui::lerp(editor_height..=expanded_input_height, populated);
+            let items_height = egui::lerp(
+                list_height.min(64.0)..=(content_height - expanded_input_height),
+                populated,
+            );
             ui.scope(|ui| {
                 ui.set_min_height(input_height);
                 ui.set_max_height(input_height);
                 widgets::appear(ui, kind_appear, |ui| match dialog.item_kind {
                     crate::state::GroupItemKind::Address => {
                         let mut commit_item = false;
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = gap;
+                        let can_add = !busy && !dialog.input.trim().is_empty();
+                        let ((), add) = egui::Sides::new().shrink_left().spacing(gap).show(ui, |ui| {
                             let item_field = ui.add(
                                 widgets::TextField::new(&mut dialog.input)
                                     .id(ui.scope_id().with("group_address_input"))
                                     .hint(&tr!("group-address-hint"))
-                                    .width(input_width)
+                                    .width(ui.available_width())
                                     .invalid(dialog.input_error.is_some())
                                     .enabled(!busy),
                             );
@@ -140,16 +137,12 @@ pub(crate) fn group_editor_dialog(
                                 commit_item = true;
                                 item_field.request_focus();
                             }
-                            if widgets::outline_button(
+                        }, |ui| widgets::outline_button(
                                 ui,
                                 add_label.as_str(),
-                                !busy && !dialog.input.trim().is_empty(),
-                            )
-                            .clicked()
-                            {
-                                commit_item = true;
-                            }
-                        });
+                                can_add,
+                            ));
+                        commit_item |= add.clicked();
                         if commit_item {
                             dialog.commit_input();
                         }
@@ -178,21 +171,12 @@ pub(crate) fn group_editor_dialog(
                         );
                     }
                     crate::state::GroupItemKind::Process => {
-                        let width = ui.available_width();
-                        ui.horizontal(|ui| {
-                            #[cfg(windows)]
-                            let width = width
-                                - ui.painter()
-                                    .layout_no_wrap(
-                                        tr!("other-program"),
-                                        egui::TextStyle::Button.resolve(ui.style()),
-                                        theme::palette().text,
-                                    )
-                                    .size()
-                                    .x
-                                - 2.0 * ui.spacing().button_padding.x
-                                - gap
-                                - theme::space::L;
+                        #[cfg(windows)]
+                        let can_browse = !busy && !dialog.programs.browsing;
+                        egui::Sides::new().shrink_left()
+                            .spacing(if cfg!(windows) { gap } else { 0.0 })
+                            .show(ui, |ui| {
+                            let width = ui.available_width();
                             let response = ui
                                 .add_enabled_ui(!busy, |ui| {
                                     widgets::search_field(
@@ -218,11 +202,14 @@ pub(crate) fn group_editor_dialog(
                                 )
                             };
                             response.on_hover_text(format!("{tip}\n{example}"));
+                        }, |ui| {
+                            #[cfg(not(windows))]
+                            let _ = ui;
                             #[cfg(windows)]
                             if widgets::outline_button(
                                 ui,
                                 tr!("other-program"),
-                                !busy && !dialog.programs.browsing,
+                                can_browse,
                             )
                             .clicked()
                             {
@@ -378,14 +365,12 @@ pub(crate) fn group_editor_dialog(
                                     );
                                 });
                             } else {
-                                let mut commit_list = false;
-                                ui.horizontal(|ui| {
-                                    ui.spacing_mut().item_spacing.x = gap;
+                                let ((), add) = egui::Sides::new().shrink_left().spacing(gap).show(ui, |ui| {
                                     ui.add_enabled_ui(!busy, |ui| {
                                         widgets::drop_down(
                                             ui,
                                             "group_editor_list",
-                                            Some(input_width),
+                                            Some(ui.available_width()),
                                             selected_label.as_str(),
                                             |ui| {
                                                 for list in lists {
@@ -411,13 +396,8 @@ pub(crate) fn group_editor_dialog(
                                             },
                                         );
                                     });
-                                    if widgets::outline_button(ui, add_label.as_str(), !busy)
-                                        .clicked()
-                                    {
-                                        commit_list = true;
-                                    }
-                                });
-                                if commit_list {
+                                }, |ui| widgets::outline_button(ui, add_label.as_str(), !busy));
+                                if add.clicked() {
                                     dialog.commit_list(selected);
                                 }
                             }
@@ -498,7 +478,6 @@ pub(crate) fn group_editor_dialog(
                     theme::palette().border_strong,
                 ))
                 .inner_margin(theme::margin::same(theme::space::XS));
-            let items_height = if dialog.items.is_empty() { items_height.min(64.0) } else { items_height };
             let items_height = items_height - frame.total_margin().sum().y;
             frame.show(ui, |ui| {
                 if dialog.items.is_empty() {

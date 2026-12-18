@@ -501,7 +501,10 @@ pub(super) fn dns(ui: &mut egui::Ui, state: &mut State, actions: &mut Vec<Action
         );
         card.body(|ui| {
             let editable = state.can_edit_settings();
-            let saved = DnsPreset::matching(&state.config.settings.dns);
+            let selected = state.settings.screen.parsed_dns().map_or_else(
+                |_| DnsPreset::matching(&state.config.settings.dns),
+                |dns| DnsPreset::matching(&dns),
+            );
             let custom = state.settings.screen.custom_dns;
             let custom_title = tr!("dns-custom");
             let custom_detail = tr!("dns-custom-detail");
@@ -527,7 +530,7 @@ pub(super) fn dns(ui: &mut egui::Ui, state: &mut State, actions: &mut Vec<Action
                         ui,
                         index,
                         size,
-                        saved == Some(preset) && !custom,
+                        selected == Some(preset) && !custom,
                         editable,
                         name,
                         address,
@@ -555,10 +558,21 @@ pub(super) fn dns(ui: &mut egui::Ui, state: &mut State, actions: &mut Vec<Action
                     ));
                 }
             });
-            if custom {
-                ui.add_space(theme::space::L);
-                dns_form(ui, state, actions);
-            }
+            let form_id = ui.scope_id().with("custom_dns_form");
+            let progress = widgets::reveal_progress(
+                ui.ctx(),
+                form_id.with("open"),
+                custom,
+                state.config.interface.reduce_motion,
+            );
+            widgets::reveal_full(ui, form_id, progress, |ui| {
+                widgets::appear(ui, progress, |ui| {
+                    ui.add_enabled_ui(custom, |ui| {
+                        ui.add_space(theme::space::L);
+                        dns_form(ui, state, actions);
+                    });
+                });
+            });
             ui.add_space(theme::space::M);
             ui.label(
                 RichText::new(tr!("dns-reachable"))
