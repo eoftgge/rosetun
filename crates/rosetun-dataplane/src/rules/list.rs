@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use std::fmt;
 use std::net::IpAddr;
 
-use regex_automata::meta::{Config as RegexConfig, Regex};
+use regex_automata::meta::Regex;
 
 use super::cidr::CidrTree;
 use super::domain::{SuccinctDomainSet, SuffixTrie};
@@ -18,12 +18,6 @@ pub(crate) const MAX_LIST_ENTRIES: usize = 1_000_000;
 pub(crate) const MAX_LOGICAL_DEPTH: usize = 100;
 /// Maximum compiled regular expressions per list.
 pub(crate) const MAX_REGEXES: usize = 4096;
-/// Maximum byte length of a single regular expression pattern.
-pub(crate) const MAX_REGEX_LEN: usize = 4096;
-/// Per-regex NFA size cap (2 MiB).
-const REGEX_NFA_SIZE_LIMIT: usize = 2 * 1024 * 1024;
-/// Per-regex DFA size cap (2 MiB).
-const REGEX_DFA_SIZE_LIMIT: usize = 2 * 1024 * 1024;
 
 #[derive(Default)]
 pub(crate) struct CompiledList {
@@ -69,19 +63,30 @@ pub(crate) struct DefaultListRule {
     pub(crate) suffixes: SuffixTrie,
     pub(crate) succinct_domains: Vec<SuccinctDomainSet>,
     pub(crate) keywords: Vec<String>,
+    pub(crate) ports: Vec<(u16, u16)>,
+    pub(crate) networks: Vec<rosetun_config::ConnectionNetwork>,
     pub(crate) domain_regexes: Vec<Regex>,
     pub(crate) cidrs: CidrTree,
     pub(crate) process_names: Option<HashSet<String>>,
     pub(crate) process_paths: Option<HashSet<String>>,
     pub(crate) process_path_regexes: Option<Vec<Regex>>,
     /// True when the rule contains an item that cannot be evaluated in proxy
-    /// mode (source IP/port, destination port, network/Wi-Fi, Android package,
+    /// mode (source IP/port, Wi-Fi, Android package,
     /// interface address, DNS query type).
     pub(crate) has_unmatchable: bool,
     pub(crate) invert: bool,
 }
 
 impl DefaultListRule {
+    pub(crate) fn add_network(&mut self, s: &str) -> Result<(), RulesError> {
+        self.networks.push(match s {
+            "tcp" => rosetun_config::ConnectionNetwork::Tcp,
+            "udp" => rosetun_config::ConnectionNetwork::Udp,
+            _ => return Err(RulesError::Unsupported),
+        });
+        Ok(())
+    }
+
     pub(crate) fn has_address(&self) -> bool {
         !self.domains.is_empty()
             || !self.suffixes.is_empty()
@@ -98,7 +103,11 @@ impl DefaultListRule {
     }
 
     pub(crate) fn has_any_condition(&self) -> bool {
-        self.has_address() || self.has_process() || self.has_unmatchable
+        !self.ports.is_empty()
+            || !self.networks.is_empty()
+            || self.has_address()
+            || self.has_process()
+            || self.has_unmatchable
     }
 
     /// Evaluates the rule using 3-valued logic: `None` means the rule contains
@@ -112,6 +121,21 @@ impl DefaultListRule {
             return Some(false);
         }
 
+        if (!self.ports.is_empty() && ctx.dst_port.is_none())
+            || (!self.networks.is_empty() && ctx.network.is_none())
+        {
+            return None;
+        }
+        if (!self.ports.is_empty()
+            && !self
+                .ports
+                .iter()
+                .any(|&(a, b)| ctx.dst_port.is_some_and(|p| (a..=b).contains(&p))))
+            || (!self.networks.is_empty()
+                && !ctx.network.is_some_and(|n| self.networks.contains(&n)))
+        {
+            return Some(self.invert);
+        }
         // Check process conditions lazily and before touching DNS resolution so
         // non-process rules never query the OS process table and a process
         // mismatch never triggers a DNS lookup.
@@ -224,17 +248,8 @@ pub(crate) fn compile_regex(pattern: &str, count: &mut usize) -> Result<Regex, R
     if *count >= MAX_REGEXES {
         return Err(RulesError::TooManyEntries);
     }
-    if pattern.len() > MAX_REGEX_LEN {
-        return Err(RulesError::InvalidRegex);
-    }
     *count += 1;
-    let config = RegexConfig::new()
-        .nfa_size_limit(Some(REGEX_NFA_SIZE_LIMIT))
-        .dfa_size_limit(Some(REGEX_DFA_SIZE_LIMIT));
-    Regex::builder()
-        .configure(config)
-        .build(pattern)
-        .map_err(|_| RulesError::InvalidRegex)
+    rosetun_config::compile_rule_regex(pattern).ok_or(RulesError::InvalidRegex)
 }
 
 /// Checks and increments a shared entry budget.

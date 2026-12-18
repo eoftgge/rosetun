@@ -526,12 +526,24 @@ fn an_address_in_a_list_makes_a_site_uncertain() {
 }
 
 #[test]
+fn endpoints_preserve_port_and_network() {
+    for input in [
+        "example.com:8443",
+        "192.0.2.1:443",
+        "[2001:db8::1]:443",
+        "udp:example.com:53",
+        "tcp:example.com:443",
+    ] {
+        assert_eq!(Subject::parse(input).unwrap().input_text(), input);
+    }
+}
+
+#[test]
 fn what_is_typed_becomes_a_site() {
     for (typed, expected) in [
         ("example.com", "example.com"),
         ("  Example.COM ", "example.com"),
         ("https://www.example.com/path?x=1#top", "www.example.com"),
-        ("example.com:8443", "example.com"),
         ("example.com/video", "example.com"),
         ("user@example.com", "example.com"),
         ("*.example.com", "example.com"),
@@ -547,10 +559,8 @@ fn what_is_typed_becomes_a_site() {
 fn what_is_typed_becomes_an_address() {
     for (typed, expected) in [
         ("192.0.2.1", "192.0.2.1"),
-        ("192.0.2.1:443", "192.0.2.1"),
         ("http://192.0.2.1/", "192.0.2.1"),
         ("2001:db8::1", "2001:db8::1"),
-        ("[2001:db8::1]:443", "2001:db8::1"),
         ("https://[2001:db8::1]/", "2001:db8::1"),
     ] {
         assert_eq!(Subject::parse(typed), Ok(address(expected)), "{typed}");

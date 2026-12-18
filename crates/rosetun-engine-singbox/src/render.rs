@@ -1053,7 +1053,11 @@ fn route_rule(rule: &Rule) -> Option<Map<String, Value>> {
         RuleMatcher::IpCidr(cidr) => {
             value.insert("ip_cidr".into(), json!([cidr]));
         }
-        RuleMatcher::List { .. } | RuleMatcher::Group { .. } => return None,
+        RuleMatcher::Port { .. }
+        | RuleMatcher::Domain(DomainMatch::Regex(_))
+        | RuleMatcher::Process(ProcessMatch::Dir(_) | ProcessMatch::PathRegex(_))
+        | RuleMatcher::List { .. }
+        | RuleMatcher::Group { .. } => return None,
     }
 
     Some(value)

@@ -118,6 +118,9 @@ fn config(language: Language, error: &ConfigError) -> String {
         | ConfigError::InvalidExitDependency
         | ConfigError::InvalidRuleExit
         | ConfigError::InvalidRuleGroup => error.to_string(),
+        ConfigError::InvalidRuleCondition => {
+            tr_in(language, "error-rule-condition", &FluentArgs::new())
+        }
     }
 }
 
@@ -294,6 +297,8 @@ fn list_parse(language: Language, error: &ListParseError) -> String {
 
 pub(crate) fn rule_input(language: Language, error: &RuleInputError) -> String {
     match error {
+        RuleInputError::InvalidRegex => tr_in(language, "error-rule-regex", &FluentArgs::new()),
+        RuleInputError::InvalidPort => tr_in(language, "error-rule-port", &FluentArgs::new()),
         RuleInputError::InvalidDomain => {
             tr_in(language, "error-invalid-domain", &FluentArgs::new())
         }

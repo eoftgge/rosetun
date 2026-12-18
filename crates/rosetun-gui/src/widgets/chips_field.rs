@@ -52,6 +52,7 @@ pub(crate) struct ChipsField<'a> {
     chips: &'a [Chip<'a>],
     input: &'a mut String,
     hint: &'a str,
+    keep_pattern: bool,
     enabled: bool,
     accepts_input: bool,
     min_rows: usize,
@@ -77,12 +78,18 @@ impl<'a> ChipsField<'a> {
             chips,
             input,
             hint: "",
+            keep_pattern: false,
             enabled: true,
             accepts_input: true,
             min_rows: 1,
             max_rows: 4,
             width: f32::INFINITY,
         }
+    }
+
+    pub(crate) fn keep_pattern(mut self, keep: bool) -> Self {
+        self.keep_pattern = keep;
+        self
     }
 
     pub(crate) fn hint(mut self, hint: &'a str) -> Self {
@@ -320,6 +327,7 @@ impl<'a> ChipsField<'a> {
         }
         if let Some(response) = &input {
             if response.changed()
+                && !self.keep_pattern
                 && let Some(end) = self.input.rfind(SEPARATORS)
             {
                 let rest = self.input.split_off(end + 1);

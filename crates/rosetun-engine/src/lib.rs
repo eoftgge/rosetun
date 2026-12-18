@@ -319,7 +319,12 @@ impl RuleCapabilities {
             }
             rosetun_config::RuleMatcher::IpCidr(_) => self.ip_cidr,
             rosetun_config::RuleMatcher::List { .. } => self.lists,
-            rosetun_config::RuleMatcher::Group { .. } => false,
+            rosetun_config::RuleMatcher::Domain(rosetun_config::DomainMatch::Regex(_))
+            | rosetun_config::RuleMatcher::Process(
+                rosetun_config::ProcessMatch::Dir(_) | rosetun_config::ProcessMatch::PathRegex(_),
+            )
+            | rosetun_config::RuleMatcher::Port { .. }
+            | rosetun_config::RuleMatcher::Group { .. } => false,
         }
     }
 }

@@ -86,6 +86,8 @@ fn request(rules: Vec<Rule>) -> ConnectRequest {
 
 fn site(domain: &str) -> Destination<'_> {
     Destination {
+        dst_port: None,
+        network: None,
         domain: Some(domain),
         ip: Some("192.0.2.1".parse().unwrap()),
         process: None,
@@ -126,6 +128,8 @@ fn a_group_rule_names_its_group_and_the_matched_condition() {
         &request,
         &SessionLists::default(),
         &Destination {
+            dst_port: None,
+            network: None,
             domain: None,
             ip: None,
             process: Some(if cfg!(windows) {
@@ -272,6 +276,8 @@ fn rules_by_site_need_a_name_and_local_addresses_need_allow_lan() {
     )]);
     request.rule_set.default_target = RuleTarget::Block;
     let local = Destination {
+        dst_port: None,
+        network: None,
         domain: None,
         ip: Some("127.0.0.1".parse().unwrap()),
         process: None,
@@ -303,6 +309,8 @@ fn rules_by_site_need_a_name_and_local_addresses_need_allow_lan() {
         }
     );
     let link_local = Destination {
+        dst_port: None,
+        network: None,
         domain: None,
         ip: Some("224.0.0.251".parse().unwrap()),
         process: None,

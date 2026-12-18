@@ -1225,7 +1225,54 @@ fn local_v6_prefix(first: u8, second: u8) -> bool {
     first & 0xfe == 0xfc || (first == 0xfe && second & 0xc0 == 0x80)
 }
 
+pub fn parse_address_input(input: &str) -> Result<RuleMatcher, RuleInputError> {
+    use rosetun_config::PortNetwork;
+    let input = input.trim();
+    if let Some(s) = input.strip_prefix("regex:") {
+        rosetun_config::compile_rule_regex(s).ok_or(RuleInputError::InvalidRegex)?;
+        return Ok(RuleMatcher::Domain(DomainMatch::Regex(s.into())));
+    }
+    for (prefix, network) in [
+        ("port:", PortNetwork::Any),
+        ("tcp:", PortNetwork::Tcp),
+        ("udp:", PortNetwork::Udp),
+    ] {
+        if let Some(s) = input.strip_prefix(prefix) {
+            let (a, b) = s.split_once('-').unwrap_or((s, s));
+            let port = |v: &str| {
+                v.parse::<u16>()
+                    .ok()
+                    .filter(|p| *p > 0 && v.bytes().all(|b| b.is_ascii_digit()))
+                    .ok_or(RuleInputError::InvalidPort)
+            };
+            let (start, end) = (port(a)?, port(b)?);
+            if start > end {
+                return Err(RuleInputError::InvalidPort);
+            }
+            return Ok(RuleMatcher::Port {
+                network,
+                start,
+                end,
+            });
+        }
+    }
+    if let Ok(ip) = parse_ip_cidr(input) {
+        return Ok(RuleMatcher::IpCidr(ip));
+    }
+    parse_domain_input(input).map(RuleMatcher::Domain)
+}
+
 pub fn parse_process_input(input: &str) -> Result<ProcessMatch, RuleInputError> {
+    if let Some(s) = input.trim().strip_prefix("regex:") {
+        rosetun_config::compile_rule_regex(s).ok_or(RuleInputError::InvalidRegex)?;
+        return Ok(ProcessMatch::PathRegex(s.into()));
+    }
+    if let Some(s) = input.trim().strip_prefix("dir:") {
+        let dir = PathBuf::from(s);
+        return rosetun_config::valid_directory(&dir)
+            .then_some(ProcessMatch::Dir(dir))
+            .ok_or(RuleInputError::RelativePath);
+    }
     let input = input.trim();
     let input = input
         .strip_prefix('"')
@@ -1263,6 +1310,26 @@ pub fn rule_value_text(matcher: &RuleMatcher) -> String {
         RuleMatcher::Domain(DomainMatch::Keyword(keyword)) => format!("contains \"{keyword}\""),
         RuleMatcher::Process(ProcessMatch::Name(name)) => name.clone(),
         RuleMatcher::Process(ProcessMatch::Path(path)) => path.to_string_lossy().into_owned(),
+        RuleMatcher::Domain(DomainMatch::Regex(s))
+        | RuleMatcher::Process(ProcessMatch::PathRegex(s)) => format!("regex:{s}"),
+        RuleMatcher::Process(ProcessMatch::Dir(dir)) => format!("dir:{}", dir.display()),
+        RuleMatcher::Port {
+            network,
+            start,
+            end,
+        } => {
+            use rosetun_config::PortNetwork;
+            let prefix = match network {
+                PortNetwork::Any => "port",
+                PortNetwork::Tcp => "tcp",
+                PortNetwork::Udp => "udp",
+            };
+            if start == end {
+                format!("{prefix}:{start}")
+            } else {
+                format!("{prefix}:{start}-{end}")
+            }
+        }
         RuleMatcher::IpCidr(cidr) => cidr.clone(),
         RuleMatcher::List { list, category } => category.as_ref().map_or_else(
             || format!("list:{list}"),

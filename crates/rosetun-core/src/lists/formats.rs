@@ -393,7 +393,7 @@ fn parse_text_line(line: &str) -> Result<Record, TextErrorKind> {
                     value,
                 ),
                 DomainMatch::Suffix(value) if kind != "full:" => ("domain_suffix", value),
-                DomainMatch::Suffix(_) | DomainMatch::Keyword(_) => {
+                DomainMatch::Regex(_) | DomainMatch::Suffix(_) | DomainMatch::Keyword(_) => {
                     return Err(TextErrorKind::InvalidDomain);
                 }
             };

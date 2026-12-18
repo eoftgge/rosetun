@@ -167,13 +167,42 @@ fn parse_default_rule(
                     regexes.push(compile_regex(pattern, regex_count)?);
                 }
             }
+            "network" | "port_range" => {
+                let items = read_strings(value, entries)?;
+                if items.is_empty() {
+                    return Err(RulesError::InvalidSource);
+                }
+                for s in items {
+                    if key == "network" {
+                        rule.add_network(s)?;
+                    } else {
+                        rule.ports.push(
+                            rosetun_config::parse_port_range(s).ok_or(RulesError::InvalidSource)?,
+                        );
+                    }
+                }
+            }
+            "port" => {
+                let items = value
+                    .as_array()
+                    .map_or_else(|| std::slice::from_ref(value), Vec::as_slice);
+                if items.is_empty() {
+                    return Err(RulesError::InvalidSource);
+                }
+                count_entries(entries, items.len())?;
+                for item in items {
+                    let p = item
+                        .as_u64()
+                        .and_then(|n| u16::try_from(n).ok())
+                        .filter(|p| *p > 0)
+                        .ok_or(RulesError::InvalidSource)?;
+                    rule.ports.push((p, p));
+                }
+            }
             "query_type"
-            | "network"
             | "source_ip_cidr"
             | "source_port"
             | "source_port_range"
-            | "port"
-            | "port_range"
             | "package_name"
             | "package_name_regex"
             | "wifi_ssid"

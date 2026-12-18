@@ -585,6 +585,12 @@ fn temporary_rule_line(rule: &Rule) -> String {
         RuleMatcher::Process(ProcessMatch::Path(value)) => {
             format!("process path {}", value.display())
         }
+        RuleMatcher::Domain(DomainMatch::Regex(s)) => format!("domain regex {s}"),
+        RuleMatcher::Process(ProcessMatch::PathRegex(s)) => format!("process regex {s}"),
+        RuleMatcher::Process(ProcessMatch::Dir(dir)) => {
+            format!("process directory {}", dir.display())
+        }
+        RuleMatcher::Port { .. } => rosetun_core::rule_value_text(&rule.matcher),
         RuleMatcher::IpCidr(value) => format!("ip {value}"),
         RuleMatcher::List { list, category } => category.as_ref().map_or_else(
             || format!("list {list}"),

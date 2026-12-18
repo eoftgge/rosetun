@@ -83,6 +83,11 @@ enum Matcher {
     Domain(DomainMatch),
     Process(ProcessMatch),
     IpCidr(String),
+    Port {
+        network: crate::PortNetwork,
+        start: u16,
+        end: u16,
+    },
     List {
         list: usize,
         category: Option<String>,
@@ -233,6 +238,15 @@ fn export_matcher(
     match matcher {
         RuleMatcher::Domain(value) => Matcher::Domain(value.clone()),
         RuleMatcher::Process(value) => Matcher::Process(value.clone()),
+        RuleMatcher::Port {
+            network,
+            start,
+            end,
+        } => Matcher::Port {
+            network: *network,
+            start: *start,
+            end: *end,
+        },
         RuleMatcher::IpCidr(value) => Matcher::IpCidr(value.clone()),
         RuleMatcher::List { list, category } => {
             let index = if let Some(index) = ids.iter().position(|id| id == list) {
@@ -310,7 +324,8 @@ pub fn parse(text: &str) -> Result<Document, ExchangeError> {
 /// Preserves Linux case. Foreign paths remain unchanged and must be disabled.
 pub fn translate_process(value: &ProcessMatch, from: System, to: System) -> (ProcessMatch, bool) {
     match value {
-        ProcessMatch::Path(path) => {
+        ProcessMatch::PathRegex(_) => (value.clone(), from != to),
+        ProcessMatch::Path(path) | ProcessMatch::Dir(path) => {
             let text = path.to_string_lossy();
             let foreign = (to == System::Linux
                 && (text.contains('\\') || text.as_bytes().get(1) == Some(&b':')))
@@ -343,6 +358,24 @@ fn normalize(
     warnings: &mut Vec<Warning>,
 ) -> Option<RuleMatcher> {
     Some(match matcher {
+        Matcher::Port {
+            network,
+            start,
+            end,
+        } => {
+            if start == 0 || start > end {
+                return None;
+            }
+            RuleMatcher::Port {
+                network,
+                start,
+                end,
+            }
+        }
+        Matcher::Domain(DomainMatch::Regex(s)) => {
+            crate::compile_rule_regex(&s)?;
+            RuleMatcher::Domain(DomainMatch::Regex(s))
+        }
         Matcher::Domain(DomainMatch::Keyword(value)) => {
             if value.is_empty() || value.chars().any(char::is_control) {
                 return None;
@@ -353,7 +386,7 @@ fn normalize(
             let text = match value {
                 DomainMatch::Exact(value) => value,
                 DomainMatch::Suffix(value) => format!("*.{value}"),
-                DomainMatch::Keyword(_) => unreachable!(),
+                DomainMatch::Regex(_) | DomainMatch::Keyword(_) => unreachable!(),
             };
             let domain = crate::parse_domain_input(&text).ok()?;
             let (DomainMatch::Exact(value) | DomainMatch::Suffix(value)) = &domain else {
@@ -368,6 +401,16 @@ fn normalize(
         Matcher::Process(value) => {
             let text = match &value {
                 ProcessMatch::Name(value) => value.as_str(),
+                ProcessMatch::PathRegex(s) => {
+                    crate::compile_rule_regex(s)?;
+                    s
+                }
+                ProcessMatch::Dir(dir) => {
+                    if !crate::valid_directory(dir) {
+                        return None;
+                    }
+                    dir.to_str()?
+                }
                 ProcessMatch::Path(value) => value.to_str()?,
             };
             if text.trim().is_empty() || text.chars().any(char::is_control) {
@@ -466,6 +509,9 @@ fn same_rule(a: &Rule, b: &Rule, system: System) -> bool {
 }
 fn is_broad_direct_matcher(matcher: &RuleMatcher) -> bool {
     match matcher {
+        RuleMatcher::Port { .. }
+        | RuleMatcher::Domain(DomainMatch::Regex(_))
+        | RuleMatcher::Process(ProcessMatch::Dir(_) | ProcessMatch::PathRegex(_)) => true,
         RuleMatcher::IpCidr(value) => matches!(value.as_str(), "0.0.0.0/0" | "::/0"),
         RuleMatcher::Domain(DomainMatch::Suffix(value)) => !value.contains('.'),
         RuleMatcher::Domain(DomainMatch::Keyword(value)) => value.len() < 4,
@@ -746,6 +792,16 @@ mod tests {
                 "example.com".into(),
             ))),
             rule(RuleMatcher::IpCidr("192.0.2.0/24".into())),
+            rule(RuleMatcher::Domain(DomainMatch::Regex("^api[.]".into()))),
+            rule(RuleMatcher::Process(ProcessMatch::Dir(r"C:\Apps".into()))),
+            rule(RuleMatcher::Process(ProcessMatch::PathRegex(
+                "App[.]exe$".into(),
+            ))),
+            rule(RuleMatcher::Port {
+                network: crate::PortNetwork::Udp,
+                start: 80,
+                end: 90,
+            }),
             rule(RuleTemplate::Torrents.to_group("Torrents")),
             rule(RuleMatcher::Process(ProcessMatch::Name(
                 "FireFox.exe".into(),

@@ -136,15 +136,42 @@ fn read_default_rule(
     let mut rule = DefaultListRule::default();
     loop {
         match cursor.read_u8()? {
-            ITEM_QUERY_TYPE | ITEM_SOURCE_PORT | ITEM_PORT => {
+            ITEM_PORT => {
+                let count = cursor.read_len(2)?;
+                if count == 0 {
+                    return Err(RulesError::InvalidSrs);
+                }
+                count_entries(entries, count)?;
+                for pair in cursor.take(count * 2)?.as_chunks::<2>().0 {
+                    let p = u16::from_be_bytes(*pair);
+                    if p == 0 {
+                        return Err(RulesError::InvalidSrs);
+                    }
+                    rule.ports.push((p, p));
+                }
+            }
+            kind @ (ITEM_NETWORK | ITEM_PORT_RANGE) => {
+                let values = read_string_slice(cursor, entries)?;
+                if values.is_empty() {
+                    return Err(RulesError::InvalidSrs);
+                }
+                for s in values {
+                    if kind == ITEM_NETWORK {
+                        rule.add_network(&s)?;
+                    } else {
+                        rule.ports.push(
+                            rosetun_config::parse_port_range(&s).ok_or(RulesError::InvalidSrs)?,
+                        );
+                    }
+                }
+            }
+            ITEM_QUERY_TYPE | ITEM_SOURCE_PORT => {
                 let count = cursor.read_len(2)?;
                 count_entries(entries, count)?;
                 cursor.take(count * 2)?;
                 rule.has_unmatchable = true;
             }
-            ITEM_NETWORK
-            | ITEM_SOURCE_PORT_RANGE
-            | ITEM_PORT_RANGE
+            ITEM_SOURCE_PORT_RANGE
             | ITEM_PACKAGE_NAME
             | ITEM_PACKAGE_NAME_REGEX
             | ITEM_WIFI_SSID
@@ -437,6 +464,8 @@ pub(crate) mod test_encoder {
         pub(crate) process_name: &'a [&'a str],
         pub(crate) process_path: &'a [&'a str],
         pub(crate) process_path_regex: &'a [&'a str],
+        pub(crate) networks: &'a [&'a str],
+        pub(crate) ranges: &'a [&'a str],
         pub(crate) ports: &'a [u16],
         pub(crate) invert: bool,
     }
@@ -504,6 +533,12 @@ pub(crate) mod test_encoder {
                         write_ip_addr(out, from);
                         write_ip_addr(out, to);
                     }
+                }
+                if !rule.networks.is_empty() {
+                    write_string_item(out, ITEM_NETWORK, rule.networks);
+                }
+                if !rule.ranges.is_empty() {
+                    write_string_item(out, ITEM_PORT_RANGE, rule.ranges);
                 }
                 if !rule.ports.is_empty() {
                     out.push(ITEM_PORT);
@@ -672,7 +707,43 @@ mod tests {
     }
 
     #[test]
-    fn unmatchable_proxy_items_never_match_even_when_inverted() {
+    fn transport_conditions_agree_across_formats() {
+        use rosetun_config::ConnectionNetwork::{Tcp, Udp};
+        for invert in [true, false] {
+            let bytes = encode_srs(
+                3,
+                &[SrsRule::Default(SrsDefaultRule {
+                    networks: &["tcp"],
+                    ranges: &["8000:8010"],
+                    ports: &[443],
+                    invert,
+                    ..Default::default()
+                })],
+            );
+            let json = serde_json::json!({"version":3,"rules":[{"network":"tcp","port":443,"port_range":["8000:8010"],"invert":invert}]});
+            for list in [
+                parse_srs(&bytes).unwrap(),
+                crate::rules::source::parse_source(json.to_string().as_bytes()).unwrap(),
+            ] {
+                let matches = |port, net| {
+                    let mut ctx = EvalCtx::new(None, None, None, &NoResolve);
+                    ctx.dst_port = port;
+                    ctx.network = net;
+                    list.matches(&mut ctx)
+                };
+                for port in [443, 8000, 8010] {
+                    assert_eq!(matches(Some(port), Some(Tcp)), !invert);
+                }
+                assert_eq!(matches(Some(8011), Some(Tcp)), invert);
+                assert_eq!(matches(Some(443), Some(Udp)), invert);
+                assert!(!matches(None, Some(Udp)));
+                assert!(!matches(Some(90), None));
+            }
+        }
+    }
+
+    #[test]
+    fn missing_ports_never_match_even_when_inverted() {
         let bytes = encode_srs(
             3,
             &[

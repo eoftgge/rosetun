@@ -17,6 +17,7 @@ pub(crate) enum Address {
     Domain(DomainMatch),
     /// The canonical `address/prefix`.
     Ip(String),
+    Port(RuleMatcher),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -27,7 +28,10 @@ pub(crate) enum AddressError {
 
 impl Address {
     pub(crate) fn is_domain(&self) -> bool {
-        matches!(self, Self::Domain(_))
+        matches!(
+            self,
+            Self::Domain(DomainMatch::Exact(_) | DomainMatch::Suffix(_))
+        )
     }
 
     pub(crate) fn matcher(&self, subdomains: bool) -> RuleMatcher {
@@ -35,6 +39,7 @@ impl Address {
             Self::Domain(domain) => {
                 RuleMatcher::Domain(rosetun_core::with_subdomains(domain.clone(), subdomains))
             }
+            Self::Port(m) => m.clone(),
             Self::Ip(cidr) => RuleMatcher::IpCidr(cidr.clone()),
         }
     }
@@ -43,6 +48,7 @@ impl Address {
     /// subdomains are on anyway, a single address without its full-length prefix.
     pub(crate) fn label(&self, subdomains: bool) -> String {
         match self {
+            Self::Port(m) => rosetun_core::rule_value_text(m),
             Self::Domain(_) => {
                 let text = rosetun_core::rule_value_text(&self.matcher(subdomains));
                 if subdomains {
@@ -89,8 +95,23 @@ impl AddressChip {
 
 /// The items of `text`, split at any of `ADDRESS_SEPARATORS`.
 pub(crate) fn split_addresses(text: &str) -> impl Iterator<Item = &str> {
-    text.split(ADDRESS_SEPARATORS)
-        .filter(|item| !item.is_empty())
+    let mut rest = text;
+    std::iter::from_fn(move || {
+        rest = rest.trim_start_matches(ADDRESS_SEPARATORS);
+        if rest.is_empty() {
+            return None;
+        }
+        // A regex may contain separators, for example a counted repetition.
+        let end = if rest.starts_with("regex:") {
+            rest.find(['\n', '\r'])
+        } else {
+            rest.find(ADDRESS_SEPARATORS)
+        }
+        .unwrap_or(rest.len());
+        let (item, next) = rest.split_at(end);
+        rest = next;
+        Some(item)
+    })
 }
 
 /// One item: an address or subnet when it reads as one, else a domain, a site's link or
@@ -101,14 +122,16 @@ pub(crate) fn parse_address(item: &str) -> Result<Address, AddressError> {
         Err(error @ IpCidrError::HostBits { .. }) => return Err(AddressError::Ip(error)),
         Err(IpCidrError::Invalid) => {}
     }
-    match rosetun_core::parse_domain_input(item) {
+    match rosetun_core::parse_address_input(item) {
         // The URL host parser keeps empty labels; no site has one.
-        Ok(DomainMatch::Exact(domain) | DomainMatch::Suffix(domain))
+        Ok(RuleMatcher::Domain(DomainMatch::Exact(domain) | DomainMatch::Suffix(domain)))
             if domain.split('.').any(str::is_empty) =>
         {
             Err(AddressError::Domain(RuleInputError::InvalidDomain))
         }
-        Ok(domain) => Ok(Address::Domain(domain)),
+        Ok(RuleMatcher::Domain(domain)) => Ok(Address::Domain(domain)),
+        Ok(m @ RuleMatcher::Port { .. }) => Ok(Address::Port(m)),
+        Ok(_) => Err(AddressError::Domain(RuleInputError::InvalidDomain)),
         // An address with a bad prefix, or a link to one.
         Err(RuleInputError::IpAddress) => Err(AddressError::Ip(IpCidrError::Invalid)),
         Err(error) => Err(AddressError::Domain(error)),
@@ -157,6 +180,20 @@ mod tests {
 
     fn kinds(text: &str) -> Vec<Result<Address, AddressError>> {
         split_addresses(text).map(parse_address).collect()
+    }
+
+    #[test]
+    fn transport_and_pattern_chips_round_trip() {
+        let input =
+            "tcp:443 udp:27015-27050 port:443 regex:^api[0-9]{2,4}[.]example[.]com$\nexample.com";
+        let parsed = kinds(input);
+        assert_eq!(parsed.len(), 5);
+        for (item, token) in parsed.iter().zip(split_addresses(input)) {
+            assert_eq!(item.as_ref().unwrap().label(false), token);
+        }
+        for item in ["port:0", "tcp:65536", "udp:90-80", "tcp:1-", "regex:["] {
+            assert!(parse_address(item).is_err());
+        }
     }
 
     #[test]

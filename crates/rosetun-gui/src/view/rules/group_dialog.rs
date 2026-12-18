@@ -201,7 +201,7 @@ pub(crate) fn group_editor_dialog(
                                     tr!("group-process-hint-unix"),
                                 )
                             };
-                            response.on_hover_text(format!("{tip}\n{example}"));
+                            response.on_hover_text(format!("{tip}\n{example}\n{}",tr!("group-patterns")));
                         }, |ui| {
                             #[cfg(not(windows))]
                             let _ = ui;
@@ -971,16 +971,24 @@ fn hash_matcher(item: &RuleMatcher, hasher: &mut impl std::hash::Hasher) {
             match domain {
                 rosetun_config::DomainMatch::Exact(value)
                 | rosetun_config::DomainMatch::Suffix(value)
+                | rosetun_config::DomainMatch::Regex(value)
                 | rosetun_config::DomainMatch::Keyword(value) => value.hash(hasher),
             }
         }
         RuleMatcher::Process(process) => {
             std::mem::discriminant(process).hash(hasher);
             match process {
-                rosetun_config::ProcessMatch::Name(value) => value.hash(hasher),
-                rosetun_config::ProcessMatch::Path(path) => path.hash(hasher),
+                rosetun_config::ProcessMatch::PathRegex(value)
+                | rosetun_config::ProcessMatch::Name(value) => value.hash(hasher),
+                rosetun_config::ProcessMatch::Dir(path)
+                | rosetun_config::ProcessMatch::Path(path) => path.hash(hasher),
             }
         }
+        RuleMatcher::Port {
+            network,
+            start,
+            end,
+        } => (std::mem::discriminant(network), start, end).hash(hasher),
         RuleMatcher::IpCidr(cidr) => cidr.hash(hasher),
         RuleMatcher::List { list, category } => {
             list.as_str().hash(hasher);

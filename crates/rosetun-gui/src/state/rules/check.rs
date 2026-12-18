@@ -4,10 +4,10 @@
 //! memory only, until the lists or the list rules change. What is typed is
 //! never logged or saved.
 
-use rosetun_config::{DomainMatch, ListId, ProcessMatch, RuleId, RuleMatcher, RuleTarget};
+use rosetun_config::{ListId, ProcessMatch, RuleId, RuleMatcher, RuleTarget};
 use rosetun_core::{
     Answer, ExplainedRoute, Explanation, Reason, RuleSource, SessionLists, StoreError, Subject,
-    Unknown, check, rule_value_text,
+    Unknown, check,
 };
 use rosetun_ipc::ConnectRequest;
 
@@ -58,7 +58,10 @@ struct Why {
 /// rather than a bare word that could just be a rule search query.
 fn is_explicit_subject(subject: &Subject) -> bool {
     match subject {
-        Subject::Site(_) | Subject::Address(_) | Subject::ProgramPath(_) => true,
+        Subject::Endpoint { .. }
+        | Subject::Site(_)
+        | Subject::Address(_)
+        | Subject::ProgramPath(_) => true,
         Subject::ProgramName(name) => {
             name.len() > ".exe".len()
                 && name.is_char_boundary(name.len() - ".exe".len())
@@ -123,7 +126,7 @@ impl State {
                 RuleMatcher::Process(ProcessMatch::Name(rule_name)) => {
                     rule_name.eq_ignore_ascii_case(name)
                 }
-                RuleMatcher::Process(ProcessMatch::Path(_)) => true,
+                RuleMatcher::Process(_) => true,
                 _ => false,
             })
     }
@@ -411,13 +414,5 @@ fn notice(text: String) -> CheckLine {
 
 /// What was understood, as the line repeats it: a site in its readable form.
 fn subject_text(subject: &Subject) -> String {
-    match subject {
-        Subject::Site(domain) => crate::display::safe_text(&rule_value_text(&RuleMatcher::Domain(
-            DomainMatch::Exact(domain.clone()),
-        ))),
-        Subject::Address(ip) => ip.to_string(),
-        Subject::ProgramName(program) | Subject::ProgramPath(program) => {
-            crate::display::safe_text(program)
-        }
-    }
+    crate::display::safe_text(&subject.input_text())
 }

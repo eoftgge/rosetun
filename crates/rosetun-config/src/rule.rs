@@ -52,6 +52,11 @@ pub enum RuleMatcher {
     Domain(DomainMatch),
     Process(ProcessMatch),
     IpCidr(String),
+    Port {
+        network: PortNetwork,
+        start: u16,
+        end: u16,
+    },
     List {
         list: ListId,
         category: Option<String>,
@@ -348,6 +353,7 @@ pub enum DomainMatch {
     Exact(String),
     Suffix(String),
     Keyword(String),
+    Regex(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -355,6 +361,84 @@ pub enum DomainMatch {
 pub enum ProcessMatch {
     Name(String),
     Path(PathBuf),
+    Dir(PathBuf),
+    PathRegex(String),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PortNetwork {
+    Any,
+    Tcp,
+    Udp,
+}
+
+pub fn parse_port_range(value: &str) -> Option<(u16, u16)> {
+    let (a, b) = value.split_once([':', '-'])?;
+    let start = if a.is_empty() { 1 } else { a.parse().ok()? };
+    let end = if b.is_empty() {
+        u16::MAX
+    } else {
+        b.parse().ok()?
+    };
+    (start > 0 && start <= end && !(a.is_empty() && b.is_empty())).then_some((start, end))
+}
+
+impl PortNetwork {
+    pub fn matches(self, network: Option<crate::ConnectionNetwork>) -> bool {
+        use crate::ConnectionNetwork;
+        matches!(
+            (self, network),
+            (Self::Any, _)
+                | (Self::Tcp, Some(ConnectionNetwork::Tcp))
+                | (Self::Udp, Some(ConnectionNetwork::Udp))
+        )
+    }
+}
+
+pub fn compile_rule_regex(pattern: &str) -> Option<regex_automata::meta::Regex> {
+    use regex_automata::meta::{Config, Regex};
+    const LIMIT: usize = 2 * 1024 * 1024;
+    if pattern.len() > 4096 || pattern.is_empty() || pattern.chars().any(char::is_control) {
+        return None;
+    }
+    Regex::builder()
+        .configure(
+            Config::new()
+                .nfa_size_limit(Some(LIMIT))
+                .dfa_size_limit(Some(LIMIT)),
+        )
+        .build(pattern)
+        .ok()
+}
+
+pub fn valid_directory(path: &std::path::Path) -> bool {
+    path.to_str().is_some_and(|s| {
+        let b = s.as_bytes();
+        !s.chars().any(char::is_control)
+            && (s.starts_with('/')
+                || s.starts_with("\\\\")
+                || (b.len() >= 3
+                    && b[0].is_ascii_alphabetic()
+                    && b[1] == b':'
+                    && matches!(b[2], b'/' | b'\\')))
+    })
+}
+
+pub fn process_in_directory(dir: &std::path::Path, process: &str) -> bool {
+    use std::path::Path;
+    if !dir.is_absolute() || !Path::new(process).is_absolute() {
+        return false;
+    }
+    let Some(parent) = Path::new(process).parent() else {
+        return false;
+    };
+    if cfg!(windows) {
+        Path::new(&parent.to_string_lossy().to_lowercase())
+            .starts_with(dir.to_string_lossy().to_lowercase())
+    } else {
+        parent.starts_with(dir)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]

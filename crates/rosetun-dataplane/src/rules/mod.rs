@@ -40,7 +40,7 @@
 //! ## Proxy-mode list items
 //!
 //! List rules (`.srs` or JSON source) that require attributes unavailable in
-//! [`Flow`] — source IP/port, destination port, transport network, DNS query
+//! [`Flow`] — source IP/port, DNS query
 //! type, Wi-Fi SSID/BSSID, OS network flags, interface addresses, or Android
 //! package names — never match (even when `invert` is set).
 
@@ -150,6 +150,8 @@ pub struct Flow<'a> {
     /// Destination domain name in any letter case (lowercased internally).
     pub domain: Option<&'a str>,
     pub ip: Option<IpAddr>,
+    pub dst_port: Option<u16>,
+    pub network: Option<rosetun_config::ConnectionNetwork>,
     /// Full executable path of the originating process, or `None` in proxy mode.
     pub process: Option<&'a str>,
 }
@@ -223,6 +225,8 @@ pub enum RulesError {
     Unsupported,
     #[error("invalid ip cidr")]
     InvalidCidr,
+    #[error("invalid port range")]
+    InvalidPort,
     #[error("invalid regular expression")]
     InvalidRegex,
 }
@@ -265,6 +269,14 @@ struct CompiledRule {
 }
 
 enum CompiledMatcher {
+    DomainRegex(regex_automata::meta::Regex),
+    ProcessRegex(regex_automata::meta::Regex),
+    ProcessDir(std::path::PathBuf),
+    Port {
+        network: rosetun_config::PortNetwork,
+        start: u16,
+        end: u16,
+    },
     DomainExact(String),
     DomainSuffix(String),
     DomainKeyword(String),
@@ -293,6 +305,7 @@ impl RuleEngine {
         }
 
         let available_exits: HashSet<&ExitId> = plan.exits.iter().collect();
+        let mut regex_count = 0;
         let mut compiled_rules = Vec::new();
 
         for (index, rule) in plan.rules.rules.iter().enumerate() {
@@ -309,6 +322,32 @@ impl RuleEngine {
             }
             let matcher = match &rule.matcher {
                 RuleMatcher::Group { .. } => continue,
+                RuleMatcher::Domain(DomainMatch::Regex(s)) => {
+                    CompiledMatcher::DomainRegex(list::compile_regex(s, &mut regex_count)?)
+                }
+                RuleMatcher::Process(ProcessMatch::PathRegex(s)) => {
+                    CompiledMatcher::ProcessRegex(list::compile_regex(s, &mut regex_count)?)
+                }
+                RuleMatcher::Process(ProcessMatch::Dir(dir)) => {
+                    if !rosetun_config::valid_directory(dir) {
+                        return Err(RulesError::Unsupported);
+                    }
+                    CompiledMatcher::ProcessDir(dir.clone())
+                }
+                RuleMatcher::Port {
+                    network,
+                    start,
+                    end,
+                } => {
+                    if *start == 0 || start > end {
+                        return Err(RulesError::InvalidPort);
+                    }
+                    CompiledMatcher::Port {
+                        network: *network,
+                        start: *start,
+                        end: *end,
+                    }
+                }
                 RuleMatcher::Domain(DomainMatch::Exact(domain)) => {
                     CompiledMatcher::DomainExact(domain.to_lowercase())
                 }
@@ -372,6 +411,8 @@ impl RuleEngine {
     /// most once if an IP-dependent rule or private-network check requires it.
     pub fn decide(&self, flow: &Flow<'_>, resolver: &dyn Resolve) -> Decision {
         let mut ctx = EvalCtx::new(flow.domain, flow.ip, flow.process, resolver);
+        ctx.dst_port = flow.dst_port;
+        ctx.network = flow.network;
         self.decide_with_ctx(&mut ctx)
     }
 
@@ -379,12 +420,13 @@ impl RuleEngine {
     /// when evaluation reaches a process-dependent rule.
     pub fn decide_lazy(
         &self,
-        domain: Option<&str>,
-        ip: Option<IpAddr>,
+        flow: &Flow<'_>,
         resolver: &dyn Resolve,
         lookup_process: &mut dyn FnMut() -> Option<String>,
     ) -> (Decision, Option<Option<String>>) {
-        let mut ctx = EvalCtx::new_lazy(domain, ip, resolver, lookup_process);
+        let mut ctx = EvalCtx::new_lazy(flow.domain, flow.ip, resolver, lookup_process);
+        ctx.dst_port = flow.dst_port;
+        ctx.network = flow.network;
         let decision = self.decide_with_ctx(&mut ctx);
         (decision, ctx.into_resolved_process())
     }
@@ -441,6 +483,19 @@ impl RuleEngine {
 
     fn matches_rule(&self, matcher: &CompiledMatcher, ctx: &mut EvalCtx<'_, '_>) -> bool {
         match matcher {
+            CompiledMatcher::DomainRegex(re) => ctx.domain().is_some_and(|s| re.is_match(s)),
+            CompiledMatcher::ProcessRegex(re) => ctx.process().is_some_and(|s| re.is_match(s)),
+            CompiledMatcher::ProcessDir(dir) => ctx
+                .process()
+                .is_some_and(|s| rosetun_config::process_in_directory(dir, s)),
+            CompiledMatcher::Port {
+                network,
+                start,
+                end,
+            } => {
+                network.matches(ctx.network)
+                    && ctx.dst_port.is_some_and(|p| (*start..=*end).contains(&p))
+            }
             CompiledMatcher::DomainExact(expected) => ctx.domain() == Some(expected.as_str()),
             CompiledMatcher::DomainSuffix(suffix) => ctx
                 .domain()
@@ -460,6 +515,8 @@ impl RuleEngine {
 
 pub(crate) struct EvalCtx<'a, 'r> {
     pub(crate) domain: Option<Cow<'a, str>>,
+    dst_port: Option<u16>,
+    network: Option<rosetun_config::ConnectionNetwork>,
     process_state: ProcessState<'a, 'r>,
     ip_state: IpState,
     resolver: &'r dyn Resolve,
@@ -501,6 +558,8 @@ impl<'a, 'r> EvalCtx<'a, 'r> {
             None => IpState::Unresolved,
         };
         Self {
+            dst_port: None,
+            network: None,
             domain: lower_domain(domain),
             process_state: ProcessState::Provided(process),
             ip_state,
@@ -519,6 +578,8 @@ impl<'a, 'r> EvalCtx<'a, 'r> {
             None => IpState::Unresolved,
         };
         Self {
+            dst_port: None,
+            network: None,
             domain: lower_domain(domain),
             process_state: ProcessState::Lazy {
                 lookup,
@@ -667,6 +728,85 @@ mod tests {
     }
 
     #[test]
+    fn extended_conditions_match_only_their_flows() {
+        use rosetun_config::{ConnectionNetwork as Net, PortNetwork};
+        let dir = if cfg!(windows) { r"C:\App" } else { "/opt/App" };
+        let engine = RuleEngine::compile(&plan(vec![
+            make_rule(
+                "domain",
+                RuleMatcher::Domain(DomainMatch::Regex(r"^api\d+\.example\.com$".into())),
+                RuleTarget::Direct,
+            ),
+            make_rule(
+                "path",
+                RuleMatcher::Process(ProcessMatch::PathRegex(r"[/\\]tool[.]exe$".into())),
+                RuleTarget::Block,
+            ),
+            make_rule(
+                "dir",
+                RuleMatcher::Process(ProcessMatch::Dir(dir.into())),
+                RuleTarget::Direct,
+            ),
+            make_rule(
+                "port",
+                RuleMatcher::Port {
+                    network: PortNetwork::Udp,
+                    start: 80,
+                    end: 82,
+                },
+                RuleTarget::Block,
+            ),
+        ]))
+        .unwrap();
+        let resolver = CountingResolver::failing();
+        let decide = |domain, process, dst_port, network| {
+            engine
+                .decide(
+                    &Flow {
+                        domain,
+                        ip: None,
+                        process,
+                        dst_port,
+                        network,
+                    },
+                    &resolver,
+                )
+                .route
+        };
+        assert_eq!(
+            decide(Some("API3.example.com"), None, None, None),
+            Route::Direct
+        );
+        assert_eq!(
+            decide(None, Some("/bin/tool.exe"), None, None),
+            Route::Block
+        );
+        let child = if cfg!(windows) {
+            "c:/APP/bin/app.exe"
+        } else {
+            "/opt/App/bin/app"
+        };
+        let other = format!("{dir}2/foo.exe");
+        assert_eq!(decide(None, Some(child), None, None), Route::Direct);
+        assert_eq!(decide(None, Some(&other), None, None), Route::Proxy);
+        for port in [80, 81, 82] {
+            assert_eq!(decide(None, None, Some(port), Some(Net::Udp)), Route::Block);
+        }
+        assert_eq!(decide(None, None, Some(83), Some(Net::Udp)), Route::Proxy);
+        assert_eq!(decide(None, None, Some(80), Some(Net::Tcp)), Route::Proxy);
+        assert_eq!(decide(None, None, Some(80), None), Route::Proxy);
+        for m in [
+            RuleMatcher::Domain(DomainMatch::Regex("[".into())),
+            RuleMatcher::Process(ProcessMatch::PathRegex("(".into())),
+        ] {
+            assert!(matches!(
+                RuleEngine::compile(&plan(vec![make_rule("bad", m, RuleTarget::Block)])),
+                Err(RulesError::InvalidRegex)
+            ));
+        }
+    }
+
+    #[test]
     fn lazy_resolve_is_skipped_when_an_earlier_domain_rule_decides() {
         let mut rule_plan = plan(vec![
             make_rule(
@@ -687,6 +827,8 @@ mod tests {
         let resolver = CountingResolver::returning(&["192.0.2.1"]);
         let decision = engine.decide(
             &Flow {
+                dst_port: None,
+                network: None,
                 domain: Some("EXAMPLE.COM"),
                 ip: None,
                 process: None,
@@ -734,6 +876,8 @@ mod tests {
         let resolver = CountingResolver::returning(&["203.0.113.5", "198.51.100.9"]);
         let decision = engine.decide(
             &Flow {
+                dst_port: None,
+                network: None,
                 domain: Some("host.example.com"),
                 ip: None,
                 process: None,
@@ -757,6 +901,8 @@ mod tests {
         let failing = CountingResolver::failing();
         let fallback = engine.decide(
             &Flow {
+                dst_port: None,
+                network: None,
                 domain: Some("missing.invalid"),
                 ip: None,
                 process: None,
@@ -788,6 +934,8 @@ mod tests {
         let resolver = CountingResolver::returning(&["192.168.1.10"]);
         let decision = engine.decide(
             &Flow {
+                dst_port: None,
+                network: None,
                 domain: Some("nas.example.invalid"),
                 ip: None,
                 process: None,
@@ -849,6 +997,8 @@ mod tests {
         let resolver = CountingResolver::failing();
         let decision = engine.decide(
             &Flow {
+                dst_port: None,
+                network: None,
                 domain: Some("example.com"),
                 ip: None,
                 process: None,
@@ -943,6 +1093,8 @@ mod tests {
 
         let srs_hit = engine.decide(
             &Flow {
+                dst_port: None,
+                network: None,
                 domain: Some("a.srs.example.com"),
                 ip: None,
                 process: None,
@@ -954,6 +1106,8 @@ mod tests {
 
         let dat_hit = engine.decide(
             &Flow {
+                dst_port: None,
+                network: None,
                 domain: Some("resolved.example.invalid"),
                 ip: None,
                 process: None,
@@ -979,6 +1133,8 @@ mod tests {
         });
         let engine = RuleEngine::compile(&rule_plan).unwrap();
         let flow = Flow {
+            dst_port: None,
+            network: None,
             domain: Some("visited.example.net"),
             ip: Some("192.0.2.77".parse().unwrap()),
             process: Some("/usr/bin/private-tool"),
@@ -1020,25 +1176,43 @@ mod tests {
 
         // Matched by earlier domain rule -> process lookup is never called!
         let mut calls = 0usize;
-        let (decision, proc_res) =
-            engine.decide_lazy(Some("sub.example.com"), None, &resolver, &mut || {
+        let (decision, proc_res) = engine.decide_lazy(
+            &Flow {
+                domain: Some("sub.example.com"),
+                ip: None,
+                process: None,
+                dst_port: None,
+                network: None,
+            },
+            &resolver,
+            &mut || {
                 calls += 1;
                 Some(r"C:\Games\game.exe".into())
-            });
+            },
+        );
         assert_eq!(decision.route, Route::Direct);
         assert_eq!(calls, 0);
         assert!(proc_res.is_none());
 
         // Domain rule misses -> reaches process rule -> lookup called exactly once.
-        let (decision, proc_res) =
-            engine.decide_lazy(Some("other.org"), None, &resolver, &mut || {
+        let (decision, proc_res) = engine.decide_lazy(
+            &Flow {
+                domain: Some("other.org"),
+                ip: None,
+                process: None,
+                dst_port: None,
+                network: None,
+            },
+            &resolver,
+            &mut || {
                 calls += 1;
                 Some(if cfg!(windows) {
                     r"C:\Games\game.exe".into()
                 } else {
                     "/usr/bin/game.exe".into()
                 })
-            });
+            },
+        );
         assert_eq!(decision.route, Route::Proxy);
         assert_eq!(calls, 1);
         assert!(proc_res.flatten().is_some());

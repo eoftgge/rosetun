@@ -53,6 +53,7 @@ pub struct Query<'a> {
     /// for the destination address.
     pub domain: Option<&'a str>,
     pub ip: Option<IpAddr>,
+    pub dst_port: u16,
     pub network: ConnectionNetwork,
 }
 

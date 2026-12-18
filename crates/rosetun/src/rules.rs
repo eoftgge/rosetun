@@ -2,8 +2,7 @@ use std::io::{self, BufRead, Read, Write};
 use std::process::ExitCode;
 
 use rosetun_config::{
-    AppConfig, ConnectionState, DomainMatch, ExitId, Rule, RuleId, RuleMatcher, RuleTarget,
-    Selection,
+    AppConfig, ConnectionState, ExitId, Rule, RuleId, RuleMatcher, RuleTarget, Selection,
     rules_exchange::{self, System},
 };
 use rosetun_core::{
@@ -318,13 +317,7 @@ fn session_rules() -> (Vec<Rule>, Vec<(ExitId, Selection)>) {
 
 /// The one line `rules test` prints.
 fn describe(config: &AppConfig, subject: &Subject, answer: &Answer) -> String {
-    let input = terminal_text(&match subject {
-        Subject::Site(domain) => {
-            rule_value_text(&RuleMatcher::Domain(DomainMatch::Exact(domain.clone())))
-        }
-        Subject::Address(ip) => ip.to_string(),
-        Subject::ProgramName(program) | Subject::ProgramPath(program) => program.clone(),
-    });
+    let input = terminal_text(&subject.input_text());
     let outcome = |explanation: &Explanation| match explanation {
         Explanation::Routed { reason, route } => format!(
             "{} · {}",
@@ -488,7 +481,7 @@ mod tests {
         let config = config_with(vec![
             rule(
                 "one",
-                RuleMatcher::Domain(DomainMatch::Suffix("example.com".into())),
+                RuleMatcher::Domain(rosetun_config::DomainMatch::Suffix("example.com".into())),
                 RuleTarget::Direct,
             ),
             rule(

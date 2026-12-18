@@ -42,8 +42,9 @@ pub use report::{
     hide_public_addresses, ip_literals, is_public_ip, redact_log_credentials, redact_report_text,
 };
 pub use rule::{
-    DomainMatch, FlowPriority, MAX_GROUP_ITEMS, ProcessMatch, RULE_GROUP_NAME_LIMIT, Rule,
-    RuleMatcher, RuleSet, RuleTarget, RuleTemplate,
+    DomainMatch, FlowPriority, MAX_GROUP_ITEMS, PortNetwork, ProcessMatch, RULE_GROUP_NAME_LIMIT,
+    Rule, RuleMatcher, RuleSet, RuleTarget, RuleTemplate, compile_rule_regex, parse_port_range,
+    process_in_directory, valid_directory,
 };
 pub use runtime::{
     ConnectStage, ConnectionNetwork, ConnectionRoute, ConnectionState, FailureKind,
@@ -492,6 +493,8 @@ pub enum ConfigError {
     InvalidRuleExit,
     #[error("a rule group has an invalid name or items")]
     InvalidRuleGroup,
+    #[error("invalid rule condition")]
+    InvalidRuleCondition,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -851,6 +854,20 @@ impl AppConfig {
                     self.validate_rule_matcher(item)?;
                 }
                 Ok(())
+            }
+            RuleMatcher::Domain(DomainMatch::Regex(s))
+            | RuleMatcher::Process(ProcessMatch::PathRegex(s)) => compile_rule_regex(s)
+                .map(|_| ())
+                .ok_or(ConfigError::InvalidRuleCondition),
+            RuleMatcher::Process(ProcessMatch::Dir(dir)) if !valid_directory(dir) => {
+                Err(ConfigError::InvalidRuleCondition)
+            }
+            RuleMatcher::Port { start, end, .. } => {
+                if *start > 0 && start <= end {
+                    Ok(())
+                } else {
+                    Err(ConfigError::InvalidRuleCondition)
+                }
             }
             RuleMatcher::Domain(_) | RuleMatcher::Process(_) | RuleMatcher::IpCidr(_) => Ok(()),
         }

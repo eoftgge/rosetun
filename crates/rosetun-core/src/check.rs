@@ -30,11 +30,17 @@ pub enum Subject {
     ProgramName(String),
     /// A program by its full path.
     ProgramPath(String),
+    Endpoint {
+        host: Box<Subject>,
+        port: u16,
+        network: Option<rosetun_config::ConnectionNetwork>,
+    },
 }
 
 impl fmt::Debug for Subject {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
+            Self::Endpoint { .. } => "Subject::Endpoint",
             Self::Site(_) => "Subject::Site",
             Self::Address(_) => "Subject::Address",
             Self::ProgramName(_) => "Subject::ProgramName",
@@ -74,8 +80,7 @@ pub enum Answer {
 }
 
 impl Subject {
-    /// A site (with a scheme, port or path: dropped), an IP address, a
-    /// program's name or its full path.
+    /// A host, optionally qualified as tcp:host:port or udp:host:port, or a program.
     pub fn parse(input: &str) -> Result<Self, InputError> {
         let input = input.trim();
         let input = input
@@ -94,6 +99,46 @@ impl Subject {
                 _ => Err(InputError::Unrecognised),
             };
         }
+        let (network, endpoint) = if let Some(s) = input.strip_prefix("tcp:") {
+            (Some(rosetun_config::ConnectionNetwork::Tcp), s)
+        } else if let Some(s) = input.strip_prefix("udp:") {
+            (Some(rosetun_config::ConnectionNetwork::Udp), s)
+        } else {
+            (None, input)
+        };
+        if endpoint.parse::<IpAddr>().is_err()
+            && let Some((host, p)) = endpoint.rsplit_once(':')
+            && is_port(p)
+            && !host.contains("://")
+        {
+            let port = p
+                .parse::<u16>()
+                .ok()
+                .filter(|p| *p > 0)
+                .ok_or(InputError::Unrecognised)?;
+            let host = if let Some(bracketed) = host.strip_prefix('[') {
+                bracketed
+                    .strip_suffix(']')
+                    .ok_or(InputError::Unrecognised)?
+            } else {
+                host
+            };
+            if host.contains(':') && host.parse::<IpAddr>().is_err() {
+                return Err(InputError::Unrecognised);
+            }
+            let host = Self::parse(host)?;
+            if !matches!(host, Self::Site(_) | Self::Address(_)) {
+                return Err(InputError::Unrecognised);
+            }
+            return Ok(Self::Endpoint {
+                host: Box::new(host),
+                port,
+                network,
+            });
+        }
+        if network.is_some() {
+            return Err(InputError::Unrecognised);
+        }
         let host = match host_of(input) {
             Some(Typed::Address(ip)) => return Ok(Self::Address(ip)),
             Some(Typed::Name(name)) => name,
@@ -104,9 +149,34 @@ impl Subject {
         }
         match parse_domain_input(&host) {
             Ok(DomainMatch::Exact(domain) | DomainMatch::Suffix(domain)) => Ok(Self::Site(domain)),
-            Ok(DomainMatch::Keyword(_)) => Err(InputError::Unrecognised),
+            Ok(DomainMatch::Regex(_) | DomainMatch::Keyword(_)) => Err(InputError::Unrecognised),
             Err(RuleInputError::SingleLabel) => program_name(&host),
             Err(_) => Err(InputError::Unrecognised),
+        }
+    }
+
+    pub fn input_text(&self) -> String {
+        match self {
+            Self::Site(s) => idna::domain_to_unicode(s).0,
+            Self::Address(ip) => ip.to_string(),
+            Self::ProgramName(s) | Self::ProgramPath(s) => s.clone(),
+            Self::Endpoint {
+                host,
+                port,
+                network,
+            } => {
+                let prefix = match network {
+                    Some(rosetun_config::ConnectionNetwork::Tcp) => "tcp:",
+                    Some(rosetun_config::ConnectionNetwork::Udp) => "udp:",
+                    None => "",
+                };
+                let host = host.input_text();
+                if host.contains(':') {
+                    format!("{prefix}[{host}]:{port}")
+                } else {
+                    format!("{prefix}{host}:{port}")
+                }
+            }
         }
     }
 
@@ -115,8 +185,19 @@ impl Subject {
             domain: None,
             ip: None,
             process: None,
+            dst_port: None,
+            network: None,
         };
         match self {
+            Self::Endpoint {
+                host,
+                port,
+                network,
+            } => {
+                destination = host.destination();
+                destination.dst_port = Some(*port);
+                destination.network = *network;
+            }
             Self::Site(domain) => destination.domain = Some(domain),
             Self::Address(ip) => destination.ip = Some(*ip),
             Self::ProgramName(process) | Self::ProgramPath(process) => {
@@ -201,6 +282,11 @@ fn is_port(text: &str) -> bool {
 /// open.
 pub fn check(request: &ConnectRequest, lists: &SessionLists, subject: &Subject) -> Answer {
     let destination = subject.destination();
+    let subject = if let Subject::Endpoint { host, .. } = subject {
+        host.as_ref()
+    } else {
+        subject
+    };
     let explanation = explain(request, lists, &destination);
     if request.settings.allow_lan
         && let Subject::Address(ip) = subject
@@ -248,12 +334,15 @@ pub fn check(request: &ConnectRequest, lists: &SessionLists, subject: &Subject) 
 fn unknown_of(subject: &Subject, rule: &Rule, lists: &SessionLists) -> Option<Unknown> {
     let (address, path) = match &rule.matcher {
         RuleMatcher::IpCidr(cidr) => (Cidr::parse(cidr).is_some_and(Cidr::reaches_public), false),
-        RuleMatcher::Process(ProcessMatch::Path(_)) => (false, true),
+        RuleMatcher::Process(
+            ProcessMatch::Dir(_) | ProcessMatch::PathRegex(_) | ProcessMatch::Path(_),
+        ) => (false, true),
         RuleMatcher::List { list, category } => {
             let needs = lists.needs(list, category.as_deref());
             (needs.address, needs.path)
         }
-        RuleMatcher::Domain(_)
+        RuleMatcher::Port { .. }
+        | RuleMatcher::Domain(_)
         | RuleMatcher::Process(ProcessMatch::Name(_))
         | RuleMatcher::Group { .. } => (false, false),
     };

@@ -163,10 +163,7 @@ impl GroupEditorDialog {
         let parsed = match self.item_kind {
             GroupItemKind::Address => {
                 let mut batch = Vec::new();
-                for token in raw
-                    .split(|ch: char| ch.is_whitespace() || ch == ',' || ch == ';')
-                    .filter(|token| !token.is_empty())
-                {
+                for token in super::address::split_addresses(raw) {
                     match parse_address_item(token, self.subdomains) {
                         Ok(matcher) => batch.push(matcher),
                         Err(message) => {
@@ -321,12 +318,12 @@ fn parse_address_item(token: &str, include_subdomains: bool) -> Result<RuleMatch
         }
         Err(IpCidrError::Invalid) => {}
     }
-    match rosetun_core::parse_domain_input(token) {
-        Ok(DomainMatch::Suffix(suffix)) => Ok(RuleMatcher::Domain(DomainMatch::Suffix(suffix))),
-        Ok(domain) => Ok(RuleMatcher::Domain(rosetun_core::with_subdomains(
+    match rosetun_core::parse_address_input(token) {
+        Ok(RuleMatcher::Domain(domain)) => Ok(RuleMatcher::Domain(rosetun_core::with_subdomains(
             domain,
             include_subdomains,
         ))),
+        Ok(other) => Ok(other),
         Err(error) => Err(capitalize(errors::rule_input(
             crate::i18n::language(),
             &error,

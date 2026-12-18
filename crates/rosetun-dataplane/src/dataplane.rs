@@ -198,6 +198,8 @@ impl Policy for RulePolicy {
     fn decide_with_priority(&self, query: &Query<'_>) -> (Verdict, rosetun_config::FlowPriority) {
         let flow = Flow {
             domain: query.domain,
+            dst_port: Some(query.dst_port),
+            network: Some(query.network),
             ip: query.ip,
             process: None,
         };
@@ -648,6 +650,8 @@ fn close_changed_tcp_connections(
                 domain,
                 ip,
                 process: meta.process.as_deref(),
+                dst_port: Some(meta.port),
+                network: Some(meta.network),
             },
             resolver,
         );

@@ -394,7 +394,7 @@ pub(super) fn rule_icon(matcher: &RuleMatcher) -> Icon {
     match matcher {
         RuleMatcher::Domain(_) => Icon::Globe,
         RuleMatcher::Process(_) => Icon::App,
-        RuleMatcher::IpCidr(_) => Icon::Stack,
+        RuleMatcher::Port { .. } | RuleMatcher::IpCidr(_) => Icon::Stack,
         RuleMatcher::List { .. } => Icon::List,
         RuleMatcher::Group { .. } => Icon::Group,
     }
@@ -1154,6 +1154,9 @@ fn group_drawer(
 
 pub(super) fn caption_text(caption: &RuleCaption) -> String {
     match caption {
+        RuleCaption::Regex => tr!("match-regex"),
+        RuleCaption::Directory => tr!("match-directory"),
+        RuleCaption::Port => tr!("caption-port"),
         RuleCaption::ThisAddress => tr!("caption-this-address"),
         RuleCaption::WithSubdomains => tr!("caption-subdomains"),
         RuleCaption::Keyword => tr!("caption-keyword"),

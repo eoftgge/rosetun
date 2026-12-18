@@ -42,7 +42,10 @@ fn matcher_has_process(matcher: &RuleMatcher) -> bool {
     match matcher {
         RuleMatcher::Process(_) => true,
         RuleMatcher::Group { items, .. } => items.iter().any(matcher_has_process),
-        RuleMatcher::Domain(_) | RuleMatcher::IpCidr(_) | RuleMatcher::List { .. } => false,
+        RuleMatcher::Port { .. }
+        | RuleMatcher::Domain(_)
+        | RuleMatcher::IpCidr(_)
+        | RuleMatcher::List { .. } => false,
     }
 }
 

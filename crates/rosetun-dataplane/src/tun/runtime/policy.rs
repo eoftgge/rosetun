@@ -111,10 +111,17 @@ impl TunnelPolicy {
         };
         let ip = flow.destination.ip();
         let domain = domain.or_else(|| self.dns.domain_for(ip));
-        let (decision, resolved_process) =
-            rules.decide_lazy(domain.as_deref(), Some(ip), self.dns.as_ref(), &mut || {
-                self.process.image(flow, network)
-            });
+        let (decision, resolved_process) = rules.decide_lazy(
+            &Flow {
+                domain: domain.as_deref(),
+                ip: Some(ip),
+                process: None,
+                dst_port: Some(flow.destination.port()),
+                network: Some(network),
+            },
+            self.dns.as_ref(),
+            &mut || self.process.image(flow, network),
+        );
         let priority = decision.priority;
         let verdict = match decision.route {
             Route::Direct => Verdict::Direct,
@@ -161,6 +168,8 @@ impl TunnelPolicy {
                 domain: Some(&domain),
                 ip: Some(ip),
                 process: known_process.as_deref(),
+                dst_port: Some(flow.destination.port()),
+                network: Some(ConnectionNetwork::Udp),
             },
             self.dns.as_ref(),
         );

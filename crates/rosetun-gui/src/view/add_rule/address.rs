@@ -36,7 +36,9 @@ pub(super) fn address_input(
     let accepts_input = dialog.editing.is_none() || dialog.addresses.is_empty();
     let busy = dialog.busy;
     let width = ui.available_width();
+    let pattern = dialog.address_input.starts_with("regex:");
     let output = widgets::ChipsField::new("rule_addresses", &chips, &mut dialog.address_input)
+        .keep_pattern(pattern)
         .hint(&hint)
         .enabled(!busy)
         .accepts_input(accepts_input)

@@ -361,7 +361,7 @@ fn advanced_options_button(
     let label = tr!("section-advanced");
     let button = widgets::outline_button_menu(ui, &label, !dialog.busy);
     let folder_non_default = show_folder
-        && (dialog.match_mode == ProcessMatchMode::Path
+        && (dialog.match_mode != ProcessMatchMode::Name
             || (!dialog.chosen.is_empty() && !dialog.folder_setting_applies()));
     let priority_non_default = show_priority && dialog.priority != FlowPriority::Normal;
     if dialog.temporary_only || folder_non_default || priority_non_default {
@@ -384,36 +384,36 @@ fn advanced_options_button(
                     ui.set_width(ADVANCED_POPOVER_WIDTH);
                     ui.spacing_mut().item_spacing.y = theme::space::XS;
                     if show_folder {
-                        let applies = dialog.chosen.is_empty() || dialog.folder_setting_applies();
-                        let available =
-                            applies && (dialog.chosen.is_empty() || dialog.full_path_available());
-                        let mut this_folder = if applies {
-                            dialog.match_mode == ProcessMatchMode::Path
-                        } else {
-                            true
-                        };
-                        let detail = if !applies {
-                            tr!("match-file-detail")
-                        } else if available {
-                            tr!("full-path-detail")
-                        } else {
-                            tr!("path-unavailable")
-                        };
-                        if widgets::toggle_row(
-                            ui,
-                            tr!("match-this-folder"),
-                            None,
-                            detail,
-                            &mut this_folder,
-                            available && !dialog.busy,
-                        )
-                        .changed()
+                        let selected = if dialog.match_mode == ProcessMatchMode::Name
+                            && !dialog.chosen.is_empty()
+                            && !dialog.folder_setting_applies()
                         {
-                            dialog.set_process_match_mode(if this_folder {
-                                ProcessMatchMode::Path
-                            } else {
-                                ProcessMatchMode::Name
-                            });
+                            ProcessMatchMode::Path
+                        } else {
+                            dialog.match_mode
+                        };
+                        for (mode, label) in [
+                            (ProcessMatchMode::Name, tr!("match-by-name")),
+                            (ProcessMatchMode::Path, tr!("match-this-folder")),
+                            (ProcessMatchMode::Dir, tr!("match-directory")),
+                            (ProcessMatchMode::Regex, tr!("match-regex")),
+                        ] {
+                            let enabled =
+                                mode != ProcessMatchMode::Path || dialog.full_path_available();
+                            if widgets::menu_item(
+                                ui,
+                                widgets::MenuItem {
+                                    label: &label,
+                                    enabled,
+                                    selected: selected == mode,
+                                    danger: false,
+                                    note: None,
+                                },
+                            )
+                            .clicked()
+                            {
+                                dialog.set_process_match_mode(mode);
+                            }
                         }
                         if show_temporary || show_priority {
                             ui.add_space(theme::space::XS);

@@ -387,6 +387,8 @@ fn the_explainer_agrees_with_the_rendered_route() {
                 &request,
                 &lists,
                 &Destination {
+                    dst_port: None,
+                    network: None,
                     domain: input.domain,
                     ip: input.ip.map(|ip| ip.parse().unwrap()),
                     process: input.process,

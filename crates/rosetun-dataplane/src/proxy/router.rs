@@ -150,6 +150,7 @@ impl Router {
             .clone();
         let (verdict, priority) = policy.decide_with_priority(&Query {
             domain: domain.as_deref(),
+            dst_port: target.port,
             ip,
             network,
         });

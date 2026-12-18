@@ -13,6 +13,38 @@ pub(super) fn process_input(
     actions: &mut Vec<Action>,
 ) -> bool {
     let width = ui.available_width();
+    let special = match dialog.match_mode {
+        ProcessMatchMode::Regex => Some((
+            &mut dialog.path_pattern,
+            tr!("match-path-pattern"),
+            tr!("error-rule-regex"),
+        )),
+        ProcessMatchMode::Dir => Some((
+            &mut dialog.directory,
+            tr!("match-directory-hint"),
+            tr!("error-relative-path"),
+        )),
+        _ => None,
+    };
+    if let Some((value, hint, error)) = special {
+        let response = ui
+            .add_enabled_ui(!dialog.busy, |ui| {
+                widgets::search_field(ui, value, &hint, width)
+            })
+            .inner;
+        if dialog.focus_input {
+            response.request_focus();
+            dialog.focus_input = false;
+        }
+        let empty = value.is_empty();
+        let valid = dialog.process_rules().is_some();
+        if !empty && !valid {
+            ui.colored_label(theme::error(), error);
+        } else {
+            destination_note(ui, hint);
+        }
+        return valid;
+    }
     let input = ui
         .add_enabled_ui(!dialog.busy, |ui| {
             widgets::search_field(ui, &mut dialog.process_filter, &tr!("find-app"), width)
@@ -80,7 +112,11 @@ fn process_list(ui: &mut egui::Ui, dialog: &mut AddRuleDialog, actions: &mut Vec
             .or_insert(0_usize) += 1;
     }
     let typed_key = match rosetun_core::parse_process_input(&filter) {
-        Ok(ProcessMatch::Name(name)) if !filter.is_empty() => Some(ProgramKey::of_name(&name)),
+        Ok(ProcessMatch::Name(name))
+            if !filter.is_empty() && dialog.match_mode == ProcessMatchMode::Name =>
+        {
+            Some(ProgramKey::of_name(&name))
+        }
         Ok(ProcessMatch::Path(path)) if !filter.is_empty() => Some(ProgramKey::of_path(&path)),
         _ => None,
     };

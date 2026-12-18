@@ -8,6 +8,10 @@ use crate::DomainMatch;
 pub enum RuleInputError {
     #[error("enter a domain such as example.com or *.example.com")]
     InvalidDomain,
+    #[error("invalid regular expression")]
+    InvalidRegex,
+    #[error("invalid destination port or range")]
+    InvalidPort,
     #[error("this is an IP address, not a domain")]
     IpAddress,
     #[error("enter a full domain such as example.com; use *.label for a top-level domain")]

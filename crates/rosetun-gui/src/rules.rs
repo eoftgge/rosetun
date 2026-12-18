@@ -93,9 +93,12 @@ pub(crate) fn editable(matcher: &RuleMatcher) -> bool {
     matches!(
         matcher,
         RuleMatcher::Domain(
-            rosetun_config::DomainMatch::Exact(_) | rosetun_config::DomainMatch::Suffix(_)
+            rosetun_config::DomainMatch::Regex(_)
+                | rosetun_config::DomainMatch::Exact(_)
+                | rosetun_config::DomainMatch::Suffix(_)
         ) | RuleMatcher::Process(_)
             | RuleMatcher::List { .. }
+            | RuleMatcher::Port { .. }
             | RuleMatcher::IpCidr(_)
             | RuleMatcher::Group { .. }
     )
@@ -115,6 +118,8 @@ pub(crate) enum ProcessMatchMode {
     #[default]
     Name,
     Path,
+    Dir,
+    Regex,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -151,6 +156,9 @@ pub(crate) enum RuleCaption {
     WithSubdomains,
     Keyword,
     AnyFolder,
+    Regex,
+    Directory,
+    Port,
     /// The full path of a process rule.
     Path(String),
     Addresses,
@@ -199,6 +207,12 @@ pub(crate) fn rule_lines(matcher: &RuleMatcher) -> (String, RuleCaption) {
                 .to_owned();
             (name, RuleCaption::Path(value))
         }
+        RuleMatcher::Port { .. } => (value, RuleCaption::Port),
+        RuleMatcher::Domain(rosetun_config::DomainMatch::Regex(s))
+        | RuleMatcher::Process(ProcessMatch::PathRegex(s)) => (s.clone(), RuleCaption::Regex),
+        RuleMatcher::Process(ProcessMatch::Dir(dir)) => {
+            (dir.display().to_string(), RuleCaption::Directory)
+        }
         RuleMatcher::IpCidr(_) => (value, RuleCaption::Addresses),
         RuleMatcher::List { .. } => (value, RuleCaption::List),
         RuleMatcher::Group { name, items } => (
@@ -228,7 +242,9 @@ fn kind(rule: &Rule) -> TypeFilter {
     match &rule.matcher {
         RuleMatcher::Domain(_) => TypeFilter::Domains,
         RuleMatcher::Process(_) => TypeFilter::Processes,
-        RuleMatcher::IpCidr(_) | RuleMatcher::List { .. } => TypeFilter::Other,
+        RuleMatcher::Port { .. } | RuleMatcher::IpCidr(_) | RuleMatcher::List { .. } => {
+            TypeFilter::Other
+        }
         RuleMatcher::Group { items, .. } => {
             if !items.is_empty()
                 && items

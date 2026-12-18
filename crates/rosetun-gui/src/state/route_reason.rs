@@ -222,8 +222,14 @@ impl State {
             RuleMatcher::Domain(DomainMatch::Keyword(_)) => {
                 tr!("connections-why-keyword", word = value)
             }
-            RuleMatcher::Domain(DomainMatch::Exact(_))
-            | RuleMatcher::Process(ProcessMatch::Name(_) | ProcessMatch::Path(_))
+            RuleMatcher::Port { .. }
+            | RuleMatcher::Domain(DomainMatch::Regex(_) | DomainMatch::Exact(_))
+            | RuleMatcher::Process(
+                ProcessMatch::Dir(_)
+                | ProcessMatch::PathRegex(_)
+                | ProcessMatch::Name(_)
+                | ProcessMatch::Path(_),
+            )
             | RuleMatcher::IpCidr(_)
             | RuleMatcher::List { .. }
             | RuleMatcher::Group { .. } => value,

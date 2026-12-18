@@ -28,6 +28,8 @@ pub struct Destination<'a> {
     /// The site name, when the engine saw one.
     pub domain: Option<&'a str>,
     pub ip: Option<IpAddr>,
+    pub dst_port: Option<u16>,
+    pub network: Option<rosetun_config::ConnectionNetwork>,
     /// The program's full path.
     pub process: Option<&'a str>,
 }
@@ -49,11 +51,15 @@ impl<'a> Destination<'a> {
             Ok(ip) => Self {
                 domain: None,
                 ip: Some(ip),
+                dst_port: Some(connection.port),
+                network: Some(connection.network),
                 process,
             },
             Err(_) => Self {
                 domain: Some(&connection.host),
                 ip: connection.ip.as_deref().and_then(|ip| ip.parse().ok()),
+                dst_port: Some(connection.port),
+                network: Some(connection.network),
                 process,
             },
         }
@@ -178,7 +184,9 @@ impl SessionLists {
                 address: rules
                     .iter()
                     .any(|rule| rule.cidrs.iter().any(|cidr| cidr.reaches_public())),
-                path: rules.iter().any(|rule| rule.paths.is_some()),
+                path: rules
+                    .iter()
+                    .any(|rule| rule.paths.is_some() || !rule.path_regexes.is_empty()),
             },
             _ => ListNeeds::default(),
         }
@@ -233,6 +241,8 @@ pub fn explain(
         domain: domain.as_deref(),
         ip: destination.ip,
         process: destination.process,
+        dst_port: destination.dst_port,
+        network: destination.network,
     };
     // The engine sends the computer's own segment direct before the user's
     // rules. Its connected networks are known to the service only, but their
@@ -354,6 +364,8 @@ struct Target<'a> {
     domain: Option<&'a str>,
     ip: Option<IpAddr>,
     process: Option<&'a str>,
+    dst_port: Option<u16>,
+    network: Option<rosetun_config::ConnectionNetwork>,
 }
 
 fn matches_rule(matcher: &RuleMatcher, target: &Target<'_>) -> bool {
@@ -370,6 +382,25 @@ fn matches_rule(matcher: &RuleMatcher, target: &Target<'_>) -> bool {
             .is_some_and(|path| ends_with_program(path, name)),
         RuleMatcher::Process(ProcessMatch::Path(path)) => {
             target.process == Some(path.to_string_lossy().as_ref())
+        }
+        RuleMatcher::Domain(DomainMatch::Regex(s)) => target
+            .domain
+            .is_some_and(|d| rosetun_config::compile_rule_regex(s).is_some_and(|r| r.is_match(d))),
+        RuleMatcher::Process(ProcessMatch::PathRegex(s)) => target
+            .process
+            .is_some_and(|p| rosetun_config::compile_rule_regex(s).is_some_and(|r| r.is_match(p))),
+        RuleMatcher::Process(ProcessMatch::Dir(dir)) => target
+            .process
+            .is_some_and(|p| rosetun_config::process_in_directory(dir, p)),
+        RuleMatcher::Port {
+            network,
+            start,
+            end,
+        } => {
+            network.matches(target.network)
+                && target
+                    .dst_port
+                    .is_some_and(|p| (*start..=*end).contains(&p))
         }
         RuleMatcher::IpCidr(cidr) => Cidr::parse(cidr)
             .zip(target.ip)
@@ -497,6 +528,10 @@ struct SourceRule {
     cidrs: Vec<Cidr>,
     names: Option<HashSet<String>>,
     paths: Option<HashSet<String>>,
+    ports: Vec<(u16, u16)>,
+    networks: Vec<rosetun_config::ConnectionNetwork>,
+    invert: bool,
+    path_regexes: Vec<Regex>,
 }
 
 impl SourceRule {
@@ -509,6 +544,34 @@ impl SourceRule {
     }
 
     fn matches(&self, target: &Target<'_>) -> bool {
+        if (!self.ports.is_empty() && target.dst_port.is_none())
+            || (!self.networks.is_empty() && target.network.is_none())
+        {
+            return false;
+        }
+        self.invert != self.matches_conditions(target)
+    }
+
+    fn matches_conditions(&self, target: &Target<'_>) -> bool {
+        if !self.ports.is_empty()
+            && !self
+                .ports
+                .iter()
+                .any(|&(a, b)| target.dst_port.is_some_and(|p| (a..=b).contains(&p)))
+        {
+            return false;
+        }
+        if !self.networks.is_empty() && !target.network.is_some_and(|n| self.networks.contains(&n))
+        {
+            return false;
+        }
+        if !self.path_regexes.is_empty()
+            && !target
+                .process
+                .is_some_and(|p| self.path_regexes.iter().any(|r| r.is_match(p)))
+        {
+            return false;
+        }
         let address = !self.has_address()
             || target.domain.is_some_and(|domain| {
                 self.domains.contains(domain)
@@ -547,18 +610,63 @@ fn parse_source(bytes: &[u8]) -> Option<Vec<SourceRule>> {
         .map(|rule| {
             let mut parsed = SourceRule::default();
             for (key, values) in rule.as_object()? {
-                let values = values
-                    .as_array()?
+                if key == "invert" {
+                    parsed.invert = values.as_bool()?;
+                    continue;
+                }
+                if key == "type" && values == "default" {
+                    continue;
+                }
+                let items = values
+                    .as_array()
+                    .map_or_else(|| std::slice::from_ref(values), Vec::as_slice);
+                if items.is_empty() {
+                    return None;
+                }
+                if key == "port" {
+                    for item in items {
+                        let p = u16::try_from(item.as_u64()?).ok()?;
+                        if p == 0 {
+                            return None;
+                        }
+                        parsed.ports.push((p, p));
+                    }
+                    continue;
+                }
+                let values = items
                     .iter()
                     .map(|value| value.as_str().map(str::to_owned))
                     .collect::<Option<Vec<_>>>()?;
                 match key.as_str() {
+                    "network" => {
+                        for s in values {
+                            parsed.networks.push(match s.as_str() {
+                                "tcp" => rosetun_config::ConnectionNetwork::Tcp,
+                                "udp" => rosetun_config::ConnectionNetwork::Udp,
+                                _ => return None,
+                            });
+                        }
+                    }
+                    "port_range" => {
+                        for s in values {
+                            parsed.ports.push(rosetun_config::parse_port_range(&s)?);
+                        }
+                    }
+                    "process_path_regex" => {
+                        for s in values {
+                            parsed
+                                .path_regexes
+                                .push(rosetun_config::compile_rule_regex(&s)?);
+                        }
+                    }
                     "domain" => parsed.domains.extend(values),
                     "domain_suffix" => parsed.suffixes.extend(values),
                     "domain_keyword" => parsed.keywords.extend(values),
                     "domain_regex" => {
                         for value in values {
-                            parsed.regexes.push(Regex::new(&value).ok()?);
+                            parsed
+                                .regexes
+                                .push(rosetun_config::compile_rule_regex(&value)?);
                         }
                     }
                     "ip_cidr" => {

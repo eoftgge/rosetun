@@ -116,7 +116,8 @@ pub(crate) struct AddRuleDialog {
     pub(crate) processes: Vec<ProcessGroup>,
     /// The programs ticked in the list, in the order they were ticked.
     pub(crate) chosen: Vec<ChosenProgram>,
-    /// "Any folder" or "Only this folder", one for every chosen program.
+    pub(crate) directory: String,
+    pub(crate) path_pattern: String,
     pub(crate) match_mode: ProcessMatchMode,
     #[cfg(windows)]
     pub(crate) browsing: bool,
@@ -155,6 +156,8 @@ impl AddRuleDialog {
             processes: Vec::new(),
             chosen: Vec::new(),
             match_mode: ProcessMatchMode::Name,
+            directory: String::new(),
+            path_pattern: String::new(),
             #[cfg(windows)]
             browsing: false,
             load_request: None,
@@ -196,20 +199,30 @@ impl AddRuleDialog {
                 dialog.list = Some(list.clone());
                 dialog.selected_categories = category.iter().cloned().collect();
             }
+            RuleMatcher::Port { .. } => {
+                dialog.kind = RuleInputKind::Address;
+                dialog.addresses = vec![AddressChip::new(&rosetun_core::rule_value_text(matcher))];
+            }
+            RuleMatcher::Process(ProcessMatch::Dir(dir)) => {
+                dialog.match_mode = ProcessMatchMode::Dir;
+                dialog.directory = dir.display().to_string();
+            }
+            RuleMatcher::Process(ProcessMatch::PathRegex(s)) => {
+                dialog.match_mode = ProcessMatchMode::Regex;
+                dialog.path_pattern = s.clone();
+            }
             RuleMatcher::IpCidr(cidr) => {
                 dialog.kind = RuleInputKind::Address;
                 dialog.addresses = vec![AddressChip::new(cidr)];
             }
-            RuleMatcher::Process(process) => {
-                dialog.chosen = vec![match process {
-                    ProcessMatch::Name(name) => ChosenProgram::named(name.clone()),
-                    ProcessMatch::Path(path) => {
-                        dialog.match_mode = ProcessMatchMode::Path;
-                        ChosenProgram {
-                            fixed_path: false,
-                            ..ChosenProgram::file(path.clone())
-                        }
-                    }
+            RuleMatcher::Process(ProcessMatch::Name(name)) => {
+                dialog.chosen = vec![ChosenProgram::named(name.clone())];
+            }
+            RuleMatcher::Process(ProcessMatch::Path(path)) => {
+                dialog.match_mode = ProcessMatchMode::Path;
+                dialog.chosen = vec![ChosenProgram {
+                    fixed_path: false,
+                    ..ChosenProgram::file(path.clone())
                 }];
             }
             _ => return None,
@@ -386,6 +399,7 @@ impl AddRuleDialog {
     #[cfg(test)]
     pub(crate) fn tick_program(&mut self, text: &str) {
         let program = match rosetun_core::parse_process_input(text).unwrap() {
+            ProcessMatch::Dir(_) | ProcessMatch::PathRegex(_) => panic!("expected a program"),
             ProcessMatch::Name(name) => ChosenProgram::named(name),
             ProcessMatch::Path(path) => ChosenProgram::file(path),
         };
@@ -466,7 +480,7 @@ impl AddRuleDialog {
         let program = match rosetun_core::parse_process_input(self.process_filter.trim()) {
             Ok(ProcessMatch::Name(name)) => ChosenProgram::named(name),
             Ok(ProcessMatch::Path(path)) => ChosenProgram::file(path),
-            Err(_) => return,
+            _ => return,
         };
         self.toggle_program(program);
     }
@@ -504,6 +518,16 @@ impl AddRuleDialog {
     /// The rules the chosen programs make, each once, or `None` while none is chosen, one is
     /// not a valid program, or there are more than one dialog adds.
     pub(crate) fn process_rules(&self) -> Option<Vec<RuleMatcher>> {
+        let special = match self.match_mode {
+            ProcessMatchMode::Dir => Some(format!("dir:{}", self.directory)),
+            ProcessMatchMode::Regex => Some(format!("regex:{}", self.path_pattern)),
+            _ => None,
+        };
+        if let Some(input) = special {
+            return Some(vec![RuleMatcher::Process(
+                rosetun_core::parse_process_input(&input).ok()?,
+            )]);
+        }
         if self.chosen.is_empty() || self.too_many_programs() {
             return None;
         }
@@ -556,8 +580,33 @@ impl AddRuleDialog {
         if mode == ProcessMatchMode::Path && !self.full_path_available() {
             return;
         }
+        if mode == ProcessMatchMode::Dir
+            && self.directory.is_empty()
+            && let [program] = self.chosen.as_slice()
+            && let Some(dir) = program.path.as_deref().and_then(Path::parent)
+        {
+            self.directory = dir.display().to_string();
+        }
+        if mode == ProcessMatchMode::Name {
+            for program in &mut self.chosen {
+                program.fixed_path = false;
+            }
+        }
         self.match_mode = mode;
         self.error = None;
+    }
+}
+
+#[test]
+fn editing_extended_process_conditions_preserves_the_matcher() {
+    for matcher in [
+        RuleMatcher::Process(ProcessMatch::Dir("/opt/apps".into())),
+        RuleMatcher::Process(ProcessMatch::PathRegex("app[.]exe$".into())),
+    ] {
+        let dialog = AddRuleDialog::new(RuleSetId::new("set"))
+            .with_matcher(&matcher)
+            .unwrap();
+        assert_eq!(dialog.process_rules(), Some(vec![matcher]));
     }
 }
 

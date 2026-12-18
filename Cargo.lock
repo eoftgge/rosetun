@@ -3019,6 +3019,7 @@ dependencies = [
 name = "rosetun-config"
 version = "1.0.0"
 dependencies = [
+ "regex-automata",
  "rosetun-i18n",
  "serde",
  "serde_json",

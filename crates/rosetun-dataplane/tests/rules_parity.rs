@@ -402,6 +402,8 @@ fn rule_engine_matches_core_explain_across_full_rule_and_destination_table() {
                     &request,
                     &session_lists,
                     &Destination {
+                        dst_port: None,
+                        network: None,
                         domain,
                         ip,
                         process,
@@ -409,6 +411,8 @@ fn rule_engine_matches_core_explain_across_full_rule_and_destination_table() {
                 );
                 let actual = engine.decide(
                     &Flow {
+                        dst_port: None,
+                        network: None,
                         domain,
                         ip,
                         process,
@@ -424,6 +428,57 @@ fn rule_engine_matches_core_explain_across_full_rule_and_destination_table() {
                 );
             }
         }
+    }
+}
+
+#[test]
+fn extended_matchers_agree_with_explain() {
+    let dir = if cfg!(windows) {
+        "C:/Apps"
+    } else {
+        "/opt/apps"
+    };
+    let path = format!("{dir}/bin/app.exe");
+    for matcher in [
+        RuleMatcher::Domain(DomainMatch::Regex("^api[.]".into())),
+        RuleMatcher::Process(ProcessMatch::PathRegex("app[.]exe$".into())),
+        RuleMatcher::Process(ProcessMatch::Dir(dir.into())),
+        RuleMatcher::Port {
+            network: rosetun_config::PortNetwork::Tcp,
+            start: 440,
+            end: 443,
+        },
+    ] {
+        let request = build_request(
+            vec![rule("extended", matcher, RuleTarget::Block)],
+            vec![],
+            RuleTarget::Proxy,
+            vec![],
+            false,
+            false,
+        );
+        let engine = RuleEngine::compile(&plan_from_request(&request, vec![])).unwrap();
+        let flow = Flow {
+            domain: Some("API.example.com"),
+            ip: None,
+            process: Some(&path),
+            network: Some(rosetun_config::ConnectionNetwork::Tcp),
+            dst_port: Some(443),
+        };
+        let dest = Destination {
+            domain: flow.domain,
+            ip: flow.ip,
+            process: flow.process,
+            network: flow.network,
+            dst_port: flow.dst_port,
+        };
+        let actual = engine.decide(&flow, &FailingResolver);
+        assert_eq!(actual.route, Route::Block);
+        assert_agrees(
+            &actual,
+            &explain(&request, &SessionLists::default(), &dest),
+            "extended",
+        );
     }
 }
 
@@ -452,6 +507,8 @@ fn unexpanded_group_matcher_is_skipped_like_core_explain() {
 
     let engine = RuleEngine::compile(&plan_from_request(&request, vec![])).unwrap();
     let dest = Destination {
+        dst_port: None,
+        network: None,
         domain: Some("example.com"),
         ip: None,
         process: None,
@@ -459,6 +516,8 @@ fn unexpanded_group_matcher_is_skipped_like_core_explain() {
     let core = explain(&request, &SessionLists::default(), &dest);
     let actual = engine.decide(
         &Flow {
+            dst_port: None,
+            network: None,
             domain: dest.domain,
             ip: dest.ip,
             process: dest.process,
