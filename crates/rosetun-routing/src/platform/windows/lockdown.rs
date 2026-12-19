@@ -1,9 +1,8 @@
 //! Lockdown: a persistent provider, sublayer and filters that BFE restores at
 //! every start, so the machine stays blocked outside the tunnel while
 //! disconnected, after a service crash and across reboots. Written in a
-//! standard (non-dynamic) session. The choices here were tested in a Hyper-V
-//! guest with `tools/vm/windows/Invoke-LockdownProbe.ps1` and are checked by
-//! `tools/vm/windows/Invoke-LockdownMatrix.ps1`.
+//! standard (non-dynamic) session. Validate persistent filter behavior on a
+//! Windows guest; unit tests cannot qualify it.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};

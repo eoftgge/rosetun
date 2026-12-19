@@ -211,7 +211,6 @@ python3 -B -m tools.vm.matrix report saved/report.json --plan plan.json
 - Cleanup must be `PASS`; a successful execution never overrides failed or missing cleanup.
 - **Release acceptance is never granted:** security-invariant verification stays `UNVERIFIED` and
   `acceptance.release` is always `false`.
-- `tests/test_matrix.py` maintains full regression correspondence with `Test-LinuxHarness.ps1`
-  (complete/partial reports, missing/unfinished status, foreign run/boot IDs, L4 boot-chain cases,
+- `tests/test_matrix.py` covers complete/partial reports, missing/unfinished status, foreign run/boot IDs, L4 boot-chain cases,
   dropped/duplicate/unknown/relabelled rows, lying summaries, cleanup/schema errors, strict JSON,
-  and CLI exit codes).
+  and CLI exit codes.

@@ -8,7 +8,7 @@ lab's addresses and imports the lab's CA through the agent (the image stays as i
 starts the runner once, and then only reads the runner's status file until it says it has finished: the runner is
 autonomous (`tools/vm/windows/guest/run-windows-list.ps1`), so a lost agent session costs a new session, not the run.
 
-The eleven checks are those of `Invoke-ListMatrix.ps1` with the same ids; the runner opens two windows on the wire:
+The eleven checks use the ids in `tools/vm/windows/list-checks.json`; the runner opens two windows on the wire:
 
 * `baseline`, before the session: the two direct probes (a request to the lab's target and a question to its resolver,
   from the physical address). It is **listed, not judged**, as the rest of stage 9d is: what a Windows guest says before a

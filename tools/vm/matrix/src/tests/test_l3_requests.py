@@ -13,17 +13,10 @@ from tools.vm.matrix import REPOSITORY_ROOT
 from tools.vm.matrix import l3_requests as req
 
 ROOT = REPOSITORY_ROOT
-PSM1 = ROOT / 'tools/vm/linux/RosetunLinuxVm.psm1'
-OWNER = ROOT / 'tools/vm/windows/request-local.json'
-# Fields the PowerShell functions add to the template; everything else must
+# Fields the request builders add to the template; everything else must
 # already exist in it.
 ADDED = {'settings.allow_lan', 'settings.private_networks', 'settings.auto_reconnect', 'settings.verbose_log_until',
          'rule_set.rules[].matcher.process', 'rule_set.rules[].matcher.process.name'}
-# Value-bearing paths of the owner's request; none of their values may be reused.
-VALUE_PATHS = ('selection.subscription', 'selection.node', 'node.id', 'node.name', 'node.server',
-               'node.outbound.shadowsocks.password', 'settings.dns.server',
-               'settings.dns.server_name', 'settings.tun.ipv4',
-               'rule_set.rules[].matcher.domain.exact')
 
 
 def paths(value, prefix=''):
@@ -74,20 +67,6 @@ class RequestTests(unittest.TestCase):
     def test_exactly_the_six_files_in_the_order_the_job_uses(self):
         self.assertEqual(['request-kill-switch.json', 'request-lan.json', 'request-lan-private.json',
                           'request-dns-lock.json', 'request-program-direct.json', 'request-program-proxy.json'], list(self.files))
-
-    def test_variants_equal_the_tables_of_the_powershell_functions(self):
-        text = PSM1.read_text(encoding='utf-8')
-        found = dict(re.findall(r"'(request-[a-z-]+\.json)'\s*=\s*@\{([^}]*)\}", text))
-        connect = {n: v for n, v in found.items() if 'kill_switch' in v and 'allow_lan' in v}
-        program = {n: v for n, v in found.items() if 'default_target' in v}
-        parsed = {n: tuple(v == '$true' for v in re.findall(r'=\s*(\$true|\$false)', body))
-                  for n, body in connect.items()}
-        self.assertEqual(req.CONNECT, parsed)
-        parsed = {n: tuple(re.findall(r"=\s*'([a-z]+)'", body)) for n, body in program.items()}
-        self.assertEqual(req.PROGRAM, parsed)
-        self.assertIn('4102444800', text)
-        self.assertEqual(4102444800, req.VERBOSE_LOG_UNTIL)
-        self.assertIn("name = 'curl'", text)
 
     def test_connect_requests_differ_exactly_by_the_powershell_settings(self):
         r = self.requests
@@ -162,17 +141,6 @@ class RequestTests(unittest.TestCase):
         every = set().union(*(paths(r) for r in self.requests.values()))
         self.assertEqual(ADDED - {'rule_set.rules[].matcher.process', 'rule_set.rules[].matcher.process.name'},
                          {p for p in every - known if not p.startswith('rule_set')})
-
-    def test_template_has_the_structure_of_the_owner_request_and_none_of_its_values(self):
-        if not OWNER.is_file():
-            self.skipTest('the owner request fixture is not in this checkout')
-        owner = json.loads(OWNER.read_bytes())
-        self.assertEqual(paths(owner), paths(req.template()))
-        taken = {v for p, v in leaves(owner) if p in VALUE_PATHS}
-        self.assertTrue(taken)
-        for request in self.requests.values():
-            self.assertFalse(taken & {v for _, v in leaves(request)})
-        self.assertFalse(taken & {v for _, v in leaves(req.template())})
 
     ORDINARY = {
         ('192.0.2.1', 8388): {
@@ -253,14 +221,7 @@ class ProxyRequestTests(unittest.TestCase):
         script = (ROOT / 'tools/vm/linux/guest/run-proxy.sh').read_text(encoding='utf-8')
         self.assertEqual(set(req.PROXY_NAMES), set(re.findall(r'request-[a-z-]+\.json', script)))
 
-    def test_variants_and_port_equal_the_powershell_function(self):
-        text = PSM1.read_text(encoding='utf-8')
-        body = re.search(r'function New-RosetunLinuxProxyRequests \{(.*?)\n\}', text, re.S).group(1)
-        found = dict(re.findall(r"'(request-proxy[a-z-]*\.json)'\s*=\s*@\{([^}]*)\}", body))
-        parsed = {n: tuple(v == '$true' for v in re.findall(r'=\s*(\$true|\$false)', v)) for n, v in found.items()}
-        self.assertEqual(req.PROXY, parsed)
-        self.assertIn('$ProxyPort = 10808', body)
-        self.assertIn("connection_mode -NotePropertyValue 'system_proxy'", body)
+    def test_proxy_port_matches_guest_script(self):
         script = (ROOT / 'tools/vm/linux/guest/run-proxy.sh').read_text(encoding='utf-8')
         self.assertIn(f'\nPROXY_PORT={req.PROXY_PORT}\n', script)
 

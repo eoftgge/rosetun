@@ -1,6 +1,6 @@
 # The List rule-set matrix as an autonomous runner of the QEMU lab (stage 10a). Windows PowerShell 5.1, as SYSTEM.
 #
-# The same eleven checks as Invoke-ListMatrix.ps1, with the same ids, against the lab's targets: the controller names
+# The eleven checks from list-checks.json run against the lab's targets: the controller names
 # them in plan.json, copies nothing but starts this script and reads status.json while it runs. The guest has no network
 # but the lab's wire, so the Rosetun binaries and the pinned sing-box came on a read-only medium, and the script checks
 # their hashes before it uses them. It marks the two windows the observer judges (`baseline`, before the session, and

@@ -95,8 +95,8 @@ All eight Windows lab matrices (Stages 10a–10f) share one controller and guest
 - **Command / config:** `run windows-list`, `execution.windows.v3`,
   [execution-windows-list.example.toml](../configs/execution-windows-list.example.toml), summary
   `rosetun.matrix.windows-list-summary.v1`.
-- **Catalog / runner:** `tools/vm/windows/list-checks.json` (11 checks, same IDs as Hyper-V
-  `Invoke-ListMatrix.ps1`), `guest/run-windows-list.ps1`, lab image `lab-v5m`.
+- **Catalog / runner:** `tools/vm/windows/list-checks.json` (11 checks),
+  `guest/run-windows-list.ps1`, lab image `lab-v5m`.
 - **Windows:** `baseline` (listed + confirms direct HTTPS/DNS) and `session` (judged `EXPECTED`:
   tunnel frames + exactly 1 direct TCP flow for `binary.direct`, zero extra unexpected frames).
   Artifacts are also assessed through the `windows_list` adapter.
@@ -166,8 +166,8 @@ Both suites require lab image `lab-v5n` (`lan_fixtures = true` + `lab-action-req
 - **Command / config:** `run windows-upgrade`, `execution.windows.v8`,
   [execution-windows-upgrade.example.toml](../configs/execution-windows-upgrade.example.toml) (pins two
   distinct Inno Setup installers for the same AppId + checkout recovery CLI/helper).
-- **Catalog / runner:** `tools/vm/windows/upgrade-checks.json` (45 checks ported from
-  `Invoke-UpgradeMatrix.ps1`), `guest/run-windows-upgrade.ps1`, lab image `lab-v5n`.
+- **Catalog / runner:** `tools/vm/windows/upgrade-checks.json` (45 checks),
+  `guest/run-windows-upgrade.ps1`, lab image `lab-v5n`.
 - **Windows (6):** `baseline`, `recovery`, plus 4 judged scenario windows: `lockdown` (`NONE`),
   `kill-switch` (`NONE`, verifies upgrade-hold provider `496d09fa-1d9a-451b-871f-35ba72197795`
   placed and removed on reconnect), `no-kill-switch` (`EXPECTED`: 1 direct HTTPS flow), and `broken`
@@ -222,19 +222,18 @@ All eight Windows lab suites passed consecutive clean developer runs on Debian 1
 
 ## Windows List artifacts
 
-Opt-in structured artifact recording is supported by
-[../../windows/Invoke-ListMatrix.ps1](../../windows/Invoke-ListMatrix.ps1) via
-`-ResultDirectory <new-directory>` (without it, legacy table/exit behavior is unchanged). It also
-supplies the assessment format shared with `windows-list`.
+The `windows-list` suite uses the following assessment format. The retained
+[`RosetunListResults.psm1`](../../windows/RosetunListResults.psm1) recorder is covered by an
+offline synthetic producer.
 
 ```powershell
-.\tools\vm\windows\Invoke-ListMatrix.ps1 -SingBoxPath .\tools\sing-box.exe -RequestPath .\tools\vm\windows\request-local.json -ResultDirectory .\target\list-run-001
-python -B -m tools.vm.matrix report target/list-run-001/report.json --plan target/list-run-001/plan.json
+pwsh -NoProfile -File tools/vm/windows/tests/Test-RosetunListResults.ps1 -Directory target/synthetic-list-001
+python -B -m tools.vm.matrix report target/synthetic-list-001/report.json --plan target/synthetic-list-001/plan.json
 ```
 
 The target directory must not exist; relative paths resolve against the current PowerShell location.
-The recorder generates a GUID `run_id`, captures the Hyper-V VM GUID and initial UTC boot time, and
-writes `plan.json` before modifying the guest. Credentials, request bodies, node configs, and raw
+The recorder generates a GUID `run_id`, accepts the VM and boot identifiers from its caller, and
+writes `plan.json` before recording events. Credentials, request bodies, node configs, and raw
 exception text are never written.
 
 | File | Contract |
@@ -258,12 +257,11 @@ exception text are never written.
   ```powershell
   python -B -m tools.vm.matrix plan windows-list --config tools/vm/matrix/configs/example.toml --profile exploratory
   pwsh -NoProfile -File tools/vm/windows/tests/Test-RosetunListResults.ps1 -Directory target/synthetic-list-001
-  pwsh -NoProfile -File tools/vm/windows/tests/Test-RosetunListCleanup.ps1
   ```
 
 ### Structured Windows Proxy contract
 
-`Invoke-ProxyMatrix.ps1 -ResultDirectory <new-directory>` records structured results under schemas
+The Windows Proxy assessment supports structured results under schemas
 `rosetun.windows-proxy.plan.v1`, `event.v1`, `report.v1`, and `status.v1` (46 assertions in
 execution order, parameters `use_host_node`, `keep_node`, `proxy_port`).
 
@@ -271,18 +269,13 @@ execution order, parameters `use_host_node`, `keep_node`, `proxy_port`).
 python -B -m tools.vm.matrix plan windows-proxy --config tools/vm/matrix/configs/example.toml --profile exploratory
 python -B -m tools.vm.matrix plan windows-proxy --without-host-node --config tools/vm/matrix/configs/example.toml --profile exploratory
 python -B -m tools.vm.matrix report target/proxy-with-node/report.json --plan target/proxy-with-node/plan.json
-pwsh -NoProfile -File tools/vm/windows/tests/Test-RosetunProxyFinalization.ps1 -Directory target/synthetic-proxy-finalize-001
 ```
 
-- **Coverage:** with `-UseHostNode`, both `sharing.*.server` assertions are required; without it
+- **Coverage:** with `use_host_node`, both `sharing.*.server` assertions are required; without it
   they record `SKIP` (`host-node-disabled`) and exploratory acceptance reports `selected-variant`
   coverage. Observed `FAIL` in either `report.json` or `events.jsonl` survives corruption or missing
   completion.
 - **Cleanup components:** reports `node`, `lan`, `watch`, `listener`, `connection`, `lockdown`,
   `desktop`, and `files` separately (`ERROR` > `UNVERIFIED` > `PASS`; `NOT_CREATED` when unacquired;
-  `RETAINED` allowed only for owned `node` with `-KeepNode`). See
-  [../../windows/README.md#structured-windows-proxy-results](../../windows/README.md#structured-windows-proxy-results).
-- **WFP XML reader:** Lockdown cleanup verifies CLI off-status and absence of Lockdown objects in
-  parsed `netsh wfp show state` XML (`<wfpstate>`, optionally followed by an empty
-  `<firewallState><dynamicKeywordAddresses/></firewallState>` trailer, DTDs disabled). Any unknown
-  or populated trailer, duplicate root, or malformed XML remains `UNVERIFIED`.
+  `RETAINED` allowed only for owned `node` with `keep_node`). Assessment is implemented in
+  [`windows_proxy.py`](../src/windows_proxy.py).

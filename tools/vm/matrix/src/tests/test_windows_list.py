@@ -85,12 +85,6 @@ class WindowsListTests(unittest.TestCase):
                 self.assertEqual(plan['catalog_digest'], digest(rows))
                 self.assertTrue(self.judge()['acceptance']['accepted'])
 
-    def test_autonomous_matrix_cleanup_aggregation(self):
-        result = subprocess.run(['pwsh', '-NoProfile', '-File',
-                                 str(ROOT / 'tools/vm/windows/tests/Test-RosetunListCleanup.ps1')],
-                                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-
     def test_relative_paths_use_powershell_location(self):
         script = ROOT / 'tools/vm/windows/tests/Test-RosetunListPaths.ps1'
         for executable in ('pwsh', 'powershell'):
@@ -217,12 +211,6 @@ class WindowsPlanTests(unittest.TestCase):
         for validator in (validate_plan, validate_foundation_plan):
             with self.assertRaisesRegex(ValueError, 'plan.v1 has no catalog digest'):
                 validator(plan)
-
-    def test_source_has_each_catalog_id_once_in_order(self):
-        import re
-        source = (ROOT / 'tools/vm/windows/Invoke-ListMatrix.ps1').read_text()
-        ids = re.findall(r"Test-Step '[^']+' '[^']+' -Id '([^']+)'", source)
-        self.assertEqual(ids, [r['id'] for r in make_plan('test', {'mode': 'exploratory'})['catalog']])
 
     def test_invalid_windows_plan_fields_and_identity_types(self):
         plan = make_plan('test', {'mode': 'exploratory'})

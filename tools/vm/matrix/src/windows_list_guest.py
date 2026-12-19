@@ -6,8 +6,8 @@ rewrites whole after every step. Everything the runner needs to know is in `plan
 constants and the run's identifiers, so the guest declares nothing: the names, the addresses, the markers, the hashes
 of the files it may run and the configuration of the matrix are the controller's.
 
-The eleven checks are those of `Invoke-ListMatrix.ps1`, with the same ids. What the Hyper-V matrix asks of the Internet
-it asks here of the lab (see `NAMES` and the README of the stage).
+The eleven checks use the ids in `tools/vm/windows/list-checks.json` and address the lab's targets
+(see `NAMES` and the README of the stage).
 """
 
 import base64
@@ -52,9 +52,9 @@ class RunnerAnswerError(ValueError):
 
 
 def config_document(node_port):
-    """The configuration of the matrix, as `Invoke-ListMatrix.ps1` writes it: the lab's node, one rule on one list.
+    """The configuration of the matrix: the lab's node, one rule on one list.
 
-    Version 3 of the format, as the Hyper-V matrix writes it, so that the same migration reads it; the list's size and
+    Version 3 of the format exercises the existing migration; the list's size and
     hash are the guest's to fill in once it has written the file. Documentation addresses only.
     """
     template = l3_requests.template()

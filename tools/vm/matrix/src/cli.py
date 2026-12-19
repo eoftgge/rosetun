@@ -22,7 +22,7 @@ from .resources import ArchiveRefused, archive_run, inspect_runs, recovery_plan
 
 
 def doctor() -> dict[str, Any]:
-    paths = list(SUITES.values()) + ["RosetunLinuxVm.psm1", "tests/Test-LinuxHarness.ps1"]
+    paths = list(SUITES.values())
     paths += [f"guest/run-{name}.sh" for name in ("l2", "l3", "l4", "l5", "proxy")]
     files = {path: (LINUX_ROOT / path).is_file() for path in paths}
     supported = sys.version_info >= (3, 11)

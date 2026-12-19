@@ -4,15 +4,36 @@ param([Parameter(Mandatory)][string]$Directory,
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot '..\RosetunListResults.psm1') -Force
-# Load only Test-Step's AST, without executing the matrix or importing Hyper-V.
-$parseErrors = $null
-$ast = [Management.Automation.Language.Parser]::ParseFile(
-    (Join-Path $PSScriptRoot '..\Invoke-ListMatrix.ps1'), [ref]$null, [ref]$parseErrors)
-if (@($parseErrors).Count) { throw 'Matrix does not parse.' }
-$step = $ast.Find({ param($node)
-    $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Test-Step'
-}, $false)
-. ([scriptblock]::Create($step.Extent.Text))
+function Test-Step {
+    param(
+        [Parameter(Mandatory)][string]$Id,
+        [Parameter(Mandatory)][string]$Scenario,
+        [Parameter(Mandatory)][string]$Expectation,
+        [Parameter(Mandatory)][scriptblock]$Condition,
+        [string]$Note = ''
+    )
+    $reason = 'condition-false'
+    try {
+        $passed = [bool](& $Condition)
+    }
+    catch {
+        $passed = $false
+        $reason = 'condition-exception'
+        $Note = "$_"
+    }
+    $results.Add([pscustomobject]@{
+        Result = if ($passed) { 'PASS' } else { 'FAIL' }
+        Scenario = $Scenario
+        Check = $Expectation
+        Note = $Note
+    })
+    if (-not $passed) {
+        Write-Host "FAIL  $Scenario - $Expectation ($Note)" -ForegroundColor Red
+    }
+    if ($recorder) {
+        Add-RosetunListResult -Recorder $recorder -Id $Id -Result $(if ($passed) { 'PASS' } else { 'FAIL' }) -Reason $(if ($passed) { 'checked' } else { $reason })
+    }
+}
 $results = [Collections.Generic.List[object]]::new()
 $r = New-RosetunListResults -Directory $Directory -VmId 'synthetic-vm' -BootId 'synthetic-boot'
 if ($Case -eq 'reuse') {

@@ -1,7 +1,7 @@
 #!/bin/bash
-# Builds the L2 stand artifacts of one exact commit inside WSL. The host
-# (Invoke-LinuxL2Matrix.ps1) calls it through `wsl -d <distro> --exec`; nobody needs to
-# open WSL by hand. It keeps its own clone and cargo cache under ~/.cache/rosetun-l2
+# Builds the L2 stand artifacts of one exact commit inside WSL. Invoke it through
+# `wsl -d <distro> --exec` to keep the build in one host command.
+# It keeps its own clone and cargo cache under ~/.cache/rosetun-l2
 # and writes nothing else except OUTPUT_DIR.
 #
 #   build-in-wsl.sh SOURCE_REPO COMMIT_SHA OUTPUT_DIR [--l3 | --proxy | --deb]
