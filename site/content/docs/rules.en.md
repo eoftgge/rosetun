@@ -6,7 +6,7 @@ weight = 5
 group = "Setup"
 +++
 
-- **Rules** for programs, websites, IP addresses, subnets, lists and **rule groups**. Actions: **Through VPN**, **Direct**, **Block**. There is a **Templates** catalog.
+- **Rules** for programs (by name, file, entire folder or path pattern), websites, regular expressions, IP addresses, subnets, destination ports, lists and **rule groups**. Actions: **Through VPN**, **Direct**, **Block**. Includes a **Templates** catalog and per-rule traffic priority.
 - **Exits.** A rule can send its traffic through another country or a specific server while the rest goes through the server on the main screen. The chosen country or server appears on the **Exits** tab. There you can change the server, turn on a fallback (any server of the same country) and check exit delay while connected. If an exit’s server disappears, its rules block traffic and never go direct.
 - **Lists.** GeoIP and GeoSite (Xray `.dat` files), sing-box rule sets (`.srs`), a base list catalog (`v2fly`, `Runetfreedom`; download with confirmation) and your own text lists from a file or a link. A list from a link is downloaded again only when it has changed. Auto-update is on or off for all lists at once, or per list in **List settings**.
 - **Subscription routing import.** If a provider sends a `routing` header or a `happ://routing/...` link, Rosetun offers to import the rules into a separate set.
@@ -14,6 +14,12 @@ group = "Setup"
 - **Temporary rules** last until you disconnect. They apply at once, show beside the active set on the connection screen and are never saved.
 - **Switch rule sets** on the Connection screen. Selecting a set does not change the running connection. Choose **Apply now** in the notice at the bottom of the window, **Revert** to keep the applied rules, or leave the selection for the next connection.
 - **Connections** on the Traffic tab: what your programs are connected to right now, which route each connection took and why (rule, list or default). You can create a rule or close a connection from there. The list stays in memory, is visible only to the account that connected and is cleared on disconnect. It never goes to disk or to the log.
+
+## Conditions and traffic priority {#priority}
+
+- **Programs.** In the rule dialog (**Advanced** next to **Send to**) and in the group editor, choose how a program matches: **By name** (any folder), **This file**, **Entire folder** (including subfolders) or **Regexp** on the full path. In a group’s text input, use `dir:` for a folder and `regex:` for a path pattern.
+- **Addresses, patterns and ports.** The address field accepts domains, IP addresses/subnets, regular expressions (`regex:…`) and destination ports or ranges (`tcp:443`, `udp:27015-27050`, `port:443`). Destination port and `tcp`/`udp` transport conditions also work inside external `.srs` and JSON rule lists.
+- **Traffic priority.** Under **Advanced** next to **Send to** (for a rule or group, except Block), pick **High**, **Normal** or **Low**. High-priority flows (such as games or voice) are served first; while they are active, low-priority traffic (torrents, background downloads) yields bandwidth. When no high-priority traffic is active, low-priority flows run at full speed.
 
 ## Groups and templates {#groups}
 
@@ -25,14 +31,14 @@ A group combines several websites, programs, IP addresses or lists: one name, on
 
 ## Check an address {#test}
 
-On the Rules tab, type a site, an IP address or a program into **Search or check address**. A line below says where the set sends it, and which rule, list or default is behind that. Nothing connects and nothing goes over the network. The rule’s number leads to it in the table. Temporary rules of the running connection count.
+On the Rules tab, type a site, IP address, `tcp:host:port`, `udp:host:port` or program into **Search or check address**. A line below says where the set sends it, and which rule, list or default is behind that. Nothing connects and nothing goes over the network. The rule’s number leads to it in the table. Temporary rules of the running connection count.
 
 Sometimes the answer stays open. The line says so and shows what the rules say otherwise. This happens when:
 - the address is private and **Local network** is on: it depends on your network, which only the service knows;
 - a program’s name alone cannot meet a rule on a full path, and a site’s name cannot meet a rule on an IP address;
 - the list cannot be read here, such as an uploaded `.srs`.
 
-CLI: `rosetun rules test <address|program>` prints the same line and exits with 0, also for an open answer. Input that is not a site, IP address or program exits with 2.
+CLI: `rosetun rules test <address|tcp:host:port|udp:host:port|program>` prints the same line and exits with 0, also for an open answer. Input that is not a site, IP address, endpoint or program exits with 2.
 
 ## Programs on Linux {#programs-on-linux}
 
@@ -74,7 +80,7 @@ Before importing you see destinations, duplicates, invalid and disabled rules, a
 
 List contents are never exported. List links are included only after you confirm the displayed hosts, since links can contain access keys. Without confirmation, list rules arrive disabled and ask for a list. File lists also arrive disabled and ask for the file. Import downloads nothing.
 
-Program names are translated between Windows and Linux: `firefox.exe` becomes `firefox`, with Linux case kept. Paths from the other system stay disabled. A server is matched by exact name, subscription name and country. If there is no match or it is ambiguous, the rule gets Through VPN with a warning.
+Program names are translated between Windows and Linux: `firefox.exe` becomes `firefox`, with Linux case kept. Paths, folders and path patterns from the other system stay disabled. Rule priorities and port conditions are preserved across export and import. A server is matched by exact name, subscription name and country. If there is no match or it is ambiguous, the rule gets Through VPN with a warning.
 
 The exchange format does not depend on settings: `format: "rosetun-rules"`, `version: 1`, app version, source system, optional default rule, rules and referenced lists. Internal IDs, server addresses and ports, keys and passwords, list contents and hashes, and update times are left out. List references are zero-based numbers inside the document. Unknown fields and versions are rejected. Invalid individual rules are reported and skipped. Limits: 4 MiB and 10,000 rules or lists.
 

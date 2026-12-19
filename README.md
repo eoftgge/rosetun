@@ -28,7 +28,7 @@ Rosetun is maintained by one developer with help from coding agents. Problems ca
 
 - Native TUN and System proxy modes. Server, rule and DNS changes apply live without recreating the tunnel interface, and soft reconnect refreshes the proxy tunnel (including Kill Switch changes) without dropping `Direct` connections.
 - Kill Switch, built-in DNS-over-HTTPS (with Serve-Stale) and Lockdown, which keeps the network closed across service crashes and restarts.
-- Traffic splitting by application, domain, IP, lists (`v2fly`, `Runetfreedom`) and groups, with templates, separate exits, route checking in the search field and separate VPN / Direct traffic counters.
+- Traffic splitting by application (name, file, folder or path regex), domain (including regex), IP, destination port, lists (`v2fly`, `Runetfreedom`) and groups, with templates, separate exits, per-rule traffic priority, route checking in the search field and separate VPN / Direct traffic counters.
 - Import of provider subscriptions, QR codes, `rosetun://` links, manual proxies (direct or chained through another server) and local configs (Xray JSON with balancers, sing-box JSON, WireGuard `.conf`, link lists) in the app and CLI.
 - Local network access, automatic reconnect after sleep or drops, system tray, notifications, CLI, 10 colour themes (dark and light), English and Russian interfaces.
 
