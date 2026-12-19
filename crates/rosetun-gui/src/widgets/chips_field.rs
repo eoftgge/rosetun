@@ -386,8 +386,14 @@ fn paint_chip(
         text_left..=close_center.x - CHIP_CLOSE / 2.0 - CHIP_PADDING / 2.0,
         rect.y_range(),
     ));
+    // The font's line box includes unequal space above and below the visible glyphs.
+    let text_center = if galley.mesh_bounds.is_positive() {
+        galley.mesh_bounds.center().y
+    } else {
+        galley.rect.center().y
+    };
     text_painter.galley(
-        egui::pos2(text_left, rect.center().y - galley.size().y / 2.0),
+        egui::pos2(text_left, rect.center().y - text_center),
         galley,
         text,
     );
@@ -518,6 +524,52 @@ mod tests {
             label,
             icon: Icon::Globe,
             error: None,
+        }
+    }
+
+    #[test]
+    fn chip_glyphs_are_centered_with_space_inside_the_border() {
+        for scale in [1.0, 1.25, 1.5] {
+            for label in ["example.com", "gyp", "фыв", "ув"] {
+                let ctx = context();
+                ctx.set_pixels_per_point(scale);
+                let mut bounds = egui::Rect::NOTHING;
+                let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                    let (rect, _) = ui
+                        .allocate_exact_size(egui::vec2(180.0, CHIP_HEIGHT), egui::Sense::hover());
+                    bounds = rect;
+                    let galley = ui.painter().layout_no_wrap(
+                        label.into(),
+                        egui::TextStyle::Body.resolve(ui.style()),
+                        theme::palette().text,
+                    );
+                    paint_chip(
+                        ui,
+                        egui::Id::unique("centered_chip"),
+                        rect,
+                        &chip(label),
+                        galley,
+                        true,
+                    );
+                });
+                let ink = output
+                    .shapes
+                    .iter()
+                    .find_map(|shape| match &shape.shape {
+                        egui::Shape::Text(text) if text.galley.text() == label => {
+                            Some(text.visual_bounding_rect())
+                        }
+                        _ => None,
+                    })
+                    .unwrap();
+                assert!(
+                    (ink.center().y - bounds.center().y).abs() < 0.5,
+                    "{label} at {scale}: {ink:?} inside {bounds:?}"
+                );
+                assert!(ink.top() > bounds.top() + theme::stroke::HAIRLINE);
+                assert!(ink.bottom() < bounds.bottom() - theme::stroke::HAIRLINE);
+                output.textures_delta.clear();
+            }
         }
     }
 
