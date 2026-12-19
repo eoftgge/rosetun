@@ -479,11 +479,15 @@ fn same_matcher(a: &RuleMatcher, b: &RuleMatcher, system: System) -> bool {
             RuleMatcher::Process(ProcessMatch::Name(b)),
         ) if system == System::Windows => a.eq_ignore_ascii_case(b),
         (
+            RuleMatcher::Process(ProcessMatch::Dir(a)),
+            RuleMatcher::Process(ProcessMatch::Dir(b)),
+        )
+        | (
             RuleMatcher::Process(ProcessMatch::Path(a)),
             RuleMatcher::Process(ProcessMatch::Path(b)),
-        ) if system == System::Windows => a
-            .to_string_lossy()
-            .eq_ignore_ascii_case(&b.to_string_lossy()),
+        ) if system == System::Windows => {
+            crate::windows_rule_path(a) == crate::windows_rule_path(b)
+        }
         (
             RuleMatcher::Group {
                 name: a_name,

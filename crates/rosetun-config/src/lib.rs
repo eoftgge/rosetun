@@ -42,9 +42,10 @@ pub use report::{
     hide_public_addresses, ip_literals, is_public_ip, redact_log_credentials, redact_report_text,
 };
 pub use rule::{
-    DomainMatch, FlowPriority, MAX_GROUP_ITEMS, PortNetwork, ProcessMatch, RULE_GROUP_NAME_LIMIT,
-    Rule, RuleMatcher, RuleSet, RuleTarget, RuleTemplate, compile_rule_regex, parse_port_range,
-    process_in_directory, valid_directory,
+    DomainMatch, FlowPriority, MAX_GROUP_ITEMS, PortNetwork, ProcessDirectory, ProcessMatch,
+    RULE_GROUP_NAME_LIMIT, Rule, RuleMatcher, RuleSet, RuleTarget, RuleTemplate,
+    compile_list_regex, compile_rule_regex, list_network, parse_port_range, valid_directory,
+    windows_rule_path,
 };
 pub use runtime::{
     ConnectStage, ConnectionNetwork, ConnectionRoute, ConnectionState, FailureKind,

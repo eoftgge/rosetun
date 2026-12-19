@@ -78,13 +78,14 @@ pub(crate) struct DefaultListRule {
 }
 
 impl DefaultListRule {
-    pub(crate) fn add_network(&mut self, s: &str) -> Result<(), RulesError> {
-        self.networks.push(match s {
-            "tcp" => rosetun_config::ConnectionNetwork::Tcp,
-            "udp" => rosetun_config::ConnectionNetwork::Udp,
-            _ => return Err(RulesError::Unsupported),
-        });
-        Ok(())
+    pub(crate) fn add_network(&mut self, s: &str) {
+        if let Some(network) = rosetun_config::list_network(s) {
+            self.networks.push(network);
+        }
+    }
+
+    pub(crate) fn finish_networks(&mut self, specified: bool) {
+        self.has_unmatchable |= specified && self.networks.is_empty();
     }
 
     pub(crate) fn has_address(&self) -> bool {
@@ -245,11 +246,21 @@ impl LogicalListRule {
 
 /// Compiles a single regular expression with bounded NFA/DFA memory limits.
 pub(crate) fn compile_regex(pattern: &str, count: &mut usize) -> Result<Regex, RulesError> {
+    count_regex(count)?;
+    rosetun_config::compile_list_regex(pattern).ok_or(RulesError::InvalidRegex)
+}
+
+pub(crate) fn compile_user_regex(pattern: &str, count: &mut usize) -> Result<Regex, RulesError> {
+    count_regex(count)?;
+    rosetun_config::compile_rule_regex(pattern).ok_or(RulesError::InvalidRegex)
+}
+
+fn count_regex(count: &mut usize) -> Result<(), RulesError> {
     if *count >= MAX_REGEXES {
         return Err(RulesError::TooManyEntries);
     }
     *count += 1;
-    rosetun_config::compile_rule_regex(pattern).ok_or(RulesError::InvalidRegex)
+    Ok(())
 }
 
 /// Checks and increments a shared entry budget.

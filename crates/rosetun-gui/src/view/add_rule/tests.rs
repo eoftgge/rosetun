@@ -389,6 +389,11 @@ fn a_paste_into_the_address_field_makes_one_chip_per_item_of_its_kind() {
     );
     assert!(dialog.address_input.is_empty());
     assert_eq!(submit_label(&dialog), i18n::add_rules(5));
+
+    dialog.address_input = " regex:^api[0-9]{2".into();
+    run(&mut dialog, vec![egui::Event::Text(",4}".into())]);
+    assert_eq!(dialog.addresses.len(), 5);
+    assert!(dialog.address_input.contains(",4}"));
 }
 
 #[test]

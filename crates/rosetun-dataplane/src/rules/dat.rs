@@ -518,6 +518,17 @@ mod tests {
     }
 
     #[test]
+    fn geosite_extended_regex_allows_whitespace() {
+        let dat = site_entry(
+            "EXAMPLE",
+            &[site_domain(1, "(?x)^api\t[.]\nexample[.]com$", &[])],
+        );
+        let list = parse_dat(&dat, "example").unwrap();
+        assert!(matches(&list, Some("api.example.com"), None));
+        assert!(!matches(&list, Some("example.com"), None));
+    }
+
+    #[test]
     fn geosite_dat_matches_all_domain_types_and_attribute_filters() {
         let mut dat = Vec::new();
         dat.extend(site_entry(

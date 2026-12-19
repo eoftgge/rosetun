@@ -134,13 +134,11 @@ fn read_default_rule(
     regex_count: &mut usize,
 ) -> Result<DefaultListRule, RulesError> {
     let mut rule = DefaultListRule::default();
+    let mut network_specified = false;
     loop {
         match cursor.read_u8()? {
             ITEM_PORT => {
                 let count = cursor.read_len(2)?;
-                if count == 0 {
-                    return Err(RulesError::InvalidSrs);
-                }
                 count_entries(entries, count)?;
                 for pair in cursor.take(count * 2)?.as_chunks::<2>().0 {
                     let p = u16::from_be_bytes(*pair);
@@ -152,12 +150,10 @@ fn read_default_rule(
             }
             kind @ (ITEM_NETWORK | ITEM_PORT_RANGE) => {
                 let values = read_string_slice(cursor, entries)?;
-                if values.is_empty() {
-                    return Err(RulesError::InvalidSrs);
-                }
                 for s in values {
                     if kind == ITEM_NETWORK {
-                        rule.add_network(&s)?;
+                        network_specified = true;
+                        rule.add_network(&s);
                     } else {
                         rule.ports.push(
                             rosetun_config::parse_port_range(&s).ok_or(RulesError::InvalidSrs)?,
@@ -252,6 +248,7 @@ fn read_default_rule(
                 rule.has_unmatchable = true;
             }
             ITEM_FINAL => {
+                rule.finish_networks(network_specified);
                 rule.invert = cursor.read_bool()?;
                 return Ok(rule);
             }
@@ -585,7 +582,7 @@ pub(crate) mod test_encoder {
         }
     }
 
-    fn write_string_item(out: &mut Vec<u8>, item: u8, values: &[&str]) {
+    pub(super) fn write_string_item(out: &mut Vec<u8>, item: u8, values: &[&str]) {
         out.push(item);
         write_uvarint(out, values.len() as u64);
         for value in values {
@@ -703,6 +700,40 @@ mod tests {
 
             assert!(matches(&list, None, None, Some("/usr/bin/app.exe")));
             assert!(!matches(&list, None, None, Some("/opt/other/app.exe")));
+        }
+    }
+
+    #[test]
+    fn generated_transport_arrays_and_extended_regexes_are_compatible() {
+        use rosetun_config::ConnectionNetwork::{Tcp, Udp};
+        let pattern = "(?x)^api\t[.]\nexample[.]com$";
+        for (networks, invert, tcp, udp) in [
+            (&[][..], false, true, true),
+            (&["icmp"][..], false, false, false),
+            (&["icmp"][..], true, false, false),
+            (&["icmp", "TcP"][..], false, true, false),
+            (&["UDP", "icmp"][..], false, false, true),
+            (&["TCP", "icmp"][..], true, false, true),
+        ] {
+            let mut body = vec![1, RULE_TYPE_DEFAULT, ITEM_PORT, 0, ITEM_PORT_RANGE, 0];
+            test_encoder::write_string_item(&mut body, ITEM_NETWORK, networks);
+            test_encoder::write_string_item(&mut body, ITEM_DOMAIN_REGEX, &[pattern]);
+            body.extend([ITEM_FINAL, u8::from(invert)]);
+            let json = serde_json::json!({"version":3,"rules":[{"network":networks,"port":[],"port_range":[],"domain_regex":[pattern],"invert":invert}]});
+            for list in [
+                parse_srs(&wrap_srs(3, &body)).unwrap(),
+                crate::rules::source::parse_source(json.to_string().as_bytes()).unwrap(),
+            ] {
+                for (network, expected) in [(Tcp, tcp), (Udp, udp)] {
+                    let mut ctx = EvalCtx::new(Some("api.example.com"), None, None, &NoResolve);
+                    ctx.network = Some(network);
+                    assert_eq!(
+                        list.matches(&mut ctx),
+                        expected,
+                        "{networks:?} {network:?} invert={invert}"
+                    );
+                }
+            }
         }
     }
 

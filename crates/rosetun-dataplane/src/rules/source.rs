@@ -169,26 +169,22 @@ fn parse_default_rule(
             }
             "network" | "port_range" => {
                 let items = read_strings(value, entries)?;
-                if items.is_empty() {
-                    return Err(RulesError::InvalidSource);
-                }
+                let network_specified = key == "network" && !items.is_empty();
                 for s in items {
                     if key == "network" {
-                        rule.add_network(s)?;
+                        rule.add_network(s);
                     } else {
                         rule.ports.push(
                             rosetun_config::parse_port_range(s).ok_or(RulesError::InvalidSource)?,
                         );
                     }
                 }
+                rule.finish_networks(network_specified);
             }
             "port" => {
                 let items = value
                     .as_array()
                     .map_or_else(|| std::slice::from_ref(value), Vec::as_slice);
-                if items.is_empty() {
-                    return Err(RulesError::InvalidSource);
-                }
                 count_entries(entries, items.len())?;
                 for item in items {
                     let p = item
@@ -234,7 +230,11 @@ fn parse_default_rule(
         }
     }
 
-    if !rule.has_any_condition() {
+    if !rule.has_any_condition()
+        && !["port", "port_range", "network"]
+            .iter()
+            .any(|k| obj.contains_key(*k))
+    {
         return Err(RulesError::InvalidSource);
     }
     Ok(rule)

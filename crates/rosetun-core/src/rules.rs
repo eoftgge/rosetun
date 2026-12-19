@@ -444,6 +444,16 @@ fn same_matcher(a: &RuleMatcher, b: &RuleMatcher, names_ignore_case: bool) -> bo
             RuleMatcher::Process(ProcessMatch::Name(b)),
         ) if names_ignore_case => a.to_lowercase() == b.to_lowercase(),
         (
+            RuleMatcher::Process(ProcessMatch::Dir(a)),
+            RuleMatcher::Process(ProcessMatch::Dir(b)),
+        )
+        | (
+            RuleMatcher::Process(ProcessMatch::Path(a)),
+            RuleMatcher::Process(ProcessMatch::Path(b)),
+        ) if names_ignore_case => {
+            rosetun_config::windows_rule_path(a) == rosetun_config::windows_rule_path(b)
+        }
+        (
             RuleMatcher::Group {
                 name: a_name,
                 items: a_items,
@@ -1376,14 +1386,17 @@ mod matcher_tests {
     }
 
     #[test]
-    fn paths_and_other_matchers_keep_exact_equality() {
+    fn windows_paths_and_directories_ignore_case_and_separators() {
         let upper = RuleMatcher::Process(ProcessMatch::Path(PathBuf::from(r"C:\Apps\CURL.EXE")));
-        let lower = RuleMatcher::Process(ProcessMatch::Path(PathBuf::from(r"C:\Apps\curl.exe")));
+        let lower = RuleMatcher::Process(ProcessMatch::Path(PathBuf::from("c:/apps/curl.exe")));
         let name = RuleMatcher::Process(ProcessMatch::Name("CURL.EXE".into()));
         let domain = RuleMatcher::Domain(DomainMatch::Exact("EXAMPLE.COM".into()));
         let other_domain = RuleMatcher::Domain(DomainMatch::Exact("example.com".into()));
         for ignore_case in [false, true] {
-            assert!(!same_matcher(&upper, &lower, ignore_case));
+            let dir = RuleMatcher::Process(ProcessMatch::Dir(r"C:\Games".into()));
+            let other = RuleMatcher::Process(ProcessMatch::Dir("c:/games".into()));
+            assert_eq!(same_matcher(&dir, &other, ignore_case), ignore_case);
+            assert_eq!(same_matcher(&upper, &lower, ignore_case), ignore_case);
             assert!(same_matcher(&upper, &upper, ignore_case));
             assert!(!same_matcher(&name, &upper, ignore_case));
             assert!(!same_matcher(&domain, &other_domain, ignore_case));

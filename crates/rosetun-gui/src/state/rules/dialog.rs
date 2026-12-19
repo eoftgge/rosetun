@@ -543,6 +543,12 @@ impl AddRuleDialog {
 
     /// How many rules the chosen programs make.
     pub(crate) fn process_rule_count(&self) -> usize {
+        if matches!(
+            self.match_mode,
+            ProcessMatchMode::Dir | ProcessMatchMode::Regex
+        ) {
+            return 1;
+        }
         self.process_rules()
             .map_or(self.chosen.len(), |rules| rules.len())
     }
@@ -594,6 +600,18 @@ impl AddRuleDialog {
         }
         self.match_mode = mode;
         self.error = None;
+    }
+}
+
+#[test]
+fn single_process_modes_ignore_previously_chosen_programs() {
+    let mut dialog = AddRuleDialog::new(RuleSetId::new("set"));
+    dialog.tick_program("first.exe");
+    dialog.tick_program("second.exe");
+    assert_eq!(dialog.process_rule_count(), 2);
+    for mode in [ProcessMatchMode::Dir, ProcessMatchMode::Regex] {
+        dialog.set_process_match_mode(mode);
+        assert_eq!(dialog.process_rule_count(), 1);
     }
 }
 

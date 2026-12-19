@@ -397,9 +397,16 @@ impl PortNetwork {
 }
 
 pub fn compile_rule_regex(pattern: &str) -> Option<regex_automata::meta::Regex> {
+    if pattern.is_empty() || pattern.chars().any(char::is_control) {
+        return None;
+    }
+    compile_list_regex(pattern)
+}
+
+pub fn compile_list_regex(pattern: &str) -> Option<regex_automata::meta::Regex> {
     use regex_automata::meta::{Config, Regex};
     const LIMIT: usize = 2 * 1024 * 1024;
-    if pattern.len() > 4096 || pattern.is_empty() || pattern.chars().any(char::is_control) {
+    if pattern.len() > 4096 {
         return None;
     }
     Regex::builder()
@@ -413,7 +420,17 @@ pub fn compile_rule_regex(pattern: &str) -> Option<regex_automata::meta::Regex> 
 }
 
 pub fn valid_directory(path: &std::path::Path) -> bool {
+    if path
+        .components()
+        .any(|part| part == std::path::Component::ParentDir)
+    {
+        return false;
+    }
     path.to_str().is_some_and(|s| {
+        // Imported Windows paths can be validated on Unix.
+        if !s.starts_with('/') && s.split(['/', '\\']).any(|part| part == "..") {
+            return false;
+        }
         let b = s.as_bytes();
         !s.chars().any(char::is_control)
             && (s.starts_with('/')
@@ -425,19 +442,61 @@ pub fn valid_directory(path: &std::path::Path) -> bool {
     })
 }
 
-pub fn process_in_directory(dir: &std::path::Path, process: &str) -> bool {
-    use std::path::Path;
-    if !dir.is_absolute() || !Path::new(process).is_absolute() {
-        return false;
+pub fn windows_rule_path(path: &std::path::Path) -> PathBuf {
+    path.to_string_lossy()
+        .replace('/', "\\")
+        .to_lowercase()
+        .into()
+}
+
+pub struct ProcessDirectory(PathBuf);
+
+impl std::fmt::Debug for ProcessDirectory {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ProcessDirectory").finish_non_exhaustive()
     }
-    let Some(parent) = Path::new(process).parent() else {
-        return false;
-    };
-    if cfg!(windows) {
-        Path::new(&parent.to_string_lossy().to_lowercase())
-            .starts_with(dir.to_string_lossy().to_lowercase())
+}
+
+impl ProcessDirectory {
+    pub fn new(dir: &std::path::Path) -> Option<Self> {
+        if !valid_directory(dir) {
+            return None;
+        }
+        Some(Self(if cfg!(windows) {
+            windows_rule_path(dir)
+        } else {
+            dir.to_owned()
+        }))
+    }
+
+    pub fn matches(&self, process: &str) -> bool {
+        let path = std::path::Path::new(process);
+        if !self.0.is_absolute()
+            || !path.is_absolute()
+            || path
+                .components()
+                .any(|part| part == std::path::Component::ParentDir)
+        {
+            return false;
+        }
+        let Some(parent) = path.parent() else {
+            return false;
+        };
+        if cfg!(windows) {
+            std::path::Path::new(&parent.to_string_lossy().to_lowercase()).starts_with(&self.0)
+        } else {
+            parent.starts_with(&self.0)
+        }
+    }
+}
+
+pub fn list_network(value: &str) -> Option<crate::ConnectionNetwork> {
+    if value.eq_ignore_ascii_case("tcp") {
+        Some(crate::ConnectionNetwork::Tcp)
+    } else if value.eq_ignore_ascii_case("udp") {
+        Some(crate::ConnectionNetwork::Udp)
     } else {
-        parent.starts_with(dir)
+        None
     }
 }
 
@@ -512,6 +571,14 @@ impl RuleSet {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn directory_rules_reject_parent_components() {
+        for path in ["/opt/../apps", r"C:\Games\..\Other", "C:/Games/.."] {
+            assert!(!valid_directory(std::path::Path::new(path)));
+        }
+        assert!(valid_directory(std::path::Path::new("/opt/app..dir")));
+    }
 
     #[test]
     fn groups_expand_in_place_with_original_rule_metadata() {

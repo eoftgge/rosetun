@@ -10,6 +10,22 @@ use rosetun_config::{
 use super::*;
 use crate::add_list_from_bytes;
 
+#[test]
+fn empty_and_unknown_source_conditions_never_match() {
+    let target = Target {
+        domain: Some("api.example.com"),
+        ip: None,
+        process: None,
+        dst_port: Some(443),
+        network: Some(ConnectionNetwork::Tcp),
+    };
+    let rules=parse_source(br#"{"version":3,"rules":[{},{"invert":true},{"network":[],"port":[],"port_range":[]},{"network":["icmp"],"port":[],"invert":true},{"network":["icmp","TCP"],"port_range":[],"domain_regex":"(?x)^api\t[.]\nexample[.]com$"}]}"#).unwrap();
+    assert_eq!(
+        rules.iter().map(|r| r.matches(&target)).collect::<Vec<_>>(),
+        [false, false, false, false, true]
+    );
+}
+
 static NEXT_DIRECTORY: AtomicU64 = AtomicU64::new(0);
 
 struct TestDirectory(PathBuf);

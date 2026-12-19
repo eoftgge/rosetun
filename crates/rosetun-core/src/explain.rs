@@ -389,9 +389,9 @@ fn matches_rule(matcher: &RuleMatcher, target: &Target<'_>) -> bool {
         RuleMatcher::Process(ProcessMatch::PathRegex(s)) => target
             .process
             .is_some_and(|p| rosetun_config::compile_rule_regex(s).is_some_and(|r| r.is_match(p))),
-        RuleMatcher::Process(ProcessMatch::Dir(dir)) => target
-            .process
-            .is_some_and(|p| rosetun_config::process_in_directory(dir, p)),
+        RuleMatcher::Process(ProcessMatch::Dir(dir)) => target.process.is_some_and(|p| {
+            rosetun_config::ProcessDirectory::new(dir).is_some_and(|d| d.matches(p))
+        }),
         RuleMatcher::Port {
             network,
             start,
@@ -530,6 +530,7 @@ struct SourceRule {
     paths: Option<HashSet<String>>,
     ports: Vec<(u16, u16)>,
     networks: Vec<rosetun_config::ConnectionNetwork>,
+    unknown_network: bool,
     invert: bool,
     path_regexes: Vec<Regex>,
 }
@@ -543,7 +544,19 @@ impl SourceRule {
             || !self.cidrs.is_empty()
     }
 
+    fn has_any_condition(&self) -> bool {
+        self.has_address()
+            || self.names.is_some()
+            || self.paths.is_some()
+            || !self.path_regexes.is_empty()
+            || !self.ports.is_empty()
+            || !self.networks.is_empty()
+    }
+
     fn matches(&self, target: &Target<'_>) -> bool {
+        if !self.has_any_condition() || self.unknown_network {
+            return false;
+        }
         if (!self.ports.is_empty() && target.dst_port.is_none())
             || (!self.networks.is_empty() && target.network.is_none())
         {
@@ -620,6 +633,9 @@ fn parse_source(bytes: &[u8]) -> Option<Vec<SourceRule>> {
                 let items = values
                     .as_array()
                     .map_or_else(|| std::slice::from_ref(values), Vec::as_slice);
+                if items.is_empty() && matches!(key.as_str(), "port" | "port_range" | "network") {
+                    continue;
+                }
                 if items.is_empty() {
                     return None;
                 }
@@ -639,13 +655,12 @@ fn parse_source(bytes: &[u8]) -> Option<Vec<SourceRule>> {
                     .collect::<Option<Vec<_>>>()?;
                 match key.as_str() {
                     "network" => {
-                        for s in values {
-                            parsed.networks.push(match s.as_str() {
-                                "tcp" => rosetun_config::ConnectionNetwork::Tcp,
-                                "udp" => rosetun_config::ConnectionNetwork::Udp,
-                                _ => return None,
-                            });
-                        }
+                        parsed.networks.extend(
+                            values
+                                .iter()
+                                .filter_map(|s| rosetun_config::list_network(s)),
+                        );
+                        parsed.unknown_network = parsed.networks.is_empty();
                     }
                     "port_range" => {
                         for s in values {
@@ -656,7 +671,7 @@ fn parse_source(bytes: &[u8]) -> Option<Vec<SourceRule>> {
                         for s in values {
                             parsed
                                 .path_regexes
-                                .push(rosetun_config::compile_rule_regex(&s)?);
+                                .push(rosetun_config::compile_list_regex(&s)?);
                         }
                     }
                     "domain" => parsed.domains.extend(values),
@@ -666,7 +681,7 @@ fn parse_source(bytes: &[u8]) -> Option<Vec<SourceRule>> {
                         for value in values {
                             parsed
                                 .regexes
-                                .push(rosetun_config::compile_rule_regex(&value)?);
+                                .push(rosetun_config::compile_list_regex(&value)?);
                         }
                     }
                     "ip_cidr" => {

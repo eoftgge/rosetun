@@ -271,7 +271,7 @@ struct CompiledRule {
 enum CompiledMatcher {
     DomainRegex(regex_automata::meta::Regex),
     ProcessRegex(regex_automata::meta::Regex),
-    ProcessDir(std::path::PathBuf),
+    ProcessDir(rosetun_config::ProcessDirectory),
     Port {
         network: rosetun_config::PortNetwork,
         start: u16,
@@ -323,17 +323,14 @@ impl RuleEngine {
             let matcher = match &rule.matcher {
                 RuleMatcher::Group { .. } => continue,
                 RuleMatcher::Domain(DomainMatch::Regex(s)) => {
-                    CompiledMatcher::DomainRegex(list::compile_regex(s, &mut regex_count)?)
+                    CompiledMatcher::DomainRegex(list::compile_user_regex(s, &mut regex_count)?)
                 }
                 RuleMatcher::Process(ProcessMatch::PathRegex(s)) => {
-                    CompiledMatcher::ProcessRegex(list::compile_regex(s, &mut regex_count)?)
+                    CompiledMatcher::ProcessRegex(list::compile_user_regex(s, &mut regex_count)?)
                 }
-                RuleMatcher::Process(ProcessMatch::Dir(dir)) => {
-                    if !rosetun_config::valid_directory(dir) {
-                        return Err(RulesError::Unsupported);
-                    }
-                    CompiledMatcher::ProcessDir(dir.clone())
-                }
+                RuleMatcher::Process(ProcessMatch::Dir(dir)) => CompiledMatcher::ProcessDir(
+                    rosetun_config::ProcessDirectory::new(dir).ok_or(RulesError::Unsupported)?,
+                ),
                 RuleMatcher::Port {
                     network,
                     start,
@@ -485,9 +482,7 @@ impl RuleEngine {
         match matcher {
             CompiledMatcher::DomainRegex(re) => ctx.domain().is_some_and(|s| re.is_match(s)),
             CompiledMatcher::ProcessRegex(re) => ctx.process().is_some_and(|s| re.is_match(s)),
-            CompiledMatcher::ProcessDir(dir) => ctx
-                .process()
-                .is_some_and(|s| rosetun_config::process_in_directory(dir, s)),
+            CompiledMatcher::ProcessDir(dir) => ctx.process().is_some_and(|s| dir.matches(s)),
             CompiledMatcher::Port {
                 network,
                 start,
@@ -796,6 +791,7 @@ mod tests {
         assert_eq!(decide(None, None, Some(80), Some(Net::Tcp)), Route::Proxy);
         assert_eq!(decide(None, None, Some(80), None), Route::Proxy);
         for m in [
+            RuleMatcher::Domain(DomainMatch::Regex("(?x)a\nb".into())),
             RuleMatcher::Domain(DomainMatch::Regex("[".into())),
             RuleMatcher::Process(ProcessMatch::PathRegex("(".into())),
         ] {

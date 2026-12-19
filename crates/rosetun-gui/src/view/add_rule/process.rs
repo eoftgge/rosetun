@@ -27,11 +27,12 @@ pub(super) fn process_input(
         _ => None,
     };
     if let Some((value, hint, error)) = special {
-        let response = ui
-            .add_enabled_ui(!dialog.busy, |ui| {
-                widgets::search_field(ui, value, &hint, width)
-            })
-            .inner;
+        let response = ui.add(
+            widgets::TextField::new(value)
+                .hint(&hint)
+                .width(width)
+                .enabled(!dialog.busy),
+        );
         if dialog.focus_input {
             response.request_focus();
             dialog.focus_input = false;
