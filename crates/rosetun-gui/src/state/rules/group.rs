@@ -8,7 +8,7 @@ use rosetun_core::{IpCidrError, RuleDestination};
 
 use super::super::{Action, Job, State};
 use crate::errors;
-use crate::rules::{ProgramKey, RuleFilter, same_program_name};
+use crate::rules::{ProcessMatchMode, RuleFilter, same_program_name};
 
 #[derive(Default)]
 pub(crate) struct TemplatesCatalogDialog {
@@ -77,6 +77,9 @@ pub(crate) struct GroupEditorDialog {
 pub(crate) struct GroupPrograms {
     pub(crate) filter: String,
     draft: String,
+    pub(crate) mode: ProcessMatchMode,
+    directory: String,
+    pattern: String,
     pub(crate) rows: Vec<crate::rules::ProcessGroup>,
     pub(crate) request: Option<u64>,
     pub(crate) error: Option<String>,
@@ -84,7 +87,48 @@ pub(crate) struct GroupPrograms {
     pub(crate) browsing: bool,
 }
 
+impl GroupPrograms {
+    pub(crate) fn row_matcher(&self, program: &crate::rules::ProcessGroup) -> Option<RuleMatcher> {
+        Some(RuleMatcher::Process(match self.mode {
+            ProcessMatchMode::Name => ProcessMatch::Name(program.name.clone()),
+            ProcessMatchMode::Path => ProcessMatch::Path(program.path.clone()?),
+            ProcessMatchMode::Dir | ProcessMatchMode::Regex => return None,
+        }))
+    }
+
+    pub(crate) fn parse(&self, raw: &str) -> Result<ProcessMatch, rosetun_core::RuleInputError> {
+        match self.mode {
+            ProcessMatchMode::Dir => rosetun_core::parse_process_input(&format!("dir:{raw}")),
+            ProcessMatchMode::Regex => rosetun_core::parse_process_input(&format!("regex:{raw}")),
+            ProcessMatchMode::Name => rosetun_core::parse_process_input(raw),
+            ProcessMatchMode::Path => match rosetun_core::parse_process_input(raw)? {
+                path @ ProcessMatch::Path(_) => Ok(path),
+                _ => Err(rosetun_core::RuleInputError::RelativePath),
+            },
+        }
+    }
+}
+
 impl GroupEditorDialog {
+    pub(crate) fn set_program_mode(&mut self, mode: ProcessMatchMode) {
+        if self.programs.mode == mode {
+            return;
+        }
+        for current in [self.programs.mode, mode] {
+            match current {
+                ProcessMatchMode::Dir => {
+                    std::mem::swap(&mut self.input, &mut self.programs.directory);
+                }
+                ProcessMatchMode::Regex => {
+                    std::mem::swap(&mut self.input, &mut self.programs.pattern);
+                }
+                ProcessMatchMode::Name | ProcessMatchMode::Path => {}
+            }
+        }
+        self.programs.mode = mode;
+        self.input_error = None;
+    }
+
     pub(crate) fn new(set: RuleSetId) -> Self {
         Self {
             programs: GroupPrograms::default(),
@@ -174,7 +218,7 @@ impl GroupEditorDialog {
                 }
                 batch
             }
-            GroupItemKind::Process => match rosetun_core::parse_process_input(raw) {
+            GroupItemKind::Process => match self.programs.parse(raw) {
                 Ok(process) => vec![RuleMatcher::Process(process)],
                 Err(error) => {
                     self.input_error = Some(capitalize(errors::rule_input(
@@ -360,7 +404,17 @@ fn same_group_item(a: &RuleMatcher, b: &RuleMatcher) -> bool {
         (
             RuleMatcher::Process(ProcessMatch::Path(a)),
             RuleMatcher::Process(ProcessMatch::Path(b)),
-        ) => ProgramKey::of_path(a) == ProgramKey::of_path(b),
+        )
+        | (
+            RuleMatcher::Process(ProcessMatch::Dir(a)),
+            RuleMatcher::Process(ProcessMatch::Dir(b)),
+        ) => {
+            if cfg!(windows) {
+                rosetun_config::windows_rule_path(a) == rosetun_config::windows_rule_path(b)
+            } else {
+                a == b
+            }
+        }
         _ => a == b,
     }
 }

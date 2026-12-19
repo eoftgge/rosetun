@@ -1466,6 +1466,68 @@ fn group_conditions_expand_on_selection_and_restore_the_compact_empty_frame() {
 }
 
 #[test]
+fn group_program_modes_append_distinct_conditions_even_when_blocking() {
+    use crate::rules::ProcessMatchMode;
+    use rosetun_config::ProcessMatch;
+    let mut state = State::default();
+    state.config_ready = true;
+    state.config.rule_sets.push(drag_set());
+    state.rules.screen.selected_set = Some(state.config.rule_sets[0].id.clone());
+    state.act(Action::Rules(crate::state::RulesAction::OpenNewGroup));
+    let group = state.rules.screen.group_editor.as_mut().unwrap();
+    group.set_item_kind(crate::state::GroupItemKind::Process);
+    group.target = RuleDestination::Block;
+    let path = if cfg!(windows) {
+        "C:/Apps/tool.exe"
+    } else {
+        "/opt/apps/tool"
+    };
+    let directory = Path::new(path).parent().unwrap();
+    group.programs.rows.push(crate::rules::ProcessGroup {
+        name: "tool.exe".into(),
+        count: 1,
+        windowed: true,
+        path: Some(path.into()),
+    });
+    let mut screen = crate::test_ui::TestScreen::new(egui::vec2(960.0, 720.0));
+    let mut frame = |ui: &mut egui::Ui| group_editor_dialog(ui.ctx(), &mut state, &mut Vec::new());
+    screen.settle(&mut frame);
+    screen.click_text(&tr!("section-advanced"), &mut frame);
+    let texts = screen.settle(&mut frame);
+    for label in [
+        tr!("match-by-name"),
+        tr!("match-this-folder"),
+        tr!("match-directory"),
+        tr!("match-regex"),
+    ] {
+        assert!(texts.iter().any(|(text, _)| text == &label), "{label}");
+    }
+    screen.click_text(&tr!("match-this-folder"), &mut frame);
+    let group = state.rules.screen.group_editor.as_mut().unwrap();
+    assert_eq!(group.programs.mode, ProcessMatchMode::Path);
+    let matcher = group.programs.row_matcher(&group.programs.rows[0]).unwrap();
+    group.toggle_item(matcher);
+    group.set_program_mode(ProcessMatchMode::Dir);
+    group.input = directory.display().to_string();
+    group.set_program_mode(ProcessMatchMode::Regex);
+    group.input = "[".into();
+    group.commit_input();
+    assert!(group.input_error.is_some());
+    group.input = "tool[.]exe$".into();
+    group.commit_input();
+    group.set_program_mode(ProcessMatchMode::Dir);
+    group.commit_input();
+    assert_eq!(
+        group.items,
+        vec![
+            RuleMatcher::Process(ProcessMatch::Path(path.into())),
+            RuleMatcher::Process(ProcessMatch::PathRegex("tool[.]exe$".into())),
+            RuleMatcher::Process(ProcessMatch::Dir(directory.into())),
+        ]
+    );
+}
+
+#[test]
 fn group_program_row_adds_and_removes_a_condition() {
     let mut state = State::default();
     state.config_ready = true;

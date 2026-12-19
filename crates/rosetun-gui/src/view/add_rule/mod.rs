@@ -323,6 +323,36 @@ fn destination_row(
     );
 }
 
+pub(in crate::view) fn process_mode_picker(
+    ui: &mut egui::Ui,
+    selected: ProcessMatchMode,
+    path_available: bool,
+) -> Option<ProcessMatchMode> {
+    let mut choice = None;
+    for (mode, label) in [
+        (ProcessMatchMode::Name, tr!("match-by-name")),
+        (ProcessMatchMode::Path, tr!("match-this-folder")),
+        (ProcessMatchMode::Dir, tr!("match-directory")),
+        (ProcessMatchMode::Regex, tr!("match-regex")),
+    ] {
+        if widgets::menu_item(
+            ui,
+            widgets::MenuItem {
+                label: &label,
+                enabled: mode != ProcessMatchMode::Path || path_available,
+                selected: selected == mode,
+                danger: false,
+                note: None,
+            },
+        )
+        .clicked()
+        {
+            choice = Some(mode);
+        }
+    }
+    choice
+}
+
 /// Shared traffic-priority selector used inside the "Advanced" popover of rule
 /// and group dialogs.
 pub(crate) fn priority_picker(ui: &mut egui::Ui, priority: &mut FlowPriority, enabled: bool) {
@@ -392,28 +422,10 @@ fn advanced_options_button(
                         } else {
                             dialog.match_mode
                         };
-                        for (mode, label) in [
-                            (ProcessMatchMode::Name, tr!("match-by-name")),
-                            (ProcessMatchMode::Path, tr!("match-this-folder")),
-                            (ProcessMatchMode::Dir, tr!("match-directory")),
-                            (ProcessMatchMode::Regex, tr!("match-regex")),
-                        ] {
-                            let enabled =
-                                mode != ProcessMatchMode::Path || dialog.full_path_available();
-                            if widgets::menu_item(
-                                ui,
-                                widgets::MenuItem {
-                                    label: &label,
-                                    enabled,
-                                    selected: selected == mode,
-                                    danger: false,
-                                    note: None,
-                                },
-                            )
-                            .clicked()
-                            {
-                                dialog.set_process_match_mode(mode);
-                            }
+                        if let Some(mode) =
+                            process_mode_picker(ui, selected, dialog.full_path_available())
+                        {
+                            dialog.set_process_match_mode(mode);
                         }
                         if show_temporary || show_priority {
                             ui.add_space(theme::space::XS);

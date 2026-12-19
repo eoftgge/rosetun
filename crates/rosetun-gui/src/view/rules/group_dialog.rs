@@ -1,5 +1,6 @@
 use super::table::{TargetChoice, table_cell};
 use super::*;
+use crate::rules::ProcessMatchMode;
 
 pub(crate) fn group_editor_dialog(
     ctx: &egui::Context,
@@ -100,7 +101,21 @@ pub(crate) fn group_editor_dialog(
                 reduce_motion,
             );
             let content_height = editor_height + list_height;
-            let expanded_input_height = if dialog.item_kind == crate::state::GroupItemKind::Address {
+            let show_program_mode = dialog.item_kind == crate::state::GroupItemKind::Process;
+            let mode = dialog.programs.mode;
+            let field = match (dialog.item_kind, mode) {
+                (crate::state::GroupItemKind::Address, _) => {
+                    Some(("group_address_input", tr!("group-address-hint")))
+                }
+                (crate::state::GroupItemKind::Process, ProcessMatchMode::Dir) => {
+                    Some(("group_directory_input", tr!("match-directory-hint")))
+                }
+                (crate::state::GroupItemKind::Process, ProcessMatchMode::Regex) => {
+                    Some(("group_pattern_input", tr!("match-path-pattern")))
+                }
+                _ => None,
+            };
+            let expanded_input_height = if field.is_some() {
                 widgets::field_height(ui) * 2.0 + theme::space::S
             } else {
                 editor_height
@@ -113,15 +128,15 @@ pub(crate) fn group_editor_dialog(
             ui.scope(|ui| {
                 ui.set_min_height(input_height);
                 ui.set_max_height(input_height);
-                widgets::appear(ui, kind_appear, |ui| match dialog.item_kind {
-                    crate::state::GroupItemKind::Address => {
+                widgets::appear(ui, kind_appear, |ui| match (dialog.item_kind, field) {
+                    (_, Some((id, hint))) => {
                         let mut commit_item = false;
                         let can_add = !busy && !dialog.input.trim().is_empty();
                         let ((), add) = egui::Sides::new().shrink_left().spacing(gap).show(ui, |ui| {
                             let item_field = ui.add(
                                 widgets::TextField::new(&mut dialog.input)
-                                    .id(ui.scope_id().with("group_address_input"))
-                                    .hint(&tr!("group-address-hint"))
+                                    .id(ui.scope_id().with(id))
+                                    .hint(&hint)
                                     .width(ui.available_width())
                                     .invalid(dialog.input_error.is_some())
                                     .enabled(!busy),
@@ -145,6 +160,9 @@ pub(crate) fn group_editor_dialog(
                         commit_item |= add.clicked();
                         if commit_item {
                             dialog.commit_input();
+                        }
+                        if show_program_mode {
+                            return;
                         }
                         ui.add_space(theme::space::XS);
                         egui::Sides::new().shrink_left().show(
@@ -170,7 +188,7 @@ pub(crate) fn group_editor_dialog(
                             },
                         );
                     }
-                    crate::state::GroupItemKind::Process => {
+                    (crate::state::GroupItemKind::Process, None) => {
                         #[cfg(windows)]
                         let can_browse = !busy && !dialog.programs.browsing;
                         egui::Sides::new().shrink_left()
@@ -237,7 +255,7 @@ pub(crate) fn group_editor_dialog(
                                 }
                                 let filter = dialog.programs.filter.trim();
                                 if !filter.is_empty()
-                                    && let Ok(process) = rosetun_core::parse_process_input(filter)
+                                    && let Ok(process) = dialog.programs.parse(filter)
                                 {
                                     let matcher = RuleMatcher::Process(process);
                                     let mut checked = dialog.contains_item(&matcher);
@@ -283,18 +301,15 @@ pub(crate) fn group_editor_dialog(
                                             .color(theme::palette().text_dim),
                                     );
                                     for program in rows {
-                                        let matcher = RuleMatcher::Process(
-                                            rosetun_config::ProcessMatch::Name(
-                                                program.name.clone(),
-                                            ),
-                                        );
-                                        let selected = dialog.contains_item(&matcher);
+                                        let matcher = dialog.programs.row_matcher(program);
+                                        let selected = matcher.as_ref().is_some_and(|m| dialog.contains_item(m));
                                         if crate::view::add_rule::process::program_row(
-                                            ui, program, false, selected, !busy,
+                                            ui, program, mode == ProcessMatchMode::Path,
+                                            selected, !busy && matcher.is_some(),
                                         )
                                         .changed()
                                         {
-                                            picked = Some(matcher);
+                                            picked = matcher;
                                         }
                                     }
                                 }
@@ -303,7 +318,7 @@ pub(crate) fn group_editor_dialog(
                             dialog.toggle_item(matcher);
                         }
                     }
-                    crate::state::GroupItemKind::List => {
+                    (_, None) => {
                         if lists.is_empty() {
                             ui.add(
                                 egui::Label::new(
@@ -774,10 +789,12 @@ pub(crate) fn group_editor_dialog(
                 egui::vec2(ui.available_width(), widgets::field_height(ui)),
                 egui::Layout::right_to_left(egui::Align::Center),
                 |ui| {
-                    if show_priority {
+                    if show_priority || show_program_mode {
                         let label = tr!("section-advanced");
                         let button = widgets::outline_button_menu(ui, &label, !busy);
-                        if dialog.priority != rosetun_config::FlowPriority::Normal {
+                        if (show_priority && dialog.priority != rosetun_config::FlowPriority::Normal)
+                            || (show_program_mode && mode != ProcessMatchMode::Name)
+                        {
                             ui.painter().circle_filled(
                                 egui::pos2(button.rect.right() - 7.0, button.rect.top() + 7.0),
                                 3.0,
@@ -799,11 +816,23 @@ pub(crate) fn group_editor_dialog(
                                                 crate::view::add_rule::ADVANCED_POPOVER_WIDTH,
                                             );
                                             ui.spacing_mut().item_spacing.y = theme::space::XS;
-                                            crate::view::add_rule::priority_picker(
-                                                ui,
-                                                &mut dialog.priority,
-                                                !busy,
-                                            );
+                                            if show_program_mode {
+                                                if let Some(choice) = crate::view::add_rule::process_mode_picker(
+                                                    ui, mode, true,
+                                                ) {
+                                                    dialog.set_program_mode(choice);
+                                                }
+                                                if show_priority {
+                                                    ui.separator();
+                                                }
+                                            }
+                                            if show_priority {
+                                                crate::view::add_rule::priority_picker(
+                                                    ui,
+                                                    &mut dialog.priority,
+                                                    !busy,
+                                                );
+                                            }
                                         });
                                 });
                         }
