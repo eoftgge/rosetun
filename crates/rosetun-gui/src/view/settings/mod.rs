@@ -66,7 +66,7 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &mut State, actions: &mut Vec<Actio
 fn settings_pending_notice(ctx: &egui::Context, state: &State, actions: &mut Vec<Action>) {
     let reduce_motion = state.config.interface.reduce_motion;
     if state.settings_have_live_apply() {
-        let text = tr!("apply-on-leave");
+        let text = tr!("changes-not-applied");
         let apply_now = tr!("apply-now");
         let apply_hint = tr!("apply-hint-live");
         if widgets::pending_notice(

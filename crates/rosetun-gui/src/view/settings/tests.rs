@@ -959,7 +959,11 @@ mod pending_notice_tests {
                 .any(|(text, _)| *text == tr!("reconnect-needed"))
         );
         assert!(!none.iter().any(|(text, _)| *text == tr!("next-connect")));
-        assert!(!none.iter().any(|(text, _)| *text == tr!("apply-on-leave")));
+        assert!(
+            !none
+                .iter()
+                .any(|(text, _)| *text == tr!("changes-not-applied"))
+        );
 
         clean.config.settings.allow_lan = false;
         assert!(clean.settings_need_reconnect());

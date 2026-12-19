@@ -670,7 +670,7 @@ fn pending_apply_notice_shows_apply_before_revert_in_bottom_pill() {
                 apply_enabled: true,
                 show_revert: true,
                 revert_enabled: true,
-                live_text: &tr!("apply-on-leave"),
+                live_text: &tr!("changes-not-applied"),
                 apply_hint: "hint",
                 reduce_motion: false,
             },
@@ -685,7 +685,7 @@ fn pending_apply_notice_shows_apply_before_revert_in_bottom_pill() {
             .1
             .left()
     };
-    assert!(left(tr!("apply-on-leave")) < left(tr!("apply-now")));
+    assert!(left(tr!("changes-not-applied")) < left(tr!("apply-now")));
     assert!(left(tr!("apply-now")) < left(tr!("revert-rules")));
 
     screen.click_text(&tr!("apply-now"), |ui| {
@@ -696,7 +696,7 @@ fn pending_apply_notice_shows_apply_before_revert_in_bottom_pill() {
                 apply_enabled: true,
                 show_revert: true,
                 revert_enabled: true,
-                live_text: &tr!("apply-on-leave"),
+                live_text: &tr!("changes-not-applied"),
                 apply_hint: "hint",
                 reduce_motion: false,
             },
@@ -717,7 +717,7 @@ fn pending_apply_notice_shows_apply_before_revert_in_bottom_pill() {
                 apply_enabled: false,
                 show_revert: false,
                 revert_enabled: false,
-                live_text: &tr!("apply-on-leave"),
+                live_text: &tr!("changes-not-applied"),
                 apply_hint: "hint",
                 reduce_motion: false,
             },

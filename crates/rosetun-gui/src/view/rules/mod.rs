@@ -209,7 +209,7 @@ fn pending_apply_notice(ctx: &egui::Context, state: &State, actions: &mut Vec<Ac
     if !pending_apply {
         return false;
     }
-    rule_apply_notice(ctx, state, &tr!("apply-on-leave"), actions);
+    rule_apply_notice(ctx, state, &tr!("changes-not-applied"), actions);
     true
 }
 
