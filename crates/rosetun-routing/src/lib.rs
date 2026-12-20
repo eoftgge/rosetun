@@ -26,6 +26,13 @@ pub mod lockdown {
     use crate::{LockdownApps, LockdownStatus, RoutingError};
 
     /// Only the connected session owns this guard. No persistent or boot permits.
+    pub fn permit_virtual_networks(
+        tunnel: &crate::TunnelInterface,
+    ) -> Result<crate::RoutingGuard, RoutingError> {
+        crate::platform::permit_virtual_networks(tunnel)
+    }
+
+    /// Only the connected session owns this guard. No persistent or boot permits.
     pub fn permit_server_ports(ports: &[u16]) -> Result<crate::RoutingGuard, RoutingError> {
         crate::platform::permit_server_ports(ports)
     }

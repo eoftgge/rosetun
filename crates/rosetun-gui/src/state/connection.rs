@@ -251,6 +251,17 @@ impl State {
     }
 
     #[cfg(windows)]
+    pub(crate) fn virtual_networks(&self) -> Option<bool> {
+        self.visible_status()
+            .filter(|s| {
+                s.lockdown
+                    && s.state == ConnectionState::Connected
+                    && s.protection.connection_mode == Some(ConnectionMode::Tun)
+            })
+            .map(|s| s.virtual_networks)
+    }
+
+    #[cfg(windows)]
     pub(crate) fn server_ports(&self) -> Option<&[u16]> {
         self.visible_status()
             .filter(|status| status.lockdown && status.state == ConnectionState::Connected)
@@ -718,6 +729,14 @@ impl State {
                     .map(|error| self.text(&errors::store(crate::i18n::language(), &error)));
             }
             #[cfg(windows)]
+            WorkerEvent::Connection(crate::worker::ConnectionEvent::VirtualNetworks(result)) => {
+                self.operations.lockdown = false;
+                self.operation_error = result.err().map(|error| {
+                    tracing::warn!(%error, "could not change virtual network access");
+                    tr!("virtual-networks-failed")
+                });
+            }
+            #[cfg(windows)]
             WorkerEvent::Connection(crate::worker::ConnectionEvent::ServerPorts(result)) => {
                 self.operations.lockdown = false;
                 match result {
@@ -1073,6 +1092,16 @@ impl State {
             #[cfg(windows)]
             Action::Connection(crate::state::ConnectionAction::EditServerPorts(value)) => {
                 self.settings.screen.server_ports = Some(value);
+            }
+            #[cfg(windows)]
+            Action::Connection(crate::state::ConnectionAction::SetVirtualNetworks(enabled)) => {
+                if self.can_change_lockdown() && self.virtual_networks() == Some(!enabled) {
+                    self.operations.lockdown = true;
+                    self.operation_error = None;
+                    return Some(Job::Connection(
+                        crate::state::ConnectionJob::SetVirtualNetworks(enabled),
+                    ));
+                }
             }
             #[cfg(windows)]
             Action::Connection(crate::state::ConnectionAction::SetServerPorts(ports)) => {

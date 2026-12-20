@@ -700,6 +700,10 @@ impl App {
                 self.workers.set_kill_switch(enabled);
             }
             #[cfg(windows)]
+            Job::Connection(crate::state::ConnectionJob::SetVirtualNetworks(enabled)) => {
+                self.workers.set_virtual_networks(enabled);
+            }
+            #[cfg(windows)]
             Job::Connection(crate::state::ConnectionJob::SetServerPorts(ports)) => {
                 self.workers.set_server_ports(ports);
             }

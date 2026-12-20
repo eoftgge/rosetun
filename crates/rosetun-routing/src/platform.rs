@@ -234,6 +234,20 @@ pub(super) fn physical_default_interface(exclude_alias: &str) -> Option<String> 
     }
 }
 
+pub(super) fn permit_virtual_networks(
+    tunnel: &crate::TunnelInterface,
+) -> Result<crate::RoutingGuard, crate::RoutingError> {
+    #[cfg(windows)]
+    {
+        windows::lockdown::permit_virtual_networks(tunnel)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = tunnel;
+        Err(crate::RoutingError::Unsupported)
+    }
+}
+
 pub(super) fn permit_server_ports(
     ports: &[u16],
 ) -> Result<crate::RoutingGuard, crate::RoutingError> {

@@ -26,6 +26,7 @@ pub(super) enum Layer {
     /// `ALE_AUTH_RECV_ACCEPT`: inbound connections, used by Lockdown and the
     /// shared local proxy.
     RecvAccept,
+    Forward,
 }
 
 /// WFP action to apply when every condition in a rule matches.
@@ -165,6 +166,7 @@ pub(super) enum Condition {
     /// physical adapter's. WFP joins conditions on the same field with OR,
     /// so several of them match any of these adapters.
     LocalInterface(u64),
+    ForwardInterface(u64),
     RemoteSubnet(Subnet),
     /// Like `LocalInterface`, several of them match any of these ranges.
     RemoteRange(AddressRange),
@@ -921,6 +923,7 @@ pub(super) mod tests {
                         Condition::Protocol(value) => *value == protocol,
                         Condition::RemotePort(value) => *value == port,
                         Condition::LocalInterface(_) => true,
+                        Condition::ForwardInterface(_) => false,
                         Condition::Application(path) => {
                             process.is_some_and(|process| process.path == path)
                         }

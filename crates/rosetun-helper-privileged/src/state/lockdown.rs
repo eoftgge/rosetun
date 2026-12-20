@@ -84,6 +84,51 @@ fn routing_failed(error: RoutingError) -> HelperError {
 }
 
 impl Helper {
+    pub(crate) fn set_virtual_networks_as(
+        &self,
+        caller: &Caller,
+        enabled: bool,
+    ) -> Result<(), HelperError> {
+        if !caller.administrator {
+            return Err(HelperError::new(
+                ErrorCode::AccessDenied,
+                "only an administrator can change virtual network access",
+            ));
+        }
+        let mut session = self.session_for(SessionHolder::Lockdown)?;
+        if !enabled {
+            session.close_virtual_networks();
+            return Ok(());
+        }
+        let lockdown = read(&session.lockdown);
+        let invalid = || {
+            HelperError::new(
+                ErrorCode::InvalidState,
+                "virtual networks require a connected Lockdown tunnel with automatic routes",
+            )
+        };
+        if !lockdown.enabled
+            || lockdown.upgrade_hold
+            || session.stopping
+            || session.proxy_session.is_none()
+            || !self.with_status(|s| s.state == rosetun_config::ConnectionState::Connected)
+        {
+            return Err(invalid());
+        }
+        let request = session
+            .request
+            .as_ref()
+            .filter(|r| super::native_tun_requested(r) && r.settings.tun.auto_route)
+            .ok_or_else(invalid)?;
+        let tunnel = rosetun_routing::TunnelInterface::try_from(&request.settings.tun)
+            .map_err(routing_failed)?;
+        session.guest_permit = Some(
+            rosetun_routing::lockdown::permit_virtual_networks(&tunnel).map_err(routing_failed)?,
+        );
+        self.with_status(|status| status.virtual_networks = true);
+        Ok(())
+    }
+
     pub(crate) fn set_server_ports_as(
         &self,
         caller: &Caller,
@@ -406,7 +451,16 @@ impl Session {
             .clear();
     }
 
+    pub(super) fn close_virtual_networks(&mut self) {
+        self.guest_permit = None;
+        self.status
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .virtual_networks = false;
+    }
+
     fn disable_lockdown(&mut self) -> Result<(), HelperError> {
+        self.close_virtual_networks();
         self.close_server_ports();
         self.protection.leave_lockdown()?;
         let removed = match self.routing.disable_lockdown() {
@@ -1090,10 +1144,26 @@ mod tests {
     }
 
     #[test]
-    fn server_ports_require_an_administrator_and_a_live_lockdown_session() {
+    fn temporary_permits_require_an_administrator_and_a_live_lockdown_session() {
         let helper = lockdown_helper(&Arc::new(Calls::default()));
         let user = Caller::fake(b"user", false);
         let admin = Caller::fake(b"admin", true);
+        assert_eq!(
+            helper
+                .set_virtual_networks_as(&user, true)
+                .unwrap_err()
+                .code,
+            ErrorCode::AccessDenied
+        );
+        assert_eq!(
+            helper
+                .set_virtual_networks_as(&admin, true)
+                .unwrap_err()
+                .code,
+            ErrorCode::InvalidState
+        );
+        helper.set_virtual_networks_as(&admin, false).unwrap();
+        assert!(!helper.status().virtual_networks);
         assert_eq!(
             helper
                 .set_server_ports_as(&user, &[25565])
@@ -1106,6 +1176,13 @@ mod tests {
             ErrorCode::InvalidRequest
         );
         helper.set_lockdown_as(&admin, true, false, false).unwrap();
+        assert_eq!(
+            helper
+                .set_virtual_networks_as(&admin, true)
+                .unwrap_err()
+                .code,
+            ErrorCode::InvalidState
+        );
         assert_eq!(
             helper
                 .set_server_ports_as(&admin, &[25565])

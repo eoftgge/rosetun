@@ -51,6 +51,8 @@ pub(crate) enum ConnectionJob {
     SetLockdown(bool),
     #[cfg(windows)]
     SetServerPorts(Vec<u16>),
+    #[cfg(windows)]
+    SetVirtualNetworks(bool),
     TunnelDelay(DelayMode),
     LookupExit {
         generation: u64,

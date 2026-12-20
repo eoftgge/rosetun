@@ -25,37 +25,39 @@ pub(super) fn adapters() -> std::io::Result<Vec<Adapter>> {
         | GAA_FLAG_SKIP_MULTICAST
         | GAA_FLAG_SKIP_DNS_SERVER;
     find_adapter::<()>(AF_UNSPEC as u32, flags, |adapter| {
-        adapters.push(read(adapter));
+        if let Some(adapter) = read(adapter) {
+            adapters.push(adapter);
+        }
         None
     })?;
     Ok(adapters)
 }
 
-fn read(adapter: &IP_ADAPTER_ADDRESSES_LH) -> Adapter {
+fn read(adapter: &IP_ADAPTER_ADDRESSES_LH) -> Option<Adapter> {
     // SAFETY: Value is the plain 64-bit view of the LUID union.
     let luid = unsafe { adapter.Luid.Value };
-    Adapter {
+    Some(Adapter {
         interface: InterfaceId(luid),
         alias: wide_string(adapter.FriendlyName),
         description: wide_string(adapter.Description),
         if_type: adapter.IfType,
         up: adapter.OperStatus == IfOperStatusUp,
-        hardware: hardware_interface(adapter),
+        hardware: hardware_interface(adapter)?,
         has_gateway: !adapter.FirstGatewayAddress.is_null(),
         addresses: unicast_addresses(adapter),
-    }
+    })
 }
 
 /// `MIB_IF_ROW2.InterfaceAndOperStatusFlags.HardwareInterface`, the first
-/// bit of the bit field; false when the row cannot be read.
-fn hardware_interface(adapter: &IP_ADAPTER_ADDRESSES_LH) -> bool {
+/// bit of the bit field. An unreadable row proves neither hardware nor virtual identity.
+fn hardware_interface(adapter: &IP_ADAPTER_ADDRESSES_LH) -> Option<bool> {
     let mut row = MIB_IF_ROW2 {
         InterfaceLuid: adapter.Luid,
         ..MIB_IF_ROW2::default()
     };
     // SAFETY: the call fills our stack row, keyed by the LUID set above.
     let status = unsafe { GetIfEntry2(&mut row) };
-    status == 0 && row.InterfaceAndOperStatusFlags._bitfield & 1 != 0
+    (status == 0).then_some(row.InterfaceAndOperStatusFlags._bitfield & 1 != 0)
 }
 
 fn unicast_addresses(adapter: &IP_ADAPTER_ADDRESSES_LH) -> Vec<(IpAddr, u8)> {

@@ -8,6 +8,25 @@ pub(super) fn advanced(ui: &mut egui::Ui, state: &mut State, actions: &mut Vec<A
     {
         ui.add_space(theme::space::M);
         server_access(ui, state, actions);
+        ui.add_space(theme::space::M);
+        widgets::settings_card(ui, |card| {
+            let active = state.virtual_networks();
+            let mut enabled = active.unwrap_or(false);
+            if card
+                .toggle(
+                    tr!("virtual-networks"),
+                    Some(&tr!("lockdown")),
+                    tr!("virtual-networks-detail"),
+                    &mut enabled,
+                    active.is_some() && state.can_change_lockdown(),
+                )
+                .changed()
+            {
+                actions.push(Action::Connection(
+                    crate::state::ConnectionAction::SetVirtualNetworks(enabled),
+                ));
+            }
+        });
     }
 }
 

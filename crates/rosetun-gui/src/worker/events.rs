@@ -83,6 +83,8 @@ pub(crate) enum ConnectionEvent {
     SetKillSwitch(Result<(), StoreError>),
     #[cfg(windows)]
     ServerPorts(Result<LockdownChange, HelperCommandError>),
+    #[cfg(windows)]
+    VirtualNetworks(Result<LockdownChange, HelperCommandError>),
     SetLockdown {
         enabled: bool,
         result: Result<LockdownChange, HelperCommandError>,

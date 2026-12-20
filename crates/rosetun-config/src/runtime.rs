@@ -293,6 +293,8 @@ pub struct Status {
     pub lockdown: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub server_ports: Vec<u16>,
+    #[serde(default)]
+    pub virtual_networks: bool,
     /// Active LAN policy, including the persistent policy between sessions.
     #[serde(default)]
     pub allow_lan: bool,

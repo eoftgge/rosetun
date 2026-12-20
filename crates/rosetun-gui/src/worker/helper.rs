@@ -234,6 +234,19 @@ impl WorkerDispatcher {
     }
 
     #[cfg(windows)]
+    pub(crate) fn set_virtual_networks(&self, enabled: bool) {
+        self.spawn_task("rosetun-virtual-networks", move |publisher| {
+            let value = if enabled { "on" } else { "off" };
+            let result = run_elevated_lockdown(&format!("lockdown virtual-networks {value}"));
+            emit(
+                &publisher.tx,
+                &publisher.repaint,
+                WorkerEvent::Connection(ConnectionEvent::VirtualNetworks(result)),
+            );
+        });
+    }
+
+    #[cfg(windows)]
     pub(crate) fn set_server_ports(&self, ports: Vec<u16>) {
         self.spawn_task("rosetun-server-ports", move |publisher| {
             let value = if ports.is_empty() {

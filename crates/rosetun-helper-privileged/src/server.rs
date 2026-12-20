@@ -474,6 +474,13 @@ fn dispatch(
                 Err(error) => Response::Error(error),
             }
         }
+        Request::SetVirtualNetworks(enabled) => match caller {
+            Some(caller) => match helper.set_virtual_networks_as(caller, *enabled) {
+                Ok(()) => Response::Ok,
+                Err(error) => Response::Error(error),
+            },
+            None => Response::Error(HelperError::new(ErrorCode::AccessDenied, "missing caller")),
+        },
         Request::SetServerPorts(ports) => {
             // The dispatcher authenticates every request that changes protection.
             match caller {
@@ -668,6 +675,7 @@ mod tests {
             },
             Request::Disconnect,
             Request::Reconnect,
+            Request::SetVirtualNetworks(true),
             Request::SetServerPorts(vec![25565]),
             Request::OpenNetwork,
             Request::SetLockdown {

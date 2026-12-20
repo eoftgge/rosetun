@@ -293,6 +293,7 @@ impl XrayRunner for XrayHelper {
 }
 
 struct Session {
+    guest_permit: Option<rosetun_routing::RoutingGuard>,
     server_permit: Option<rosetun_routing::RoutingGuard>,
     engines: Arc<EngineRegistry>,
     routing: Box<dyn RoutingBackend>,
@@ -413,6 +414,7 @@ impl Helper {
             cancelled: Arc::clone(&cancelled),
             session_holder: AtomicU8::new(SessionHolder::Nobody as u8),
             session: Mutex::new(Session {
+                guest_permit: None,
                 server_permit: None,
                 engines,
                 routing,
@@ -2068,6 +2070,7 @@ impl Session {
     }
 
     fn stop_engine(&mut self) -> Result<(), HelperError> {
+        self.close_virtual_networks();
         self.close_server_ports();
         self.bypass.reset();
         self.tunnel_egress = None;

@@ -32,11 +32,12 @@ use windows_sys::{
             FWP_ACTION_PERMIT, FWP_BYTE_BLOB, FWP_BYTE_BLOB_TYPE, FWP_CONDITION_FLAG_IS_LOOPBACK,
             FWP_CONDITION_VALUE0, FWP_CONDITION_VALUE0_0, FWP_MATCH_EQUAL, FWP_MATCH_FLAGS_ALL_SET,
             FWP_UINT8, FWP_UINT16, FWP_UINT32, FWP_UINT64, FWP_VALUE0, FWP_VALUE0_0, FWPM_ACTION0,
-            FWPM_CONDITION_IP_LOCAL_INTERFACE, FWPM_CONDITION_IP_LOCAL_PORT,
-            FWPM_CONDITION_IP_PROTOCOL, FWPM_CONDITION_IP_REMOTE_PORT, FWPM_FILTER_CONDITION0,
+            FWPM_CONDITION_IP_FORWARD_INTERFACE, FWPM_CONDITION_IP_LOCAL_INTERFACE,
+            FWPM_CONDITION_IP_LOCAL_PORT, FWPM_CONDITION_IP_PROTOCOL,
+            FWPM_CONDITION_IP_REMOTE_PORT, FWPM_FILTER_CONDITION0,
             FWPM_FILTER_FLAG_CLEAR_ACTION_RIGHT, FWPM_FILTER0, FWPM_LAYER_ALE_AUTH_CONNECT_V4,
             FWPM_LAYER_ALE_AUTH_CONNECT_V6, FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4,
-            FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V6,
+            FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V6, FWPM_LAYER_IPFORWARD_V4, FWPM_LAYER_IPFORWARD_V6,
         },
     },
     Win32::Networking::WinSock::IPPROTO_UDP,
@@ -327,7 +328,9 @@ impl FilterConditions {
             .conditions
             .iter()
             .filter_map(|condition| match condition {
-                Condition::LocalInterface(value) => Some(NET_LUID_LH { Value: *value }),
+                Condition::LocalInterface(value) | Condition::ForwardInterface(value) => {
+                    Some(NET_LUID_LH { Value: *value })
+                }
                 _ => None,
             })
             .collect();
@@ -418,6 +421,31 @@ impl FilterConditions {
                     account_condition(descriptor),
                     protocol_condition(*protocol),
                 ]);
+            }
+            [Condition::LocalInterface(_), Condition::ForwardInterface(_)]
+                if rule.layer == Layer::Forward =>
+            {
+                conditions.push(interface_condition(&mut luids[0]));
+                let mut outgoing = interface_condition(&mut luids[1]);
+                outgoing.fieldKey = FWPM_CONDITION_IP_FORWARD_INTERFACE;
+                conditions.push(outgoing);
+            }
+            [
+                Condition::LocalInterface(_),
+                Condition::Protocol(protocol),
+                Condition::LocalPort(local),
+                remote @ ..,
+            ] if rule.layer != Layer::Forward
+                && matches!(remote, [] | [Condition::RemotePort(_)]) =>
+            {
+                conditions.extend([
+                    interface_condition(&mut luids[0]),
+                    protocol_condition(*protocol),
+                    port_condition(FWPM_CONDITION_IP_LOCAL_PORT, *local),
+                ]);
+                if let [Condition::RemotePort(port)] = remote {
+                    conditions.push(port_condition(FWPM_CONDITION_IP_REMOTE_PORT, *port));
+                }
             }
             [Condition::LocalInterface(_)] => {
                 conditions.push(interface_condition(&mut luids[0]));
@@ -768,6 +796,8 @@ fn account_condition(descriptor: &AccountDescriptor) -> FWPM_FILTER_CONDITION0 {
 
 fn layer_key(family: AddressFamily, layer: Layer) -> GUID {
     match (layer, family) {
+        (Layer::Forward, AddressFamily::Ipv4) => FWPM_LAYER_IPFORWARD_V4,
+        (Layer::Forward, AddressFamily::Ipv6) => FWPM_LAYER_IPFORWARD_V6,
         (Layer::Connect, AddressFamily::Ipv4) => FWPM_LAYER_ALE_AUTH_CONNECT_V4,
         (Layer::Connect, AddressFamily::Ipv6) => FWPM_LAYER_ALE_AUTH_CONNECT_V6,
         (Layer::RecvAccept, AddressFamily::Ipv4) => FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4,
@@ -1068,8 +1098,27 @@ mod tests {
     }
 
     #[test]
+    fn guest_forwarding_uses_distinct_arrival_and_departure_fields() {
+        let rules = lockdown::guest_rules(7, 11);
+        let built = FilterConditions::build(&rules[0]).unwrap();
+        assert_eq!(built.conditions.len(), 2);
+        assert!(same_guid(
+            &built.conditions[0].fieldKey,
+            &super::FWPM_CONDITION_IP_LOCAL_INTERFACE
+        ));
+        assert!(same_guid(
+            &built.conditions[1].fieldKey,
+            &super::FWPM_CONDITION_IP_FORWARD_INTERFACE
+        ));
+        let swapped = FilterConditions::build(&lockdown::guest_rules(11, 7)[0]).unwrap();
+        // SAFETY: both objects own the LUID storage used by their conditions.
+        assert!(!unsafe { built.same_as(&swapped.conditions) });
+    }
+
+    #[test]
     fn every_policy_rule_builds() {
-        let rules = every_policy_rule();
+        let mut rules = every_policy_rule();
+        rules.extend(lockdown::guest_rules(7, 11));
         assert!(rules.len() > 100);
         for rule in &rules {
             let built = FilterConditions::build(rule)

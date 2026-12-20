@@ -849,6 +849,9 @@ pub(in crate::platform) fn disable() -> Result<bool, RoutingError> {
     let transaction = engine.transaction()?;
     let mut removed = false;
 
+    for index in 0..GUEST_SLOTS * 4 {
+        removed |= delete_filter(&engine, slot(GUEST_BLOCK, index))?;
+    }
     // Filters first: a sublayer or provider still referenced cannot go.
     for filter in every_filter() {
         removed |= delete_filter(&engine, filter.key)?;
@@ -910,6 +913,125 @@ pub(in crate::platform) fn permit_programs(
     for binary in binaries {
         for rule in probe_authorization(binary) {
             filters::add_rule(&engine, &rule, &LockdownPermit::PLACEMENT)?;
+        }
+    }
+    transaction.commit()?;
+    Ok(RoutingGuard::from_session(LockdownPermit {
+        engine: Some(engine),
+        extra: None,
+    }))
+}
+
+// Keep the deny rules until Lockdown itself is removed. A guest may keep
+// its lease across disconnects, crashes, upgrades and adapter changes.
+const GUEST_BLOCK: u128 = 0xe64dcd2b_a89d_46cd_92e5_7066cd239000;
+const GUEST_SLOTS: usize = 32;
+
+fn guest_adapter(adapter: &crate::lan::Adapter) -> bool {
+    adapter.up && !adapter.hardware && !adapter.has_gateway && adapter.if_type == 6
+        && adapter.interface.0 != 0
+        && adapter.description.contains("Hyper-V")
+        && matches!(adapter.alias.as_str(), "vEthernet (Default Switch)" | "vEthernet (WSL)" | "vEthernet (WSL (Hyper-V firewall))" | "vEthernet (DockerNAT)" | "vEthernet (nat)")
+        && adapter.addresses.iter().any(|(ip, prefix)| matches!(ip, std::net::IpAddr::V4(ip) if ip.is_private() && (8..=30).contains(prefix)))
+}
+
+fn guest_block(index: usize, interface: u64) -> LockdownFilter {
+    let mut rule = Rule::block(
+        FAMILIES[index % 2],
+        vec![Condition::LocalInterface(interface)],
+        BLOCK_WEIGHT,
+    );
+    rule.layer = super::policy::Layer::Forward;
+    LockdownFilter {
+        key: slot(GUEST_BLOCK, index),
+        name: "Rosetun Lockdown: block forwarding from a virtual network",
+        rule,
+        boottime: index % 4 >= 2,
+        part: Part::Base,
+    }
+}
+
+fn guard_guest(engine: &Engine, interface: u64) -> Result<(), RoutingError> {
+    for base in (0..GUEST_SLOTS * 4).step_by(4) {
+        if stored_conditions_match(engine, &guest_block(base, interface))? == Some(false) {
+            continue;
+        }
+        for index in base..base + 4 {
+            let filter = guest_block(index, interface);
+            delete_filter(engine, filter.key)?;
+            filters::add_rule(engine, &filter.rule, &filter.placement())?;
+        }
+        return Ok(());
+    }
+    Err(RoutingError::Unavailable(
+        "no free Lockdown virtual network slots".into(),
+    ))
+}
+
+pub(super) fn guest_rules(interface: u64, tunnel: u64) -> Vec<Rule> {
+    let allow = |conditions| Rule::allow(AddressFamily::Ipv4, conditions, BOOTSTRAP_ALLOW_WEIGHT);
+    let dhcp = allow(vec![
+        Condition::LocalInterface(interface),
+        Condition::Protocol(17),
+        Condition::LocalPort(67),
+        Condition::RemotePort(68),
+    ]);
+    let mut forward = allow(vec![
+        Condition::LocalInterface(interface),
+        Condition::ForwardInterface(tunnel),
+    ]);
+    forward.layer = super::policy::Layer::Forward;
+    let mut rules = vec![forward, dhcp.clone().inbound(), dhcp];
+    for protocol in DNS_PROTOCOLS {
+        rules.push(
+            allow(vec![
+                Condition::LocalInterface(interface),
+                Condition::Protocol(protocol),
+                Condition::LocalPort(53),
+            ])
+            .inbound(),
+        );
+    }
+    rules
+}
+
+pub(in crate::platform) fn permit_virtual_networks(
+    tunnel: &TunnelInterface,
+) -> Result<RoutingGuard, RoutingError> {
+    let tunnel = super::tunnel::resolve_luid(tunnel)?.value();
+    let guests: Vec<_> = super::segment::adapters()?
+        .iter()
+        .filter(|a| guest_adapter(a) && a.interface.0 != tunnel)
+        .map(|a| a.interface.0)
+        .collect();
+    if guests.is_empty() {
+        return Err(RoutingError::Unavailable(
+            "no active supported Hyper-V NAT adapter".into(),
+        ));
+    }
+
+    // Dynamic sessions cannot own persistent filters. Commit all blocks
+    // before opening DHCP, DNS or the path to the validated tunnel.
+    let persistent = Engine::standard()?;
+    let transaction = persistent.transaction()?;
+    for &interface in &guests {
+        guard_guest(&persistent, interface)?;
+    }
+    transaction.commit()?;
+    flush();
+
+    let engine = Engine::dynamic()?;
+    let transaction = engine.transaction()?;
+    let placement = Placement {
+        provider: PROVIDER_KEY,
+        sublayer: SUBLAYER_KEY,
+        key: None,
+        flags: 0,
+        name: "Rosetun Lockdown: virtual network through the tunnel",
+    };
+    for interface in guests {
+        for rule in guest_rules(interface, tunnel) {
+            filters::add_rule(&engine, &rule, &placement)?;
         }
     }
     transaction.commit()?;
@@ -1321,6 +1443,80 @@ mod tests {
             .filter(|filter| !filter.boottime)
             .map(|filter| &filter.rule)
             .collect()
+    }
+
+    #[test]
+    fn guest_networks_only_accept_known_internal_switches() {
+        let mut adapter = crate::lan::Adapter {
+            interface: InterfaceId(9),
+            alias: "vEthernet (Default Switch)".into(),
+            description: "Hyper-V Virtual Ethernet Adapter #2".into(),
+            if_type: 6,
+            up: true,
+            hardware: false,
+            has_gateway: false,
+            addresses: vec![([172, 20, 0, 1].into(), 20)],
+        };
+        assert!(super::guest_adapter(&adapter));
+        adapter.alias = "vEthernet (External)".into();
+        assert!(!super::guest_adapter(&adapter));
+        adapter.alias = "vEthernet (WSL (Hyper-V firewall))".into();
+        assert!(super::guest_adapter(&adapter));
+        adapter.has_gateway = true;
+        assert!(!super::guest_adapter(&adapter));
+        adapter.has_gateway = false;
+        adapter.hardware = true;
+        assert!(!super::guest_adapter(&adapter));
+        adapter.hardware = false;
+        adapter.addresses.clear();
+        assert!(!super::guest_adapter(&adapter));
+    }
+
+    #[test]
+    fn guest_forwarding_is_denied_except_to_the_validated_tunnel() {
+        let mut keys = every_filter()
+            .into_iter()
+            .map(|f| f.key)
+            .collect::<HashSet<_>>();
+        for i in 0..super::GUEST_SLOTS * 4 {
+            let filter = super::guest_block(i, 7);
+            assert!(keys.insert(filter.key));
+            assert_eq!(filter.boottime, i % 4 >= 2);
+            assert_eq!(
+                filter.rule.family,
+                [AddressFamily::Ipv4, AddressFamily::Ipv6][i % 2]
+            );
+            assert_eq!(filter.rule.layer, Layer::Forward);
+            assert_eq!(filter.rule.action, Action::Block);
+            assert_eq!(filter.rule.conditions, [Condition::LocalInterface(7)]);
+            super::FilterConditions::build(&filter.rule).unwrap();
+        }
+        let rules = super::guest_rules(7, 11);
+        assert_eq!(rules.len(), 5);
+        for rule in &rules {
+            super::FilterConditions::build(rule).unwrap();
+            assert_eq!(rule.family, AddressFamily::Ipv4);
+            assert_eq!(rule.action, Action::Allow);
+            assert!(!rule.hard);
+            assert_eq!(rule.conditions[0], Condition::LocalInterface(7));
+            match rule.layer {
+                Layer::Forward => {
+                    assert_eq!(rule.conditions[1..], [Condition::ForwardInterface(11)]);
+                    assert!(rule.weight > BLOCK_WEIGHT);
+                }
+                Layer::RecvAccept if rule.conditions.contains(&Condition::LocalPort(53)) => {
+                    assert!(matches!(rule.conditions[1], Condition::Protocol(6 | 17)));
+                }
+                _ => assert_eq!(
+                    rule.conditions[1..],
+                    [
+                        Condition::Protocol(17),
+                        Condition::LocalPort(67),
+                        Condition::RemotePort(68)
+                    ]
+                ),
+            }
+        }
     }
 
     #[test]

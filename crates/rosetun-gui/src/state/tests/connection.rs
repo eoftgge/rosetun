@@ -844,6 +844,27 @@ fn state_with_lockdown(lockdown: bool) -> State {
 
 #[test]
 #[cfg(windows)]
+fn virtual_networks_require_a_live_lockdown_tunnel() {
+    let mut state = state_with_lockdown(true);
+    let enable = || Action::Connection(ConnectionAction::SetVirtualNetworks(true));
+    assert!(state.act(enable()).is_none());
+    state.status.state = ConnectionState::Connected;
+    state.status.protection.connection_mode = Some(ConnectionMode::SystemProxy);
+    assert!(state.act(enable()).is_none());
+    state.status.protection.connection_mode = Some(ConnectionMode::Tun);
+    assert!(matches!(
+        state.act(enable()),
+        Some(Job::Connection(ConnectionJob::SetVirtualNetworks(true)))
+    ));
+    assert!(state.act(enable()).is_none());
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::VirtualNetworks(Ok(LockdownChange::Declined)),
+    ));
+    assert_eq!(state.virtual_networks(), Some(false));
+}
+
+#[test]
+#[cfg(windows)]
 fn server_ports_follow_the_helper_and_require_a_connected_session() {
     let mut state = state_with_lockdown(true);
     let enable = || Action::Connection(ConnectionAction::SetServerPorts(vec![25565]));

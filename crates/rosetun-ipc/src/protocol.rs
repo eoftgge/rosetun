@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use std::fmt::Formatter;
 use std::time::Duration;
 
-pub const PROTOCOL_VERSION: u32 = 33;
+pub const PROTOCOL_VERSION: u32 = 34;
 const LOCAL_PROXY_PORT_BUSY: &str = "another program holds the local proxy port ";
 const TUNNEL_ADDRESS_IN_USE: &str = "the tunnel address is still held by the previous session";
 
@@ -82,6 +82,7 @@ pub enum Request {
     Apply(Box<ConnectRequest>),
     /// Temporary inbound TCP permits for the current Windows Lockdown session.
     SetServerPorts(Vec<u16>),
+    SetVirtualNetworks(bool),
     /// Turns Lockdown on (or updates its LAN permits) or off (protocol 12).
     SetLockdown {
         enabled: bool,
@@ -144,6 +145,7 @@ impl std::fmt::Debug for Request {
                 .debug_tuple("ReconnectWith")
                 .field(&request.node.id)
                 .finish(),
+            Self::SetVirtualNetworks(_) => f.write_str("SetVirtualNetworks(..)"),
             Self::SetServerPorts(_) => f.write_str("SetServerPorts(..)"),
             Self::SetLockdown {
                 enabled,
@@ -959,7 +961,7 @@ mod tests {
             serde_json::to_string(&super::ErrorCode::AccessDenied).unwrap(),
             "\"access_denied\""
         );
-        assert_eq!(super::PROTOCOL_VERSION, 33);
+        assert_eq!(super::PROTOCOL_VERSION, 34);
         assert_eq!(
             serde_json::to_string(&Request::OpenNetwork).unwrap(),
             "\"open_network\""

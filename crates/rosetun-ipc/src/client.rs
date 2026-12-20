@@ -218,6 +218,10 @@ impl HelperClient {
         self.expect_ok(Request::ReconnectWith(Box::new(request)))
     }
 
+    pub fn set_virtual_networks(&mut self, enabled: bool) -> Result<(), ClientError> {
+        self.expect_ok(Request::SetVirtualNetworks(enabled))
+    }
+
     pub fn set_server_ports(&mut self, ports: Vec<u16>) -> Result<(), ClientError> {
         self.expect_ok(Request::SetServerPorts(ports))
     }

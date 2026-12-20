@@ -63,6 +63,7 @@ enum Command {
     Lan(bool),
     Lockdown(bool),
     ServerPorts(Vec<u16>),
+    VirtualNetworks(bool),
     /// Lockdown on with this LAN access instead of the saved one: the GUI
     /// runs the command elevated, possibly as another account with other
     /// settings.
@@ -138,6 +139,22 @@ fn main() -> ExitCode {
         // The local network matters only to Lockdown going on, and the way out must
         // not depend on finding the settings of whoever runs it.
         Command::Lockdown(false) => with_helper(|client| lockdown(client, false, false, false)),
+        Command::VirtualNetworks(_) if !cfg!(windows) => local_result(Err(
+            "Lockdown virtual networks are available only on Windows".to_owned(),
+        )),
+        Command::VirtualNetworks(enabled) => {
+            with_helper(|client| match client.set_virtual_networks(enabled) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) if lockdown_denied(&error) => {
+                    eprintln!("{LOCKDOWN_DENIED}");
+                    ExitCode::FAILURE
+                }
+                Err(error) => {
+                    eprintln!("Failed to change Lockdown virtual networks: {error}");
+                    ExitCode::FAILURE
+                }
+            })
+        }
         Command::ServerPorts(_) if !cfg!(windows) => local_result(Err(
             "Lockdown server ports are available only on Windows".to_owned(),
         )),
@@ -474,6 +491,9 @@ fn network_lines(status: &Status) -> Vec<String> {
     }
     if let Some(port) = status.running_local_proxy() {
         lines.push(format!("local proxy port: {port}"));
+    }
+    if status.virtual_networks {
+        lines.push("virtual networks: enabled".to_owned());
     }
     if !status.server_ports.is_empty() {
         let ports = status
@@ -1142,6 +1162,8 @@ fn parse_command_arguments(arguments: &[String]) -> Result<Command, String> {
         ["lan", "private"] => Ok(Command::LanPrivate),
         ["lan", "on"] => Ok(Command::Lan(true)),
         ["lan", "off"] => Ok(Command::Lan(false)),
+        ["lockdown", "virtual-networks", "on"] => Ok(Command::VirtualNetworks(true)),
+        ["lockdown", "virtual-networks", "off"] => Ok(Command::VirtualNetworks(false)),
         ["lockdown", "server-ports", "off"] => Ok(Command::ServerPorts(Vec::new())),
         ["lockdown", "server-ports", value] => rosetun_ipc::parse_server_ports(value)
             .map(Command::ServerPorts)
@@ -1184,7 +1206,10 @@ fn parse_command_arguments(arguments: &[String]) -> Result<Command, String> {
         ["config", ..] => Err("config does not accept arguments".to_owned()),
         ["xray", ..] => Err("xray requires auto, off or always".to_owned()),
         ["lan", ..] => Err("lan requires on, off or private".to_owned()),
-        ["lockdown", ..] => Err("use lockdown on, off or server-ports <ports|off>".to_owned()),
+        ["lockdown", ..] => Err(
+            "use lockdown on, off, virtual-networks <on|off> or server-ports <ports|off>"
+                .to_owned(),
+        ),
         ["reset-firewall", ..] => Err("reset-firewall does not accept arguments".to_owned()),
         ["status", ..] => Err("status accepts only --json".to_owned()),
         ["temporary", ..] => Err("temporary does not accept arguments".to_owned()),
@@ -1241,6 +1266,7 @@ Usage:
   rosetun xray <auto|off|always>
   rosetun lan <on|off|private>
   rosetun lockdown <on|off>
+  rosetun lockdown virtual-networks <on|off>  (Windows, current TUN connection)
   rosetun lockdown server-ports <25565,8080|off>  (Windows, IPv4 TCP, current connection)
   rosetun lockdown on --lan <on|off|private> [--no-save]
   rosetun reset-firewall
@@ -1456,6 +1482,13 @@ mod tests {
             Ok(Command::ServerPorts(vec![]))
         );
         assert!(parse(&["lockdown", "server-ports", "0"]).is_err());
+        for (arg, enabled) in [("on", true), ("off", false)] {
+            assert_eq!(
+                parse(&["lockdown", "virtual-networks", arg]),
+                Ok(Command::VirtualNetworks(enabled))
+            );
+        }
+        assert!(parse(&["lockdown", "virtual-networks", "yes"]).is_err());
         assert_eq!(parse(&["lockdown", "on"]), Ok(Command::Lockdown(true)));
         assert_eq!(parse(&["lockdown", "off"]), Ok(Command::Lockdown(false)));
         assert_eq!(

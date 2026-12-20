@@ -58,6 +58,8 @@ pub(crate) enum ConnectionAction {
     EditServerPorts(String),
     #[cfg(windows)]
     SetServerPorts(Vec<u16>),
+    #[cfg(windows)]
+    SetVirtualNetworks(bool),
     RequestLockdown(bool),
     CancelLockdown,
     ConfirmLockdown,
