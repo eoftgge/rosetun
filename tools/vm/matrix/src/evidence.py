@@ -6,6 +6,7 @@ setting flags such as `evidence_failed` stays with the caller.
 
 import json
 import os
+import time
 
 # Module imports, not names: resources uses fsync_directory from here, so a
 # name import in either direction would depend on which module loads first.
@@ -23,6 +24,23 @@ def fsync_directory(path):
             os.fsync(fd)
         finally:
             os.close(fd)
+
+
+def replace_synced(source, destination):
+    """Publish the already synced file without rewriting it between attempts."""
+    # Windows can deny replacement while a reader briefly holds the file.
+    delays = iter((0.01, 0.02, 0.04, 0.08, 0.16, 0.32))
+    while True:
+        try:
+            os.replace(source, destination)
+            return
+        except OSError as error:
+            if os.name != 'nt' or getattr(error, 'winerror', None) not in (5, 32, 33):
+                raise
+            delay = next(delays, None)
+            if delay is None:
+                raise
+            time.sleep(delay)
 
 
 def encode_row(value):
@@ -105,7 +123,7 @@ def write_file(run, relative, raw, *, mode, forbid=None, require_registered=Fals
         if scratch.parent != path.parent:
             raise ValueError('temporary-must-share-directory')
         _write_synced(scratch, raw, 'xb')
-        os.replace(scratch, path)
+        replace_synced(scratch, path)
         fsync_directory(path.parent)
     else:
         _write_synced(path, raw, 'xb' if mode == 'create' else 'wb')

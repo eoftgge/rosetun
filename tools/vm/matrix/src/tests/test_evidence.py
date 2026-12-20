@@ -27,6 +27,48 @@ def fixture_of(case, fixture):
     return fixture
 
 
+class ReplaceTests(unittest.TestCase):
+    @staticmethod
+    def denied(code):
+        error = PermissionError('denied')
+        error.winerror = code
+        return error
+
+    def test_transient_windows_denials_retry_the_same_rename(self):
+        errors = [self.denied(code) for code in (5, 32, 33)]
+        with patch.object(evidence.os, 'name', 'nt'), \
+                patch.object(evidence.os, 'replace', side_effect=[*errors, None]) as rename, \
+                patch.object(evidence.time, 'sleep') as sleep:
+            evidence.replace_synced('pending', 'current')
+        self.assertEqual(4, rename.call_count)
+        self.assertTrue(all(call.args == ('pending', 'current') for call in rename.call_args_list))
+        self.assertEqual(3, sleep.call_count)
+
+    def test_persistent_denial_propagates_after_bounded_wait(self):
+        error = self.denied(5)
+        with patch.object(evidence.os, 'name', 'nt'), \
+                patch.object(evidence.os, 'replace', side_effect=error) as rename, \
+                patch.object(evidence.time, 'sleep') as sleep:
+            with self.assertRaises(PermissionError) as raised:
+                evidence.replace_synced('pending', 'current')
+        self.assertIs(error, raised.exception)
+        self.assertEqual(7, rename.call_count)
+        self.assertEqual(6, sleep.call_count)
+        self.assertLess(sum(call.args[0] for call in sleep.call_args_list), 1)
+
+    def test_other_errors_fail_immediately(self):
+        for platform, error in [('posix', self.denied(5)), ('nt', self.denied(19)),
+                                ('nt', OSError('interrupted'))]:
+            with self.subTest(platform=platform, error=error), \
+                    patch.object(evidence.os, 'name', platform), \
+                    patch.object(evidence.os, 'replace', side_effect=error) as rename, \
+                    patch.object(evidence.time, 'sleep') as sleep:
+                with self.assertRaises(OSError):
+                    evidence.replace_synced('pending', 'current')
+                rename.assert_called_once_with('pending', 'current')
+                sleep.assert_not_called()
+
+
 class JournalBytesTests(unittest.TestCase):
     """Each journal keeps the bytes its module wrote before the shared writer."""
 

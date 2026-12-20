@@ -169,7 +169,7 @@ def _atomic_manifest(directory, data):
         stream.write("\n")
         stream.flush()
         os.fsync(stream.fileno())
-    os.replace(name, directory / "manifest.json")
+    evidence.replace_synced(name, directory / "manifest.json")
     evidence.fsync_directory(directory)
 
 
