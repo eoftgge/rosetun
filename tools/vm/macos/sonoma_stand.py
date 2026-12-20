@@ -327,7 +327,7 @@ def run_tunnel_checks(
     if __package__:
         from .lab_proxy import LabSocks5Server
     else:
-        from lab_proxy import LabSocks5Server
+        from lab_proxy import LabSocks5Server  # type: ignore[no-redef]
     bind_host = '127.0.0.1' if cfg.proxy_host == '10.0.2.2' else cfg.proxy_host
     with guest_workspace(cfg, TUNNEL_SCRIPT, install_pkg) as directory, LabSocks5Server(
         cfg.doh_ip, bind_host=bind_host,
@@ -673,6 +673,7 @@ def run_suite(
         if not resolver.is_global or resolver.is_multicast or '%' in cfg.doh_ip:
             raise ValueError('macos.doh_ip must be a public unicast IP')
     log_stream = sys.stderr if json_output else None
+    proc_res: dict[str, Any] | None = None
     if connect_running:
         if install_pkg and cfg.pkg_path is not None and not cfg.pkg_path.is_file():
             raise FileNotFoundError(f'missing macOS stand file (pkg_path): {cfg.pkg_path}')
@@ -727,7 +728,6 @@ def run_suite(
     overlay = work_dir / 'mac_hdd_overlay.qcow2'
     vars_copy = work_dir / 'OVMF_VARS.fd'
     proc: subprocess.Popen[bytes] | None = None
-    proc_res: dict[str, Any] | None = None
     qemu_rc = 0
     try:
         subprocess.run(build_overlay_command(cfg, overlay), stdout=log_stream, check=True)
