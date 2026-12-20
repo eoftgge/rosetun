@@ -33,3 +33,5 @@ With **Lockdown** on, the same networks are open while disconnected too, and dev
 Use `rosetun lan on` for the connected network, `rosetun lan private` to include private networks behind the router, or `rosetun lan off` to disable LAN access. Under Lockdown, changing the active policy requires administrator rights. Compare `rosetun settings show` with `rosetun status` to check what is saved and what is active.
 
 For connections from the internet to a Windows server, see [Incoming connections](../protection/#server-ports).
+
+For guest access to the tunnel under Windows Lockdown, see [Virtual networks on Windows](../protection/#virtual-networks).

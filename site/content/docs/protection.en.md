@@ -22,6 +22,18 @@ In Settings → Connection, Lockdown is nested under Kill switch. While Lockdown
 - Server, rules and DNS can change live while connected (Live Apply), without recreating TUN. Active TCP connections are reset selectively, only if their route changed. The kill switch keeps protecting meanwhile.
 - **Reconnect automatically** after sleep, a network outage or an engine failure, with a DNS watchdog while connected.
 
+## Virtual networks on Windows {#virtual-networks}
+
+In Rosetun 1.0, **Settings → Advanced → Virtual networks (experimental)** lets guests on supported Hyper-V NAT adapters, such as the Hyper-V Default Switch and eligible WSL 2 or Docker Desktop networks, use the current TUN connection under Lockdown.
+
+1. Start the guests. Connect with **TUN**, automatic routes and **Lockdown** enabled.
+2. Turn on **Virtual networks (experimental)** and approve the administrator prompt. From an administrator terminal, you can also run `rosetun lockdown virtual-networks on`.
+3. Check `rosetun status` and verify connectivity from a guest. If Windows recreates the virtual switch, turn the setting off and on again to detect the adapter.
+
+The exception allows DHCP, DNS and IPv4 forwarding to the tunnel. Windows still manages NAT and routing. Mirrored WSL networking and mobile hotspots are outside the scope of the feature.
+
+Turn off the setting or run `rosetun lockdown virtual-networks off` to revoke access. Disconnecting also ends the exception. Direct forwarding from the selected adapters remains blocked until you turn off Lockdown.
+
 ## Incoming connections on Windows {#server-ports}
 
 If you host a server, you can let it accept TCP connections over IPv4 while Lockdown is on. **Anyone allowed by Windows Firewall can reach any service listening on the selected ports and see your real IP address.** Only open ports you intend to share.

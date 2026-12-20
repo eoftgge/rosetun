@@ -13,6 +13,7 @@ toc_labels = { "history" = "History" }
 - [More rule conditions and traffic priority](../docs/rules/#priority): regular expressions, entire program folders, destination ports (`tcp:`, `udp:`, `port:`) and **High / Normal / Low** traffic priority.
 - Choose a [first hop for a manual proxy](../docs/subscriptions/). Rosetun uses it for both the tunnel and server checks.
 - On Windows, allow [incoming TCP connections](../docs/protection/#server-ports) while Lockdown is on.
+- On Windows, allow [supported virtual networks](../docs/protection/#virtual-networks) to use the active TUN connection under Lockdown. This feature is experimental.
 - [Configure Rosetun from the command line](../docs/everyday/#cli) and read the connection status as JSON. If a script needs the previous reconnect behaviour, use `rosetun reconnect --current`.
 - [Upgrading from 0.9](../docs/install/#update) changes the settings format. Back up your settings first.
 
