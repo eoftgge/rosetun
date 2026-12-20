@@ -164,7 +164,7 @@ class Qmp:
         self.client: Any = client_factory(readbuflen=65536)
         # The default listener cannot be removed. Its public accept hook is
         # explicitly extensible; reject retention while counting every event.
-        self.client.events.accept = self._event
+        setattr(self.client.events, 'accept', self._event)
         spent = spent or {}
         self.events: int = spent.get('events', 0)
         self.calls: int = spent.get('calls', 0)
