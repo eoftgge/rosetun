@@ -1,5 +1,8 @@
 """Autonomous local ledger tests; children only hold locks or exit."""
 
+from __future__ import annotations
+
+from typing import Any
 import json
 from dataclasses import FrozenInstanceError
 import os
@@ -37,19 +40,19 @@ except ValueError:
 
 
 class ResourceTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name) / "state"
 
-    def child(self, stand="stand-a", mode="exit"):
+    def child(self, stand: Any = "stand-a", mode: Any = "exit") -> Any:
         return subprocess.run([sys.executable, "-B", "-c", CHILD, str(self.root), stand, mode],
                               cwd=ROOT, capture_output=True, text=True, timeout=10)
 
-    def write(self, run, data):
+    def write(self, run: Any, data: Any) -> None:
         (run.directory / "manifest.json").write_text(json.dumps(data), encoding="utf-8")
 
-    def test_exclusive_directory_and_no_test_completion(self):
+    def test_exclusive_directory_and_no_test_completion(self) -> None:
         with StandLease(self.root, "stand-a") as lease:
             run = create_run(lease, "run-a")
             original = (run.directory / "manifest.json").read_bytes()
@@ -59,7 +62,7 @@ class ResourceTests(unittest.TestCase):
             self.assertEqual(["manifest.json"], [p.name for p in run.directory.iterdir()])
             self.assertEqual("prepared", read_manifest(run.directory)["state"])
 
-    def test_competing_process_and_independent_stands(self):
+    def test_competing_process_and_independent_stands(self) -> None:
         with StandLease(self.root, "stand-a"):
             self.assertEqual(3, self.child().returncode)
             self.assertEqual(0, self.child("stand-b").returncode)
@@ -67,7 +70,7 @@ class ResourceTests(unittest.TestCase):
                 StandLease(self.root, "stand-a").acquire()
         self.assertEqual(0, self.child().returncode)
 
-    def test_simultaneous_contenders_have_exactly_one_owner(self):
+    def test_simultaneous_contenders_have_exactly_one_owner(self) -> None:
         gate = Path(self.temp.name) / "gate"
         code = """
 import sys, time
@@ -105,14 +108,14 @@ except ValueError:
                     child.kill()
                 child.communicate(timeout=10)
 
-    def test_process_exit_releases_os_lock(self):
+    def test_process_exit_releases_os_lock(self) -> None:
         for mode, code in (("exit", 0), ("crash", 17)):
             with self.subTest(mode=mode):
                 self.assertEqual(code, self.child(mode=mode).returncode)
                 with StandLease(self.root, "stand-a"):
                     pass
 
-    def test_killed_owner_releases_os_lock(self):
+    def test_killed_owner_releases_os_lock(self) -> None:
         ready = Path(self.temp.name) / "ready"
         child = subprocess.Popen([sys.executable, "-B", "-c", CHILD, str(self.root), "stand-a", "hold", str(ready)],
                                  cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -130,7 +133,7 @@ except ValueError:
         with StandLease(self.root, "stand-a"):
             pass
 
-    def test_abrupt_preparation_retains_ledger_and_blocks_reuse(self):
+    def test_abrupt_preparation_retains_ledger_and_blocks_reuse(self) -> None:
         code = """
 import os, sys
 from tools.vm.matrix.resources import StandLease, create_run
@@ -146,7 +149,7 @@ with StandLease(sys.argv[1], 'stand-a') as lease:
         self.assertEqual(b"evidence", (self.root / "runs/interrupted/disk").read_bytes())
         self.assertEqual(3, self.child().returncode)
 
-    def test_reentry_and_double_release(self):
+    def test_reentry_and_double_release(self) -> None:
         lease = StandLease(self.root, "stand-a")
         lease.acquire()
         with self.assertRaises(ValueError):
@@ -156,7 +159,7 @@ with StandLease(sys.argv[1], 'stand-a') as lease:
         with self.assertRaises(ValueError):
             lease.acquire()
 
-    def test_stale_metadata_does_not_authorize_unfinished_resources(self):
+    def test_stale_metadata_does_not_authorize_unfinished_resources(self) -> None:
         with StandLease(self.root, "stand-a") as lease:
             run = create_run(lease)
             run.register({"id": "overlay", "kind": "file", "path": "disk.qcow2"})
@@ -169,7 +172,7 @@ with StandLease(sys.argv[1], 'stand-a') as lease:
         with self.assertRaises(ValueError):
             run.mark("quarantined", "interrupted")
 
-    def test_identity_mismatch_and_immutable_updates(self):
+    def test_identity_mismatch_and_immutable_updates(self) -> None:
         with StandLease(self.root, "stand-a") as lease:
             run = create_run(lease)
             data = read_manifest(run.directory)
@@ -193,7 +196,7 @@ with StandLease(sys.argv[1], 'stand-a') as lease:
             with self.assertRaises(ValueError):
                 run.register({"id": "file", "kind": "file", "path": "x"})
 
-    def test_strict_schema_types_and_duplicate_json(self):
+    def test_strict_schema_types_and_duplicate_json(self) -> None:
         with StandLease(self.root, "stand-a") as lease:
             run = create_run(lease)
             original = read_manifest(run.directory)
@@ -219,14 +222,14 @@ with StandLease(sys.argv[1], 'stand-a') as lease:
             StandLease(self.root, "stand-b").acquire()
         self.assertIsNone(inspect_runs(self.root)[0]["stand_id"])
 
-    def test_missing_manifest_is_not_assigned_from_directory_name(self):
+    def test_missing_manifest_is_not_assigned_from_directory_name(self) -> None:
         (self.root / "runs" / "looks-like-stand-a").mkdir(parents=True)
         self.assertIsNone(inspect_runs(self.root)[0]["run_id"])
         self.assertIsNone(inspect_runs(self.root)[0]["stand_id"])
         with self.assertRaisesRegex(ValueError, "unresolved"):
             StandLease(self.root, "stand-b").acquire()
 
-    def test_portable_path_restrictions(self):
+    def test_portable_path_restrictions(self) -> None:
         bad = ("../outside", "a/../../x", "/tmp/x", "C:/x", "C:x", "\\\\server\\share",
                "//server/share", "a\\..\\x", "a//b", "./x", "a/../x", "x:stream",
                "NUL", "con.txt", "CON .txt", "COM¹.log", "LPT²", "CONIN$", "CONOUT$",
@@ -236,7 +239,7 @@ with StandLease(sys.argv[1], 'stand-a') as lease:
             with self.subTest(path=path), self.assertRaises(ValueError):
                 resource_path(self.root, path)
 
-    def test_case_aliases_are_not_two_owned_files(self):
+    def test_case_aliases_are_not_two_owned_files(self) -> None:
         with StandLease(self.root, "stand-a") as lease:
             run = create_run(lease)
             run.register({"id": "first", "kind": "file", "path": "Disks/Root.qcow2"})
@@ -248,7 +251,7 @@ with StandLease(sys.argv[1], 'stand-a') as lease:
             with self.assertRaisesRegex(ValueError, "duplicate"):
                 read_manifest(run.directory)
 
-    def test_first_manifest_failure_retains_unknown_directory(self):
+    def test_first_manifest_failure_retains_unknown_directory(self) -> None:
         with StandLease(self.root, "stand-a") as lease:
             with patch("tools.vm.matrix.resources.os.replace", side_effect=OSError("interrupted")):
                 with self.assertRaises(OSError):
@@ -260,14 +263,14 @@ with StandLease(sys.argv[1], 'stand-a') as lease:
         with self.assertRaisesRegex(ValueError, "unresolved"):
             StandLease(self.root, "stand-a").acquire()
 
-    def test_dos_run_ids_are_rejected(self):
+    def test_dos_run_ids_are_rejected(self) -> None:
         with StandLease(self.root, "stand-a") as lease:
             for run_id in ("CON", "nul", "LPT1"):
                 with self.subTest(run_id=run_id), self.assertRaises(ValueError):
                     create_run(lease, run_id)
 
     @unittest.skipUnless(os.name == "posix", "FIFO fixture requires POSIX; untested on this OS")
-    def test_fifo_manifest_is_quarantined_without_reading_it(self):
+    def test_fifo_manifest_is_quarantined_without_reading_it(self) -> None:
         directory = self.root / "runs/fifo"
         directory.mkdir(parents=True)
         os.mkfifo(directory / "manifest.json")
@@ -278,7 +281,7 @@ with StandLease(sys.argv[1], 'stand-a') as lease:
         self.assertEqual("quarantined", json.loads(result.stdout)["runs"][0]["state"])
 
     @unittest.skipUnless(hasattr(os, "fork"), "fork ownership requires POSIX; untested on this OS")
-    def test_fork_child_cannot_use_or_unlock_parent_lease(self):
+    def test_fork_child_cannot_use_or_unlock_parent_lease(self) -> None:
         code = """
 import os, subprocess, sys
 from tools.vm.matrix.resources import StandLease, create_run
@@ -302,7 +305,7 @@ with StandLease(sys.argv[1], 'stand-a') as lease:
         self.assertEqual(0, result.returncode, result.stderr)
 
     @unittest.skipUnless(os.name == "posix", "open-file replacement fixture requires POSIX")
-    def test_replaced_lock_blocks_mutation(self):
+    def test_replaced_lock_blocks_mutation(self) -> None:
         with StandLease(self.root, "stand-a") as lease:
             run = create_run(lease)
             replacement = self.root / "replacement"
@@ -311,7 +314,7 @@ with StandLease(sys.argv[1], 'stand-a') as lease:
             with self.assertRaisesRegex(ValueError, "replaced"):
                 run.mark("quarantined", "interrupted")
 
-    def test_symlink_escape(self):
+    def test_symlink_escape(self) -> None:
         with StandLease(self.root, "stand-a") as lease:
             run = create_run(lease)
             outside = Path(self.temp.name) / "outside"
@@ -325,7 +328,7 @@ with StandLease(sys.argv[1], 'stand-a') as lease:
             with self.assertRaises(ValueError):
                 StandLease(run.directory / "escape" / "state", "stand-b")
 
-    def test_quarantine_preserves_files_and_inspection_is_read_only(self):
+    def test_quarantine_preserves_files_and_inspection_is_read_only(self) -> None:
         with StandLease(self.root, "stand-a") as lease:
             run = create_run(lease)
             run.register({"id": "overlay", "kind": "file", "path": "disk"})
@@ -355,7 +358,7 @@ with StandLease(sys.argv[1], 'stand-a') as lease:
         self.assertEqual(0, result.returncode)
         self.assertFalse(missing.exists())
 
-    def test_failed_atomic_replace_preserves_previous_manifest(self):
+    def test_failed_atomic_replace_preserves_previous_manifest(self) -> None:
         with StandLease(self.root, "stand-a") as lease:
             run = create_run(lease)
             before = (run.directory / "manifest.json").read_bytes()
@@ -366,31 +369,31 @@ with StandLease(sys.argv[1], 'stand-a') as lease:
             self.assertTrue(list(run.directory.glob(".manifest-*")))
 
     @unittest.skipUnless(os.name == "posix", "POSIX adapter untested on this OS")
-    def test_posix_adapter(self):
+    def test_posix_adapter(self) -> None:
         self.test_competing_process_and_independent_stands()
 
     @unittest.skipUnless(os.name == "nt", "Windows adapter untested on this OS")
-    def test_windows_adapter(self):
+    def test_windows_adapter(self) -> None:
         self.test_competing_process_and_independent_stands()
 
 
 BOOT = "0a1b2c3d-0000-4000-8000-000000000001"
 
 
-def process_resource(pid, start, boot=BOOT, platform="posix"):
+def process_resource(pid: Any, start: Any, boot: Any = BOOT, platform: Any = "posix") -> Any:
     return {"id": "qemu", "kind": "process", "pid": pid, "platform": platform,
             "boot_id": boot, "start_id": str(start), "executable": "/usr/bin/qemu-system-x86_64"}
 
 
-def stat_text(pid, start):
+def stat_text(pid: Any, start: Any) -> Any:
     # Field 22 (starttime) is index 19 after the parenthesised command name.
     return f"{pid} (qemu (x)) S " + " ".join(["0"] * 18 + [str(start)]) + "\n"
 
 
-def fake_proc(boot=BOOT, stats=None, error=None):
+def fake_proc(boot: Any = BOOT, stats: Any = None, error: Any = None) -> Any:
     stats = stats or {}
 
-    def read(path):
+    def read(path: Any) -> Any:
         if error is not None:
             raise error
         if path == "/proc/sys/kernel/random/boot_id":
@@ -402,53 +405,53 @@ def fake_proc(boot=BOOT, stats=None, error=None):
 
 
 class ReconciliationTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name) / "state"
 
-    def run_with(self, *resources, run_id="run-a"):
+    def run_with(self, *resources: Any, run_id: Any = "run-a") -> Any:
         with StandLease(self.root, "stand-a") as lease:
             run = create_run(lease, run_id)
             for resource in resources:
                 run.register(resource)
         return run_id
 
-    def status(self, run_id="run-a"):
+    def status(self, run_id: Any = "run-a") -> Any:
         return reconcile_run(self.root, run_id)
 
-    def test_matching_boot_and_starttime_is_alive(self):
+    def test_matching_boot_and_starttime_is_alive(self) -> None:
         run_id = self.run_with(process_resource(4242, 777))
         with fake_proc(stats={"/proc/4242/stat": stat_text(4242, 777)}):
             result = self.status(run_id)
         self.assertEqual("alive", result["status"])
         self.assertEqual([{"id": "qemu", "pid": 4242, "status": "alive"}], result["processes"])
 
-    def test_missing_proc_entry_is_absent(self):
+    def test_missing_proc_entry_is_absent(self) -> None:
         run_id = self.run_with(process_resource(4242, 777))
         with fake_proc():
             self.assertEqual("absent", self.status(run_id)["status"])
 
-    def test_foreign_boot_id_is_absent_without_reading_the_pid(self):
+    def test_foreign_boot_id_is_absent_without_reading_the_pid(self) -> None:
         run_id = self.run_with(process_resource(4242, 777, boot="another-boot"))
         with fake_proc(stats={"/proc/4242/stat": stat_text(4242, 777)}):
             self.assertEqual("absent", self.status(run_id)["status"])
 
-    def test_reused_pid_with_another_starttime_is_absent(self):
+    def test_reused_pid_with_another_starttime_is_absent(self) -> None:
         run_id = self.run_with(process_resource(4242, 777))
         with fake_proc(stats={"/proc/4242/stat": stat_text(4242, 778)}):
             self.assertEqual("absent", self.status(run_id)["status"])
 
-    def test_unreadable_proc_is_unknown(self):
+    def test_unreadable_proc_is_unknown(self) -> None:
         run_id = self.run_with(process_resource(4242, 777))
         for error in (PermissionError("denied"), FileNotFoundError("no /proc here"), OSError("io")):
             with self.subTest(error=type(error).__name__), fake_proc(error=error):
                 self.assertEqual("unknown", self.status(run_id)["status"])
 
-    def test_unreadable_stat_or_malformed_stat_is_unknown(self):
+    def test_unreadable_stat_or_malformed_stat_is_unknown(self) -> None:
         run_id = self.run_with(process_resource(4242, 777))
 
-        def read(path):
+        def read(path: Any) -> Any:
             if path.endswith("boot_id"):
                 return BOOT
             raise PermissionError(path)
@@ -458,20 +461,20 @@ class ReconciliationTests(unittest.TestCase):
             with self.subTest(text=text), fake_proc(stats={"/proc/4242/stat": text}):
                 self.assertEqual("unknown", self.status(run_id)["status"])
 
-    def test_windows_process_is_unknown_and_never_reads_proc(self):
+    def test_windows_process_is_unknown_and_never_reads_proc(self) -> None:
         run_id = self.run_with(process_resource(4242, 777, platform="windows"))
         with fake_proc(stats={"/proc/4242/stat": stat_text(4242, 777)}) as read:
             self.assertEqual("unknown", self.status(run_id)["status"])
         read.assert_not_called()
 
-    def test_run_without_a_process_is_absent(self):
+    def test_run_without_a_process_is_absent(self) -> None:
         run_id = self.run_with({"id": "disk", "kind": "file", "path": "disk"})
         with fake_proc(error=PermissionError("not consulted")) as read:
             result = self.status(run_id)
         self.assertEqual({"run_id": run_id, "status": "absent", "processes": []}, result)
         read.assert_not_called()
 
-    def run_in_state(self, state, journal=None, run_id="run-a"):
+    def run_in_state(self, state: Any, journal: Any = None, run_id: Any = "run-a") -> Any:
         path = {"prepared": (), "starting": ("starting",), "running": ("starting", "running"),
                 "stopping": ("starting", "stopping"), "exited": ("starting", "exited"),
                 "error": (), "quarantined": ()}[state]
@@ -488,10 +491,10 @@ class ReconciliationTests(unittest.TestCase):
         return run_id
 
     @staticmethod
-    def rows(*pairs):
+    def rows(*pairs: Any) -> Any:
         return b"".join(json.dumps({"action": a, "result": r}).encode() + b"\n" for a, r in pairs)
 
-    def test_states_that_cannot_have_started_a_process_are_absent_without_one(self):
+    def test_states_that_cannot_have_started_a_process_are_absent_without_one(self) -> None:
         for state in ("prepared", "error"):
             with self.subTest(state=state), tempfile.TemporaryDirectory() as temp:
                 self.root = Path(temp) / "state"
@@ -499,7 +502,7 @@ class ReconciliationTests(unittest.TestCase):
                 self.assertEqual({"run_id": run_id, "status": "absent", "processes": []},
                                  self.status(run_id))
 
-    def test_states_that_may_have_spawned_qemu_are_unknown_without_a_process(self):
+    def test_states_that_may_have_spawned_qemu_are_unknown_without_a_process(self) -> None:
         for state in ("starting", "running", "stopping", "exited"):
             with self.subTest(state=state), tempfile.TemporaryDirectory() as temp:
                 self.root = Path(temp) / "state"
@@ -507,7 +510,7 @@ class ReconciliationTests(unittest.TestCase):
                 self.assertEqual({"run_id": run_id, "status": "unknown", "processes": []},
                                  self.status(run_id))
 
-    def test_quarantined_without_a_start_intent_is_absent(self):
+    def test_quarantined_without_a_start_intent_is_absent(self) -> None:
         cases = {"no journal": None, "empty journal": b"",
                  "other rows": self.rows(("start", "error"), ("close", "intent"))}
         for name, journal in cases.items():
@@ -516,7 +519,7 @@ class ReconciliationTests(unittest.TestCase):
                 run_id = self.run_in_state("quarantined", journal)
                 self.assertEqual("absent", self.status(run_id)["status"])
 
-    def test_quarantined_with_a_start_intent_or_a_doubtful_journal_is_unknown(self):
+    def test_quarantined_with_a_start_intent_or_a_doubtful_journal_is_unknown(self) -> None:
         cases = {"start intent": self.rows(("start", "intent")),
                  "intent among others": self.rows(("prepare", "ok"), ("start", "intent"), ("start", "error")),
                  "truncated row": self.rows(("close", "intent")) + b'{"action": "sta',
@@ -528,12 +531,12 @@ class ReconciliationTests(unittest.TestCase):
                 run_id = self.run_in_state("quarantined", journal)
                 self.assertEqual("unknown", self.status(run_id)["status"])
 
-    def test_quarantined_with_an_unreadable_journal_is_unknown(self):
+    def test_quarantined_with_an_unreadable_journal_is_unknown(self) -> None:
         run_id = self.run_in_state("quarantined")
         (self.root / "runs" / run_id / "lifecycle.jsonl").mkdir()
         self.assertEqual("unknown", self.status(run_id)["status"])
 
-    def test_alive_outranks_unknown_outranks_absent(self):
+    def test_alive_outranks_unknown_outranks_absent(self) -> None:
         second = dict(process_resource(5000, 1), id="helper")
         third = dict(process_resource(6000, 2, platform="windows"), id="other")
         run_id = self.run_with(process_resource(4242, 777), second, third)
@@ -544,7 +547,7 @@ class ReconciliationTests(unittest.TestCase):
         with fake_proc():
             self.assertEqual("unknown", self.status(run_id)["status"])
 
-    def test_unreadable_manifest_is_an_error_not_a_status(self):
+    def test_unreadable_manifest_is_an_error_not_a_status(self) -> None:
         directory = self.root / "runs" / "broken"
         directory.mkdir(parents=True)
         with self.assertRaises((OSError, ValueError)):
@@ -552,7 +555,7 @@ class ReconciliationTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             reconcile_run(self.root, "../broken")
 
-    def test_inspection_and_recovery_show_the_status_and_change_nothing(self):
+    def test_inspection_and_recovery_show_the_status_and_change_nothing(self) -> None:
         run_id = self.run_with(process_resource(4242, 777))
         before = {p.relative_to(self.root): p.read_bytes() for p in self.root.rglob("*") if p.is_file()}
         with fake_proc(stats={"/proc/4242/stat": stat_text(4242, 777)}):
@@ -564,12 +567,12 @@ class ReconciliationTests(unittest.TestCase):
         self.assertEqual(before, {p.relative_to(self.root): p.read_bytes()
                                   for p in self.root.rglob("*") if p.is_file()})
 
-    def test_unreadable_run_has_no_process_status(self):
+    def test_unreadable_run_has_no_process_status(self) -> None:
         (self.root / "runs" / "broken").mkdir(parents=True)
         self.assertNotIn("process_status", inspect_runs(self.root)[0])
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "needs the Linux /proc")
-    def test_live_child_is_alive_and_a_reaped_child_is_absent(self):
+    def test_live_child_is_alive_and_a_reaped_child_is_absent(self) -> None:
         child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
         try:
             text = Path(f"/proc/{child.pid}/stat").read_text()
@@ -584,12 +587,12 @@ class ReconciliationTests(unittest.TestCase):
 
 
 class ArchiveTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name) / "state"
 
-    def make_run(self, run_id="run-a", stand="stand-a", *resources):
+    def make_run(self, run_id: Any = "run-a", stand: Any = "stand-a", *resources: Any) -> Any:
         with StandLease(self.root, stand) as lease:
             run = create_run(lease, run_id)
             for resource in resources:
@@ -597,19 +600,19 @@ class ArchiveTests(unittest.TestCase):
             run.mark("error", "preparation-failed")
         return run.directory
 
-    def tree(self, base):
+    def tree(self, base: Any) -> Any:
         # A held Windows byte-range lock makes the lock file unreadable.
         return {p.relative_to(base): p.read_bytes() for p in base.rglob("*")
                 if p.is_file() and "locks" not in p.relative_to(base).parts}
 
-    def refused(self, reason, run_id="run-a"):
+    def refused(self, reason: Any, run_id: Any = "run-a") -> None:
         before = self.tree(self.root)
         with self.assertRaises(ArchiveRefused) as caught:
             archive_run(self.root, run_id)
         self.assertEqual(reason, caught.exception.reason)
         self.assertEqual(before, self.tree(self.root))
 
-    def test_archiving_releases_the_stand_and_keeps_every_byte(self):
+    def test_archiving_releases_the_stand_and_keeps_every_byte(self) -> None:
         directory = self.make_run("run-a", "stand-a", {"id": "disk", "kind": "file", "path": "disk"})
         (directory / "disk").write_bytes(b"evidence")
         with self.assertRaisesRegex(ValueError, "unresolved"):
@@ -633,14 +636,14 @@ class ArchiveTests(unittest.TestCase):
         with StandLease(self.root, "stand-a"):
             pass
 
-    def test_process_status_is_recorded_for_each_process(self):
+    def test_process_status_is_recorded_for_each_process(self) -> None:
         self.make_run("run-a", "stand-a", process_resource(4242, 777))
         with fake_proc():
             archive_run(self.root, "run-a")
         record = json.loads((self.root / "archive" / "run-a.archive.json").read_text(encoding="utf-8"))
         self.assertEqual([{"id": "qemu", "pid": 4242, "status": "absent"}], record["processes"])
 
-    def test_alive_and_unknown_processes_are_refused_with_a_reason(self):
+    def test_alive_and_unknown_processes_are_refused_with_a_reason(self) -> None:
         self.make_run("run-a", "stand-a", process_resource(4242, 777))
         with fake_proc(stats={"/proc/4242/stat": stat_text(4242, 777)}):
             self.refused("process-alive")
@@ -651,7 +654,7 @@ class ArchiveTests(unittest.TestCase):
         self.assertTrue((self.root / "runs" / "run-a").is_dir())
         self.assertFalse((self.root / "archive").exists())
 
-    def test_run_quarantined_before_the_process_started_is_archived(self):
+    def test_run_quarantined_before_the_process_started_is_archived(self) -> None:
         with StandLease(self.root, "stand-a") as lease:
             run = create_run(lease, "run-a")
             run.mark("quarantined", "vm-start-failed")
@@ -659,20 +662,20 @@ class ArchiveTests(unittest.TestCase):
             self.assertTrue(archive_run(self.root, "run-a")["archived"])
         self.assertFalse((self.root / "runs" / "run-a").exists())
 
-    def test_starting_run_without_a_process_is_refused_as_unknown(self):
+    def test_starting_run_without_a_process_is_refused_as_unknown(self) -> None:
         with StandLease(self.root, "stand-a") as lease:
             create_run(lease, "run-a").mark("starting")
         self.refused("process-unknown")
         self.assertTrue((self.root / "runs" / "run-a").is_dir())
 
-    def test_held_stand_lock_means_a_live_controller(self):
+    def test_held_stand_lock_means_a_live_controller(self) -> None:
         with StandLease(self.root, "stand-a") as lease:
             create_run(lease, "run-a")
             self.refused("stand-locked")
         with fake_proc():
             archive_run(self.root, "run-a")
 
-    def test_existing_archive_target_or_record_is_refused(self):
+    def test_existing_archive_target_or_record_is_refused(self) -> None:
         self.make_run()
         (self.root / "archive" / "run-a").mkdir(parents=True)
         (self.root / "archive" / "run-a" / "keep").write_bytes(b"older")
@@ -684,7 +687,7 @@ class ArchiveTests(unittest.TestCase):
         with fake_proc():
             self.refused("archive-exists")
 
-    def test_unreadable_foreign_and_missing_runs_are_not_touched(self):
+    def test_unreadable_foreign_and_missing_runs_are_not_touched(self) -> None:
         directory = self.make_run("run-a", "stand-a")
         foreign = self.make_run("run-b", "stand-b")
         (directory / "manifest.json").write_bytes((foreign / "manifest.json").read_bytes())
@@ -699,7 +702,7 @@ class ArchiveTests(unittest.TestCase):
             self.refused("invalid-run-id", "../runs")
         self.assertFalse((self.root / "archive").exists())
 
-    def test_verified_complete_run_is_archived_the_same_way(self):
+    def test_verified_complete_run_is_archived_the_same_way(self) -> None:
         directory = self.make_run()
         with patch("tools.vm.matrix.resources.completion_verified", return_value=True), fake_proc():
             archive_run(self.root, "run-a")
@@ -707,7 +710,7 @@ class ArchiveTests(unittest.TestCase):
         self.assertTrue(record["completion_verified"])
         self.assertFalse(directory.exists())
 
-    def test_failed_rename_leaves_the_run_in_place(self):
+    def test_failed_rename_leaves_the_run_in_place(self) -> None:
         directory = self.make_run()
         before = self.tree(self.root)
         with fake_proc(), patch("tools.vm.matrix.resources.os.rename", side_effect=OSError("xdev")):
@@ -718,7 +721,7 @@ class ArchiveTests(unittest.TestCase):
         with fake_proc():
             archive_run(self.root, "run-a")
 
-    def test_other_runs_of_the_stand_still_block_it(self):
+    def test_other_runs_of_the_stand_still_block_it(self) -> None:
         with StandLease(self.root, "stand-a") as lease:
             create_run(lease, "run-a")
             create_run(lease, "run-b")

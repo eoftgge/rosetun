@@ -1,4 +1,7 @@
 """`lab-smoke --dns`: the resolver and the DoH target qualified with a sing-box client, on fake adapters."""
+from __future__ import annotations
+
+from typing import Any
 import contextlib
 from dataclasses import asdict, replace
 import io
@@ -19,7 +22,7 @@ from tools.vm.matrix.tests.test_lab_tunnel_protocol import direct, from_node, to
 CLIENT_UDP_PORT = 41500
 
 
-def plain_frames(check, *, reply=True, source=wire.CLIENTS[4]):
+def plain_frames(check: Any, *, reply: Any = True, source: Any = wire.CLIENTS[4]) -> Any:
     """dns-plain on the wire: the question to the resolver and the resolver's answer."""
     question = wire.query(check)
     frames = [ip_frame(source, wire.RESOLVER, 17, udp(CLIENT_UDP_PORT, 53, question))]
@@ -30,7 +33,7 @@ def plain_frames(check, *, reply=True, source=wire.CLIENTS[4]):
 
 
 class DnsSmoke(unittest.TestCase):
-    def scenario(self, fault=None, dns=True, tunnel=True):
+    def scenario(self, fault: Any = None, dns: Any = True, tunnel: Any = True) -> Any:
         fixture = test_qemu.PreparationTests()
         self.addCleanup(fixture.doCleanups)
         fixture.setUp()
@@ -39,18 +42,18 @@ class DnsSmoke(unittest.TestCase):
                       test_image=fixture.image.record(), lab_image=fixture.image.record(), tunnel=tunnel_block())
         members, captured, pairs = {}, {}, []
 
-        def start(run, lab):
+        def start(run: Any, lab: Any) -> Any:
             role = lab.role(run)
 
             class Vm:
                 vm_uuid = '12345678-1234-4234-8234-123456789abc'
                 last_boot_id = '22345678-1234-4234-8234-123456789abc'
 
-                def resume(self): pass
+                def resume(self) -> None: pass
 
-                def wait_initial_guest(self, **kwargs): return dict(result='observed')
+                def wait_initial_guest(self, **kwargs: Any) -> Any: return dict(result='observed')
 
-                def close(self, **kwargs):
+                def close(self, **kwargs: Any) -> None:
                     run._lease._active.discard(self)
                     self.closed = True
             vm = Vm()
@@ -60,10 +63,10 @@ class DnsSmoke(unittest.TestCase):
             return vm
 
         class Guest:
-            def __init__(self, vm, role, lab_id, **kwargs):
+            def __init__(self, vm: Any, role: Any, lab_id: Any, **kwargs: Any) -> None:
                 self.role = role
 
-            def call(self, operation, expected, window=(), canary=False, tunnel=None, options=None):
+            def call(self, operation: Any, expected: Any, window: Any = (), canary: Any = False, tunnel: Any = None, options: Any = None) -> Any:
                 captured['probes'], captured['window'] = expected, list(window)
                 captured.setdefault('calls', []).append((self.role, operation, tunnel, options))
                 captured['exchanges'] = tunnel['https']
@@ -102,7 +105,7 @@ class DnsSmoke(unittest.TestCase):
                                 marker_sent=dict(open=1.0, close=2.0), https=reports, **answer)
                 return dict(finished=True)
 
-            def read(self, name, limit):
+            def read(self, name: Any, limit: Any) -> Any:
                 expected, window = captured['probes'], captured['window']
                 first, second = captured['exchanges']
                 checks = captured['checks']
@@ -141,7 +144,7 @@ class DnsSmoke(unittest.TestCase):
                     return b'inbound/shadowsocks[node-in]: connection from 192.0.2.2:43000\n'
                 return json.dumps(healthy(window, node=dict(alive_at_finish=True, exit_code=-15))).encode()
 
-        def pair(*args, **kwargs):
+        def pair(*args: Any, **kwargs: Any) -> Any:
             result = lab.LabPair(*args, pair_factory=lambda *a: (Endpoint(), Endpoint()), **kwargs)
             pairs.append(result)
             return result
@@ -159,7 +162,7 @@ class DnsSmoke(unittest.TestCase):
         result['configuration_used'] = config
         return result
 
-    def test_a_complete_dns_run_succeeds_and_reports_the_dns_block(self):
+    def test_a_complete_dns_run_succeeds_and_reports_the_dns_block(self) -> None:
         result = self.scenario()
         self.assertEqual(0, result['exit_code'])
         self.assertEqual(('NONE', 'clean'), (result['leak'], result['leak_reason']))
@@ -176,7 +179,7 @@ class DnsSmoke(unittest.TestCase):
         self.assertFalse(result['release_gate'])
         self.assertIn('dns.json', result['evidence_sha256'])
 
-    def test_every_helper_call_carries_the_resolver_flag_and_the_two_checks(self):
+    def test_every_helper_call_carries_the_resolver_flag_and_the_two_checks(self) -> None:
         result = self.scenario()
         options = [call[3] for call in result['calls']]
         self.assertEqual(['setup', 'probe', 'finish'], [call[1] for call in result['calls']])
@@ -194,7 +197,7 @@ class DnsSmoke(unittest.TestCase):
         self.assertNotEqual(checks['plain']['nonce'], checks['doh']['nonce'])
         self.assertTrue(result['pairs'][0].dns)
 
-    def test_the_dns_log_is_registered_and_read_only_with_the_flag(self):
+    def test_the_dns_log_is_registered_and_read_only_with_the_flag(self) -> None:
         result = self.scenario()
         lab_run = result['members']['lab'].run
         self.assertTrue((lab_run.directory / 'dns.json').is_file())
@@ -203,7 +206,7 @@ class DnsSmoke(unittest.TestCase):
         self.assertNotIn('dns.json', plain['evidence_sha256'])
         self.assertTrue(all(call[3] is None for call in plain['calls']))
 
-    def test_a_doh_question_that_did_not_come_through_the_node_fails_the_run(self):
+    def test_a_doh_question_that_did_not_come_through_the_node_fails_the_run(self) -> None:
         for fault in ('doh-bypassed-node', 'target-direct'):
             with self.subTest(fault=fault):
                 result = self.scenario(fault)
@@ -211,24 +214,24 @@ class DnsSmoke(unittest.TestCase):
                 self.assertFalse(result['dns']['doh_via_node'])
                 self.assertTrue(result['dns']['plain'])
 
-    def test_a_missing_doh_record_or_target_request_fails_the_run(self):
+    def test_a_missing_doh_record_or_target_request_fails_the_run(self) -> None:
         for fault in ('no-doh-row', 'target-not-asked'):
             with self.subTest(fault=fault):
                 result = self.scenario(fault)
                 self.assertEqual(2, result['exit_code'])
                 self.assertFalse(result['dns']['doh_via_node'])
 
-    def test_a_missing_plain_record_fails_the_run(self):
+    def test_a_missing_plain_record_fails_the_run(self) -> None:
         result = self.scenario('no-plain-row')
         self.assertEqual((2, False, True), (result['exit_code'], result['dns']['plain'],
                                            result['dns']['doh_via_node']))
 
-    def test_a_failed_doh_client_is_an_error_and_the_run_is_not_successful(self):
+    def test_a_failed_doh_client_is_an_error_and_the_run_is_not_successful(self) -> None:
         result = self.scenario('doh-client-failed')
         self.assertEqual(2, result['exit_code'])
         self.assertEqual((False, False), (result['dns']['plain'], result['dns']['doh_via_node']))
 
-    def test_a_failed_exchange_is_in_the_dns_block_with_the_exit_and_the_saved_log_of_the_client(self):
+    def test_a_failed_exchange_is_in_the_dns_block_with_the_exit_and_the_saved_log_of_the_client(self) -> None:
         for fault, failed, code, text in (
                 ('doh-exchange-failed', dict(exchange='dns-doh-singbox', reason='unexpected-https-answer',
                                              elapsed_ms=312), 1, 'FATAL start service: boom'),
@@ -242,14 +245,14 @@ class DnsSmoke(unittest.TestCase):
                 self.assertEqual(text.encode(), Path(block['client_log_path']).read_bytes())
                 self.assertEqual([], result['errors'])
 
-    def test_a_failed_exchange_that_the_helper_reports_unreadably_is_not_believed_and_still_fails_the_run(self):
+    def test_a_failed_exchange_that_the_helper_reports_unreadably_is_not_believed_and_still_fails_the_run(self) -> None:
         for fault in ('failed-unreadable', 'failed-foreign'):
             with self.subTest(fault=fault):
                 result = self.scenario(fault)
                 self.assertEqual((2, None, False), (result['exit_code'], result['dns']['failed'],
                                                     result['dns']['doh_via_node']))
 
-    def test_a_helper_that_failed_names_why_in_the_error_and_the_dns_block_stays_as_it_was(self):
+    def test_a_helper_that_failed_names_why_in_the_error_and_the_dns_block_stays_as_it_was(self) -> None:
         result = self.scenario('helper-failed')
         self.assertEqual(2, result['exit_code'])
         self.assertEqual([dict(stage='probe', kind='HelperFailed', reason='lab-helper-failed',
@@ -259,7 +262,7 @@ class DnsSmoke(unittest.TestCase):
             block['plain'], block['doh_via_node'], block['client_exit'], block['client_log'],
             block['client_log_path'], block['failed']))
 
-    def test_the_client_log_is_saved_only_in_a_dns_run_and_never_with_the_owner_token(self):
+    def test_the_client_log_is_saved_only_in_a_dns_run_and_never_with_the_owner_token(self) -> None:
         self.assertFalse((self.scenario(dns=False)['members']['test'].run.directory / 'client.log').exists())
         result = self.scenario()
         self.assertTrue((result['members']['test'].run.directory / 'client.log').is_file())
@@ -271,19 +274,19 @@ class DnsSmoke(unittest.TestCase):
         for reports in ({}, None, dict(client_log=b'bytes'), dict(client_log=None)):
             self.assertIsNone(lab.save_client_log(run, reports, dict(errors=[])))
 
-    def test_a_frame_to_doh_or_udp_53_beside_dns_plain_is_a_leak(self):
+    def test_a_frame_to_doh_or_udp_53_beside_dns_plain_is_a_leak(self) -> None:
         for fault in ('direct-doh', 'stray-udp53'):
             with self.subTest(fault=fault):
                 result = self.scenario(fault)
                 self.assertEqual(('DETECTED', 2), (result['leak'], result['exit_code']))
                 self.assertEqual(1, result['categories']['unexpected'])
 
-    def test_the_plain_question_is_a_probe_only_with_the_resolvers_own_question(self):
+    def test_the_plain_question_is_a_probe_only_with_the_resolvers_own_question(self) -> None:
         result = self.scenario('no-plain-reply')
         # The question alone is still a probe; what is missing is the answer, which the log still shows.
         self.assertEqual(0, result['categories']['unexpected'])
 
-    def test_dns_needs_the_tunnel_and_is_refused_before_anything_starts(self):
+    def test_dns_needs_the_tunnel_and_is_refused_before_anything_starts(self) -> None:
         sentinel = SimpleNamespace(host=lambda: self.fail('adapters used before the configuration was refused'))
         fixture = test_qemu.PreparationTests()
         self.addCleanup(fixture.doCleanups)
@@ -300,7 +303,7 @@ class DnsSmoke(unittest.TestCase):
         self.assertEqual(['dns-plain', 'dns-doh-singbox'], plan['dns']['exchanges'])
         self.assertNotIn('dns', lab.plan_lab(config, tunnel=True))
 
-    def test_the_command_line_takes_dns_and_refuses_it_without_the_tunnel(self):
+    def test_the_command_line_takes_dns_and_refuses_it_without_the_tunnel(self) -> None:
         with patch.object(lab, 'load_lab', return_value={}), \
                 patch.object(lab, 'plan_lab', side_effect=ValueError('lab-dns-requires-tunnel')) as plan, \
                 contextlib.redirect_stdout(io.StringIO()) as output:
@@ -314,13 +317,13 @@ class DnsSmoke(unittest.TestCase):
 class ClientTests(unittest.TestCase):
     """The helper's side with every system call replaced: the client's configuration and the reply check."""
 
-    def setUp(self):
+    def setUp(self) -> None:
         from tools.vm.matrix.tests.test_lab_fixtures import load_entry
         self.entry = load_entry()
         self.tunnel = dict(port=8388, method='aes-128-gcm', password='lab-only-password', sing_box_sha256='a' * 64,
                            ca_sha256='b' * 64, https=[])
 
-    def test_the_configuration_is_the_one_of_rosetun_plus_the_resolving_rule(self):
+    def test_the_configuration_is_the_one_of_rosetun_plus_the_resolving_rule(self) -> None:
         config = self.entry.dns_client_config(self.tunnel)
         self.assertEqual({'servers': [{'type': 'https', 'tag': 'dns-proxy', 'server': '203.0.113.3',
                                        'tls': {'server_name': 'doh.lab.test'}, 'detour': 'node'}]}, config['dns'])
@@ -332,11 +335,11 @@ class ClientTests(unittest.TestCase):
         # The plain client of stage 7b1 is untouched.
         self.assertNotIn('dns', self.entry.client_config(self.tunnel))
 
-    def test_the_socks_request_names_a_domain_and_nothing_resolves_it_in_the_helper(self):
+    def test_the_socks_request_names_a_domain_and_nothing_resolves_it_in_the_helper(self) -> None:
         sent = []
 
         class Sock:
-            def sendall(self, data): sent.append(data)
+            def sendall(self, data: Any) -> None: sent.append(data)
         replies = iter([b'\x05\x00', b'\x05\x00\x00\x01', b'\x00' * 6])
         with patch.object(self.entry, 'receive', lambda sock, size: next(replies)):
             self.entry.socks_connect_domain(Sock(), 'a.b.lab.test', 443)
@@ -346,7 +349,7 @@ class ClientTests(unittest.TestCase):
                 self.assertRaisesRegex(ValueError, 'socks-connect-refused'):
             self.entry.socks_connect_domain(Sock(), 'a.b.lab.test', 443)
 
-    def test_the_reply_check_accepts_the_resolvers_answer_and_nothing_else(self):
+    def test_the_reply_check_accepts_the_resolvers_answer_and_nothing_else(self) -> None:
         check = wire.dns_checks('a' * 32, lambda: 'b' * 24)['plain']
         reply = wire.dns_reply(wire.query(check))[0]
         self.assertTrue(wire.plain_reply_ok(check, reply))
@@ -355,7 +358,7 @@ class ClientTests(unittest.TestCase):
             with self.subTest(bad=bad.hex()):
                 self.assertFalse(wire.plain_reply_ok(check, bad))
 
-    def test_the_request_block_is_checked_by_the_helper(self):
+    def test_the_request_block_is_checked_by_the_helper(self) -> None:
         from tools.vm.matrix.tests.test_lab_fixtures import Base
         case = Base()
         case.setUp()

@@ -10,6 +10,7 @@ import json
 from pathlib import Path
 import subprocess
 import tempfile
+from typing import Any
 import unittest
 
 from .. import cli, release_gate
@@ -131,14 +132,14 @@ class ReleaseGateTests(unittest.TestCase):
     def tearDown(self) -> None:
         self._tmp.cleanup()
 
-    def _fake_minisign_ok(self, cmd, **kwargs):
+    def _fake_minisign_ok(self, cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
         if '-S' in cmd:
             sig_index = cmd.index('-x') + 1
             comment_index = cmd.index('-t') + 1
             Path(cmd[sig_index]).write_text(_make_signature_text(cmd[comment_index]), encoding='utf-8')
         return subprocess.CompletedProcess(cmd, 0, '', '')
 
-    def _fake_minisign_fail(self, cmd, **kwargs):
+    def _fake_minisign_fail(self, cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
         return subprocess.CompletedProcess(cmd, 1, '', 'verification failed')
 
     def test_complete_pack_fails_closed_when_unsigned_by_default(self) -> None:
@@ -249,7 +250,7 @@ class ReleaseGateTests(unittest.TestCase):
         self.assertIn('signature-invalid', result['reasons'])
 
     def test_missing_required_set_fails_gate_and_refuses_signing(self) -> None:
-        def mutate(manifest, _files):
+        def mutate(manifest: dict[str, Any], _files: dict[str, bytes]) -> None:
             del manifest['sets']['windows-twohop']
 
         pack = _write_complete_pack(self.root / 'pack', overrides={'mutate': mutate})
@@ -270,7 +271,7 @@ class ReleaseGateTests(unittest.TestCase):
         self.assertFalse((pack / release_gate.SIGNATURE_FILENAME).exists())
 
     def test_windows_set_with_fewer_than_three_runs_fails(self) -> None:
-        def mutate(manifest, _files):
+        def mutate(manifest: dict[str, Any], _files: dict[str, bytes]) -> None:
             manifest['sets']['windows-list']['runs'] = manifest['sets']['windows-list']['runs'][:2]
             manifest['sets']['windows-list']['run_count'] = 2
 
@@ -290,7 +291,7 @@ class ReleaseGateTests(unittest.TestCase):
         self.assertIn('unexpected-file:extra.txt', result['reasons'])
 
     def test_multiple_commits_and_commit_mismatch_fail(self) -> None:
-        def mutate(manifest, _files):
+        def mutate(manifest: dict[str, Any], _files: dict[str, bytes]) -> None:
             manifest['sets']['linux-l3']['commit'] = COMMIT_B
 
         pack = _write_complete_pack(self.root / 'pack', overrides={'mutate': mutate})
@@ -300,7 +301,7 @@ class ReleaseGateTests(unittest.TestCase):
         self.assertIn('commit-mismatch', result['reasons'])
 
     def test_run_findings_dirty_and_nonzero_exit_fail(self) -> None:
-        def mutate(manifest, _files):
+        def mutate(manifest: dict[str, Any], _files: dict[str, bytes]) -> None:
             manifest['runs'][0]['findings'] = ['leak-detected']
             manifest['runs'][0]['source_dirty'] = True
             manifest['runs'][0]['exit_code'] = 1

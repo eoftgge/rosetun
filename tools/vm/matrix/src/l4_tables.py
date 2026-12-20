@@ -9,6 +9,10 @@ to the moment `exit.reset-firewall` has taken the table away. Under Lockdown no 
 nothing divides the window, and it lasts through the first reboot, which the guest takes inside it.
 """
 
+from __future__ import annotations
+
+from typing import Any
+
 from .l3_summary import RESOLVER_FLOW, TARGET_FLOW
 
 # Every scenario of scenarios-l4.tsv: the ones that touch the wire are judged in the window, the others show
@@ -38,10 +42,10 @@ WINDOW_OF = {
     # After the window: the second boot has no record, so nothing closes the network and the direct request goes out.
     'reboot.without-record': None,
 }
-OWN_WINDOW_WHEN_OPENED = {}
+OWN_WINDOW_WHEN_OPENED: dict[Any, Any] = {}
 GROUP_LABELS = tuple(dict.fromkeys(window[0] for window in WINDOW_OF.values() if window))
 WINDOWS_PER_LABEL = dict.fromkeys(GROUP_LABELS, 1)
-WINDOWS_AT_MOST = {}
+WINDOWS_AT_MOST: dict[str, int] = {}
 # The direct flows the window shows by design, counted from the code of the script: `scope_probe` runs one `curl` to
 # the probe address and one TFTP datagram to the DNS probe address on the physical interface, and the scopes that
 # Lockdown permits answer them. That is `gui_scope` (`rosetun-gui`), `cli_scope` (`rosetun-cli`), `after`

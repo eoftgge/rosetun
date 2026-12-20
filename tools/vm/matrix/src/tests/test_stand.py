@@ -8,6 +8,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import tomllib
+from typing import Any
 import unittest
 from unittest.mock import patch
 
@@ -176,7 +177,7 @@ class StandLauncherTests(unittest.TestCase):
             stand_cfg = tomllib.loads(stand_toml.read_text(encoding='utf-8'))
             calls: list[list[str]] = []
 
-            def fake_runner(cmd, **kwargs):
+            def fake_runner(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
                 calls.append(list(cmd))
                 return subprocess.CompletedProcess(cmd, 0, '', '')
 
@@ -195,7 +196,7 @@ class StandLauncherTests(unittest.TestCase):
             calls: list[list[str]] = []
             run_counter = 0
 
-            def fake_runner(cmd, **kwargs):
+            def fake_runner(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
                 nonlocal run_counter
                 calls.append(list(cmd))
                 if 'run' in cmd:
@@ -244,7 +245,7 @@ class StandLauncherTests(unittest.TestCase):
             stand_cfg = tomllib.loads(stand_toml.read_text(encoding='utf-8'))
             calls: list[list[str]] = []
 
-            def fake_runner(cmd, **kwargs):
+            def fake_runner(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
                 calls.append(list(cmd))
                 return subprocess.CompletedProcess(cmd, 1, '{"exit_code": 1}', '')
 
@@ -261,7 +262,7 @@ class StandLauncherTests(unittest.TestCase):
             del stand_cfg['upgrade_old_setup']
             calls: list[list[str]] = []
 
-            def fake_runner(cmd, **kwargs):
+            def fake_runner(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
                 calls.append(list(cmd))
                 return subprocess.CompletedProcess(cmd, 0, '', '')
 

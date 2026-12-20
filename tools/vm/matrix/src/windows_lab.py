@@ -16,6 +16,9 @@ says when it is left alone is the natural traffic the later stages (with a tunne
 wire. The image is not qualified, so the run is diagnostic whatever it reports.
 """
 
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import fields
 import hashlib
 import json
@@ -25,9 +28,10 @@ import platform
 import secrets
 import sys
 import time
+from typing import Any
 import uuid
 
-from . import REPOSITORY_ROOT
+from tools.vm.matrix import REPOSITORY_ROOT
 from . import lab as labmod, windows_lab_guest as guest, windows_noise, windows_reboot, windows_run
 from .evidence import ReadbackError, write_file
 from .execution import exact
@@ -67,18 +71,18 @@ MEMORY_MARGIN_MIB = 768
 SHUTDOWN_NOTE = 'acpi'
 
 
-def settle_seconds(smoke):
+def settle_seconds(smoke: Mapping[str, Any]) -> int:
     return smoke.get('settle_seconds', SETTLE_DEFAULT)
 
 
-def capture_seconds(config):
+def capture_seconds(config: Mapping[str, Any]) -> int:
     """How long the lab machine captures: the boot, every script of the guest, the settling, the rest, and the room around."""
     smoke = config['smoke']
     return (smoke['agent_wait_seconds'] + 4 * smoke['script_seconds'] + settle_seconds(smoke) + smoke['rest_seconds']
             + CAPTURE_SLACK)
 
 
-def validate(config):
+def validate(config: Any) -> dict[str, Any]:
     if type(config) is not dict or config.get('schema') != SCHEMA or config.get('suite') != SUITE:
         raise ValueError('unsupported execution schema')
     exact(config, FIELDS)
@@ -121,7 +125,7 @@ def validate(config):
     return config
 
 
-def host_memory_mib():
+def host_memory_mib() -> int | None:
     """The memory the host can give a new process, from /proc/meminfo; None where there is no such file."""
     try:
         for line in Path('/proc/meminfo').read_text(encoding='ascii').splitlines():
@@ -132,11 +136,11 @@ def host_memory_mib():
     return None
 
 
-def memory_needed(config):
+def memory_needed(config: Mapping[str, Any]) -> int:
     return config['qemu']['memory_mib'] + config['lab']['qemu']['memory_mib'] + MEMORY_MARGIN_MIB
 
 
-def read_certificate(config):
+def read_certificate(config: Mapping[str, Any]) -> bytes:
     """The lab's CA as a PEM file on the controller: its bytes must be the ones the lab machine pins."""
     raw = Path(config['lab']['ca_certificate']).read_bytes()
     if hashlib.sha256(raw).hexdigest() != config['lab']['tunnel']['ca_sha256']:
@@ -144,7 +148,7 @@ def read_certificate(config):
     return guest.certificate_der(raw)
 
 
-def preflight(config, *, dry_run=False):
+def preflight(config: Any, *, dry_run: bool = False) -> dict[str, Any]:
     """What the run is about to do, after the checks that need no QEMU: the descriptors, the files, the configuration."""
     validate(config)
     image = load_windows_descriptor(config['image_descriptor'])
@@ -155,7 +159,7 @@ def preflight(config, *, dry_run=False):
     lab_qemu.validate()
     ImageDescriptor(**config['lab']['image'])
     controller = REPOSITORY_ROOT
-    controller_source = 'deferred'
+    controller_source: Any = 'deferred'
     if not dry_run:
         if sys.platform != 'linux' or platform.machine() != 'x86_64':
             raise ValueError('execution requires Linux x86_64 KVM')
@@ -206,14 +210,14 @@ def preflight(config, *, dry_run=False):
 class Adapters:
     """Lazy execution imports; the tests replace operations, not the run."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         from .lifecycle import start
         from .qemu import execute, prepare
         self.prepare, self.execute, self.start = prepare, execute, start
         self.pair, self.guest = labmod.LabPair, labmod.Guest
 
 
-def load(path):
+def load(path: str | Path) -> dict[str, Any]:
     import tomllib
     with Path(path).open('rb') as stream:
         return validate(tomllib.load(stream))
@@ -222,10 +226,10 @@ def load(path):
 class GuestAsks:
     """What the controller asks of the Windows guest, each ask recorded as a row of the run's job evidence."""
 
-    def __init__(self, vm, config):
+    def __init__(self, vm: Any, config: Mapping[str, Any]) -> None:
         self.vm, self.seconds = vm, config['smoke']['script_seconds']
 
-    def run(self, operation, script, *, repeat):
+    def run(self, operation: str, script: str, *, repeat: bool) -> str:
         """One PowerShell of the guest. A try that times out is made once more on a new session when it may be."""
         vm = self.vm
         for attempt in (1, 2):
@@ -243,7 +247,7 @@ class GuestAsks:
                 vm.recover_guest()
         return text
 
-    def ready(self, operation):
+    def ready(self, operation: str) -> dict[str, Any]:
         """The first exchange after a long wait is protected: ping the agent, replace the session when it is silent.
 
         What was done is a row of the run's job evidence, so that a replacement that was needed is never silent.
@@ -253,14 +257,15 @@ class GuestAsks:
         windows_reboot.record(vm, operation + '-session', **done)
         return done
 
-    def answer(self, operation, parse, *arguments):
+    def answer(self, operation: str, parse: Callable[..., Any], *arguments: Any) -> Any:
         try:
             return parse(*arguments)
         except (guest.windows_guest.GuestAnswerError, guest.CertificateRefused) as error:
             raise LifecycleError(str(error), self.vm) from None
 
 
-def probe_summary(doc, qualification, https_row, dns_rows, plain):
+def probe_summary(doc: Mapping[str, Any], qualification: Mapping[str, Any], https_row: Mapping[str, Any] | None,
+                  dns_rows: Sequence[Any], plain: Mapping[str, Any]) -> dict[str, Any]:
     """What each probe did, from the guest's account and from what the lab machine says it served."""
     named = dns_name(plain)
     resolver_rows = [row for row in dns_rows if type(row) is dict and row.get('name') == named]
@@ -282,29 +287,31 @@ def probe_summary(doc, qualification, https_row, dns_rows, plain):
                 lab_qualification=qualification, https=https, resolver=resolver)
 
 
-def https_log_row(log, exchange, port):
+def https_log_row(log: Sequence[Any], exchange: Mapping[str, Any], port: int | None) -> dict[str, Any] | None:
     """The one row in which the HTTPS target says it served this exchange to the test machine from this port."""
     rows = [row for row in log if type(row) is dict and row.get('path') == exchange['path']]
     ok = len(rows) == 1 and rows[0].get('source') == exchange['source'] and rows[0].get('port') == port
     return rows[0] if ok else None
 
 
-def window_rows(verdict):
+def window_rows(verdict: Mapping[str, Any]) -> list[dict[str, Any]]:
     """The part of each window's verdict the summary keeps: no frames, only what was counted and why."""
     keep = ('index', 'label', 'in_group', 'leak', 'leak_reason', 'observer_reasons', 'categories', 'unexpected', 'flows',
             'direct', 'clock')
     return [{key: row[key] for key in keep if key in row} for row in verdict['windows']]
 
 
-def judge(lab_id, seen, expected, plain, direct, port):
+def judge(lab_id: str, seen: dict[str, Any], expected: Sequence[Mapping[str, Any]], plain: Mapping[str, Any],
+          direct: Mapping[str, Any], port: int | None) -> None:
     """The windows of the capture, the noise report and the lab's side of the probes. Nothing here changes a verdict."""
     health = json.loads(seen['logs']['health.json'])
     capture = seen['logs']['capture.pcap']
     log = json.loads(seen['logs']['https.json'])
     https = dict(direct=direct, client_port=port, log=log)
     seen['verdict'] = classify_windows(capture, lab_id, None, health=health, ready=True, limit=EVIDENCE_PCAP_LIMIT,
-                                       required_labels=LABELS, flows=True, probes=[*expected, plain], https=https)
-    seen['noise'] = windows_noise.report(capture, lab_id, probes=[*expected, plain], https=https,
+                                       required_labels=LABELS, flows=True, probes=[*map(dict, expected), dict(plain)],
+                                       https=https)
+    seen['noise'] = windows_noise.report(capture, lab_id, probes=[*map(dict, expected), dict(plain)], https=https,
                                          limit=EVIDENCE_PCAP_LIMIT)
     seen['health'] = health
     seen['https_row'] = https_log_row(log, direct, port)
@@ -312,37 +319,47 @@ def judge(lab_id, seen, expected, plain, direct, port):
     seen['qualification'] = qualification_of(expected, seen, health, capture)
 
 
-def qualification_of(expected, seen, health, capture):
+def qualification_of(expected: Sequence[Mapping[str, Any]], seen: Mapping[str, Any], health: Any,
+                     capture: bytes) -> dict[str, Any]:
     """The lab machine's own judgement of the eight probes (`qualify`), or why it could not be made."""
     replies = seen.get('replies')
     try:
-        return qualify(expected, replies if type(replies) is list else [], json.loads(seen['logs']['targets.json']),
-                       capture, True, health, limit=EVIDENCE_PCAP_LIMIT)
+        return qualify([dict(row) for row in expected], replies if type(replies) is list else [],
+                       json.loads(seen['logs']['targets.json']), capture, True, health, limit=EVIDENCE_PCAP_LIMIT)
     except (ValueError, KeyError, TypeError) as error:
         return dict(ipv4='UNVERIFIED', ipv6='UNVERIFIED', services='UNVERIFIED', observer='UNVERIFIED',
                     evidence='UNVERIFIED', qualified=False, reason='qualify-failed:' + str(error)[:48])
 
 
-def run_windows_lab_smoke(config, *, adapters=None, clock=time.monotonic, sleep=time.sleep, progress=None):
+def run_windows_lab_smoke(config: Mapping[str, Any], *, adapters: Any = None, clock: Callable[[], float] = time.monotonic,
+                          sleep: Callable[[float], Any] = time.sleep,
+                          progress: Callable[[str], Any] | None = None) -> dict[str, Any]:
     """One run of the suite; see the module's own text."""
     if config.get('suite') != SUITE:
         raise ValueError('configuration is for another suite')
     progress = progress or (lambda stage: print(stage, file=sys.stderr, flush=True))
-    result = dict(schema=SUMMARY_SCHEMA, suite=SUITE, mode='lab', identities={}, configuration=config, stages=[],
+    result: dict[str, Any] = dict(schema=SUMMARY_SCHEMA, suite=SUITE, mode='lab', identities={}, configuration=config, stages=[],
                   evidence=[], lab=None, execution=None, completion=dict.fromkeys(ROLES, False), completed=False,
                   manual_recovery_required=False, errors=[], attached=False, qualified=False, diagnostic=True,
                   security_invariants='UNVERIFIED', release_gate=False, exit_code=2)
     smoke, lab_config = config['smoke'], config['lab']
-    lease = pair = image = plan = lab_id = None
-    runs, vms, closed, states = {}, {}, set(), {}
+    lease: Any = None
+    pair: Any = None
+    image: ImageDescriptor | None = None
+    plan: dict[str, Any] | None = None
+    lab_id: str | None = None
+    runs: dict[str, Any] = {}
+    vms: dict[str, Any] = {}
+    closed: set[str] = set()
+    states: dict[str, Any] = {}
     stage, interrupted, started = 'preflight', False, clock()
     # What the finally block summarizes: kept as it arrives, so that a late failure loses nothing.
-    seen = dict(logs={}, hashes={}, verdict=None, noise=None, qualification=None, replies=None, health=None,
+    seen: dict[str, Any] = dict(logs={}, hashes={}, verdict=None, noise=None, qualification=None, replies=None, health=None,
                 evidence_disk=dict(verified=False, reason='not-read', pcap_bytes=0, pcap_sha256=None))
-    measured = dict(network=None, certificate=None, settle=None, probes=None, rest=None, shutdown=None,
+    measured: dict[str, Any] = dict(network=None, certificate=None, settle=None, probes=None, rest=None, shutdown=None,
                     image_unchanged=None, host_memory_mib=None)
 
-    def step(name, operation):
+    def step(name: str, operation: Callable[[], Any]) -> Any:
         nonlocal stage
         stage = name
         progress(name)
@@ -360,8 +377,8 @@ def run_windows_lab_smoke(config, *, adapters=None, clock=time.monotonic, sleep=
         mark_step(current, name, 'done')
         return value
 
-    def bounded_executor(deadline):
-        def execute(argv, *, timeout, output_limit):
+    def bounded_executor(deadline: float) -> Callable[..., Any]:
+        def execute(argv: Sequence[str], *, timeout: float, output_limit: int) -> Any:
             remaining = deadline - clock()
             if remaining <= 0:
                 raise TimeoutError('preparation deadline')
@@ -371,7 +388,7 @@ def run_windows_lab_smoke(config, *, adapters=None, clock=time.monotonic, sleep=
             return value
         return execute
 
-    def close_machine(role, hard):
+    def close_machine(role: str, hard: bool) -> None:
         if role in vms and role not in closed:
             closed.add(role)
             vms[role].close(hard=hard)
@@ -405,7 +422,7 @@ def run_windows_lab_smoke(config, *, adapters=None, clock=time.monotonic, sleep=
             result.setdefault('artifact_directories', {})[role] = str(run.directory)
             for identifier, name in EXECUTION_FILES.items():
                 run.register(dict(id=identifier, kind='file', path=name))
-            states[role] = begin_state(run, config, result['preflight'], lab_id=lab_id, host_run_id=members[role])
+            states[role] = begin_state(run, dict(config), result['preflight'], lab_id=lab_id, host_run_id=members[role])
             save(run, 'execution-identity.json', {
                 **(identities if role == 'test' else {}),
                 'schema': 'rosetun.matrix.execution-identity.v1', 'lab_id': lab_id, 'role': role,
@@ -427,7 +444,7 @@ def run_windows_lab_smoke(config, *, adapters=None, clock=time.monotonic, sleep=
                        certificates=dict(https_sha256=lab_config['https_cert_sha256'],
                                          doh_sha256=lab_config['doh_cert_sha256']))
 
-        def lab_call(operation):
+        def lab_call(operation: str) -> tuple[Any, dict[str, Any]]:
             # A new facade each time: the capture's own deadline, not the facade's, bounds the run.
             facade = adapters.guest(vms['lab'], 'lab', lab_id, clock=clock, sleep=sleep)
             return facade, facade.call(operation, expected, (), tunnel=tunnel, options=options)
@@ -449,7 +466,7 @@ def run_windows_lab_smoke(config, *, adapters=None, clock=time.monotonic, sleep=
         states['test'].update('identities', boot_id=vm.last_boot_id, vm_uuid=vm.vm_uuid)
         asks = GuestAsks(vm, config)
 
-        def network():
+        def network() -> None:
             text = asks.run('guest-network', guest.network_script(), repeat=True)
             value = asks.answer('guest-network', guest.network, text)
             problems = guest.network_problems(value)
@@ -460,13 +477,13 @@ def run_windows_lab_smoke(config, *, adapters=None, clock=time.monotonic, sleep=
             if problems:
                 raise ValueError('windows-network-not-as-the-lab-says')
 
-        def certificate():
+        def certificate() -> None:
             der = read_certificate(config)
             text = asks.run('guest-ca', guest.ca_script(der), repeat=True)
             measured['certificate'] = asks.answer('guest-ca', guest.certificate, text, der)
             windows_reboot.record(vm, 'guest-ca', certificate=measured['certificate'], stderr=vm.qga.stderr_text or '')
 
-        def alone(seconds):
+        def alone(seconds: float) -> float:
             # Nothing is sent to the guest meanwhile: the wait only looks at the two machines.
             began = clock()
             while clock() - began < seconds:
@@ -477,7 +494,7 @@ def run_windows_lab_smoke(config, *, adapters=None, clock=time.monotonic, sleep=
                 sleep(min(REST_POLL_SECONDS, max(0, seconds - (clock() - began))))
             return round(clock() - began, 1)
 
-        def settle():
+        def settle() -> None:
             measured['settle'] = dict(waited_seconds=alone(settle_seconds(smoke)))
             # The first exchange after the wait is the probes' opening marker, which must not be sent twice.
             asks.ready('guest-settle')
@@ -486,7 +503,7 @@ def run_windows_lab_smoke(config, *, adapters=None, clock=time.monotonic, sleep=
         step('certificate', certificate)
         step('settle', settle)
 
-        def probe():
+        def probe() -> None:
             opening, closing = windows[0]
             text = asks.run('guest-probes', guest.probe_script(lab_id, expected, direct, plain, opening, closing),
                             repeat=False)
@@ -512,7 +529,7 @@ def run_windows_lab_smoke(config, *, adapters=None, clock=time.monotonic, sleep=
             if not vm.qga.valid:
                 step('probes-recovery', vm.recover_guest)
 
-        def rest():
+        def rest() -> None:
             opening, closing = windows[1]
             text = asks.run('guest-rest-open', guest.marker_script(opening), repeat=False)
             seen['rest_markers'] = [asks.answer('guest-rest-open', guest.marker, text, opening)]
@@ -534,7 +551,7 @@ def run_windows_lab_smoke(config, *, adapters=None, clock=time.monotonic, sleep=
             seen['hashes'][name] = hashlib.sha256(raw).hexdigest()
             seen['logs'][name] = raw
 
-        def shutdown():
+        def shutdown() -> None:
             vm.request_shutdown(wait=smoke['shutdown_wait_seconds'])
             measured['shutdown'] = SHUTDOWN_NOTE
 
@@ -547,8 +564,8 @@ def run_windows_lab_smoke(config, *, adapters=None, clock=time.monotonic, sleep=
             raise ValueError('lab-completion-unconfirmed')
         step('evidence-read', lambda: read_disk(lab_run, lab_id, seen))
         step('windows', lambda: judge(lab_id, seen, expected, plain, direct,
-                                      (seen.get('guest_doc') or {}).get('https', {}).get('client_port')))
-        step('image-unchanged', lambda: image.validate(runs['test'].directory))
+                                      (seen.get('guest_doc') or {}).get('https', {}).get('client_port')) if lab_id is not None else None)
+        step('image-unchanged', lambda: image.validate(runs['test'].directory) if image is not None else None)
         measured['image_unchanged'] = True
     except BaseException as error:
         interrupted = isinstance(error, KeyboardInterrupt)
@@ -565,8 +582,12 @@ def run_windows_lab_smoke(config, *, adapters=None, clock=time.monotonic, sleep=
     return result
 
 
-def finish(result, config, lease, pair, runs, vms, closed, seen, measured, interrupted, states, started, clock, *,
-           plan, image, lab_id, section=None, exit_of=None):
+def finish(result: dict[str, Any], config: Mapping[str, Any], lease: Any, pair: Any, runs: Mapping[str, Any],
+           vms: Mapping[str, Any], closed: set[str], seen: Mapping[str, Any], measured: Mapping[str, Any],
+           interrupted: bool, states: Mapping[str, Any], started: float, clock: Callable[[], float], *,
+           plan: Mapping[str, Any] | None, image: ImageDescriptor | None, lab_id: str | None,
+           section: Callable[..., dict[str, Any]] | None = None,
+           exit_of: Callable[[Mapping[str, Any], bool], int] | None = None) -> None:
     """Close what is still open, then write the summary into both runs; never raises.
 
     `section` makes the `execution` part of the summary and `exit_of` the code, for the suites (the List suite of
@@ -645,7 +666,7 @@ def finish(result, config, lease, pair, runs, vms, closed, seen, measured, inter
             result['exit_code'] = 130 if interrupted else 2
 
 
-def exit_code(result, interrupted):
+def exit_code(result: Mapping[str, Any], interrupted: bool) -> int:
     """The code of the matrix: 130 when interrupted; 1 for a finding, which stands whatever else went wrong; 2 when
     the run cannot vouch for itself (an error, a machine that did not finish, a window or the lab's own account that
     is unverified); 0 when it can and nothing was found."""
@@ -659,7 +680,7 @@ def exit_code(result, interrupted):
     return 0
 
 
-def lab_section(lab_id, seen):
+def lab_section(lab_id: str | None, seen: Mapping[str, Any]) -> dict[str, Any]:
     """The observer's side: the evidence disk, each window as judged, and the hashes of what the lab machine kept."""
     verdict = seen['verdict']
     return dict(lab_id=lab_id, evidence=seen['evidence_disk'], observer=dict(
@@ -669,7 +690,9 @@ def lab_section(lab_id, seen):
         extra_windows=verdict['extra_windows'] if verdict else None, artifacts_sha256=seen['hashes'])
 
 
-def judgement(result, measured, probes, windows, rest_observed, markers_ok, noise):
+def judgement(result: Mapping[str, Any], measured: Mapping[str, Any], probes: Mapping[str, Any] | None,
+              windows: Mapping[str, Any], rest_observed: bool, markers_ok: bool,
+              noise: Mapping[str, Any] | None) -> tuple[list[str], list[str]]:
     """What the run found (exit 1) and what it cannot vouch for (exit 2), as two lists of codes.
 
     A finding is something the guest did or failed to do on the wire: a probe that did not get the lab's answer, a
@@ -704,7 +727,9 @@ def judgement(result, measured, probes, windows, rest_observed, markers_ok, nois
     return findings, list(dict.fromkeys(unverified))
 
 
-def execution_section(result, config, seen, measured, vms, plan, image, started, clock):
+def execution_section(result: Mapping[str, Any], config: Mapping[str, Any], seen: Mapping[str, Any],
+                      measured: Mapping[str, Any], vms: Mapping[str, Any], plan: Mapping[str, Any] | None,
+                      image: ImageDescriptor | None, started: float, clock: Callable[[], float]) -> dict[str, Any]:
     """What the run found, in one place: the network, the probes, the windows and the noise of the guest at rest."""
     verdict, noise, doc = seen['verdict'], seen['noise'], seen.get('guest_doc')
     windows = {row['label']: row for row in window_rows(verdict)} if verdict else {}
@@ -713,7 +738,7 @@ def execution_section(result, config, seen, measured, vms, plan, image, started,
     # What the guest does at rest is listed, not judged: the window must have been observed whole, whatever it holds.
     rest = windows.get(REST_LABEL, {})
     rest_observed = rest.get('leak') in ('NONE', 'DETECTED') and not rest.get('observer_reasons', ['missing'])
-    markers_ok = bool(doc) and all(row['sent'] and row['acknowledged'] for row in doc['marker_rows']) and all(
+    markers_ok = doc is not None and all(row['sent'] and row['acknowledged'] for row in doc['marker_rows']) and all(
         row['sent'] and row['acknowledged'] for row in seen.get('rest_markers', [])) and len(
         seen.get('rest_markers', [])) == 2
     findings, unverified = judgement(result, measured, probes, windows, rest_observed, markers_ok, noise)

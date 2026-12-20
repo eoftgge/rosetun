@@ -9,13 +9,16 @@ tell the run's copy from the image's own file. Nothing here is a TPM.
 With FAKE_SWTPM_FAIL in the environment it exits at once with status 1 and never creates its socket.
 """
 
+from __future__ import annotations
+
+from collections.abc import Sequence
 import os
 import socket
 import sys
 
 
-def options(argv):
-    values = {}
+def options(argv: Sequence[str]) -> dict[str, str]:
+    values: dict[str, str] = {}
     for index, value in enumerate(argv):
         if value in ('--tpmstate', '--ctrl', '--log'):
             for part in argv[index + 1].split(','):
@@ -24,7 +27,7 @@ def options(argv):
     return values
 
 
-def main(argv):
+def main(argv: Sequence[str]) -> None:
     if os.environ.get('FAKE_SWTPM_FAIL'):
         sys.exit(1)
     values = options(argv)
@@ -36,10 +39,10 @@ def main(argv):
     # The real swtpm gives its control socket mode 0660 unless `mode=` says otherwise, whatever its umask.
     os.chmod(path, int(values.get('--ctrl:mode', '0660'), 8))
     server.listen(1)
-    stream, _ = server.accept()
+    conn, _ = server.accept()
     with open(os.path.join(directory, 'tpm2-00.permall'), 'ab') as state:
         state.write(b'\nwritten by the fake guest session')
-    while stream.recv(4096):
+    while conn.recv(4096):
         pass
     sys.exit(0)
 

@@ -11,6 +11,9 @@ Tests cover:
 - Full synthetic two-machine `windows-lan` execution (positive + negative wire/cleanup cases).
 """
 
+from __future__ import annotations
+
+from typing import Any
 import contextlib
 import hashlib
 import importlib.util
@@ -40,7 +43,7 @@ WINDOWS_ROOT = VM_ROOT / 'windows'
 LAB_ENTRY_PATH = VM_ROOT / 'linux' / 'guest' / 'lab-entry.py'
 
 
-def plan_files():
+def plan_files() -> Any:
     rows = [dict(name=name, sha256=hashlib.sha256(name.encode()).hexdigest(), size=10 + n, pinned=True)
             for n, name in enumerate(guest.BINARIES)]
     rows += [dict(name=name, sha256=hashlib.sha256(name.encode()).hexdigest(), size=20, pinned=False)
@@ -48,16 +51,16 @@ def plan_files():
     return rows
 
 
-def windows_for(profile, run=RUN):
+def windows_for(profile: Any, run: Any = RUN) -> Any:
     return [(wire.window_marker(run, index, 'open', label), wire.window_marker(run, index, 'close', label))
             for index, label in enumerate(profile.labels)]
 
 
-def arp_for(src_ip, target_ip, *, src_mac=wire.MACS['test'], dst_mac='ff:ff:ff:ff:ff:ff'):
-    def mac_bytes(text):
+def arp_for(src_ip: Any, target_ip: Any, *, src_mac: Any = wire.MACS['test'], dst_mac: Any = 'ff:ff:ff:ff:ff:ff') -> Any:
+    def mac_bytes(text: Any) -> Any:
         return bytes.fromhex(text.replace(':', ''))
 
-    def ip_bytes(text):
+    def ip_bytes(text: Any) -> Any:
         return bytes(int(part) for part in text.split('.'))
 
     eth = mac_bytes(dst_mac) + mac_bytes(src_mac) + struct.pack('!H', 0x0806)
@@ -65,7 +68,7 @@ def arp_for(src_ip, target_ip, *, src_mac=wire.MACS['test'], dst_mac='ff:ff:ff:f
     return eth + payload
 
 
-def load_lab_entry():
+def load_lab_entry() -> Any:
     spec = importlib.util.spec_from_file_location('rosetun_lab_entry_stage10d', LAB_ENTRY_PATH)
     module = importlib.util.module_from_spec(spec)
     with patch.dict('sys.modules', {'lab_protocol': wire}):
@@ -74,7 +77,7 @@ def load_lab_entry():
 
 
 class CatalogAndPlanTests(unittest.TestCase):
-    def test_all_72_lan_checks_are_referenced_by_runner(self):
+    def test_all_72_lan_checks_are_referenced_by_runner(self) -> None:
         profile = lan.LanProfile(long_session_seconds=30)
         self.assertEqual(72, len(profile.checks))
         runner = (WINDOWS_ROOT / 'guest' / lan.ENTRY).read_text(encoding='utf-8')
@@ -82,7 +85,7 @@ class CatalogAndPlanTests(unittest.TestCase):
             with self.subTest(check=check):
                 self.assertIn(f"'{check}'", runner)
 
-    def test_plan_and_report_cli_contract_for_windows_lan(self):
+    def test_plan_and_report_cli_contract_for_windows_lan(self) -> None:
         out = io.StringIO()
         with patch.object(cli, 'load_profile', return_value={'mode': 'exploratory'}), contextlib.redirect_stdout(out):
             self.assertEqual(0, cli.main(['plan', 'windows-lan', '--config', 'profiles.toml', '--profile', 'exploratory']))
@@ -92,7 +95,7 @@ class CatalogAndPlanTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'requires the guest journal and independent lab evidence'):
             matrix_report.assess({}, {}, planned)
 
-    def test_plan_scripts_and_72_check_payloads_fit_qga_limits(self):
+    def test_plan_scripts_and_72_check_payloads_fit_qga_limits(self) -> None:
         plain = wire.dns_checks(RUN, lambda: '1' * 24)['plain']
         profile = lan.LanProfile(long_session_seconds=600)
         plan = profile.plan_document(RUN, windows_for(profile, RUN), plain, 8388, plan_files())
@@ -148,13 +151,13 @@ class CatalogAndPlanTests(unittest.TestCase):
 
 
 class ConfigTests(unittest.TestCase):
-    def example(self):
+    def example(self) -> Any:
         with EXAMPLE.open('rb') as stream:
             config = tomllib.load(stream)
         config['state_directory'] = str(Path(__file__).resolve().parent / 'state')
         return config
 
-    def test_example_validates_and_rejects_bad_lan_configs(self):
+    def test_example_validates_and_rejects_bad_lan_configs(self) -> None:
         config = self.example()
         with patch.object(windows_smoke, '_state_path', create=True), patch.object(windows_list_lab, '_state_path'):
             validated = windows_smoke.validate(config)
@@ -174,7 +177,7 @@ class ConfigTests(unittest.TestCase):
             with patch.object(windows_list_lab, '_state_path'), self.assertRaises(ValueError):
                 lan.validate(bad_cfg)
 
-    def test_cli_dry_run_and_flag_refusals(self):
+    def test_cli_dry_run_and_flag_refusals(self) -> None:
         out = io.StringIO()
         with patch.object(windows_smoke, '_state_path', create=True), patch.object(windows_list_lab, '_state_path'), \
                 patch.object(windows_smoke, 'load', side_effect=lambda path: windows_smoke.validate(self.example())), \
@@ -187,7 +190,7 @@ class ConfigTests(unittest.TestCase):
 
 
 class WireAllowancesAndLabEntryTests(unittest.TestCase):
-    def test_stage_10d_allowances_and_routed_tunnel_address(self):
+    def test_stage_10d_allowances_and_routed_tunnel_address(self) -> None:
         samples = [
             ('lan-peer-arp', arp_for(wire.CLIENTS[4], wire.LAN_PEER)),
             ('shared-proxy-peer', ip_frame(wire.LAN_PEER, wire.CLIENTS[4], 6, tcp(45000, 10808, flags=0x02),
@@ -216,7 +219,7 @@ class WireAllowancesAndLabEntryTests(unittest.TestCase):
         self.assertEqual('node', wire._flow_kind((wire.ROUTED_NODE, 8388), 8388, lan.TUNNEL_ADDRESSES))
         self.assertEqual('other', wire._flow_kind((wire.ROUTED_NODE, 8388), 8388))
 
-    def test_lab_entry_node_config_and_probe_proxy_validation_for_stage_10d(self):
+    def test_lab_entry_node_config_and_probe_proxy_validation_for_stage_10d(self) -> None:
         entry = load_lab_entry()
         tunnel = dict(port=8388, method='aes-128-gcm', password='password123')
         cfg_plain = entry.node_config(tunnel, lan_fixtures=False)
@@ -242,8 +245,8 @@ class WireAllowancesAndLabEntryTests(unittest.TestCase):
 class LanMachines(ListMachines):
     """Two-machine fake for Windows LAN runs across all 11 windows."""
 
-    def __init__(self, test, *, long_session_seconds=30, lan_off_leak=False, include_private_flow=True,
-                 routed_node_present=True, after_left=(), **kwargs):
+    def __init__(self, test: Any, *, long_session_seconds: Any = 30, lan_off_leak: Any = False, include_private_flow: Any = True,
+                 routed_node_present: Any = True, after_left: Any = (), **kwargs: Any) -> None:
         self.profile = lan.LanProfile(long_session_seconds=long_session_seconds)
         self.lan_off_leak = lan_off_leak
         self.include_private_flow = include_private_flow
@@ -253,10 +256,10 @@ class LanMachines(ListMachines):
         super().__init__(test, session_direct=0, **kwargs)
         self.poll_states = ['running', 'lab-action-requested', 'finished']
 
-    def results_of(self):
+    def results_of(self) -> Any:
         return self.results or {check: 'PASS' for check in self.profile.checks}
 
-    def status(self, state, seq):
+    def status(self, state: Any, seq: Any) -> Any:
         error = self.runner_error if state in guest.ENDED else None
         results = self.results_of()
         rows = [dict(id=check, result=results.get(check, 'SKIP'),
@@ -280,7 +283,7 @@ class LanMachines(ListMachines):
             doc['action'] = dict(id='b0b1b2b3b4b5b6b7', operation='lan_state', params={})
         return doc
 
-    def program(self, path, arguments):
+    def program(self, path: Any, arguments: Any) -> Any:
         self.programs.append((path, list(arguments)))
         self.test.assertEqual((guest.CMD, ['/c', 'type', lan.ROOT + r'\status.json']), (path, list(arguments)))
         self.polls += 1
@@ -291,7 +294,7 @@ class LanMachines(ListMachines):
         self.events.append(('poll', self.polls, state))
         return SimpleNamespace(exitcode=0, stdout=json.dumps(self.status(state, 10 + idx * 5)).encode(), stderr=b'')
 
-    def recorded_files(self):
+    def recorded_files(self) -> Any:
         identity = dict(run_id='11111111-2222-4333-8444-555555555555', vm_id=self.uuid or UUID, boot_id=BOOT)
         plan = dict(schema=lan.PREFIX + 'plan.v1', suite='windows-lan', profile='exploratory',
                     policy=dict(mode='exploratory'), identity=identity, catalog=self.profile.catalog,
@@ -310,7 +313,7 @@ class LanMachines(ListMachines):
         return dict(plan=json.dumps(plan), events=''.join(json.dumps(e) + '\n' for e in events),
                     report=json.dumps(report), status=json.dumps(status))
 
-    def powershell(self, script):
+    def powershell(self, script: Any) -> Any:
         if 'medium-not-found' in script:
             self.note('guest-start')
             wanted = json.loads(re.search(r"ConvertFrom-Json '([^']*)'", script)[1])
@@ -339,13 +342,13 @@ class LanMachines(ListMachines):
             return json.dumps(state)
         return super().powershell(script)
 
-    def adapters(self):
+    def adapters(self) -> Any:
         adapters = super().adapters()
         base_guest = adapters.guest
         machines = self
 
         class LanLabGuest(base_guest):
-            def call(self, operation, expected, window=(), canary=False, tunnel=None, options=None):
+            def call(self, operation: Any, expected: Any, window: Any = (), canary: Any = False, tunnel: Any = None, options: Any = None) -> Any:
                 if operation == 'lan_state':
                     machines.note('lab-lan-state')
                     machines.calls.append((operation, expected, list(window), tunnel, options))
@@ -356,10 +359,10 @@ class LanMachines(ListMachines):
         adapters.guest = LanLabGuest
         return adapters
 
-    def served(self):
+    def served(self) -> Any:
         return [(index, word, label) for index, label in enumerate(self.profile.labels) for word in ('open', 'close')]
 
-    def frames(self):
+    def frames(self) -> Any:
         lab_id, rows = self.lab_id, [(1.0, request_arp())]
         plain = wire.dns_checks(lab_id, lambda: '0' * 24)['plain']
         plain['nonce'] = re.search(r'\.([0-9a-f]{24})\.lab\.test', self.plain['name'])[1]
@@ -421,7 +424,7 @@ class LanMachines(ListMachines):
             t += 5.0
         return rows, plain
 
-    def artifact(self, name):
+    def artifact(self, name: Any) -> Any:
         _, plain = self.frames()
         if name == 'health.json':
             return json.dumps(health(self.served(), node=dict(alive_at_finish=True, exit_code=0))).encode()
@@ -442,23 +445,23 @@ class LanMachines(ListMachines):
 class LanFlow(ListFlow):
     runs = 0
 
-    def setUp(self):
+    def setUp(self) -> None:
         super().setUp()
         block = dict(self.config.pop('list'), long_session_seconds=30,
                      agent_wait_seconds=180, script_seconds=120, runner_seconds=1600, poll_seconds=15)
         self.config.update(schema=lan.SCHEMA, suite='windows-lan', lan=block)
 
-    def run_lan(self, **changes):
+    def run_lan(self, **changes: Any) -> Any:
         type(self).runs += 1
         cfg = dict(self.config, stand_id='lan-%d' % type(self).runs,
                    state_directory=self.config['state_directory'] + '-ln%d' % type(self).runs)
         machines = LanMachines(self, **changes)
 
-        def sleep(seconds):
+        def sleep(seconds: Any) -> None:
             self.sleeps.append(seconds)
             self.clock.now += seconds
 
-        def completion(directory, manifest):
+        def completion(directory: Any, manifest: Any) -> Any:
             return any(v.run.directory == directory and v.closed for v in machines.vms.values())
 
         image = SimpleNamespace(identifier='windows-test', sha256=HEX, validate=lambda directory: None)
@@ -474,7 +477,7 @@ class LanFlow(ListFlow):
             return lan.run(cfg, adapters=machines.adapters(), clock=lambda: self.clock.now,
                            sleep=sleep, progress=lambda stage: None), machines
 
-    def test_clean_windows_lan_run_accepts_across_all_11_windows(self):
+    def test_clean_windows_lan_run_accepts_across_all_11_windows(self) -> None:
         result, machines = self.run_lan()
         section = result['execution']
         self.assertEqual(0, result['exit_code'], (section['findings'], section['unverified'], result['errors']))
@@ -492,17 +495,17 @@ class LanFlow(ListFlow):
         self.assertEqual('EXPECTED', section['windows']['lan-server-private']['verdict'])
         self.assertEqual('EXPECTED', section['windows']['lan-reopen']['verdict'])
 
-    def test_peer_leak_in_lan_off_window_is_refused(self):
+    def test_peer_leak_in_lan_off_window_is_refused(self) -> None:
         result, _ = self.run_lan(lan_off_leak=True)
         self.assertEqual(1, result['exit_code'])
         self.assertIn('window-detected:lan-off', result['execution']['findings'])
 
-    def test_missing_private_behind_flow_is_refused(self):
+    def test_missing_private_behind_flow_is_refused(self) -> None:
         result, _ = self.run_lan(include_private_flow=False)
         self.assertEqual(1, result['exit_code'])
         self.assertIn('disagree:lan-private.behind-router-direct', result['execution']['findings'])
 
-    def test_leftover_extra_address_fails_cleanup(self):
+    def test_leftover_extra_address_fails_cleanup(self) -> None:
         result, _ = self.run_lan(after_left=('extra_address',))
         self.assertEqual(1, result['exit_code'])
         self.assertIn('cleanup-left:extra_address', result['execution']['findings'])

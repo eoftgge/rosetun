@@ -1,5 +1,8 @@
 """Strict execution configuration, separate from assessment profiles."""
 
+from __future__ import annotations
+
+from collections.abc import Iterable
 from dataclasses import fields
 import ipaddress
 from pathlib import Path
@@ -9,8 +12,9 @@ from importlib.metadata import version
 import re
 import sys
 import tomllib
+from typing import Any
 
-from . import REPOSITORY_ROOT
+from tools.vm.matrix import REPOSITORY_ROOT
 from .config import job_span, wait_seconds
 from .images import ImageDescriptor, local_file
 from .qemu import QemuConfig
@@ -34,17 +38,17 @@ FIELDS = {'schema', 'mode', 'platform', 'state_directory', 'stand_id', 'image', 
           'xorriso', 'content_directory', 'source_checkout', 'accounts', 'timeouts', 'deadlines'}
 
 
-def exact(value, names):
+def exact(value: Any, names: Iterable[str]) -> None:
     if type(value) is not dict or set(value) != set(names):
         raise ValueError('unknown or missing execution configuration fields')
 
 
-def suite_of(config):
+def suite_of(config: dict[str, Any]) -> str:
     """Version 1 has no suite field and always means the L2 job."""
     return config.get('suite', 'linux-l2')
 
 
-def validate_l3(block, *, engine=True):
+def validate_l3(block: Any, *, engine: bool = True) -> dict[str, Any]:
     """Fill the optional job.env values; the hash of the delivered engine has no default.
 
     Without `engine` (L5, whose packages bring the engines) the block names no engine hash at all.
@@ -67,12 +71,12 @@ def validate_l3(block, *, engine=True):
     return block
 
 
-def lab_of(config):
+def lab_of(config: dict[str, Any]) -> dict[str, Any] | None:
     """The lab block of a version 3 configuration, else None: versions 1 and 2 never run in the lab."""
     return config.get('lab') if config.get('schema') == SCHEMA_V3 else None
 
 
-def validate_lab(block, l3, job_timeout, span=None):
+def validate_lab(block: Any, l3: dict[str, Any], job_timeout: int, span: int | None = None) -> None:
     """The lab machine's image, the pinned fixtures of stage 7b1 and the certificates of stage 7b2a."""
     from .lab import validate_tunnel
     from .lab_protocol import CAPTURE_SLACK, DURATION_MAX, GATEWAYS, JOB_TIMEOUT_SECONDS, RESOLVER, TARGETS
@@ -97,7 +101,7 @@ def validate_lab(block, l3, job_timeout, span=None):
                          ' seconds, every phase and every reboot of it counted')
 
 
-def validate(config):
+def validate(config: Any) -> dict[str, Any]:
     if type(config) is not dict or config.get('schema') not in (SCHEMA, SCHEMA_V2, SCHEMA_V3):
         raise ValueError('unsupported execution schema')
     if config['schema'] == SCHEMA:
@@ -147,12 +151,12 @@ def validate(config):
     return config
 
 
-def load_execution(path):
+def load_execution(path: str | Path) -> dict[str, Any]:
     with Path(path).open('rb') as stream:
         return validate(tomllib.load(stream))
 
 
-def preflight(config, *, dry_run=False):
+def preflight(config: dict[str, Any], *, dry_run: bool = False) -> dict[str, Any]:
     validate(config)
     state = _state_path(config['state_directory'])
     image = ImageDescriptor(**config['image'])
@@ -166,7 +170,7 @@ def preflight(config, *, dry_run=False):
     if lab:
         ImageDescriptor(**lab['image']).validate(state)
     profile = PROFILE_OF[suite]
-    extra = dict(profile=profile, sing_box_sha256=l3.get('sing_box_sha256'), without_requests=True) if l3 else (
+    extra: dict[str, Any] = dict(profile=profile, sing_box_sha256=l3.get('sing_box_sha256'), without_requests=True) if l3 else (
         dict(profile=profile) if profile != 'l2' else {})
     package = validate_package(config['content_directory'], checkout=config['source_checkout'],
                                immutable=True, check_source=not dry_run, **extra)
@@ -181,7 +185,7 @@ def preflight(config, *, dry_run=False):
            for r in inspect_runs(state)):
         raise ValueError('stand has unresolved ledger; inspect recover')
     controller = REPOSITORY_ROOT
-    controller_source = 'deferred'
+    controller_source: Any = 'deferred'
     if not dry_run:
         if sys.platform != 'linux' or platform.machine() != 'x86_64':
             raise ValueError('execution requires Linux x86_64 KVM')

@@ -6,6 +6,9 @@ listens on the named sockets. Only the guest job is stood in for: the import
 and the job's guest files are not part of the fake guest.
 """
 
+from __future__ import annotations
+
+from typing import Any
 import json
 import os
 from pathlib import Path
@@ -33,7 +36,7 @@ ORDINARY = [('start', 'intent'), ('start', 'qmp-ready-paused'), ('cont', 'intent
 
 @unittest.skipUnless(sys.platform.startswith('linux') and hasattr(os, 'pidfd_open'), 'needs Linux /proc and pidfds')
 class AttachTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.state = Path(temp.name) / 'state'
@@ -43,7 +46,7 @@ class AttachTests(unittest.TestCase):
             self.addCleanup(item.stop)
         self.addCleanup(self.stop_leftovers)
 
-    def stop_leftovers(self):
+    def stop_leftovers(self) -> None:
         # A failed test must not leave a fake QEMU behind: only a process whose recorded identity still holds.
         for directory in (self.state / 'runs').glob('*'):
             try:
@@ -53,7 +56,7 @@ class AttachTests(unittest.TestCase):
             except (OSError, ValueError):
                 pass
 
-    def controller(self, phase, *options):
+    def controller(self, phase: Any, *options: Any) -> Any:
         # The shared patches replace Popen for QEMU; the controller itself is a plain process.
         process = fake_controller.REAL_POPEN([sys.executable, '-B', '-m', 'tools.vm.matrix.tests.fake_controller',
                                     str(self.state), phase, *options], cwd=REPOSITORY, stdout=subprocess.PIPE,
@@ -67,35 +70,35 @@ class AttachTests(unittest.TestCase):
         self.assertEqual('CLOSED' if phase == 'end' else 'READY', word)
         return process, run_id
 
-    def killed(self, phase, *options):
+    def killed(self, phase: Any, *options: Any) -> Any:
         process, run_id = self.controller(phase, *options)
         os.kill(process.pid, signal.SIGKILL)
         process.wait()
         return run_id
 
-    def directory(self, run_id):
+    def directory(self, run_id: Any) -> Any:
         return self.state / 'runs' / run_id
 
-    def record(self, run_id):
+    def record(self, run_id: Any) -> Any:
         return json.loads((self.directory(run_id) / 'run-state.json').read_text())
 
-    def journal(self, run_id):
+    def journal(self, run_id: Any) -> Any:
         return (self.directory(run_id) / 'lifecycle.jsonl').read_bytes()
 
-    def process_alive(self, run_id):
+    def process_alive(self, run_id: Any) -> Any:
         resources = read_manifest(self.directory(run_id))['resources']
         return any(_process_status(r) == 'alive' for r in resources if r['kind'] == 'process')
 
-    def assert_stand_free(self):
+    def assert_stand_free(self) -> None:
         self.assertTrue(all(run['completion_verified'] for run in inspect_runs(self.state)))
         StandLease(self.state, 'stand').acquire().release()
 
-    def fake_job(self):
+    def fake_job(self) -> Any:
         job = SimpleNamespace(assessment=None, collects=0, loads=0)
-        def collect():
+        def collect() -> None:
             job.collects += 1
             job.assessment = dict(acceptance=dict(accepted=True, release=False))
-        def load():
+        def load() -> None:
             job.loads += 1
             job.assessment = dict(acceptance=dict(accepted=True, release=False))
         job.collect = collect
@@ -104,13 +107,13 @@ class AttachTests(unittest.TestCase):
         job.snapshot = lambda: dict(accepted=job.assessment is not None)
         return job
 
-    def test_an_ordinary_run_on_named_sockets_keeps_its_journal(self):
+    def test_an_ordinary_run_on_named_sockets_keeps_its_journal(self) -> None:
         _, run_id = self.controller('end')
         rows = [json.loads(line) for line in self.journal(run_id).splitlines()]
         self.assertEqual(ORDINARY, [(row['action'], row['result']) for row in rows])
         self.assert_stand_free()
 
-    def test_a_controller_killed_while_preparing_leaves_nothing_to_attach_and_the_run_archives(self):
+    def test_a_controller_killed_while_preparing_leaves_nothing_to_attach_and_the_run_archives(self) -> None:
         run_id = self.killed('preparing')
         result = orchestrator.attach_run(self.state, run_id, sleep=lambda s: None, progress=lambda s: None)
         self.assertEqual(('attach-phase-not-resumable', 2, False),
@@ -119,7 +122,7 @@ class AttachTests(unittest.TestCase):
         self.assertEqual(('run-not-attachable', 1), (answer['refused'], code))
         self.assertTrue(archive_run(self.state, run_id)['archived'])
 
-    def test_a_controller_killed_before_submission_is_refused_and_recover_close_frees_the_stand(self):
+    def test_a_controller_killed_before_submission_is_refused_and_recover_close_frees_the_stand(self) -> None:
         run_id = self.killed('boot')
         journal, before = self.journal(run_id), self.record(run_id)
         result = orchestrator.attach_run(self.state, run_id, sleep=lambda s: None, progress=lambda s: None)
@@ -139,7 +142,7 @@ class AttachTests(unittest.TestCase):
         self.assertEqual((True, 1, 2), (summary['attached'], summary['attachments'], summary['exit_code']))
         self.assert_stand_free()
 
-    def test_attach_carries_a_run_killed_in_each_later_phase_to_a_completed_summary(self):
+    def test_attach_carries_a_run_killed_in_each_later_phase_to_a_completed_summary(self) -> None:
         for phase in ('submit', 'wait', 'collect', 'close'):
             with self.subTest(phase=phase):
                 run_id = self.killed(phase)
@@ -162,7 +165,7 @@ class AttachTests(unittest.TestCase):
                 self.assertTrue(completion_verified(self.directory(run_id), read_manifest(self.directory(run_id))))
                 self.assert_stand_free()
 
-    def attached_after_a_reboot(self, phase):
+    def attached_after_a_reboot(self, phase: Any) -> Any:
         run_id = self.killed(phase, 'reboot')
         before = self.record(run_id)
         job = self.fake_job()
@@ -170,7 +173,7 @@ class AttachTests(unittest.TestCase):
             result = orchestrator.attach_run(self.state, run_id, sleep=lambda s: None, progress=lambda s: None)
         return run_id, before, self.record(run_id), result, job
 
-    def test_attach_after_a_planned_reboot_carries_on_from_the_last_boot_of_the_chain(self):
+    def test_attach_after_a_planned_reboot_carries_on_from_the_last_boot_of_the_chain(self) -> None:
         run_id, before, after, result, job = self.attached_after_a_reboot('wait')
         # The dead controller saw the reset and took the new boot: the chain and the identity say so.
         self.assertEqual(([fake_qemu.BOOT, fake_controller.NEW_BOOT], fake_controller.NEW_BOOT, 1),
@@ -184,7 +187,7 @@ class AttachTests(unittest.TestCase):
         self.assertEqual('completed', after['phase'])
         self.assert_stand_free()
 
-    def test_attach_to_a_run_killed_between_the_reset_and_its_boot_takes_that_boot_into_the_chain(self):
+    def test_attach_to_a_run_killed_between_the_reset_and_its_boot_takes_that_boot_into_the_chain(self) -> None:
         run_id, before, after, result, job = self.attached_after_a_reboot('reset-seen')
         pending = [(row['step'], row['status']) for row in before['transitions'] if row['step'].startswith('guest-reset')]
         self.assertEqual(([fake_qemu.BOOT], [('guest-reset-1', 'intent')], 0),
@@ -197,7 +200,7 @@ class AttachTests(unittest.TestCase):
         self.assertEqual(0, result['exit_code'])
         self.assert_stand_free()
 
-    def attached_to_a_pending_reset(self):
+    def attached_to_a_pending_reset(self) -> Any:
         run_id = self.killed('reset-seen', 'reboot')
         lease = StandLease(self.state, 'stand').acquire(recovery=True)
         self.addCleanup(lease.release)
@@ -209,11 +212,11 @@ class AttachTests(unittest.TestCase):
         vm.planned_reboots = 1
         return run_id, vm
 
-    def rows_of(self, run_id, *actions):
+    def rows_of(self, run_id: Any, *actions: Any) -> Any:
         rows = map(json.loads, self.journal(run_id).splitlines())
         return [(row['action'], row['result']) for row in rows if row['action'] in actions]
 
-    def test_attach_goes_on_merging_resets_of_a_reboot_from_the_time_of_its_first_reset(self):
+    def test_attach_goes_on_merging_resets_of_a_reboot_from_the_time_of_its_first_reset(self) -> None:
         run_id, vm = self.attached_to_a_pending_reset()
         # The dead controller recorded the first RESET (QEMU's time 1.000000); the next one comes 67 ms later.
         self.assertEqual((1, True, 1000000, 0), (vm.guest_resets, vm.reset_pending, vm.reset_first_us, vm.reset_merged))
@@ -228,7 +231,7 @@ class AttachTests(unittest.TestCase):
         with self.assertRaisesRegex(lifecycle.LifecycleError, 'guest-reboot-unobserved'):
             vm.watch_resets()
 
-    def test_attach_to_a_reset_with_no_recorded_time_merges_nothing(self):
+    def test_attach_to_a_reset_with_no_recorded_time_merges_nothing(self) -> None:
         run_id = self.killed('reset-seen', 'reboot')
         path = self.directory(run_id) / 'run-state.json'
         record = json.loads(path.read_text())
@@ -248,7 +251,7 @@ class AttachTests(unittest.TestCase):
         with self.assertRaisesRegex(lifecycle.LifecycleError, 'guest-reboot-unobserved'):
             vm.watch_resets()
 
-    def test_the_journal_of_a_run_with_a_reboot_says_what_the_controller_saw(self):
+    def test_the_journal_of_a_run_with_a_reboot_says_what_the_controller_saw(self) -> None:
         run_id = self.killed('wait', 'reboot')
         rows = [(row['action'], row['result']) for row in map(json.loads, self.journal(run_id).splitlines())]
         # The row says what QEMU said of the reset: its reason and its own time.
@@ -258,7 +261,7 @@ class AttachTests(unittest.TestCase):
         self.assertTrue(self.process_alive(run_id))
         self.assertEqual(0, orchestrator.close_run(self.state, run_id)[1])
 
-    def test_a_second_attach_is_refused_while_the_first_holds_the_run(self):
+    def test_a_second_attach_is_refused_while_the_first_holds_the_run(self) -> None:
         run_id = self.killed('wait')
         lease = StandLease(self.state, 'stand').acquire(recovery=True)
         run = bind_run(lease, run_id)
@@ -274,7 +277,7 @@ class AttachTests(unittest.TestCase):
             lease.release()
         self.assert_stand_free()
 
-    def test_a_process_that_is_not_the_recorded_one_is_refused_and_left_alone(self):
+    def test_a_process_that_is_not_the_recorded_one_is_refused_and_left_alone(self) -> None:
         run_id = self.killed('wait')
         manifest_path = self.directory(run_id) / 'manifest.json'
         original = manifest_path.read_bytes()

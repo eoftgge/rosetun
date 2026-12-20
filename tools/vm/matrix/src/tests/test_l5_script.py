@@ -12,15 +12,15 @@ L3_SCRIPT = GUEST / 'run-l3.sh'
 
 
 class WindowTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.text = SCRIPT.read_text(encoding='utf-8')
 
-    def test_the_session_helpers_and_the_control_are_those_of_run_l3_sh(self):
+    def test_the_session_helpers_and_the_control_are_those_of_run_l3_sh(self) -> None:
         l3 = L3_SCRIPT.read_text(encoding='utf-8')
         for name in ('connect_with', 'disconnect', 'control_stop_helper'):
             self.assertEqual(body(l3, name), body(self.text, name), name)
 
-    def test_each_window_opens_in_a_function_named_after_it(self):
+    def test_each_window_opens_in_a_function_named_after_it(self) -> None:
         # The one connect_with of the job; the reconnect of `do_reconnect` goes straight to the CLI under the hold,
         # whose table keeps any marker from going out, so it stays in the window `upgrade_ks`.
         self.assertEqual(['upgrade_ks'], callers(self.text, 'connect_with '))
@@ -29,7 +29,7 @@ class WindowTests(unittest.TestCase):
         self.assertIn('cli 120 connect request-kill-switch.json', reconnect)
         self.assertNotIn('connect_with', ' '.join(reconnect))
 
-    def test_the_kill_switch_window_closes_with_the_disconnect_before_the_direct_request(self):
+    def test_the_kill_switch_window_closes_with_the_disconnect_before_the_direct_request(self) -> None:
         reconnect = lines(body(self.text, 'do_reconnect', '    '))
         close = reconnect.index('disconnect || return 1')
         gone = next(i for i, line in enumerate(reconnect) if line.startswith('table_present && '))
@@ -40,7 +40,7 @@ class WindowTests(unittest.TestCase):
         self.assertEqual(['wait_state \'^Disconnected\' 30 || return 1', 'lab_mark close'],
                          lines(body(self.text, 'disconnect'))[-2:])
 
-    def test_the_lockdown_window_opens_before_lockdown_and_closes_once_the_removal_took_the_table(self):
+    def test_the_lockdown_window_opens_before_lockdown_and_closes_once_the_removal_took_the_table(self) -> None:
         lockdown = [line for line in lines(body(self.text, 'upgrade_lockdown', '    ')) if not line.startswith('#')]
         self.assertEqual('lab_mark close', lockdown[0])
         self.assertLess(lockdown.index('lab_mark close'), lockdown.index('install_package "$OLD_DEB" || return 1'))
@@ -57,7 +57,7 @@ class WindowTests(unittest.TestCase):
         # `remove.refused` runs between them under Lockdown and touches no marker.
         self.assertNotIn('lab_mark', body(self.text, 'do_refused', '    '))
 
-    def test_the_control_stops_the_service_inside_the_kill_switch_window_only_after_its_first_pass(self):
+    def test_the_control_stops_the_service_inside_the_kill_switch_window_only_after_its_first_pass(self) -> None:
         upgrade = lines(body(self.text, 'scenario_upgrade'))
         check = upgrade.index('check upgrade.kill-switch-no-leak "the table stayed and nothing left past the tunnel" '
                               'upgrade_ks')
@@ -66,7 +66,7 @@ class WindowTests(unittest.TestCase):
         self.assertLess(check, upgrade.index('check upgrade.kill-switch-hold "the hold, closed both ways" do_hold'))
         self.assertEqual(1, self.text.count('control_stop_helper\n'))
 
-    def test_without_the_lab_nothing_new_runs(self):
+    def test_without_the_lab_nothing_new_runs(self) -> None:
         # lab_mark returns at once without LAB_MARKER_ADDRESS (lib.sh, the self-test); these are its only calls,
         # and LAB_CONTROL is read where it is set, checked and used, nowhere else.
         marks = [line.strip() for line in self.text.splitlines() if re.search(r'\blab_mark\b', line)
@@ -79,7 +79,7 @@ class WindowTests(unittest.TestCase):
         self.assertEqual("LAB_MARKER_ADDRESS=''", next(line for line in lines(self.text)
                                                        if line.startswith('LAB_MARKER_ADDRESS=')))
 
-    def test_the_counter_and_the_checks_of_the_scenarios_are_as_they_were(self):
+    def test_the_counter_and_the_checks_of_the_scenarios_are_as_they_were(self) -> None:
         upgrade = body(self.text, 'upgrade_ks', '    ')
         for line in ('[ "${packets:-1}" -eq 0 ] || { fail_reason="$packets packets past the tunnel: '
                      '$(watch_senders "$since")"; return 1; }',

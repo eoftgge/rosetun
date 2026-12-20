@@ -2,6 +2,9 @@
 
 Everything here runs on fake machines and adapters; no VM, no QEMU and no network is started.
 """
+from __future__ import annotations
+
+from typing import Any
 from dataclasses import asdict, replace
 import contextlib
 import copy
@@ -33,7 +36,7 @@ SCENARIOS = VM_ROOT / 'linux' / 'scenarios-l3.tsv'
 HEX = '1' * 64
 
 
-def example():
+def example() -> Any:
     with (PACKAGE / 'execution-l3-lab.example.toml').open('rb') as stream:
         config = tomllib.load(stream)
     for name in ('state_directory', 'content_directory', 'source_checkout'):
@@ -41,21 +44,21 @@ def example():
     return config
 
 
-def scenario_rows():
+def scenario_rows() -> Any:
     rows = [line.split('\t') for line in SCENARIOS.read_text(encoding='utf-8').splitlines()]
     return [row for row in rows[1:] if row and row[0]]
 
 
-def scenario_ids():
+def scenario_ids() -> Any:
     return [row[0] for row in scenario_rows()]
 
 
-def unrun_ids():
+def unrun_ids() -> Any:
     """The scenarios the catalog marks `not-run`: `run-l3.sh` records them SKIP before anything else."""
     return [row[0] for row in scenario_rows() if row[2] == 'not-run']
 
 
-def passing_rows():
+def passing_rows() -> Any:
     """What a clean run of the script reports: every scenario passes, but the ones without a check, skipped."""
     skipped = set(unrun_ids())
     return {identifier: ('SKIP', 'UNRUN: not provisioned') if identifier in skipped else ('PASS', 'ok')
@@ -63,7 +66,7 @@ def passing_rows():
 
 
 class ConfigTests(unittest.TestCase):
-    def test_the_example_is_a_valid_version_3_configuration_for_the_lab(self):
+    def test_the_example_is_a_valid_version_3_configuration_for_the_lab(self) -> None:
         config = execution.validate(example())
         self.assertEqual(execution.SCHEMA_V3, config['schema'])
         self.assertIs(config['lab'], execution.lab_of(config))
@@ -72,7 +75,7 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(900, config['timeouts']['job'])
         self.assertEqual(config['timeouts']['job'] + 180, config['deadlines']['execution'])
 
-    def test_versions_1_and_2_never_carry_a_lab_block_and_have_none(self):
+    def test_versions_1_and_2_never_carry_a_lab_block_and_have_none(self) -> None:
         v2 = execution.validate(self.v2())
         self.assertIsNone(execution.lab_of(v2))
         with self.assertRaises(ValueError):
@@ -82,14 +85,14 @@ class ConfigTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             execution.validate(dict(v1, schema=execution.SCHEMA, lab=example()['lab']))
 
-    def v2(self):
+    def v2(self) -> Any:
         config = example()
         config.pop('lab')
         config['schema'] = execution.SCHEMA_V2
         config['timeouts']['job'], config['deadlines']['execution'] = 300, 480
         return config
 
-    def test_version_3_is_for_the_l3_suite_and_needs_its_lab_block(self):
+    def test_version_3_is_for_the_l3_suite_and_needs_its_lab_block(self) -> None:
         config = example()
         del config['lab']
         with self.assertRaises(ValueError):
@@ -100,7 +103,7 @@ class ConfigTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             execution.validate(config)
 
-    def test_the_lab_block_is_strict(self):
+    def test_the_lab_block_is_strict(self) -> None:
         changes = (lambda c: c['lab'].update(extra=1), lambda c: c['lab'].pop('doh_cert_sha256'),
                    lambda c: c['lab'].update(https_cert_sha256='A' * 64),
                    lambda c: c['lab'].update(doh_cert_sha256='1' * 63),
@@ -120,7 +123,7 @@ class ConfigTests(unittest.TestCase):
                 with self.assertRaises((ValueError, TypeError, AttributeError)):
                     execution.validate(config)
 
-    def test_the_capture_covers_a_job_of_at_most_the_job_limit_of_the_script(self):
+    def test_the_capture_covers_a_job_of_at_most_the_job_limit_of_the_script(self) -> None:
         config = example()
         config['timeouts']['job'], config['deadlines']['execution'] = 1800, 1980
         execution.validate(config)
@@ -130,7 +133,7 @@ class ConfigTests(unittest.TestCase):
 
 
 class DryRunTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.base = l3tests.L3DryRunTests()
         self.addCleanup(self.base.doCleanups)
         self.base.setUp()
@@ -140,14 +143,14 @@ class DryRunTests(unittest.TestCase):
             image=self.base.fixture.image.record(), https_cert_sha256=HEX, doh_cert_sha256=HEX,
             tunnel=dict(sing_box_sha256=HEX, ca_sha256=HEX, node_port=8388)))
 
-    def go(self, *arguments, config=None):
+    def go(self, *arguments: Any, config: Any = None) -> Any:
         with patch.object(execution, 'load_execution', return_value=self.config if config is None else config), \
                 patch('subprocess.Popen', side_effect=AssertionError('external program forbidden')), \
                 patch('sys.stdout', new_callable=io.StringIO) as output:
             code = cli.main(['run', 'linux-l3', '--config', 'synthetic', '--json', *arguments])
         return code, output.getvalue()
 
-    def test_the_dry_run_describes_both_machines_and_starts_nothing(self):
+    def test_the_dry_run_describes_both_machines_and_starts_nothing(self) -> None:
         code, text = self.go('--dry-run', '--lab')
         self.assertEqual(0, code)
         plan = json.loads(text)
@@ -159,14 +162,14 @@ class DryRunTests(unittest.TestCase):
         self.assertEqual(execution.SCHEMA_V3, plan['configuration']['schema'])
         self.assertFalse(Path(self.config['state_directory']).exists())
 
-    def test_the_flag_and_the_configuration_must_agree(self):
+    def test_the_flag_and_the_configuration_must_agree(self) -> None:
         self.assertEqual(2, self.go('--dry-run')[0])
         v2 = {k: v for k, v in self.config.items() if k != 'lab'}
         v2['schema'] = execution.SCHEMA_V2
         self.assertEqual(2, self.go('--dry-run', '--lab', config=v2)[0])
         self.assertEqual(0, self.go('--dry-run', config=v2)[0])
 
-    def test_the_lab_image_is_validated_like_the_test_image(self):
+    def test_the_lab_image_is_validated_like_the_test_image(self) -> None:
         self.config['lab']['image'] = dict(self.config['lab']['image'], sha256='f' * 64)
         code, _ = self.go('--dry-run', '--lab')
         self.assertEqual(2, code)
@@ -179,7 +182,7 @@ class JointStartTests(unittest.TestCase):
     # What the pair is asked for besides the tunnel, the disk and DNS: nothing, or what a diagnostic run asks for.
     pair_options = {}
 
-    def setUp(self):
+    def setUp(self) -> None:
         unix = patch.object(socket, 'AF_UNIX', 1, create=True)
         unix.start()
         self.addCleanup(unix.stop)
@@ -204,7 +207,7 @@ class JointStartTests(unittest.TestCase):
                                 pair_factory=lambda *args: (Endpoint(), Endpoint()), **self.pair_options)
         self.addCleanup(self.pair.close)
 
-    def launch(self, role):
+    def launch(self, role: Any) -> Any:
         run = self.runs[role]
         plan = json.loads((run.directory / 'launch-plan.json').read_bytes())
         child = test_lifecycle.Child()
@@ -214,10 +217,10 @@ class JointStartTests(unittest.TestCase):
         self.fixture.run, self.fixture.calls = run, [0, 0]
 
         class Agent:
-            def __init__(self, stream, **kwargs):
+            def __init__(self, stream: Any, **kwargs: Any) -> None:
                 self.stream, self.closed, self.kwargs = stream, False, kwargs
 
-            def close(self):
+            def close(self) -> None:
                 self.stream.close()
                 self.closed = True
         with patch.object(lifecycle, '_host'), patch.object(lifecycle, 'Qmp', return_value=test_lifecycle.Control(plan)), \
@@ -229,7 +232,7 @@ class JointStartTests(unittest.TestCase):
         self.addCleanup(vm.close, hard=True)
         return vm, popen.call_args
 
-    def test_the_test_machine_gets_the_lab_network_and_the_media_and_the_lab_machine_the_evidence_disk_only(self):
+    def test_the_test_machine_gets_the_lab_network_and_the_media_and_the_lab_machine_the_evidence_disk_only(self) -> None:
         first, a = self.launch('lab')
         second, b = self.launch('test')
         lab_line, test_line = ' '.join(a.args[0]), ' '.join(b.args[0])
@@ -250,7 +253,7 @@ class JointStartTests(unittest.TestCase):
         self.assertEqual(1, len(b.kwargs['pass_fds']))
         self.assertFalse(set(a.kwargs['pass_fds']) & set(b.kwargs['pass_fds']))
 
-    def test_the_resources_and_plans_of_the_two_runs_do_not_mix(self):
+    def test_the_resources_and_plans_of_the_two_runs_do_not_mix(self) -> None:
         lab_plan = json.loads((self.runs['lab'].directory / 'launch-plan.json').read_bytes())
         test_plan = json.loads((self.runs['test'].directory / 'launch-plan.json').read_bytes())
         self.assertNotIn('l2_media', lab_plan)
@@ -263,7 +266,7 @@ class JointStartTests(unittest.TestCase):
         self.assertFalse(test_paths & {'evidence.img', 'dns.json', 'capture.pcap', 'health.json'})
         self.assertTrue(any(path.startswith('l3-requests/') for path in test_paths))
 
-    def test_the_diagnostic_files_are_registered_only_for_a_pair_asked_for_them_and_both_machines_start(self):
+    def test_the_diagnostic_files_are_registered_only_for_a_pair_asked_for_them_and_both_machines_start(self) -> None:
         asked = bool(self.pair_options)
         paths = {role: {entry['path'] for entry in run._read()['resources']} for role, run in self.runs.items()}
         self.assertEqual(asked, 'route-flows.json' in paths['lab'])
@@ -276,7 +279,7 @@ class JointStartTests(unittest.TestCase):
         second, _ = self.launch('test')
         self.assertEqual({first, second}, self.fixture.lease._active)
 
-    def test_only_the_test_machine_of_a_diagnostic_pair_reads_long_lines_from_its_agent(self):
+    def test_only_the_test_machine_of_a_diagnostic_pair_reads_long_lines_from_its_agent(self) -> None:
         first, _ = self.launch('lab')
         second, _ = self.launch('test')
         self.assertNotIn('line_limit', first.qga.kwargs)
@@ -286,7 +289,7 @@ class JointStartTests(unittest.TestCase):
             self.assertEqual(DIAGNOSTIC_LINE_LIMIT, second.qga.kwargs['line_limit'])
             self.assertEqual(DIAGNOSTIC_LINE_LIMIT, second.qga_line_limit)
 
-    def test_either_machine_may_start_first(self):
+    def test_either_machine_may_start_first(self) -> None:
         for order in (('test', 'lab'), ('lab', 'test')):
             with self.subTest(order=order):
                 case = JointStartTests('test_the_resources_and_plans_of_the_two_runs_do_not_mix')
@@ -302,7 +305,7 @@ class DiagnosticJointStartTests(JointStartTests):
     """The same real `lifecycle.start`, with the places only a diagnostic run asks for registered in the runs."""
     pair_options = dict(route_flows=True, journal_full=True)
 
-    def test_the_place_of_the_whole_journal_is_the_file_the_job_saves(self):
+    def test_the_place_of_the_whole_journal_is_the_file_the_job_saves(self) -> None:
         self.assertEqual({'lab-journal-full': 'linux-l3/' + l2.JOURNAL_FULL}, lab.JOURNAL_ARTIFACTS)
         self.assertEqual(lab.JOURNAL_ARTIFACTS, {k: v for k, v in self.pair.resources(self.runs['test']).items()
                                                  if k.startswith('lab-journal')})
@@ -322,7 +325,7 @@ WINDOWS_7B2B = ('reported', 'identity', 'connect_ks', 'capabilities', 'capabilit
 WINDOWS_7C2 = tuple('inbound' if label == 'forwarded' else label for label in WINDOWS_7B2B)
 
 
-def with_specific_route(labels):
+def with_specific_route(labels: Any) -> Any:
     """The windows with the two sessions of `route.specific-bypass` (stage 7c3), which runs after `connect_ks`."""
     at = labels.index('connect_ks') + 1
     return tuple(labels[:at]) + ('specific_bypass', 'specific_bypass_dns_lock') + tuple(labels[at:])
@@ -332,7 +335,7 @@ def with_specific_route(labels):
 WINDOWS_7C3 = with_specific_route(WINDOWS_7C2)
 
 
-def with_neighbor(labels):
+def with_neighbor(labels: Any) -> Any:
     """The windows with the session of `ipv6.neighbor` (stage 7e), which runs after the DNS lock scenarios."""
     at = labels.index('missing_through_restart') + 1
     return tuple(labels[:at]) + ('neighbor',) + tuple(labels[at:])
@@ -344,7 +347,7 @@ WINDOWS_7E = with_neighbor(WINDOWS_7C3)
 
 class Machines:
     """Fake machines, a fake lab guest and the evidence the lab machine leaves on its disk."""
-    def __init__(self, test, windows=None, fault=None, rows=None, evidence=None, fixtures=None):
+    def __init__(self, test: Any, windows: Any = None, fault: Any = None, rows: Any = None, evidence: Any = None, fixtures: Any = None) -> None:
         self.test, self.fault = test, fault
         # (label, frames inside the window, closed): the windows of a clean run by default.
         self.windows = list(clean_windows() if windows is None else windows)
@@ -357,43 +360,43 @@ class Machines:
         self.runs = {}
 
     # -- bookkeeping
-    def note(self, name):
+    def note(self, name: Any) -> None:
         self.events.append(name)
         if self.fault == name:
             raise ValueError('synthetic private stderr must never be published')
 
-    def names(self):
+    def names(self) -> Any:
         return list(self.events)
 
     # -- the fake adapters
-    def adapters(self):
+    def adapters(self) -> Any:
         machines = self
 
         class Vm:
             vm_uuid = '12345678-1234-4234-8234-123456789abc'
             last_boot_id = BOOT
 
-            def __init__(self, role, run):
+            def __init__(self, role: Any, run: Any) -> None:
                 self.role, self.run, self.closed, self.completed = role, run, False, False
                 self.qga = SimpleNamespace(valid=True)
 
-            def resume(self):
+            def resume(self) -> None:
                 machines.note('resume-' + self.role)
 
-            def wait_initial_guest(self, **kwargs):
+            def wait_initial_guest(self, **kwargs: Any) -> Any:
                 machines.note('boot-' + self.role)
                 return dict(result='observed')
 
-            def recover_guest(self):
+            def recover_guest(self) -> None:
                 machines.note('recovery')
 
-            def close(self, **kwargs):
+            def close(self, **kwargs: Any) -> None:
                 machines.note('close-' + self.role)
                 machines.events.append(('hard', self.role, kwargs.get('hard')))
                 self.run._lease._active.discard(self)
                 self.closed = self.completed = True
 
-        def start(run, lab=None):
+        def start(run: Any, lab: Any = None) -> Any:
             role = lab.role(run)
             machines.note('start-' + role)
             vm = Vm(role, run)
@@ -403,12 +406,12 @@ class Machines:
             return vm
 
         class Guest:
-            def __init__(self, vm, role, lab_id, **kwargs):
+            def __init__(self, vm: Any, role: Any, lab_id: Any, **kwargs: Any) -> None:
                 self.vm, self.role = vm, role
                 machines.lab_id = lab_id
                 machines.guests.append((role, lab_id, kwargs))
 
-            def call(self, operation, expected, window=(), canary=False, tunnel=None, options=None):
+            def call(self, operation: Any, expected: Any, window: Any = (), canary: Any = False, tunnel: Any = None, options: Any = None) -> Any:
                 machines.note('lab-' + operation)
                 machines.calls.append((operation, expected, list(window), tunnel, options))
                 if operation == 'setup':
@@ -416,7 +419,7 @@ class Machines:
                 machines.write_disk(self.vm.run.directory / 'evidence.img')
                 return dict(finished=True)
 
-            def read(self, name, limit):
+            def read(self, name: Any, limit: Any) -> Any:
                 machines.reads.append(name)
                 machines.note('read-' + name)
                 return machines.artifact(name)
@@ -424,28 +427,28 @@ class Machines:
         attempt = SimpleNamespace(state='built', receipt_verified=False, deadline=900)
         job = SimpleNamespace(submission='not-submitted', assessment=None, polls=0)
 
-        def importer(vm, **kwargs):
+        def importer(vm: Any, **kwargs: Any) -> Any:
             machines.note('import-create')
             machines.imports.append(kwargs)
             return attempt
 
-        def stage():
+        def stage() -> None:
             machines.note('import')
             attempt.state = 'ready'
 
-        def receipt():
+        def receipt() -> None:
             machines.note('receipt')
             attempt.receipt_verified = True
 
-        def create_job(**kwargs):
+        def create_job(**kwargs: Any) -> Any:
             machines.note('job-create')
             return job
 
-        def submit():
+        def submit() -> None:
             machines.note('submit')
             job.submission = 'launcher-spawned'
 
-        def collect():
+        def collect() -> None:
             machines.note('collect')
             job.polls += 1
             run = machines.runs['test']
@@ -461,7 +464,7 @@ class Machines:
         job.wait = lambda seconds, *, sleep, clock: sleep(seconds)
         job.snapshot = lambda: dict(accepted=False, polls=job.polls)
 
-        def full_journal():
+        def full_journal() -> None:
             machines.note('journal-full')
             if machines.fixtures.get('journal') == 'unavailable':
                 raise ValueError('l2-journal-command-failed')
@@ -469,16 +472,16 @@ class Machines:
                 b'12.000000 host rosetun-helper[1]: started\n')
         job.full_journal = full_journal
 
-        def pair(*args, **kwargs):
+        def pair(*args: Any, **kwargs: Any) -> Any:
             machines.note('evidence-disk')
             machines.pair_options = kwargs
             machines.pair = lab.LabPair(*args, pair_factory=lambda *a: (Endpoint(), Endpoint()), **kwargs)
             return machines.pair
 
-        def prepare(run, image, config, executor=None):
+        def prepare(run: Any, image: Any, config: Any, executor: Any = None) -> None:
             machines.note('prepare-' + ('lab' if run.directory.name.endswith('-lab') else 'test'))
 
-        def image(**record):
+        def image(**record: Any) -> Any:
             machines.images = getattr(machines, 'images', []) + [record]
             return SimpleNamespace(**record)
 
@@ -489,17 +492,17 @@ class Machines:
             attach=lambda run, **kwargs: machines.attached(kwargs), start=start, guest=Guest, importer=importer,
             host=lambda: None)
 
-    def requested(self, server, port, **options):
+    def requested(self, server: Any, port: Any, **options: Any) -> None:
         self.note('requests')
         self.request_node = (server, port)
         self.request_options = options
 
-    def attached(self, kwargs):
+    def attached(self, kwargs: Any) -> None:
         self.note('media')
         self.attach_options = kwargs
 
     # -- what the machines produce
-    def frames(self, lab_id):
+    def frames(self, lab_id: Any) -> Any:
         """The wire and the lab machine's own log of it: a window is (label, frames[, closed])."""
         frames, rows = [], []
         for index, (label, body, *rest) in enumerate(self.windows):
@@ -516,11 +519,11 @@ class Machines:
                     frames.extend(body)
         return frames, rows
 
-    def pcap(self):
+    def pcap(self) -> Any:
         frames, _ = self.frames(self.lab_id)
         return capture(frames)
 
-    def write_disk(self, image):
+    def write_disk(self, image: Any) -> None:
         raw = self.evidence if self.evidence is not None else self.pcap()
         entry = load_entry()
         run_id = 'b' * 32 if self.fault == 'other-run' else self.lab_id
@@ -530,7 +533,7 @@ class Machines:
             writer.write(raw)
             writer.finish(complete=self.fault != 'incomplete')
 
-    def artifact(self, name):
+    def artifact(self, name: Any) -> Any:
         _, rows = self.frames(self.lab_id)
         node = dict(alive_at_finish=self.fixtures.get('node', True), exit_code=-15)
         if name == 'health.json':
@@ -561,7 +564,7 @@ class Machines:
                 dropped=0)).encode()
         return b'[]'
 
-    def report(self):
+    def report(self) -> Any:
         rows = self.rows or passing_rows()
         scenarios = [dict(id=identifier, group='x', evidence='real-service', expectation='x', result=result,
                           reason=reason, duration_ms=1) for identifier, (result, reason) in rows.items()]
@@ -574,12 +577,12 @@ class Machines:
             cleanup=dict(status='PASS', actions='', problems=''), scenarios=scenarios)).encode()
 
 
-def udp(sport, dport, payload):
+def udp(sport: Any, dport: Any, payload: Any) -> Any:
     from tools.vm.matrix.tests.test_lab import udp as build
     return build(sport, dport, payload)
 
 
-def wire_frame(src, dst, proto, body, reply=False):
+def wire_frame(src: Any, dst: Any, proto: Any, body: Any, reply: Any = False) -> Any:
     from tools.vm.matrix.tests.test_lab import ip_frame
     if reply:
         return ip_frame(src, dst, proto, body, src=wire.MACS['lab'], dst=wire.MACS['test'])
@@ -589,7 +592,7 @@ def wire_frame(src, dst, proto, body, reply=False):
 LAN_NEIGHBOR, BEHIND_ROUTER = '192.0.2.250', '10.254.254.1'
 
 
-def direct_flow(kind, port):
+def direct_flow(kind: Any, port: Any) -> Any:
     """The frames of one flow the test machine opens past the tunnel: to the HTTPS target, the lab resolver, a
     neighbor of the own network nobody holds (its ARP requests) or a private address behind the gateway."""
     from tools.vm.matrix.tests.test_lab import arp, icmp, ip_frame, tcp
@@ -623,7 +626,7 @@ DIRECT_IN_A_CLEAN_RUN = {('capabilities', 1): ('target',), ('direct_for_other_ac
                          ('lan_on', 0): ('neighbor',), ('lan_private_open', 0): ('behind', 'neighbor')}
 
 
-def router_ping():
+def router_ping() -> Any:
     """What `neighbor` shows on the wire: neighbor discovery of the lab's link-local address, then two pings of it."""
     from tools.vm.matrix.tests.test_lab import icmp, ip_frame, neighbor
     test, lab = wire.LINK_LOCALS['test'], wire.LINK_LOCALS['lab']
@@ -637,7 +640,7 @@ def router_ping():
     return frames
 
 
-def clean_windows(labels=WINDOWS_7E, direct=None):
+def clean_windows(labels: Any = WINDOWS_7E, direct: Any = None) -> Any:
     """(label, frames) of a run with these windows: nothing in them but the flows they are expected to show, and
     in `neighbor` the ping of the lab's link-local address."""
     direct = DIRECT_IN_A_CLEAN_RUN if direct is None else direct
@@ -655,7 +658,7 @@ def clean_windows(labels=WINDOWS_7E, direct=None):
 class Flow(unittest.TestCase):
     JOB = 900
 
-    def setUp(self):
+    def setUp(self) -> None:
         self.fixture = test_qemu.PreparationTests()
         self.addCleanup(self.fixture.doCleanups)
         self.fixture.setUp()
@@ -673,12 +676,12 @@ class Flow(unittest.TestCase):
         self.clock = SimpleNamespace(now=0)
         self.sleeps = []
 
-    def go(self, machines, **options):
-        def sleep(seconds):
+    def go(self, machines: Any, **options: Any) -> Any:
+        def sleep(seconds: Any) -> None:
             self.sleeps.append(seconds)
             self.clock.now += seconds
 
-        def completion(directory, manifest):
+        def completion(directory: Any, manifest: Any) -> Any:
             return any(v.run.directory == directory and v.closed for v in machines.vms.values())
         with patch.object(socket, 'AF_UNIX', 1, create=True), \
                 patch.object(l3_lab, 'preflight', return_value={}), \
@@ -693,7 +696,7 @@ ORDER = ['prepare-lab', 'prepare-test', 'requests', 'media', 'evidence-disk', 's
 
 
 class OrderTests(Flow):
-    def test_the_controller_follows_the_order_of_the_stage(self):
+    def test_the_controller_follows_the_order_of_the_stage(self) -> None:
         machines = Machines(self)
         result = self.go(machines)
         names = [e for e in machines.events if type(e) is str]
@@ -706,7 +709,7 @@ class OrderTests(Flow):
         self.assertFalse(result['release_gate'])
         self.assertEqual('UNVERIFIED', result['security_invariants'])
 
-    def test_the_lab_machine_is_ready_before_the_test_machine_starts_and_stops_last(self):
+    def test_the_lab_machine_is_ready_before_the_test_machine_starts_and_stops_last(self) -> None:
         machines = Machines(self)
         self.go(machines)
         names = [e for e in machines.events if type(e) is str]
@@ -716,7 +719,7 @@ class OrderTests(Flow):
         self.assertLess(names.index('submit'), names.index('lab-finish'))
         self.assertIn(self.JOB + 125, self.sleeps)
 
-    def test_both_helper_requests_are_the_same_and_ask_for_the_whole_lab(self):
+    def test_both_helper_requests_are_the_same_and_ask_for_the_whole_lab(self) -> None:
         machines = Machines(self)
         self.go(machines)
         (setup, finish) = machines.calls
@@ -736,14 +739,14 @@ class OrderTests(Flow):
         self.assertEqual(10, len(set(nonces)))
         self.assertTrue(all(p['run_id'] == machines.lab_id for p in expected))
 
-    def test_the_pair_has_the_evidence_disk_the_tunnel_and_the_dns_logs(self):
+    def test_the_pair_has_the_evidence_disk_the_tunnel_and_the_dns_logs(self) -> None:
         machines = Machines(self)
         result = self.go(machines)
         self.assertEqual(dict(tunnel=True, evidence_disk=True, dns=True), machines.pair_options)
         paths = {entry['path'] for entry in result['evidence'] if entry['role'] == 'lab'}
         self.assertTrue({'evidence.img', 'dns.json', 'https.json', 'node.log', 'capture.pcap'} <= paths)
 
-    def test_the_importer_and_the_media_know_the_lab(self):
+    def test_the_importer_and_the_media_know_the_lab(self) -> None:
         machines = Machines(self)
         self.go(machines)
         self.assertEqual(('192.0.2.1', 8388), machines.request_node)
@@ -756,7 +759,7 @@ class OrderTests(Flow):
         self.assertEqual(l3_lab.marker_address(), options['l3']['lab_marker_address'])
         self.assertEqual(wire.marker_run_id(options['guest_run_id']), machines.lab_id)
 
-    def test_the_control_reaches_the_importer_and_the_summary_only_when_it_is_asked_for(self):
+    def test_the_control_reaches_the_importer_and_the_summary_only_when_it_is_asked_for(self) -> None:
         machines = Machines(self)
         result = self.go(machines, control='stop-helper')
         (options,) = machines.imports
@@ -764,14 +767,14 @@ class OrderTests(Flow):
                          (options['l3']['lab_control'], options['l3']['lab_marker_address']))
         self.assertEqual('stop-helper', result['control'])
 
-    def test_a_control_with_a_diagnostic_run_or_an_unknown_control_is_refused_before_anything_starts(self):
+    def test_a_control_with_a_diagnostic_run_or_an_unknown_control_is_refused_before_anything_starts(self) -> None:
         for options in (dict(control='stop-helper', diagnostic=True), dict(control='other')):
             machines = Machines(self)
             with self.subTest(options=options), self.assertRaisesRegex(ValueError, 'lab-control-invalid'):
                 self.go(machines, **options)
             self.assertEqual([], machines.events)
 
-    def test_the_runs_carry_the_lab_identity_and_the_summary_is_saved_in_both(self):
+    def test_the_runs_carry_the_lab_identity_and_the_summary_is_saved_in_both(self) -> None:
         machines = Machines(self)
         result = self.go(machines)
         identities = result['identities']
@@ -788,12 +791,12 @@ class OrderTests(Flow):
         for run in machines.runs.values():
             self.assertNotIn(run._identity[2], (run.directory / 'execution-summary.json').read_text())
 
-    def test_the_facade_of_the_lab_guest_is_new_for_the_finish(self):
+    def test_the_facade_of_the_lab_guest_is_new_for_the_finish(self) -> None:
         machines = Machines(self)
         self.go(machines)
         self.assertEqual(['lab', 'lab'], [role for role, _, _ in machines.guests])
 
-    def test_the_windows_and_the_legacy_report_are_in_the_summary(self):
+    def test_the_windows_and_the_legacy_report_are_in_the_summary(self) -> None:
         machines = Machines(self)
         result = self.go(machines)
         self.assertEqual(list(WINDOWS_7E), [w['label'] for w in result['lab']['windows']])
@@ -809,7 +812,7 @@ class OrderTests(Flow):
 
 
 class DiagnosticTests(Flow):
-    def test_an_ordinary_run_asks_for_ordinary_requests_and_has_no_diagnostic_mark(self):
+    def test_an_ordinary_run_asks_for_ordinary_requests_and_has_no_diagnostic_mark(self) -> None:
         machines = Machines(self)
         result = self.go(machines)
         self.assertEqual({}, machines.request_options)
@@ -817,7 +820,7 @@ class DiagnosticTests(Flow):
         self.assertNotIn('diagnostic-run', result['group']['unproven'])
         self.assertEqual((0, 'group-clean'), (result['exit_code'], result['outcome']))
 
-    def test_a_diagnostic_run_asks_for_diagnostic_requests_marks_its_summary_and_is_never_below_2(self):
+    def test_a_diagnostic_run_asks_for_diagnostic_requests_marks_its_summary_and_is_never_below_2(self) -> None:
         machines = Machines(self)
         result = self.go(machines, diagnostic=True)
         self.assertEqual(dict(diagnostic=True), machines.request_options)
@@ -830,7 +833,7 @@ class DiagnosticTests(Flow):
         for run in machines.runs.values():
             self.assertTrue(json.loads((run.directory / 'execution-summary.json').read_bytes())['diagnostic'])
 
-    def test_an_ordinary_run_does_not_count_the_flows_behind_the_node(self):
+    def test_an_ordinary_run_does_not_count_the_flows_behind_the_node(self) -> None:
         machines = Machines(self)
         result = self.go(machines)
         self.assertNotIn('route_flows', machines.pair_options)
@@ -839,7 +842,7 @@ class DiagnosticTests(Flow):
         self.assertNotIn('route_flows', result['lab'])
         self.assertNotIn('route_flows_error', result)
 
-    def test_a_diagnostic_run_counts_the_flows_behind_the_node_and_keeps_the_file(self):
+    def test_a_diagnostic_run_counts_the_flows_behind_the_node_and_keeps_the_file(self) -> None:
         machines = Machines(self)
         result = self.go(machines, diagnostic=True)
         self.assertEqual(dict(tunnel=True, evidence_disk=True, dns=True, route_flows=True, journal_full=True),
@@ -854,7 +857,7 @@ class DiagnosticTests(Flow):
         self.assertIn('route-flows.json', result['lab']['artifacts_sha256'])
         self.assertEqual([], result['errors'])
 
-    def test_flows_the_lab_cannot_give_leave_the_rest_of_the_run_as_it_was(self):
+    def test_flows_the_lab_cannot_give_leave_the_rest_of_the_run_as_it_was(self) -> None:
         machines = Machines(self, fixtures=dict(route='unreadable'))
         result = self.go(machines, diagnostic=True)
         self.assertIsNone(result['lab']['route_flows'])
@@ -865,7 +868,7 @@ class DiagnosticTests(Flow):
         names = [e for e in machines.events if type(e) is str]
         self.assertEqual(['read-route-flows.json', 'close-test', 'close-lab'], names[-3:])
 
-    def test_only_a_diagnostic_run_reserves_and_keeps_the_whole_service_journal(self):
+    def test_only_a_diagnostic_run_reserves_and_keeps_the_whole_service_journal(self) -> None:
         ordinary = Machines(self)
         result = self.go(ordinary)
         self.assertNotIn('journal-full', ordinary.events)
@@ -874,7 +877,7 @@ class DiagnosticTests(Flow):
         self.assertNotIn('linux-l3/helper-journal-full.txt', {entry['path'] for entry in result['evidence']})
         self.assertNotIn('journal_full_error', result)
 
-    def test_a_diagnostic_run_keeps_the_whole_journal_after_the_report_and_before_the_lab_finishes(self):
+    def test_a_diagnostic_run_keeps_the_whole_journal_after_the_report_and_before_the_lab_finishes(self) -> None:
         machines = Machines(self)
         result = self.go(machines, diagnostic=True)
         stages = [row['stage'] for row in result['stages']]
@@ -885,7 +888,7 @@ class DiagnosticTests(Flow):
         self.assertNotIn('journal_full_error', result)
         self.assertEqual([], result['errors'])
 
-    def test_a_journal_the_guest_cannot_give_is_noted_and_changes_nothing_collected(self):
+    def test_a_journal_the_guest_cannot_give_is_noted_and_changes_nothing_collected(self) -> None:
         machines = Machines(self, fixtures=dict(journal='unavailable'))
         result = self.go(machines, diagnostic=True)
         self.assertEqual(('journal-full', 'ValueError'),
@@ -894,13 +897,13 @@ class DiagnosticTests(Flow):
         self.assertEqual((2, True, True), (result['exit_code'], result['completed'], result['group']['passed']))
         self.assertEqual(0, (machines.runs['test'].directory / 'linux-l3' / l2.JOURNAL_FULL).stat().st_size)
 
-    def test_only_a_diagnostic_run_lines_the_scenarios_up_with_the_flows(self):
+    def test_only_a_diagnostic_run_lines_the_scenarios_up_with_the_flows(self) -> None:
         ordinary = Machines(self)
         result = self.go(ordinary)
         self.assertNotIn('alignment', result)
         self.assertNotIn('alignment_error', result)
 
-    def test_a_diagnostic_run_lists_every_scenario_of_the_group_with_its_window_and_changes_no_verdict(self):
+    def test_a_diagnostic_run_lists_every_scenario_of_the_group_with_its_window_and_changes_no_verdict(self) -> None:
         machines = Machines(self)
         result = self.go(machines, diagnostic=True)
         table = result['alignment']
@@ -913,7 +916,7 @@ class DiagnosticTests(Flow):
         self.assertNotIn('alignment_error', result)
         self.assertEqual((2, True, []), (result['exit_code'], result['group']['passed'], result['group']['findings']))
 
-    def test_an_alignment_that_fails_is_noted_and_changes_nothing_else(self):
+    def test_an_alignment_that_fails_is_noted_and_changes_nothing_else(self) -> None:
         machines = Machines(self)
         with patch.object(l3_lab, 'align', side_effect=ValueError('synthetic')):
             result = self.go(machines, diagnostic=True)
@@ -923,14 +926,14 @@ class DiagnosticTests(Flow):
         self.assertEqual([], result['errors'])
         self.assertEqual((2, True), (result['exit_code'], result['completed']))
 
-    def test_an_interrupted_diagnostic_run_stays_130(self):
+    def test_an_interrupted_diagnostic_run_stays_130(self) -> None:
         result = dict(diagnostic=True, legacy=dict(scenarios=[]), errors=[], completed=True,
                       lab=dict(windows=[], missing_labels=[], qualification=dict(
                           evidence=dict(verified=True), fixtures={}, observer=dict(reasons=[]))))
         l3_summary.decide(result, True)
         self.assertEqual(130, result['exit_code'])
 
-    def test_a_finding_of_a_diagnostic_run_stays_in_the_outcome_while_the_code_is_2(self):
+    def test_a_finding_of_a_diagnostic_run_stays_in_the_outcome_while_the_code_is_2(self) -> None:
         machines = Machines(self)
         result = self.go(machines, diagnostic=True)
         for row in result['legacy']['scenarios']:
@@ -945,7 +948,7 @@ class DiagnosticTests(Flow):
         l3_summary.decide(result, False)
         self.assertEqual(1, result['exit_code'])
 
-    def test_the_command_line_accepts_the_flag_only_with_the_lab(self):
+    def test_the_command_line_accepts_the_flag_only_with_the_lab(self) -> None:
         base = DryRunTests()
         base.setUp()
         try:
@@ -954,10 +957,10 @@ class DiagnosticTests(Flow):
         finally:
             base.doCleanups()
 
-    def test_the_flag_reaches_the_lab_run(self):
+    def test_the_flag_reaches_the_lab_run(self) -> None:
         seen = []
 
-        def lab_run(config, **options):
+        def lab_run(config: Any, **options: Any) -> Any:
             seen.append(options)
             return dict(exit_code=2)
         base = DryRunTests()
@@ -970,10 +973,10 @@ class DiagnosticTests(Flow):
             base.doCleanups()
         self.assertEqual([dict(diagnostic=True), {}], seen)
 
-    def test_the_control_goes_only_with_the_lab_and_reaches_the_lab_run(self):
+    def test_the_control_goes_only_with_the_lab_and_reaches_the_lab_run(self) -> None:
         seen = []
 
-        def lab_run(config, **options):
+        def lab_run(config: Any, **options: Any) -> Any:
             seen.append(options)
             return dict(exit_code=0)
         base = DryRunTests()
@@ -994,7 +997,7 @@ class DiagnosticTests(Flow):
 
 
 class FlowSummaryTests(Flow):
-    def test_every_window_of_the_summary_has_its_flows_and_the_lab_has_the_refusals_of_the_target(self):
+    def test_every_window_of_the_summary_has_its_flows_and_the_lab_has_the_refusals_of_the_target(self) -> None:
         machines = Machines(self)
         result = self.go(machines)
         windows = result['lab']['windows']
@@ -1004,7 +1007,7 @@ class FlowSummaryTests(Flow):
         self.assertEqual([], result['lab']['https_refusals'])
         self.assertEqual(0, result['exit_code'])
 
-    def test_a_connection_to_the_node_in_the_window_of_the_session_is_in_the_summary(self):
+    def test_a_connection_to_the_node_in_the_window_of_the_session_is_in_the_summary(self) -> None:
         from tools.vm.matrix.tests.test_lab import tcp
         syn = wire_frame(wire.CLIENTS[4], wire.GATEWAYS[4], 6, tcp(43000, 8388, flags=0x02))
         reply = wire_frame(wire.GATEWAYS[4], wire.CLIENTS[4], 6, tcp(8388, 43000, b'x' * 5, 0x18), reply=True)
@@ -1018,14 +1021,14 @@ class FlowSummaryTests(Flow):
                           flow['bytes_out'], flow['bytes_back'], flow['syn'], flow['syn_ack']))
         self.assertEqual([], by_label['reported']['connections'])
 
-    def test_the_refusals_of_the_target_reach_the_summary_without_changing_the_exit_code(self):
+    def test_the_refusals_of_the_target_reach_the_summary_without_changing_the_exit_code(self) -> None:
         refusal = dict(service='https', family=4, reason='ssl-unexpected_eof_while_reading')
         machines = Machines(self, fixtures=dict(refusals=[refusal]))
         result = self.go(machines)
         self.assertEqual([refusal], result['lab']['https_refusals'])
         self.assertEqual(0, result['exit_code'])
 
-    def test_a_refusal_row_is_passed_on_as_service_family_and_reason_and_nothing_else(self):
+    def test_a_refusal_row_is_passed_on_as_service_family_and_reason_and_nothing_else(self) -> None:
         log = [dict(source='192.0.2.2', port=1, at=2.0, method='GET', path_class='root'),
                dict(service='https', family=4, reason='ssl-wrong_version_number', source='198.51.100.9'),
                dict(service='https', family=4, reason='timeout'),
@@ -1043,7 +1046,7 @@ class FlowSummaryTests(Flow):
 class FailureTests(Flow):
     POINTS = ORDER + ['read-health.json', 'close-test', 'close-lab']
 
-    def test_a_failure_at_every_step_closes_what_was_started_and_is_an_error(self):
+    def test_a_failure_at_every_step_closes_what_was_started_and_is_an_error(self) -> None:
         for point in self.POINTS:
             with self.subTest(point=point):
                 case = FailureTests()
@@ -1066,7 +1069,7 @@ class FailureTests(Flow):
                 finally:
                     case.doCleanups()
 
-    def test_a_collection_that_failed_leaves_the_disk_of_the_lab_read_and_its_windows_counted(self):
+    def test_a_collection_that_failed_leaves_the_disk_of_the_lab_read_and_its_windows_counted(self) -> None:
         machines = Machines(self, fault='collect')
         result = self.go(machines)
         self.assertEqual(2, result['exit_code'])
@@ -1083,7 +1086,7 @@ class FailureTests(Flow):
         self.assertEqual([('hard', 'test', True), ('hard', 'lab', False)],
                          [e for e in machines.events if type(e) is tuple and e[0] == 'hard'])
 
-    def test_a_failed_start_of_the_test_machine_still_closes_the_lab_machine(self):
+    def test_a_failed_start_of_the_test_machine_still_closes_the_lab_machine(self) -> None:
         machines = Machines(self, fault='start-test')
         result = self.go(machines)
         self.assertEqual(2, result['exit_code'])
@@ -1091,21 +1094,21 @@ class FailureTests(Flow):
         self.assertTrue(machines.vms['lab'].closed)
         self.assertEqual(True, [e for e in machines.events if type(e) is tuple and e[1] == 'lab'][0][2])
 
-    def test_a_machine_that_does_not_stop_is_not_a_complete_run(self):
+    def test_a_machine_that_does_not_stop_is_not_a_complete_run(self) -> None:
         machines = Machines(self)
         result = self.go_without_completion(machines)
         self.assertEqual(2, result['exit_code'])
         self.assertFalse(result['completed'])
         self.assertTrue(result['manual_recovery_required'])
 
-    def go_without_completion(self, machines):
+    def go_without_completion(self, machines: Any) -> Any:
         with patch.object(socket, 'AF_UNIX', 1, create=True), \
                 patch.object(l3_lab, 'preflight', return_value={}), \
                 patch.object(l3_lab, 'completion_verified', return_value=False):
             return l3_lab.run_linux_l3_lab(self.config, adapters=machines.adapters(), clock=lambda: self.clock.now,
                                            sleep=lambda s: None, progress=lambda stage: None)
 
-    def test_a_wrong_qemu_is_refused_before_anything_is_created(self):
+    def test_a_wrong_qemu_is_refused_before_anything_is_created(self) -> None:
         machines = Machines(self)
         adapters = machines.adapters()
         adapters.execute = lambda *args, **kwargs: SimpleNamespace(returncode=0, stdout=b'QEMU emulator version 10.0.130')
@@ -1115,17 +1118,17 @@ class FailureTests(Flow):
         self.assertEqual(2, result['exit_code'])
         self.assertEqual([], machines.events)
 
-    def test_a_configuration_without_the_lab_is_refused(self):
+    def test_a_configuration_without_the_lab_is_refused(self) -> None:
         for change in (dict(suite='linux-l2'), dict(schema=execution.SCHEMA_V2)):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 l3_lab.run_linux_l3_lab(dict(self.config, **change), adapters=Machines(self).adapters())
 
-    def test_an_interrupt_is_130_and_closes_both_machines(self):
+    def test_an_interrupt_is_130_and_closes_both_machines(self) -> None:
         machines = Machines(self)
         adapters = machines.adapters()
         original = adapters.importer
 
-        def importer(vm, **kwargs):
+        def importer(vm: Any, **kwargs: Any) -> Any:
             attempt = original(vm, **kwargs)
             attempt.stage = lambda: (_ for _ in ()).throw(KeyboardInterrupt())
             return attempt
@@ -1141,7 +1144,7 @@ class FailureTests(Flow):
 
 
 class EvidenceDiskTests(Flow):
-    def untrusted(self, fault, reason):
+    def untrusted(self, fault: Any, reason: Any) -> None:
         machines = Machines(self, fault=fault)
         result = self.go(machines)
         self.assertEqual(2, result['exit_code'])
@@ -1150,13 +1153,13 @@ class EvidenceDiskTests(Flow):
         self.assertEqual([], result['lab']['windows'])
         self.assertEqual(len(scenario_ids()), len(result['legacy']['scenarios']))
 
-    def test_a_disk_of_another_run_is_an_error_with_its_reason_and_no_analysis(self):
+    def test_a_disk_of_another_run_is_an_error_with_its_reason_and_no_analysis(self) -> None:
         self.untrusted('other-run', 'evidence-run-id')
 
-    def test_a_disk_the_helper_did_not_complete_is_an_error_with_its_reason_and_no_analysis(self):
+    def test_a_disk_the_helper_did_not_complete_is_an_error_with_its_reason_and_no_analysis(self) -> None:
         self.untrusted('incomplete', 'evidence-incomplete')
 
-    def test_the_hash_of_the_capture_is_the_hash_of_the_disk_content(self):
+    def test_the_hash_of_the_capture_is_the_hash_of_the_disk_content(self) -> None:
         machines = Machines(self)
         result = self.go(machines)
         raw = (machines.runs['lab'].directory / 'capture.pcap').read_bytes()
@@ -1176,7 +1179,7 @@ class LedgerSequenceTests(Flow):
     class Stopped(Exception):
         __module__ = 'somewhere.else'
 
-    def setUp(self):
+    def setUp(self) -> None:
         super().setUp()
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
@@ -1192,7 +1195,7 @@ class LedgerSequenceTests(Flow):
         self.started = []
         self.commands = []
 
-    def execute(self, argv, *, timeout, output_limit):
+    def execute(self, argv: Any, *, timeout: Any, output_limit: Any) -> Any:
         self.commands.append(argv[1])
         if argv[1] == '--version':
             return qemu.CommandResult(0, b'QEMU emulator version 10.0.13\n')
@@ -1213,30 +1216,30 @@ class LedgerSequenceTests(Flow):
                              'backing-filename-format': 'qcow2'})
         return qemu.CommandResult(0, json.dumps(chain).encode())
 
-    def adapters(self):
+    def adapters(self) -> Any:
         real = l3_lab.Adapters()
 
-        def start(run, lab=None):
+        def start(run: Any, lab: Any = None) -> None:
             self.started.append(run.directory.name)
             raise self.Stopped('stopped-before-start')
 
-        def pair(*args, **kwargs):
+        def pair(*args: Any, **kwargs: Any) -> Any:
             return lab.LabPair(*args, pair_factory=lambda *a: (Endpoint(), Endpoint()), **kwargs)
         real.execute, real.start, real.pair = self.execute, start, pair
         return real
 
-    def go_to_the_start(self):
+    def go_to_the_start(self) -> Any:
         with patch.object(l2, 'source_identity', return_value=test_stage_profiles.SOURCE), \
                 patch.object(socket, 'AF_UNIX', 1, create=True), \
                 patch.object(l3_lab, 'preflight', return_value={}):
             return l3_lab.run_linux_l3_lab(self.config, adapters=self.adapters(), clock=lambda: self.clock.now,
                                            sleep=self.sleeps.append, progress=lambda stage: None)
 
-    def paths(self, result, role):
+    def paths(self, result: Any, role: Any) -> Any:
         directory = Path(result['artifact_directories'][role])
         return [entry['path'] for entry in read_manifest(directory)['resources']]
 
-    def test_both_runs_are_prepared_and_the_pair_registers_its_files_last(self):
+    def test_both_runs_are_prepared_and_the_pair_registers_its_files_last(self) -> None:
         result = self.go_to_the_start()
         self.assertEqual([dict(stage='start-lab', kind='Stopped', reason='operation-failed')], result['errors'])
         stages = [row['stage'] for row in result['stages']]
@@ -1246,7 +1249,7 @@ class LedgerSequenceTests(Flow):
         self.assertEqual(1, len(self.started))
         self.assertTrue(self.started[0].endswith('-lab'))
 
-    def test_the_ledgers_hold_the_requests_and_the_media_before_the_files_of_the_pair(self):
+    def test_the_ledgers_hold_the_requests_and_the_media_before_the_files_of_the_pair(self) -> None:
         result = self.go_to_the_start()
         test, lab_paths = self.paths(result, 'test'), self.paths(result, 'lab')
         requests = list(media.request_resources('l3'))
@@ -1258,7 +1261,7 @@ class LedgerSequenceTests(Flow):
         self.assertEqual(['l2-media.iso', 'l2-media.jsonl', 'l2-media.json'],
                          [name for name in test if name.startswith('l2-media.')])
 
-    def test_the_commands_are_the_ones_of_the_preparation_and_the_media_only(self):
+    def test_the_commands_are_the_ones_of_the_preparation_and_the_media_only(self) -> None:
         self.go_to_the_start()
         self.assertEqual(['--version', '--version', 'info', 'create', 'info', 'info', 'create', 'info',
                           '-no_rc', '-no_rc'], self.commands)

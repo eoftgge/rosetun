@@ -1,5 +1,8 @@
 """Offline sequential controller tests, with owned ledgers and fake live APIs."""
 
+from __future__ import annotations
+
+from typing import Any
 import copy
 import io
 import json
@@ -18,14 +21,14 @@ from tools.vm.matrix.tests.posix_only import controller_only
 
 class Clock:
     now = 0
-    def __call__(self):
+    def __call__(self) -> Any:
         return self.now
-    def sleep(self, seconds):
+    def sleep(self, seconds: Any) -> None:
         self.now += seconds
 
 
 class FlowTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.config = dict(state_directory=self.temp.name, stand_id='synthetic', image={}, qemu={},
@@ -64,35 +67,35 @@ class FlowTests(unittest.TestCase):
             p.start()
             self.addCleanup(p.stop)
 
-    def call(self, name):
+    def call(self, name: Any) -> None:
         self.events.append((name, self.clock()))
         if self.failure == name:
             raise ValueError('synthetic private stderr must never be published')
 
-    def start(self, run):
+    def start(self, run: Any) -> Any:
         self.call('start')
         self.run = run
         run._lease._active.add(self.vm_token)
-        def release_fake():
+        def release_fake() -> None:
             run._lease._active.discard(self.vm_token)
             run._lease.release()
         self.addCleanup(release_fake)
         return self.vm
 
     @property
-    def vm_token(self):
+    def vm_token(self) -> Any:
         return 'fake-owned-vm'
 
-    def boot(self, **kwargs):
+    def boot(self, **kwargs: Any) -> None:
         self.clock.sleep(240)
         self.call('boot')
 
-    def importer(self, *args, **kwargs):
+    def importer(self, *args: Any, **kwargs: Any) -> Any:
         self.call('import-create')
         self.attempt.deadline = self.clock() + 900
         return self.attempt
 
-    def stage(self):
+    def stage(self) -> None:
         self.imports += 1
         self.call('import')
         if self.unknown == 'import':
@@ -100,20 +103,20 @@ class FlowTests(unittest.TestCase):
             raise ValueError('unknown')
         self.attempt.state = 'ready'
 
-    def recover(self):
+    def recover(self) -> None:
         self.call('recovery')
         self.vm.qga.valid = True
 
-    def receipt(self):
+    def receipt(self) -> None:
         self.call('receipt')
         self.attempt.state = 'ready'
         self.attempt.receipt_verified = True
 
-    def create_job(self, **kwargs):
+    def create_job(self, **kwargs: Any) -> Any:
         self.call('job-create')
         return self.job
 
-    def submit(self):
+    def submit(self) -> None:
         self.submits += 1
         self.job.submission = 'unknown'
         self.call('submit')
@@ -122,21 +125,21 @@ class FlowTests(unittest.TestCase):
             raise ValueError('unknown')
         self.job.submission = 'launcher-spawned'
 
-    def collect(self):
+    def collect(self) -> None:
         self.collects += 1
         self.call('collect')
         self.job.assessment = dict(acceptance=dict(accepted=self.accepted, release=False))
 
-    def close(self, **kwargs):
+    def close(self, **kwargs: Any) -> None:
         self.call('close')
         self.vm.completed = True
         self.run._lease._active.discard(self.vm_token)
 
-    def execute(self):
+    def execute(self) -> Any:
         return o.run_linux_l2(self.config, adapters=self.adapters, clock=self.clock,
                              sleep=self.clock.sleep, progress=lambda stage: None)
 
-    def test_complete_order_late_agent_and_no_early_collection(self):
+    def test_complete_order_late_agent_and_no_early_collection(self) -> None:
         result = self.execute()
         self.assertEqual(0, result['exit_code'])
         self.assertEqual(['preflight','prepare','media','start','resume','boot','import-create',
@@ -150,7 +153,7 @@ class FlowTests(unittest.TestCase):
         self.assertNotIn(self.run._identity[2], summary.read_text())
         self.assertFalse(result['release_gate'])
 
-    def test_failures_at_each_api_preserve_error_and_close(self):
+    def test_failures_at_each_api_preserve_error_and_close(self) -> None:
         for failure in ('preflight','prepare','media','start','resume','boot','import-create',
                         'import','recovery','receipt','job-create','submit','collect','close'):
             with self.subTest(failure=failure):
@@ -168,47 +171,47 @@ class FlowTests(unittest.TestCase):
                 finally:
                     case.doCleanups()
 
-    def test_unknown_import_and_submit_are_resolved_only_by_saved_evidence(self):
+    def test_unknown_import_and_submit_are_resolved_only_by_saved_evidence(self) -> None:
         self.unknown = 'import'
         result = self.execute()
         self.assertEqual(0, result['exit_code'])
         self.assertEqual(1, self.imports)
         self.assertEqual(1, self.submits)
 
-    def test_unknown_submit_is_never_repeated(self):
+    def test_unknown_submit_is_never_repeated(self) -> None:
         self.unknown = 'submit'
         self.assertEqual(0, self.execute()['exit_code'])
         self.assertEqual(1, self.submits)
         self.assertEqual(1, self.collects)
 
-    def test_rejected_assessment_and_teardown_failure_are_not_success(self):
+    def test_rejected_assessment_and_teardown_failure_are_not_success(self) -> None:
         self.accepted = False
         self.assertEqual(1, self.execute()['exit_code'])
 
-    def test_accepted_assessment_and_failed_teardown_is_infrastructure_error(self):
+    def test_accepted_assessment_and_failed_teardown_is_infrastructure_error(self) -> None:
         self.failure = 'close'
         result = self.execute()
         self.assertEqual(2, result['exit_code'])
         self.assertTrue(result['assessment']['acceptance']['accepted'])
         self.assertTrue(result['manual_recovery_required'])
 
-    def test_keyboard_interrupt_preserves_original_and_close_error(self):
+    def test_keyboard_interrupt_preserves_original_and_close_error(self) -> None:
         self.job.submit = lambda: (_ for _ in ()).throw(KeyboardInterrupt())
         self.failure = 'close'
         result = self.execute()
         self.assertEqual(130, result['exit_code'])
         self.assertEqual(['KeyboardInterrupt','ValueError'], [e['kind'] for e in result['errors']])
 
-    def test_missing_telemetry_never_passes(self):
+    def test_missing_telemetry_never_passes(self) -> None:
         self.failure = 'collect'
         result = self.execute()
         self.assertEqual(2, result['exit_code'])
         self.assertEqual(2, self.collects)
         self.assertIsNone(result['assessment'])
 
-    def test_summary_write_failure_is_not_success(self):
+    def test_summary_write_failure_is_not_success(self) -> None:
         original = o.save
-        def save(run, name, value, **kwargs):
+        def save(run: Any, name: Any, value: Any, **kwargs: Any) -> Any:
             if not kwargs.get('initial'):
                 raise OSError('synthetic write failure')
             return original(run, name, value, **kwargs)
@@ -218,7 +221,7 @@ class FlowTests(unittest.TestCase):
         self.assertTrue(result['completion'])
         self.assertEqual('summary', result['errors'][-1]['stage'])
 
-    def test_blocking_foreign_ledger_is_never_changed_or_removed(self):
+    def test_blocking_foreign_ledger_is_never_changed_or_removed(self) -> None:
         with o.StandLease(self.config['state_directory'], self.config['stand_id']) as lease:
             other = o.create_run(lease)
             path = other.directory / 'manifest.json'
@@ -228,7 +231,7 @@ class FlowTests(unittest.TestCase):
         self.assertEqual(before, path.read_bytes())
         self.assertNotIn('artifact_directory', result)
 
-    def test_identity_write_failure_precedes_preparation_and_has_no_completion(self):
+    def test_identity_write_failure_precedes_preparation_and_has_no_completion(self) -> None:
         with patch.object(o, 'save', side_effect=OSError('synthetic write failure')):
             result = self.execute()
         self.assertEqual(2, result['exit_code'])
@@ -236,7 +239,7 @@ class FlowTests(unittest.TestCase):
         self.assertFalse(result['completion'])
         self.assertTrue(result['manual_recovery_required'])
 
-    def test_maximum_duration_wait_is_finite_without_spending_collection_attempts(self):
+    def test_maximum_duration_wait_is_finite_without_spending_collection_attempts(self) -> None:
         self.config['timeouts']['job'] = 7200
         self.config['deadlines']['execution'] = 7380
         result = self.execute()
@@ -245,8 +248,8 @@ class FlowTests(unittest.TestCase):
         self.assertEqual(7325, times['collect'] - times['submit'])
         self.assertEqual(1, self.collects)
 
-    def test_failed_collection_recovers_and_reads_without_resubmitting(self):
-        def collect():
+    def test_failed_collection_recovers_and_reads_without_resubmitting(self) -> None:
+        def collect() -> Any:
             if self.collects == 0:
                 self.collects += 1
                 self.vm.qga.valid = False
@@ -256,8 +259,8 @@ class FlowTests(unittest.TestCase):
         self.assertEqual(0, self.execute()['exit_code'])
         self.assertEqual((1,1,2), (self.imports, self.submits, self.collects))
 
-    def test_preparation_executor_honors_shared_deadline(self):
-        def execute(*args, **kwargs):
+    def test_preparation_executor_honors_shared_deadline(self) -> None:
+        def execute(*args: Any, **kwargs: Any) -> None:
             self.clock.sleep(601)
         self.adapters.execute = execute
         self.adapters.prepare = lambda *a, executor, **k: executor(['fake'], timeout=30, output_limit=10)
@@ -265,8 +268,8 @@ class FlowTests(unittest.TestCase):
         self.assertEqual(2, result['exit_code'])
         self.assertNotIn('start', [e[0] for e in self.events])
 
-    def test_owner_token_in_guest_assessment_is_never_published(self):
-        def collect():
+    def test_owner_token_in_guest_assessment_is_never_published(self) -> None:
+        def collect() -> None:
             self.collect()
             self.job.assessment['unsafe'] = self.run._identity[2]
         self.job.collect = collect
@@ -276,7 +279,7 @@ class FlowTests(unittest.TestCase):
 
 
 class PreflightTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.fixture = test_qemu.PreparationTests()
         self.addCleanup(self.fixture.doCleanups)
         self.fixture.setUp()
@@ -295,14 +298,14 @@ class PreflightTests(unittest.TestCase):
             deadlines=dict(preparation=600, boot=300, **{'import':900}, execution=1080))
         self.config['qemu'].update(machine='pc-i440fx-10.0', qga=True)
 
-    def test_dry_run_checks_local_bytes_without_subprocess_or_creating_state(self):
+    def test_dry_run_checks_local_bytes_without_subprocess_or_creating_state(self) -> None:
         with patch('subprocess.Popen', side_effect=AssertionError('external process forbidden')):
             result = execution.preflight(self.config, dry_run=True)
         self.assertFalse(Path(self.config['state_directory']).exists())
         self.assertFalse(result['backend_qualified'])
         self.assertIn('deferred', result['source_check'])
 
-    def test_unknown_fields_and_unsupported_platform_and_release_rejected(self):
+    def test_unknown_fields_and_unsupported_platform_and_release_rejected(self) -> None:
         for key, value in (('extra',True),('platform','windows'),('mode','release'),('boot_id',BOOT)):
             config = copy.deepcopy(self.config)
             config[key] = value
@@ -313,10 +316,10 @@ class PreflightTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             execution.validate(config)
 
-    def test_cli_dry_run_is_read_only_without_qmp_or_orchestrator(self):
+    def test_cli_dry_run_is_read_only_without_qmp_or_orchestrator(self) -> None:
         import builtins
         original = builtins.__import__
-        def guarded(name, *args, **kwargs):
+        def guarded(name: Any, *args: Any, **kwargs: Any) -> Any:
             if name in ('qemu.qmp', 'orchestrator'):
                 raise AssertionError('live import forbidden')
             return original(name, *args, **kwargs)
@@ -328,7 +331,7 @@ class PreflightTests(unittest.TestCase):
         self.assertTrue(json.loads(output.getvalue())['dry_run'])
         self.assertFalse(Path(self.config['state_directory']).exists())
 
-    def test_read_only_inventory_does_not_spawn_or_create_state(self):
+    def test_read_only_inventory_does_not_spawn_or_create_state(self) -> None:
         with patch('subprocess.Popen', side_effect=AssertionError('external process forbidden')), \
              patch('sys.stdout', new_callable=io.StringIO):
             for command in ('runs','recover'):
@@ -338,7 +341,7 @@ class PreflightTests(unittest.TestCase):
 
 
 class InitialAgentTests(unittest.TestCase):
-    def test_late_first_agent_does_not_consume_recovery_slots(self):
+    def test_late_first_agent_does_not_consume_recovery_slots(self) -> None:
         vm = object.__new__(lifecycle.Vm)
         vm.last_boot_id = None
         vm.timeout = 5
@@ -348,12 +351,12 @@ class InitialAgentTests(unittest.TestCase):
         vm._sync_seed = 1
         clock = Clock()
         calls = []
-        def new():
+        def new() -> None:
             vm.qga = SimpleNamespace(closed=False)
             vm.qga.close = lambda: setattr(vm.qga, 'closed', True)
         new()
         vm._new_qga = new
-        def observe():
+        def observe() -> Any:
             calls.append(clock())
             if clock() < 240:
                 raise lifecycle.LifecycleError('qga-connect-failed', vm)
@@ -368,7 +371,7 @@ class InitialAgentTests(unittest.TestCase):
 
 
 class ReservationTests(unittest.TestCase):
-    def test_prepare_accepts_only_complete_execution_reservations(self):
+    def test_prepare_accepts_only_complete_execution_reservations(self) -> None:
         fixture = test_qemu.PreparationTests()
         self.addCleanup(fixture.doCleanups)
         fixture.setUp()
@@ -380,7 +383,7 @@ class ReservationTests(unittest.TestCase):
         self.assertEqual(5, len(fixture.run._read()['resources']))
 
     @controller_only
-    def test_summary_finalization_does_not_invalidate_real_completion(self):
+    def test_summary_finalization_does_not_invalidate_real_completion(self) -> None:
         from tools.vm.matrix.tests import test_lifecycle
         fixture = test_lifecycle.LifecycleTests()
         self.addCleanup(fixture.doCleanups)
@@ -397,7 +400,7 @@ class ReservationTests(unittest.TestCase):
         self.assertEqual(journal, (run.directory / 'lifecycle.jsonl').read_bytes())
         self.assertTrue(o.completion_verified(run.directory, run._read()))
 
-    def test_media_accepts_execution_reservations_with_existing_fake_packager(self):
+    def test_media_accepts_execution_reservations_with_existing_fake_packager(self) -> None:
         from tools.vm.matrix.tests import test_l2_media
         fixture = test_l2_media.MediaTests()
         self.addCleanup(fixture.doCleanups)
@@ -410,7 +413,7 @@ class ReservationTests(unittest.TestCase):
         self.assertEqual(2, len(fixture.commands))
 
 
-def raised_in(filename, error):
+def raised_in(filename: Any, error: Any) -> Any:
     """An exception raised by code that lives in `filename`, as a frame of that file would raise it."""
     code = compile('def raiser(error):\n    raise error\n', filename, 'exec')
     scope = {}
@@ -421,27 +424,27 @@ def raised_in(filename, error):
         return caught
 
 
-def raised_by_the_package(error):
+def raised_by_the_package(error: Any) -> Any:
     raise error
 
 
 class FailureReasonTests(unittest.TestCase):
     """The summary names why a stage failed, as long as the code of this package wrote the reason."""
 
-    def row(self, error):
+    def row(self, error: Any) -> Any:
         try:
             raised_by_the_package(error)
         except BaseException as caught:
             return o.failure('stage', caught)
 
-    def test_a_code_the_package_raised_in_a_builtin_value_error_is_shown(self):
+    def test_a_code_the_package_raised_in_a_builtin_value_error_is_shown(self) -> None:
         self.assertEqual(dict(stage='stage', kind='ValueError', reason='l3-requests-require-new-prepared-run'),
                          self.row(ValueError('l3-requests-require-new-prepared-run')))
 
-    def test_a_code_the_package_raised_in_a_builtin_os_error_is_shown(self):
+    def test_a_code_the_package_raised_in_a_builtin_os_error_is_shown(self) -> None:
         self.assertEqual(dict(stage='stage', kind='OSError', reason='disk-full'), self.row(OSError('disk-full')))
 
-    def test_a_value_error_of_the_standard_library_stays_operation_failed_even_with_a_fitting_message(self):
+    def test_a_value_error_of_the_standard_library_stays_operation_failed_even_with_a_fitting_message(self) -> None:
         stdlib = Path(tempfile.gettempdir()).resolve().parent / 'python' / 'Lib' / 'stdlib_module.py'
         for kind in (ValueError, OSError):
             with self.subTest(kind=kind.__name__):
@@ -449,22 +452,22 @@ class FailureReasonTests(unittest.TestCase):
                 self.assertEqual(dict(stage='stage', kind=kind.__name__, reason='operation-failed'),
                                  o.failure('stage', error))
 
-    def test_a_message_with_an_address_or_a_path_stays_operation_failed(self):
+    def test_a_message_with_an_address_or_a_path_stays_operation_failed(self) -> None:
         for message in ('192.0.2.1:8388', 'connect to 192.0.2.1', r'C:\state\run', '/var/lib/run', 'a b',
                         '', 'x' * 97):
             with self.subTest(message=message):
                 self.assertEqual('operation-failed', self.row(ValueError(message))['reason'])
         self.assertEqual('x' * 96, self.row(ValueError('x' * 96))['reason'])
 
-    def test_an_exception_that_was_never_raised_has_no_frame_and_is_not_shown(self):
+    def test_an_exception_that_was_never_raised_has_no_frame_and_is_not_shown(self) -> None:
         self.assertEqual('operation-failed', o.failure('stage', ValueError('looks-fine'))['reason'])
 
-    def test_another_builtin_class_stays_operation_failed(self):
+    def test_another_builtin_class_stays_operation_failed(self) -> None:
         for error in (KeyError('looks-fine'), RuntimeError('looks-fine'), TypeError('looks-fine')):
             with self.subTest(kind=type(error).__name__):
                 self.assertEqual('operation-failed', self.row(error)['reason'])
 
-    def test_a_helper_reason_still_needs_a_class_of_the_package(self):
+    def test_a_helper_reason_still_needs_a_class_of_the_package(self) -> None:
         error = ValueError('looks-fine')
         error.helper_reason = 'missing-sing-box'
         self.assertNotIn('helper_reason', self.row(error))

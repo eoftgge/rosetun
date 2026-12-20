@@ -1,5 +1,8 @@
 """The release evidence pack on synthetic runs: what it copies, what it refuses and that it builds the same bytes twice."""
 
+from __future__ import annotations
+
+from typing import Any
 import contextlib
 import csv
 import hashlib
@@ -30,11 +33,11 @@ IDS = ('preflight.identity', 'alpha.one', 'alpha.two')
 REPOSITORY = REPOSITORY_ROOT
 
 
-def sha(raw):
+def sha(raw: Any) -> Any:
     return hashlib.sha256(raw).hexdigest()
 
 
-def summary(*, suite='linux-l5', results=None, commit=COMMIT, dirty=False, exit_code=0, **changes):
+def summary(*, suite: Any = 'linux-l5', results: Any = None, commit: Any = COMMIT, dirty: Any = False, exit_code: Any = 0, **changes: Any) -> Any:
     results = results or {name: 'PASS' for name in IDS}
     value = {
         'schema': 'rosetun.matrix.l5-summary.v1', 'suite': suite, 'mode': 'lab', 'exit_code': exit_code,
@@ -54,14 +57,14 @@ def summary(*, suite='linux-l5', results=None, commit=COMMIT, dirty=False, exit_
     return value
 
 
-def journal(start):
+def journal(start: Any) -> Any:
     rows = [{'action': 'start', 'utc': '2026-11-18T12:%02d:00+00:00' % start},
             {'action': 'completion', 'utc': '2026-11-18T12:%02d:30+00:00' % start}]
     return ''.join(json.dumps(row) + '\n' for row in rows).encode()
 
 
 class Stand(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.temp = Path(temp.name)
@@ -73,7 +76,7 @@ class Stand(unittest.TestCase):
         self.addCleanup(patcher.stop)
         self.counter = 0
 
-    def run_directory(self, name, *, content=None, start=0, pcap=PCAP, extra=None):
+    def run_directory(self, name: Any, *, content: Any = None, start: Any = 0, pcap: Any = PCAP, extra: Any = None) -> Any:
         directory = self.state / 'runs' / name
         (directory / 'linux-l5' / '1').mkdir(parents=True)
         (directory / 'manifest.json').write_text(json.dumps({
@@ -90,39 +93,39 @@ class Stand(unittest.TestCase):
             (directory / 'capture.pcap').write_bytes(pcap)
         return directory
 
-    def lab_run(self, base, *, content=None, start=0, **options):
+    def lab_run(self, base: Any, *, content: Any = None, start: Any = 0, **options: Any) -> Any:
         """A lab run as the stand has it: the same summary in the -lab and the -test directory."""
         content = content if content is not None else summary()
         self.run_directory(base + '-lab', content=content, start=start, **options)
         self.run_directory(base + '-test', content=content, start=start, pcap=None)
         return base
 
-    def build(self, *tokens, out=None):
+    def build(self, *tokens: Any, out: Any = None) -> Any:
         return release_evidence.build_pack(self.state, list(tokens), out or self.out)
 
-    def refused(self, *tokens, **options):
+    def refused(self, *tokens: Any, **options: Any) -> Any:
         with self.assertRaises(release_evidence.EvidenceRefused) as caught:
             self.build(*tokens, **options)
         self.assertFalse(os.path.lexists(self.out))
         self.assertFalse(os.path.lexists(str(self.out) + '.partial'))
         return caught.exception.reason
 
-    def tree(self, root):
+    def tree(self, root: Any) -> Any:
         return {path.relative_to(root).as_posix(): path.read_bytes() for path in sorted(Path(root).rglob('*'))
                 if path.is_file()}
 
-    def manifest(self):
+    def manifest(self) -> Any:
         return json.loads((self.out / 'manifest.json').read_text())
 
 
 class PackTests(Stand):
-    def setUp(self):
+    def setUp(self) -> None:
         super().setUp()
         self.lab_run('aaa', start=1)
         self.lab_run('bbb', start=2, content=summary(results={'preflight.identity': 'PASS', 'alpha.one': 'PASS',
                                                                   'alpha.two': 'FAIL'}))
 
-    def test_a_pack_holds_the_records_and_the_tables_and_no_capture(self):
+    def test_a_pack_holds_the_records_and_the_tables_and_no_capture(self) -> None:
         result = self.build('aaa', 'bbb')
         self.assertEqual((True, ['linux-l5']), (result['built'], result['sets']))
         names = set(self.tree(self.out))
@@ -135,7 +138,7 @@ class PackTests(Stand):
         self.assertFalse([n for n in names if 'identity' in n or 'journal.txt' in n])
         self.assertFalse(os.path.lexists(str(self.out) + '.partial'))
 
-    def test_the_manifest_states_what_the_pack_is_not_and_hashes_every_file(self):
+    def test_the_manifest_states_what_the_pack_is_not_and_hashes_every_file(self) -> None:
         self.build('aaa', 'bbb')
         manifest = self.manifest()
         self.assertEqual(('rosetun.matrix.release-evidence.v1', False, 'UNVERIFIED', None),
@@ -156,7 +159,7 @@ class PackTests(Stand):
         self.assertEqual(['aaa-lab', 'aaa-test'], first['directories'])
         self.assertEqual(['aaa', 'bbb'], manifest['sets']['linux-l5']['runs'])
 
-    def test_the_same_input_gives_the_same_bytes_in_any_order_and_at_any_time(self):
+    def test_the_same_input_gives_the_same_bytes_in_any_order_and_at_any_time(self) -> None:
         self.build('aaa', 'bbb')
         second = self.temp / 'second'
         self.build('bbb', 'aaa', out=second)
@@ -164,11 +167,11 @@ class PackTests(Stand):
         text = (self.out / 'manifest.json').read_text()
         self.assertNotIn('built', text)
 
-    def test_a_run_may_be_named_by_its_directory_and_then_stands_alone(self):
+    def test_a_run_may_be_named_by_its_directory_and_then_stands_alone(self) -> None:
         self.build('aaa-test')
         self.assertEqual(['aaa-test'], self.manifest()['runs'][0]['directories'])
 
-    def test_the_table_is_the_8g_one_with_a_column_left_to_the_owner(self):
+    def test_the_table_is_the_8g_one_with_a_column_left_to_the_owner(self) -> None:
         self.build('aaa', 'bbb')
         raw = (self.out / 'parity-l5.tsv').read_text()
         self.assertNotIn('\r', raw)
@@ -180,7 +183,7 @@ class PackTests(Stand):
         self.assertEqual(['alpha.two', 'yes', 'PASS', 'FAIL', 'AGREE', 'AGREE', 'w2', 'EXPECTED', 'EXPECTED',
                           'result differs between runs'], rows[3])
 
-    def test_the_summary_table_lists_the_runs_in_the_order_of_their_columns(self):
+    def test_the_summary_table_lists_the_runs_in_the_order_of_their_columns(self) -> None:
         self.build('bbb', 'aaa')
         runs = json.loads((self.out / 'parity-summary.json').read_text())['linux-l5']['runs']
         self.assertEqual([('aaa', 1), ('bbb', 2)], [(row['run_id'], row['run']) for row in runs])
@@ -189,7 +192,7 @@ class PackTests(Stand):
         self.assertEqual(['2026-11-18T12:01:00+00:00', '2026-11-18T12:01:30+00:00'],
                          [runs[0]['started_utc'], runs[0]['finished_utc']])
 
-    def test_a_scenario_missing_from_a_run_stays_empty_and_is_noted_not_judged(self):
+    def test_a_scenario_missing_from_a_run_stays_empty_and_is_noted_not_judged(self) -> None:
         self.lab_run('ccc', start=3, content=summary(results={'preflight.identity': 'PASS', 'alpha.one': 'PASS',
                                                                    'alpha.two': 'PASS', 'extra.id': 'SKIP'}))
         self.build('aaa', 'ccc')
@@ -197,31 +200,31 @@ class PackTests(Stand):
         self.assertEqual(['extra.id', '-', '-', 'SKIP'], rows['extra.id'][:4])
         self.assertEqual('result differs between runs; not in the assessment rows', rows['extra.id'][-1])
 
-    def test_each_suite_gets_its_own_table(self):
+    def test_each_suite_gets_its_own_table(self) -> None:
         self.lab_run('ddd', content=summary(suite='linux-l4'))
         self.build('aaa', 'ddd')
         self.assertEqual({'parity-l4.tsv', 'parity-l5.tsv'}, {n for n in self.tree(self.out) if n.startswith('parity-') and n.endswith('.tsv')})
 
-    def test_the_state_is_left_as_it_was(self):
+    def test_the_state_is_left_as_it_was(self) -> None:
         before = self.tree(self.state)
         self.build('aaa', 'bbb')
         self.assertEqual(before, self.tree(self.state))
 
 
 class RefusalTests(Stand):
-    def test_a_dirty_source_is_refused(self):
+    def test_a_dirty_source_is_refused(self) -> None:
         self.lab_run('aaa', content=summary(dirty=True))
         self.assertEqual('source-dirty', self.refused('aaa'))
 
-    def test_a_source_without_its_record_is_refused(self):
+    def test_a_source_without_its_record_is_refused(self) -> None:
         self.lab_run('aaa', content=summary(preflight={}))
         self.assertEqual('source-unknown', self.refused('aaa'))
 
-    def test_a_diagnostic_run_is_refused(self):
+    def test_a_diagnostic_run_is_refused(self) -> None:
         self.lab_run('aaa', content=summary(diagnostic=True))
         self.assertEqual('diagnostic-run', self.refused('aaa'))
 
-    def test_an_attached_run_is_refused_and_so_is_a_run_that_does_not_say_it_was_not(self):
+    def test_an_attached_run_is_refused_and_so_is_a_run_that_does_not_say_it_was_not(self) -> None:
         self.lab_run('aaa', content=summary(attached=True, attachments=1))
         self.assertEqual('attached-run', self.refused('aaa'))
         self.run_directory('plain', content=summary(mode='exploratory'))
@@ -229,45 +232,45 @@ class RefusalTests(Stand):
         self.run_directory('says', content=summary(mode='exploratory', attached=False, attachments=0))
         self.build('says')
 
-    def test_a_run_whose_completion_is_not_verified_is_refused(self):
+    def test_a_run_whose_completion_is_not_verified_is_refused(self) -> None:
         self.lab_run('aaa')
         self.verified.return_value = False
         self.assertEqual('completion-not-verified', self.refused('aaa'))
 
-    def test_runs_of_one_set_from_different_commits_are_refused(self):
+    def test_runs_of_one_set_from_different_commits_are_refused(self) -> None:
         self.lab_run('aaa')
         self.lab_run('bbb', content=summary(commit='b' * 40))
         self.assertEqual('commits-differ-in-a-set', self.refused('aaa', 'bbb'))
 
-    def test_different_commits_in_different_sets_are_not_a_conflict(self):
+    def test_different_commits_in_different_sets_are_not_a_conflict(self) -> None:
         self.lab_run('aaa')
         self.lab_run('bbb', content=summary(suite='linux-l4', commit='b' * 40))
         self.build('aaa', 'bbb')
 
-    def test_a_missing_run_a_repeated_run_and_unreadable_names_are_refused(self):
+    def test_a_missing_run_a_repeated_run_and_unreadable_names_are_refused(self) -> None:
         self.lab_run('aaa')
         self.assertEqual('run-not-found', self.refused('zzz'))
         self.assertEqual('duplicate-run', self.refused('aaa', 'aaa'))
         with self.assertRaises(ValueError):
             self.build('../aaa')
 
-    def test_the_two_directories_of_a_lab_run_must_carry_the_same_summary(self):
+    def test_the_two_directories_of_a_lab_run_must_carry_the_same_summary(self) -> None:
         self.lab_run('aaa')
         (self.state / 'runs' / 'aaa-test' / 'execution-summary.json').write_text(json.dumps(summary(exit_code=1)))
         self.assertEqual('summaries-differ', self.refused('aaa'))
 
-    def test_a_capture_that_is_not_the_one_the_summary_hashed_is_refused(self):
+    def test_a_capture_that_is_not_the_one_the_summary_hashed_is_refused(self) -> None:
         self.lab_run('aaa')
         (self.state / 'runs' / 'aaa-lab' / 'capture.pcap').write_bytes(PCAP + b'x')
         self.assertEqual('pcap-does-not-match-its-record', self.refused('aaa'))
 
-    def test_the_owner_token_or_a_private_key_in_a_file_stops_the_pack(self):
+    def test_the_owner_token_or_a_private_key_in_a_file_stops_the_pack(self) -> None:
         self.lab_run('aaa', extra={'linux-l5/1/report.json': ('{"x": "%s"}' % OWNER).encode()})
         self.assertEqual('secret-in-evidence', self.refused('aaa'))
         self.lab_run('bbb', extra={'linux-l5/1/report.json': b'-----BEGIN OPENSSH PRIVATE KEY-----'})
         self.assertEqual('secret-in-evidence', self.refused('bbb'))
 
-    def test_the_target_must_be_new_and_outside_the_state(self):
+    def test_the_target_must_be_new_and_outside_the_state(self) -> None:
         self.lab_run('aaa')
         self.out.mkdir()
         with self.assertRaises(release_evidence.EvidenceRefused) as caught:
@@ -279,19 +282,19 @@ class RefusalTests(Stand):
         self.assertEqual('out-inside-state', self.refused('aaa', out=self.state / 'pack'))
         self.assertFalse((self.state / 'pack').exists())
 
-    def test_no_run_is_an_error_of_use(self):
+    def test_no_run_is_an_error_of_use(self) -> None:
         with self.assertRaises(ValueError):
             self.build()
 
 
 class CommandTests(Stand):
-    def command(self, *arguments):
+    def command(self, *arguments: Any) -> Any:
         stream = io.StringIO()
         with contextlib.redirect_stdout(stream):
             code = cli.main(['evidence', '--state-directory', str(self.state), *arguments])
         return code, json.loads(stream.getvalue())
 
-    def test_the_command_prints_the_result_and_exits_zero(self):
+    def test_the_command_prints_the_result_and_exits_zero(self) -> None:
         self.lab_run('aaa')
         code, result = self.command('--run', 'aaa', '--out', str(self.out))
         self.assertEqual(0, code)
@@ -299,13 +302,13 @@ class CommandTests(Stand):
                                                              result['security_invariants'], result['owner_signature']))
         self.assertEqual(sha((self.out / 'manifest.json').read_bytes()), result['manifest_sha256'])
 
-    def test_a_refusal_exits_one_with_its_reason_and_builds_nothing(self):
+    def test_a_refusal_exits_one_with_its_reason_and_builds_nothing(self) -> None:
         self.lab_run('aaa', content=summary(dirty=True))
         code, result = self.command('--run', 'aaa', '--out', str(self.out))
         self.assertEqual((1, False, 'source-dirty', 'aaa'), (code, result['built'], result['reason'], result['run']))
         self.assertFalse(self.out.exists())
 
-    def test_unreadable_state_exits_two_without_details(self):
+    def test_unreadable_state_exits_two_without_details(self) -> None:
         (self.state / 'runs' / 'aaa').mkdir()
         code, result = self.command('--run', 'aaa', '--out', str(self.out))
         self.assertEqual((2, False), (code, result['built']))
@@ -317,7 +320,7 @@ class CommandTests(Stand):
 class RealCompletionTests(unittest.TestCase):
     """A run closed by the real controller on the fake QEMU passes the real completion check."""
 
-    def setUp(self):
+    def setUp(self) -> None:
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.state = Path(temp.name) / 'state'
@@ -327,7 +330,7 @@ class RealCompletionTests(unittest.TestCase):
             item.start()
             self.addCleanup(item.stop)
 
-    def closed_run(self):
+    def closed_run(self) -> Any:
         process = fake_controller.REAL_POPEN([sys.executable, '-B', '-m', 'tools.vm.matrix.tests.fake_controller',
                                               str(self.state), 'end'], cwd=REPOSITORY, stdout=subprocess.PIPE,
                                              stderr=subprocess.DEVNULL, start_new_session=True)
@@ -340,7 +343,7 @@ class RealCompletionTests(unittest.TestCase):
         self.assertEqual('CLOSED', word)
         return run_id
 
-    def test_a_closed_run_gets_into_the_pack_and_an_open_one_does_not(self):
+    def test_a_closed_run_gets_into_the_pack_and_an_open_one_does_not(self) -> None:
         run_id = self.closed_run()
         directory = self.state / 'runs' / run_id
         self.assertTrue((directory / 'run-state.json').is_file())
@@ -361,9 +364,9 @@ WIN_IMAGE = {'activated': False, 'identifier': 'windows-11-26h2-pro-v1', 'profil
 WIN_CHECKS = ('baseline.egress', 'baseline.dns', 'proto.hysteria2', 'proto.tuic')
 
 
-def windows_summary(*, suite='windows-protocols', case=None, checks=None, results=None, windows=None,
-                    findings=None, unverified=None, commit=COMMIT, dirty=False, exit_code=0, accepted=True,
-                    missing_labels=None, extra_windows=0, observer_reasons=None, **changes):
+def windows_summary(*, suite: Any = 'windows-protocols', case: Any = None, checks: Any = None, results: Any = None, windows: Any = None,
+                    findings: Any = None, unverified: Any = None, commit: Any = COMMIT, dirty: Any = False, exit_code: Any = 0, accepted: Any = True,
+                    missing_labels: Any = None, extra_windows: Any = 0, observer_reasons: Any = None, **changes: Any) -> Any:
     planned = list(checks if checks is not None else WIN_CHECKS)
     results = results if results is not None else {cid: 'PASS' for cid in planned}
     if windows is None:
@@ -416,7 +419,7 @@ def windows_summary(*, suite='windows-protocols', case=None, checks=None, result
 
 
 class WindowsParityTests(Stand):
-    def win_run(self, base, *, content=None, start=0, pcap=PCAP, extra=None, archived=False):
+    def win_run(self, base: Any, *, content: Any = None, start: Any = 0, pcap: Any = PCAP, extra: Any = None, archived: Any = False) -> Any:
         content = content if content is not None else windows_summary()
         suite = content['suite']
         root = (self.state / 'archive') if archived else (self.state / 'runs')
@@ -440,7 +443,7 @@ class WindowsParityTests(Stand):
                 (directory / 'capture.pcap').write_bytes(has_pcap)
         return base
 
-    def test_three_windows_runs_build_deterministic_parity_pack(self):
+    def test_three_windows_runs_build_deterministic_parity_pack(self) -> None:
         for index, base in enumerate(('w1', 'w2', 'w3'), 1):
             self.win_run(base, start=index)
         result = self.build('w3', 'w1', 'w2')
@@ -479,7 +482,7 @@ class WindowsParityTests(Stand):
         self.assertEqual({'baseline': 'LISTED', 'hysteria2': 'EXPECTED', 'recovery': 'LISTED'},
                          summary_doc[0]['window_verdicts'])
 
-    def test_all_eight_windows_matrix_suites_are_accepted(self):
+    def test_all_eight_windows_matrix_suites_are_accepted(self) -> None:
         tokens = []
         for idx, suite in enumerate(sorted(release_evidence.WINDOWS_MATRIX_SCHEMAS), 1):
             base = f's{idx}'
@@ -494,7 +497,7 @@ class WindowsParityTests(Stand):
         )
         self.assertEqual(expected_sets, result['sets'])
 
-    def test_failure_and_lockdown_cases_group_into_separate_parity_tables(self):
+    def test_failure_and_lockdown_cases_group_into_separate_parity_tables(self) -> None:
         self.win_run('f1', start=1, content=windows_summary(suite='windows-failure', case='engine-killed',
                                                             checks=('baseline.egress', 'engine.killed')))
         self.win_run('f2', start=2, content=windows_summary(suite='windows-failure', case='dns-lock',
@@ -514,7 +517,7 @@ class WindowsParityTests(Stand):
         self.assertEqual(('windows-failure', 'engine-killed'),
                          (runs_by_token['f1']['suite'], runs_by_token['f1']['case']))
 
-    def test_windows_disagree_finding_and_run_diff_appear_in_parity_table(self):
+    def test_windows_disagree_finding_and_run_diff_appear_in_parity_table(self) -> None:
         self.win_run('w1', start=1)
         self.win_run('w2', start=2, content=windows_summary(
             results={'baseline.egress': 'PASS', 'baseline.dns': 'PASS', 'proto.hysteria2': 'FAIL', 'proto.tuic': 'PASS'},
@@ -530,7 +533,7 @@ class WindowsParityTests(Stand):
         entry = self.manifest()['sets']['windows-protocols']
         self.assertEqual((False, False), (entry['all_exit_zero'], entry['all_findings_empty']))
 
-    def test_windows_incomplete_or_detected_windows_mark_not_as_expected(self):
+    def test_windows_incomplete_or_detected_windows_mark_not_as_expected(self) -> None:
         bad_windows = {
             'baseline': {'leak': 'DETECTED', 'listed': True, 'reasons': [], 'verdict': None},
             'hysteria2': {'leak': 'DETECTED', 'listed': False, 'reasons': [], 'verdict': 'DETECTED'},
@@ -544,7 +547,7 @@ class WindowsParityTests(Stand):
         self.assertFalse(manifest['sets']['windows-protocols']['all_windows_as_expected'])
         self.assertFalse(manifest['sets']['windows-protocols']['all_unproven_empty'])
 
-    def test_mixed_linux_and_windows_pack(self):
+    def test_mixed_linux_and_windows_pack(self) -> None:
         self.lab_run('lin1', start=1)
         self.win_run('win1', start=2)
         result = self.build('lin1', 'win1')
@@ -552,7 +555,7 @@ class WindowsParityTests(Stand):
         self.assertTrue((self.out / 'parity-l5.tsv').is_file())
         self.assertTrue((self.out / 'parity-windows-protocols.tsv').is_file())
 
-    def test_windows_refusals_match_stage_12_rules(self):
+    def test_windows_refusals_match_stage_12_rules(self) -> None:
         # Infrastructure smoke suites stay diagnostic and are refused.
         smoke = windows_summary()
         smoke.update(suite='windows-lab-smoke', schema='rosetun.matrix.windows-lab-summary.v1')
@@ -573,7 +576,7 @@ class WindowsParityTests(Stand):
         self.win_run('badcase', content=bad_case)
         self.assertEqual('summary-invalid', self.refused('badcase'))
 
-    def test_include_archive_reads_archived_runs_deterministically(self):
+    def test_include_archive_reads_archived_runs_deterministically(self) -> None:
         self.win_run('live1', start=1, archived=False)
         self.win_run('arch1', start=1, archived=True)
         # Default refuses archived runs.

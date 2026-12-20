@@ -1,4 +1,10 @@
 """Windows Protocols and Extensions matrix on the isolated lab wire (stage 10f)."""
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+from typing import Any
+
 from . import lab_protocol, l3_requests, windows_list_guest as guest, windows_list_lab as lab, windows_results
 from .catalog import digest, read_catalog
 from .config import PROTOCOLS_CATALOG, PROTOCOLS_SUITE
@@ -22,12 +28,12 @@ LISTED_LABELS = ('baseline', 'recovery')
 DHCP_ALLOWANCES = ('dhcpv4', 'arp-probe', 'arp-announcement')
 
 
-def _check_sha256(value, label):
+def _check_sha256(value: Any, label: str) -> None:
     if type(value) is not str or len(value) != 64 or value.strip('0123456789abcdef'):
         raise ValueError(f'{label} hash must be 64 lowercase hex digits')
 
 
-def validate(config):
+def validate(config: Any) -> dict[str, Any]:
     if not isinstance(config, dict) or config.get('schema') != SCHEMA or config.get('suite') != PROTOCOLS_SUITE:
         raise ValueError('unsupported Windows Protocols configuration')
     if (any(key in config for key in ('list', 'failure', 'lockdown', 'proxy', 'lan', 'upgrade', 'twohop'))
@@ -49,7 +55,7 @@ def validate(config):
     return config
 
 
-def _https_count(seen, source):
+def _https_count(seen: Mapping[str, Any], source: str) -> int:
     total = 0
     for row in seen.get('https', []):
         if isinstance(row, dict) and row.get('kind') == 'counts':
@@ -68,10 +74,10 @@ class ProtocolsProfile:
     listed_labels = LISTED_LABELS
     validate = staticmethod(validate)
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.catalog = read_catalog(PROTOCOLS_CATALOG)
         self.checks = tuple(row['id'] for row in self.catalog)
-        self.expectations = {
+        self.expectations: dict[str, dict[tuple[str, str, str], int]] = {
             'baseline': {TARGET_FLOW: 1},
             'hysteria2': {},
             'tuic': {},
@@ -85,7 +91,7 @@ class ProtocolsProfile:
         self.window_allowances = {'dhcp': DHCP_ALLOWANCES}
 
     @staticmethod
-    def window_tunnel_endpoints(node_port):
+    def window_tunnel_endpoints(node_port: int) -> dict[str, tuple[tuple[str, str, int], ...]]:
         gw = lab_protocol.GATEWAYS[4]
         return {
             'hysteria2': ((gw, 'udp', lab_protocol.HYSTERIA2_PORT),),
@@ -98,7 +104,7 @@ class ProtocolsProfile:
         }
 
     @staticmethod
-    def extended_fixtures(config):
+    def extended_fixtures(config: dict[str, Any]) -> dict[str, Any]:
         return dict(
             protocols=True,
             second_node=True,
@@ -108,7 +114,7 @@ class ProtocolsProfile:
             proto_cert_sha256=config['lab']['proto_cert_sha256'],
         )
 
-    def preflight(self, config, *, dry_run=False):
+    def preflight(self, config: dict[str, Any], *, dry_run: bool = False) -> dict[str, Any]:
         plan = lab.preflight(config, dry_run=dry_run, profile=self)
         plan['catalog_digest'] = digest(self.catalog)
         plan['actions'][-3] = 'verify the evidence disk and the ' + ', '.join(self.labels) + ' windows'
@@ -120,7 +126,8 @@ class ProtocolsProfile:
         ]
         return plan
 
-    def plan_document(self, lab_id, windows, plain, port, files):
+    def plan_document(self, lab_id: str, windows: Sequence[tuple[Mapping[str, Any], Mapping[str, Any]]],
+                      plain: Mapping[str, Any], port: int, files: Sequence[dict[str, Any]]) -> dict[str, Any]:
         plan = guest.plan_document(lab_id, windows, plain, port, files, labels=self.labels, binaries=BINARIES)
         plan.pop('config')
         request = l3_requests.template()
@@ -155,7 +162,7 @@ class ProtocolsProfile:
         )
         return plan
 
-    def validate_plan(self, plan):
+    def validate_plan(self, plan: Any) -> dict[str, Any]:
         keys = {'schema', 'suite', 'identity', 'profile', 'policy', 'catalog', 'catalog_digest'}
         if (not isinstance(plan, dict) or set(plan) != keys or plan['schema'] != PREFIX + 'plan.v1'
                 or plan['suite'] != PROTOCOLS_SUITE or plan['profile'] != 'exploratory'
@@ -168,49 +175,51 @@ class ProtocolsProfile:
             raise ValueError('invalid Protocols identity')
         return plan
 
-    def assess(self, report, status, events, plan, problems=()):
+    def assess(self, report: Any, status: Any, events: Sequence[Any], plan: dict[str, Any],
+               problems: Sequence[str] = ()) -> dict[str, Any]:
         return windows_results.assess(report, status, events, plan, problems, adapter=self)
 
-    def assess_files(self, report_path, plan_path):
+    def assess_files(self, report_path: str | Path, plan_path: str | Path) -> dict[str, Any]:
         return windows_results.assess_files(report_path, plan_path, adapter=self)
 
     @staticmethod
-    def start_script(files):
+    def start_script(files: Sequence[dict[str, Any]]) -> str:
         return guest.start_script(files, scripts=SCRIPTS, root=ROOT, task=TASK, entry=ENTRY)
 
     @staticmethod
-    def started(text):
+    def started(text: str) -> dict[str, Any]:
         return guest.started(text, scripts=SCRIPTS, task=TASK)
 
     @staticmethod
-    def read_arguments():
+    def read_arguments() -> tuple[str, list[str]]:
         return guest.read_arguments(ROOT + r'\status.json')
 
-    def runner_status(self, text, run):
+    def runner_status(self, text: str, run: str) -> dict[str, Any]:
         return guest.runner_status(text, run, labels=self.labels, states=guest.ACTION_STATES,
                                    max_checks=32, max_notes=64, max_markers=24, allow_action=True,
                                    answer_limit=STATUS_ANSWER_LIMIT)
 
-    def markers_of(self, status, windows):
+    def markers_of(self, status: dict[str, Any],
+                   windows: Sequence[tuple[Mapping[str, Any], Mapping[str, Any]]]) -> dict[str, dict[str, dict[str, Any]]]:
         return guest.markers_of(status, windows, labels=self.labels)
 
     @staticmethod
-    def collect_script():
+    def collect_script() -> str:
         return guest.collect_script(ROOT, limits=COLLECT_LIMITS)
 
     @staticmethod
-    def collected(text):
+    def collected(text: str) -> dict[str, Any]:
         return guest.collected(text, limit=COLLECT_ANSWER_LIMIT)
 
     @staticmethod
-    def after_script():
+    def after_script() -> str:
         return guest.after_script(ROOT, TASK, protocols=True)
 
     @staticmethod
-    def after(text):
+    def after(text: str) -> dict[str, Any]:
         return guest.after(text, protocols=True)
 
-    def judge(self, config, lab_id, seen, plain):
+    def judge(self, config: dict[str, Any], lab_id: str, seen: dict[str, Any], plain: Mapping[str, Any]) -> None:
         node_port = config['lab']['tunnel']['node_port']
         lab.judge(
             config,
@@ -222,7 +231,7 @@ class ProtocolsProfile:
             window_tunnel_endpoints=self.window_tunnel_endpoints(node_port),
         )
 
-    def window_verdicts(self, verdict):
+    def window_verdicts(self, verdict: dict[str, Any] | None) -> dict[str, dict[str, Any]]:
         windows = {row['label']: row for row in (verdict or {}).get('windows', []) if row['label'] in self.labels}
         for label in self.judged_labels:
             window = windows.get(label)
@@ -230,10 +239,11 @@ class ProtocolsProfile:
                 window['verdict'] = expectation_verdict(window, self.expectations[label])
         return windows
 
-    def cross_check(self, checks, windows, seen, measured):
-        findings = []
+    def cross_check(self, checks: Mapping[str, dict[str, Any]], windows: Mapping[str, dict[str, Any]],
+                    seen: Mapping[str, Any], measured: Mapping[str, Any]) -> list[str]:
+        findings: list[str] = []
 
-        def passed(check_id):
+        def passed(check_id: str) -> bool:
             row = checks.get(check_id)
             return row is not None and row.get('result') == 'PASS'
 
@@ -273,11 +283,11 @@ class ProtocolsProfile:
         return findings
 
     @staticmethod
-    def control_name(plain, phase):
+    def control_name(plain: Mapping[str, Any], phase: str) -> str:
         name = lab_protocol.dns_name(plain)
         return name if phase == 'baseline' else 'after.' + name
 
-    def execution_section(self, *args):
+    def execution_section(self, *args: Any) -> dict[str, Any]:
         section = lab.execution_section(*args, profile=self)
         missing = [item for item in section['findings'] if item.startswith('control-')]
         for item in missing:
@@ -290,11 +300,11 @@ class ProtocolsProfile:
         return section
 
 
-def preflight(config, *, dry_run=False):
+def preflight(config: dict[str, Any], *, dry_run: bool = False) -> dict[str, Any]:
     validate(config)
     return ProtocolsProfile().preflight(config, dry_run=dry_run)
 
 
-def run(config, **options):
+def run(config: dict[str, Any], **options: Any) -> dict[str, Any]:
     validate(config)
     return lab.run_guest_suite(config, profile=ProtocolsProfile(), **options)

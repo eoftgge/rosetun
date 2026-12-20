@@ -1,4 +1,10 @@
 """Windows Proxy saved-plan policy; no guest operations."""
+from __future__ import annotations
+
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any
+
 from .catalog import digest, validate_snapshot
 from .report import read_json
 from .windows_list import ROOT, IDENTITY
@@ -7,7 +13,8 @@ PREFIX = 'rosetun.windows-proxy.'
 COMPONENTS = {'node', 'lan', 'watch', 'listener', 'connection', 'lockdown', 'desktop', 'files'}
 
 
-def make_plan(profile_name, profile, use_host_node=True, keep_node=False, proxy_port=10808):
+def make_plan(profile_name: str, profile: dict[str, Any], use_host_node: bool = True,
+              keep_node: bool = False, proxy_port: int = 10808) -> dict[str, Any]:
     rows, _ = read_json(ROOT / 'proxy-checks.json')
     for row in rows:
         row['required'] = use_host_node if row['detail'] == 'host-node' else True
@@ -17,7 +24,7 @@ def make_plan(profile_name, profile, use_host_node=True, keep_node=False, proxy_
         keep_node=keep_node, proxy_port=proxy_port)))
 
 
-def validate_plan(plan):
+def validate_plan(plan: Any) -> dict[str, Any]:
     fields = {'schema', 'suite', 'profile', 'policy', 'identity', 'catalog', 'catalog_digest', 'parameters'}
     if (not isinstance(plan, dict) or set(plan) != fields or plan['schema'] != PREFIX + 'plan.v1'
             or plan['suite'] != 'windows-proxy' or not isinstance(plan['profile'], str) or not plan['profile'].strip()
@@ -42,7 +49,7 @@ def validate_plan(plan):
     return plan
 
 
-def validate_cleanup(cleanup, plan, events=()):
+def validate_cleanup(cleanup: Any, plan: dict[str, Any], events: Sequence[Any] = ()) -> list[str]:
     if not isinstance(cleanup, dict) or not isinstance(cleanup.get('components'), dict):
         return ['missing component cleanup']
     parts = cleanup['components']
@@ -63,7 +70,8 @@ def validate_cleanup(cleanup, plan, events=()):
     return problems
 
 
-def assess(report, status, events, plan, event_problems=()):
+def assess(report: Any, status: Any, events: Sequence[Any], plan: dict[str, Any],
+           event_problems: Sequence[str] = ()) -> dict[str, Any]:
     import sys
     from .windows_results import assess as shared
     try:
@@ -84,7 +92,7 @@ def assess(report, status, events, plan, event_problems=()):
     return shared(report, status, events, plan, event_problems, adapter=sys.modules[__name__])
 
 
-def assess_files(report_path, plan_path):
+def assess_files(report_path: str | Path, plan_path: str | Path) -> dict[str, Any]:
     import sys
     from .windows_results import assess_files as shared
     return shared(report_path, plan_path, adapter=sys.modules[__name__])

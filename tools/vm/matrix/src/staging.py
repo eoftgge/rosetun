@@ -1,5 +1,7 @@
 """One bounded smoke delivery, retained by the original live controller only."""
 
+from __future__ import annotations
+
 import base64
 import hashlib
 import json
@@ -7,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import time
+from typing import Any
 
 from .jobs import SmokeJob, JobError, _uuid
 from .lifecycle import _guest_serialized
@@ -25,7 +28,7 @@ RPC_LIMIT = 48
 WIRE_LIMIT = 96 * 1024
 
 
-def _read_source(path):
+def _read_source(path: Path) -> bytes:
     _regular_file(path)
     before = path.stat()
     if not 0 < before.st_size <= FILE_LIMIT:
@@ -35,7 +38,7 @@ def _read_source(path):
         data = stream.read(FILE_LIMIT + 1)
         after = os.fstat(stream.fileno())
     _regular_file(path)
-    def identity(s):
+    def identity(s: os.stat_result) -> tuple[int, int, int, int, int]:
         return s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns, s.st_ctime_ns
     if not identity(before) == identity(opened) == identity(after) == identity(path.stat()):
         raise JobError('staging-source-changed')
@@ -48,11 +51,23 @@ def _read_source(path):
 class SmokePackage:
     """Build once; stage once; after uncertainty only receipt inspection is allowed."""
 
-    def __init__(self):
+    vm: Any
+    _identity: tuple[tuple[str, str], ...]
+    _files: tuple[tuple[str, bytes], ...]
+    calls: int
+    wire_bytes: int
+    recoveries: int
+    handles: dict[str, str]
+    state: str
+    deadline: float
+    receipt_verified: bool
+
+    def __init__(self) -> None:
         raise TypeError('use SmokePackage.build')
 
     @classmethod
-    def build(cls, vm, *, checkout, guest_run_id, attempt_id, delay_seconds=0, enabled=False):
+    def build(cls, vm: Any, *, checkout: str | Path, guest_run_id: str, attempt_id: str,
+              delay_seconds: int = 0, enabled: bool = False) -> SmokePackage:
         if enabled is not True:
             raise JobError('staging-explicit-opt-in-required')
         obj = object.__new__(cls)
@@ -60,15 +75,15 @@ class SmokePackage:
         return obj._build(checkout, guest_run_id, attempt_id, delay_seconds)
 
     @property
-    def _guest_lock(self):
+    def _guest_lock(self) -> Any:
         return self.vm._guest_lock
 
     @property
-    def identity(self):
+    def identity(self) -> dict[str, str]:
         return dict(self._identity)
 
     @_guest_serialized
-    def _build(self, checkout, guest, attempt, delay):
+    def _build(self, checkout: str | Path, guest: str, attempt: str, delay: int) -> SmokePackage:
         vm = self.vm
         vm._check()
         if (vm.run._read()['state'] != 'running' or vm.qga is None or
@@ -107,7 +122,7 @@ class SmokePackage:
         self._files = tuple(files)
         self.calls = self.wire_bytes = 0
         self.recoveries = vm.qga_recoveries
-        self.handles = {}
+        self.handles: dict[str, str] = {}
         self.state = 'built'
         self.deadline = time.monotonic() + 180
         self.receipt_verified = False
@@ -135,7 +150,7 @@ class SmokePackage:
             raise
         return self
 
-    def _evidence(self, operation, **extra):
+    def _evidence(self, operation: str, **extra: Any) -> None:
         try:
             row = dict(identity=self.identity, operation=operation, state=self.state,
                        calls=self.calls, wire_bytes=self.wire_bytes, handles=self.handles, **extra)
@@ -146,7 +161,7 @@ class SmokePackage:
             self.vm.evidence_failed = True
             raise JobError('staging-evidence-failed') from None
 
-    def _begin(self):
+    def _begin(self) -> None:
         vm = self.vm
         vm._check()
         # Charge each replacement: delimited sync, probe (2), boot read (3).
@@ -164,13 +179,13 @@ class SmokePackage:
             raise JobError('staging-deadline')
         vm.qga.deadline = self.deadline
 
-    def _rpc(self, name, arguments):
+    def _rpc(self, name: str, arguments: dict[str, Any]) -> Any:
         if self.calls >= RPC_LIMIT or (self.calls >= RPC_LIMIT - 1 and name != 'guest-file-close'):
             raise JobError('staging-rpc-budget')
         self.calls += 1
         return self.vm.qga._rpc(name, 5, arguments)
 
-    def _helper(self, operation):
+    def _helper(self, operation: str) -> None:
         args = [operation] + [self.identity[k] for k in
                               ('host_run_id', 'guest_run_id', 'vm_uuid', 'boot_id',
                                'attempt_id', 'manifest_sha256')]
@@ -190,7 +205,7 @@ class SmokePackage:
                 return
         raise JobError('staging-helper-unconfirmed')
 
-    def _file(self, path, data=None):
+    def _file(self: Any, path: str, data: bytes | None = None) -> bytes | None:
         pending = self.vm.qga.session_id + ':open:' + str(self.calls)
         self.handles[pending] = 'unconfirmed'
         self._evidence('open-intent')
@@ -224,6 +239,7 @@ class SmokePackage:
                         type(value['count']) is not int or value['count'] != len(block) or
                         type(value['eof']) is not bool or value['eof']):
                     raise JobError('staging-write-count-or-eof')
+            return None
         finally:
             self.handles[key] = 'close-unconfirmed'
             if self.vm.qga.valid and not self.vm.qga.closed:
@@ -232,9 +248,11 @@ class SmokePackage:
                     raise JobError('invalid-staging-close')
                 self.handles[key] = 'closed'
 
-    def _receipt(self):
+    def _receipt(self) -> dict[str, Any]:
         path = ROOT + '/.attempt-' + self.identity['attempt_id'] + '/ready.json'
         raw = self._file(path)
+        if raw is None:
+            raise JobError('invalid-staging-receipt-read')
         value = json.loads(raw.decode('ascii'), object_pairs_hook=_unique_object,
                            parse_constant=_invalid_constant)
         expected = dict(self.identity, schema='rosetun.smoke-stage.v1', state='ready')
@@ -252,7 +270,7 @@ class SmokePackage:
         return dict(value)
 
     @_guest_serialized
-    def stage(self):
+    def stage(self) -> dict[str, Any]:
         if self.state != 'built':
             raise JobError('staging-already-attempted-inspect-only')
         self._begin()
@@ -279,7 +297,7 @@ class SmokePackage:
             self._evidence('stage-return')
 
     @_guest_serialized
-    def check_receipt(self):
+    def check_receipt(self) -> dict[str, Any]:
         """After explicit recovery, inspect only; never repeat create/write/finalize."""
         if self.state == 'built':
             raise JobError('staging-not-attempted')
@@ -291,7 +309,7 @@ class SmokePackage:
         finally:
             self._evidence('receipt-return')
 
-    def smoke_job(self, *, enabled=False):
+    def smoke_job(self, *, enabled: bool = False) -> SmokeJob:
         """Construct the existing job only after a verified finalized receipt."""
         self._begin()
         if not self.receipt_verified or self.state != 'ready':

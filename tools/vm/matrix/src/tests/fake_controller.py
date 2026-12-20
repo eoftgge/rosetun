@@ -13,6 +13,9 @@ controller takes the RESET from QMP (`reset`, and `reset-seen` once it has) and
 recovers the agent session on the new boot (`reboot`), as the wait of a job does.
 """
 
+from __future__ import annotations
+
+from collections.abc import Callable
 import hashlib
 import os
 from pathlib import Path
@@ -20,6 +23,7 @@ import socket
 import subprocess
 import sys
 import threading
+from typing import Any
 from unittest.mock import patch
 
 from tools.vm.matrix import lifecycle, orchestrator
@@ -38,13 +42,13 @@ NEW_BOOT = '22345678-1234-4234-8234-123456789abc'
 REAL_POPEN = subprocess.Popen
 
 
-def fake_popen(argv, **kwargs):
+def fake_popen(argv: list[str], **kwargs: Any) -> subprocess.Popen[Any]:
     # The recorded executable stays the interpreter, so the process identity check is the real one.
     # swtpm is told from QEMU by its first argument: QEMU always starts with `-no-user-config`.
     return REAL_POPEN([argv[0], '-I', str(FAKE_SWTPM if argv[1:2] == ['socket'] else FAKE_QEMU), *argv[1:]], **kwargs)
 
 
-def patches():
+def patches() -> list[Any]:
     """What the controller and a later attacher share: the fake QEMU and the stand-in QMP client."""
     return [patch.object(lifecycle, '_host'),
             patch.object(lifecycle.subprocess, 'Popen', fake_popen),
@@ -55,11 +59,11 @@ def patches():
 class Fixture(test_qemu.PreparationTests):
     """The preparation fixture of the offline tests, its files beside the given state directory."""
 
-    def __init__(self, state):
+    def __init__(self, state: str | Path) -> None:
         super().__init__()
         self.root = Path(state).parent
 
-    def setUp(self):
+    def setUp(self) -> None:
         self.base = self.root / 'base image.qcow2'
         self.original = b'not a real disk; executor must be fake'
         self.base.write_bytes(self.original)
@@ -68,11 +72,11 @@ class Fixture(test_qemu.PreparationTests):
                                      'bios-i440fx-v1')
         self.config = QemuConfig('rosetun.matrix.qemu.v1', os.path.realpath(sys.executable), str(self.base),
                                  str(self.base), 'pc-i440fx-9.2', qga=True)
-        self.calls = []
+        self.calls: list[Any] = []
         self.hook = None
 
 
-def steer(command):
+def steer(command: str) -> None:
     """One line to the fake guest's control socket; it answers once the command is done."""
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as stream:
         stream.settimeout(10)
@@ -81,7 +85,7 @@ def steer(command):
         stream.recv(4096)
 
 
-def main(state, phase, reboot=False):
+def main(state: str | Path, phase: str, reboot: bool = False) -> None:
     fixture = Fixture(state)
     fixture.setUp()
     lease = StandLease(state, 'stand').acquire()
@@ -100,7 +104,7 @@ def main(state, phase, reboot=False):
                       initial=True)
     orchestrator.save(run, 'execution-summary.json', summary, initial=True)
 
-    def step(name, operation=lambda: None):
+    def step(name: str, operation: Callable[[], Any] = lambda: None) -> Any:
         orchestrator.mark_step([state_record], name, 'intent')
         if name == phase or (phase == 'preparing' and name == 'prepare'):
             print('READY', run._identity[0], flush=True)
@@ -109,7 +113,7 @@ def main(state, phase, reboot=False):
         orchestrator.mark_step([state_record], name, 'done')
         return value
 
-    def prepare():
+    def prepare() -> None:
         fixture.prepare()
         # The prelaunch check repeats the overlay observation, the third call of the fake.
         fixture.calls = fixture.calls[:2]
@@ -118,7 +122,7 @@ def main(state, phase, reboot=False):
     for item in patches():
         item.start()
 
-    def info(argv, *, timeout, output_limit):
+    def info(argv: list[str], *, timeout: float, output_limit: int) -> Any:
         return fixture.fake(argv, timeout=30, output_limit=output_limit)
 
     vm = step('start', lambda: lifecycle.start(run, timeout=5, executor=info))
@@ -131,7 +135,10 @@ def main(state, phase, reboot=False):
                         session=vm.qga.session_id)
     step('submit', lambda: vm.status())
     if reboot:
-        step('reset', lambda: (steer('guest-reset ' + NEW_BOOT), vm.watch_resets()))
+        def reset() -> None:
+            steer('guest-reset ' + NEW_BOOT)
+            vm.watch_resets()
+        step('reset', reset)
         step('reset-seen')
         step('reboot', lambda: vm.await_rebooted_guest(timeout=30, sleep=lambda seconds: None))
     state_record.deadline('wait_until', 0.5)
@@ -142,7 +149,7 @@ def main(state, phase, reboot=False):
     lease.release()
 
 
-def main_windows(state, phase, reboot=False):
+def main_windows(state: str | Path, phase: str, reboot: bool = False) -> None:
     """A Windows run as `run windows-boot-smoke` walks it, up to PHASE: `preparing`, `start`, `watch` or `end`.
 
     With `reboot` it walks `run windows-reboot-smoke` instead (`boot`, `evidence`, `reboot`, `reset`, `new-boot`,
@@ -153,7 +160,7 @@ def main_windows(state, phase, reboot=False):
     fixture = windows_fixture.WindowsFixture(state)
     fixture.build(Path(state).parent)
     lease = StandLease(state, 'stand').acquire()
-    config = dict(suite='windows-reboot-smoke' if reboot else 'windows-boot-smoke', synthetic=True)
+    config: dict[str, Any] = dict(suite='windows-reboot-smoke' if reboot else 'windows-boot-smoke', synthetic=True)
     if reboot:
         config['smoke'] = dict(agent_wait_seconds=60, reset_wait_seconds=30, reboot_wait_seconds=60,
                                shutdown_wait_seconds=30)
@@ -171,7 +178,7 @@ def main_windows(state, phase, reboot=False):
                       initial=True)
     orchestrator.save(run, 'execution-summary.json', summary, initial=True)
 
-    def step(name, operation=lambda: None):
+    def step(name: str, operation: Callable[[], Any] = lambda: None) -> Any:
         orchestrator.mark_step([state_record], name, 'intent')
         if name == phase or (phase == 'preparing' and name == 'prepare'):
             print('READY', run._identity[0], flush=True)
@@ -180,7 +187,7 @@ def main_windows(state, phase, reboot=False):
         orchestrator.mark_step([state_record], name, 'done')
         return value
 
-    def prepare():
+    def prepare() -> None:
         fixture.prepare()
         fixture.calls = fixture.calls[:2]
 
@@ -188,7 +195,7 @@ def main_windows(state, phase, reboot=False):
     for item in patches():
         item.start()
 
-    def info(argv, *, timeout, output_limit):
+    def info(argv: list[str], *, timeout: float, output_limit: int) -> Any:
         return fixture.fake(argv, timeout=30, output_limit=output_limit)
 
     vm = step('start', lambda: lifecycle.start(run, timeout=5, executor=info))

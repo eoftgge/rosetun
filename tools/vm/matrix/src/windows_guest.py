@@ -14,9 +14,13 @@ more on the stand, which made the observation of a new boot time out while the g
 boot, which only PowerShell gives, is read with the rest of the evidence and must differ after a restart.
 """
 
+from __future__ import annotations
+
+from collections.abc import Sequence
 import base64
 import json
 import re
+from typing import Any
 
 POWERSHELL = 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe'
 SHUTDOWN = 'C:\\Windows\\System32\\shutdown.exe'
@@ -63,7 +67,7 @@ class GuestAnswerError(ValueError):
     pass
 
 
-def arguments(script, limit=SCRIPT_LIMIT):
+def arguments(script: str, limit: int = SCRIPT_LIMIT) -> list[str]:
     """The command line words that run `script` under PowerShell 5.1 and return its answer as UTF-8."""
     if (type(script) is not str or type(limit) is not int or not SCRIPT_LIMIT <= limit <= SCRIPT_LIMIT_MAX
             or not 0 < len(script) <= limit):
@@ -72,7 +76,7 @@ def arguments(script, limit=SCRIPT_LIMIT):
     return ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded]
 
 
-def boot_count(output):
+def boot_count(output: bytes) -> int:
     """The count of boots out of what `reg.exe query` printed, which is ASCII whatever the guest's language."""
     if type(output) is not bytes or len(output) > OUTPUT_LIMIT:
         raise GuestAnswerError('invalid-windows-boot-id')
@@ -86,12 +90,12 @@ def boot_count(output):
     return int(found[0], 16)
 
 
-def boot_id(output):
+def boot_id(output: bytes) -> str:
     """The boot identity from the output of `reg.exe`: `win-` and the count of boots, a name the run state takes."""
     return 'win-%d' % boot_count(output)
 
 
-def _object(text, names, limit=OUTPUT_LIMIT):
+def _object(text: str, names: Sequence[str], limit: int = OUTPUT_LIMIT) -> dict[str, Any]:
     if type(text) is not str or len(text) > limit:
         raise GuestAnswerError('invalid-guest-answer')
     try:
@@ -131,7 +135,7 @@ EVIDENCE_FIELDS = ('caption', 'version', 'build', 'architecture', 'culture', 'se
                    'last_boot', 'boot_counter', 'uptime_ms', 'utf8_probe')
 
 
-def evidence(text):
+def evidence(text: str) -> dict[str, Any]:
     """The guest's answer to `EVIDENCE_SCRIPT`, checked in shape: the readings the run keeps."""
     value = _object(text, EVIDENCE_FIELDS)
     tpm = value['tpm']

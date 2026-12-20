@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from . import VM_ROOT
+from tools.vm.matrix import VM_ROOT
 
 LINUX_ROOT = VM_ROOT / "linux"
 SUITES = {
@@ -62,7 +62,7 @@ def parse_catalog(text: str) -> list[dict[str, Any]]:
         parts = line.split("\t")
         if len(parts) != len(FIELDS) or parts[1] not in ("yes", "no"):
             raise ValueError("malformed catalog row")
-        row = dict(zip(FIELDS, parts))
+        row: dict[str, Any] = dict(zip(FIELDS, parts))
         row["required"] = parts[1] == "yes"
         rows.append(row)
     return validate_snapshot(rows)

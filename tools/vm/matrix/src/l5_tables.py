@@ -5,6 +5,10 @@ send; the guest declares nothing. No L5 run has been through the lab when these 
 from the script alone. Nothing is accepted: the release gate stays false and the security invariants stay unverified.
 """
 
+from __future__ import annotations
+
+from typing import Any
+
 from .lab_protocol import TARGETS
 
 # All 17 scenarios of scenarios-l5.tsv.
@@ -30,16 +34,16 @@ WINDOW_OF = {
     'remove.lockdown': ('upgrade_lockdown', 0),
     'purge.state': None,
 }
-OWN_WINDOW_WHEN_OPENED = {}
+OWN_WINDOW_WHEN_OPENED: dict[Any, Any] = {}
 GROUP_LABELS = tuple(dict.fromkeys(window[0] for window in WINDOW_OF.values() if window))
 WINDOWS_PER_LABEL = dict.fromkeys(GROUP_LABELS, 1)
-WINDOWS_AT_MOST = {}
+WINDOWS_AT_MOST: dict[str, int] = {}
 # Both windows are judged as L3's kill-switch windows: nothing but the tunnel and the lab's infrastructure. The
 # engine's connections to the node are `tunnel`; the prober of `upgrade_ks` makes many of them while dpkg works (two
 # curls a second, one of them through the tunnel), so their number is not fixed anywhere. Its direct curl, the
 # direct requests of the hold and of Lockdown are dropped in the guest and never reach the wire.
-EXPECTED_FLOWS = {}
-WINDOW_ALLOWANCES = {}
+EXPECTED_FLOWS: dict[Any, Any] = {}
+WINDOW_ALLOWANCES: dict[Any, Any] = {}
 # As for L3: the preflight reaches the target directly, the host node and the resolver, the prober and the reconnect
 # reach the target through the node, and the helper's DNS check at connect goes through the DoH target.
 REQUIRED_FIXTURES = ('node', 'https', 'dns', 'doh')

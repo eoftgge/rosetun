@@ -11,7 +11,7 @@ import shutil
 import sys
 from typing import Any
 
-from .. import stand
+from tools.vm import stand
 from .catalog import LINUX_ROOT, SUITES
 from .lab_protocol import CONTROLS
 from .l3_summary import CONTROLS as L3_CONTROLS
@@ -160,7 +160,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             if args.dry_run:
                 result, code = windows_smoke.preflight(config, dry_run=True), 0
             else:
-                run = {'windows-boot-smoke': windows_smoke.run_windows_boot_smoke,
+                runner: Any = {'windows-boot-smoke': windows_smoke.run_windows_boot_smoke,
                        'windows-reboot-smoke': windows_smoke.run_windows_reboot_smoke,
                        'windows-lab-smoke': windows_lab.run_windows_lab_smoke,
                        'windows-list': windows_list_lab.run_windows_list,
@@ -171,7 +171,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                        UPGRADE_SUITE: windows_upgrade.run,
                        PROTOCOLS_SUITE: windows_protocols.run,
                        TWOHOP_SUITE: windows_twohop.run}[args.suite]
-                result = run(config)
+                result = runner(config)
                 code = result['exit_code']
         elif args.command == 'run':
             from .execution import lab_of, load_execution, preflight, suite_of, validate
@@ -191,15 +191,15 @@ def main(argv: Sequence[str] | None = None) -> int:
             else:
                 from . import l3_lab, orchestrator
                 if args.lab:
-                    run = {'linux-proxy': l3_lab.run_linux_proxy_lab, 'linux-l5': l3_lab.run_linux_l5_lab,
-                           'linux-l4': l3_lab.run_linux_l4_lab}.get(args.suite, l3_lab.run_linux_l3_lab)
+                    runner = {'linux-proxy': l3_lab.run_linux_proxy_lab, 'linux-l5': l3_lab.run_linux_l5_lab,
+                              'linux-l4': l3_lab.run_linux_l4_lab}.get(args.suite, l3_lab.run_linux_l3_lab)
                 else:
-                    run = {'linux-l3': orchestrator.run_linux_l3, 'linux-proxy': orchestrator.run_linux_proxy,
-                           'linux-l5': orchestrator.run_linux_l5, 'linux-l4': orchestrator.run_linux_l4,
-                           'linux-reboot-smoke': orchestrator.run_linux_reboot_smoke}.get(
+                    runner = {'linux-l3': orchestrator.run_linux_l3, 'linux-proxy': orchestrator.run_linux_proxy,
+                              'linux-l5': orchestrator.run_linux_l5, 'linux-l4': orchestrator.run_linux_l4,
+                              'linux-reboot-smoke': orchestrator.run_linux_reboot_smoke}.get(
                         args.suite, orchestrator.run_linux_l2)
-                result = run(config, **({'diagnostic': True} if args.diagnostic else {}),
-                             **({'control': args.control} if args.control else {}))
+                result = runner(config, **({'diagnostic': True} if args.diagnostic else {}),
+                                **({'control': args.control} if args.control else {}))
                 code = result['exit_code']
         elif args.command == 'evidence':
             from . import release_evidence

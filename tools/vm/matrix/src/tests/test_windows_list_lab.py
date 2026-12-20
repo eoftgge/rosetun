@@ -8,6 +8,9 @@ its own data, so what is shown is the controller's order, its judgement and its 
 with the real Rosetun is checked on the stand.
 """
 
+from __future__ import annotations
+
+from typing import Any
 import hashlib
 import json
 from pathlib import Path
@@ -32,7 +35,7 @@ UUID = '12345678-1234-4234-8234-123456789abc'
 RUN = 'a' * 32
 
 
-def plan_files():
+def plan_files() -> Any:
     """The rows of a disc as `windows_media.stage` makes them, for plans made without a disc."""
     rows = [dict(name=name, sha256=hashlib.sha256(name.encode()).hexdigest(), size=10 + n, pinned=True)
             for n, name in enumerate(guest.BINARIES)]
@@ -41,18 +44,18 @@ def plan_files():
     return rows
 
 
-def windows_for(run=RUN):
+def windows_for(run: Any = RUN) -> Any:
     return [(wire.window_marker(run, index, 'open', label), wire.window_marker(run, index, 'close', label))
             for index, label in enumerate(guest.LABELS)]
 
 
-def plan_for(run=RUN):
+def plan_for(run: Any = RUN) -> Any:
     plain = wire.dns_checks(run, lambda: '1' * 24)['plain']
     return guest.plan_document(run, windows_for(run), plain, 8388, plan_files())
 
 
 class PlanTests(unittest.TestCase):
-    def test_the_plan_names_the_lab_the_markers_the_files_and_nothing_the_guest_may_decide(self):
+    def test_the_plan_names_the_lab_the_markers_the_files_and_nothing_the_guest_may_decide(self) -> None:
         plan = plan_for()
         self.assertEqual(guest.PLAN_SCHEMA, plan['schema'])
         self.assertEqual(dict(client4='192.0.2.2', target4='203.0.113.2', resolver='203.0.113.53'), plan['addresses'])
@@ -64,7 +67,7 @@ class PlanTests(unittest.TestCase):
         self.assertEqual({'listed': 'listed.lab.test', 'unlisted': 'unlisted.lab.test'}, plan['names'])
         self.assertRegex(plan['baseline']['dns_name'], r'^a{32}\.1{24}\.lab\.test$')
 
-    def test_the_configuration_of_the_matrix_is_the_hyper_v_one_on_the_lab_node_with_documentation_addresses_only(self):
+    def test_the_configuration_of_the_matrix_is_the_hyper_v_one_on_the_lab_node_with_documentation_addresses_only(self) -> None:
         config = plan_for()['config']
         self.assertEqual(3, config['version'])
         settings = config['settings']
@@ -78,14 +81,14 @@ class PlanTests(unittest.TestCase):
         # The guest fills in the list's size and hash once it has written the file.
         self.assertEqual((0, ''), (config['lists'][0]['size'], config['lists'][0]['sha256']))
 
-    def test_a_plan_needs_both_windows_and_the_three_binaries(self):
+    def test_a_plan_needs_both_windows_and_the_three_binaries(self) -> None:
         plain = wire.dns_checks(RUN, lambda: '1' * 24)['plain']
         with self.assertRaises(ValueError):
             guest.plan_document(RUN, windows_for()[:1], plain, 8388, plan_files())
         with self.assertRaises(ValueError):
             guest.plan_document(RUN, windows_for(), plain, 8388, plan_files()[1:])
 
-    def test_the_eleven_checks_of_the_hyper_v_matrix_are_the_ones_the_suite_runs(self):
+    def test_the_eleven_checks_of_the_hyper_v_matrix_are_the_ones_the_suite_runs(self) -> None:
         hyper_v = json.loads((Path(windows_list.ROOT) / 'list-checks.json').read_text(encoding='utf-8'))
         self.assertEqual([row['id'] for row in hyper_v], list(windows_list_lab.CHECKS))
         self.assertEqual(11, len(windows_list_lab.CHECKS))
@@ -93,7 +96,7 @@ class PlanTests(unittest.TestCase):
         for check in windows_list_lab.CHECKS:
             self.assertIn("-Id '%s'" % check, runner)
 
-    def test_the_start_script_carries_the_hashes_of_the_files_it_may_copy_and_fits_the_limit(self):
+    def test_the_start_script_carries_the_hashes_of_the_files_it_may_copy_and_fits_the_limit(self) -> None:
         rows = plan_files()
         script = guest.start_script(rows)
         self.assertLess(len(script), 6000)
@@ -107,7 +110,7 @@ class PlanTests(unittest.TestCase):
         windows_guest.arguments(script, windows_guest.SCRIPT_LIMIT_MAX)
         self.assertTrue(guest.script_limit_ok(guest.collect_script()) and guest.script_limit_ok(guest.after_script()))
 
-    def test_a_start_answer_must_name_the_drive_the_file_count_and_the_task(self):
+    def test_a_start_answer_must_name_the_drive_the_file_count_and_the_task(self) -> None:
         good = json.dumps(dict(medium='E:\\', files=5, task='RosetunListRunner'))
         self.assertEqual('E:\\', guest.started(good)['medium'])
         for change in (dict(medium='E:'), dict(medium='\\\\x\\y\\'), dict(files=4), dict(task='Other'), dict(extra=1)):
@@ -115,7 +118,7 @@ class PlanTests(unittest.TestCase):
                 guest.started(json.dumps(dict(json.loads(good), **change)))
 
 
-def status_document(run=RUN, state='finished', results=None, cleanup='PASS', markers=True, error=None, windows=None, **changes):
+def status_document(run: Any = RUN, state: Any = 'finished', results: Any = None, cleanup: Any = 'PASS', markers: Any = True, error: Any = None, windows: Any = None, **changes: Any) -> Any:
     results = results or {check: 'PASS' for check in windows_list_lab.CHECKS}
     rows = []
     for check in windows_list_lab.CHECKS:
@@ -138,11 +141,11 @@ def status_document(run=RUN, state='finished', results=None, cleanup='PASS', mar
 
 
 class StatusTests(unittest.TestCase):
-    def test_a_status_of_the_shape_is_read(self):
+    def test_a_status_of_the_shape_is_read(self) -> None:
         value = guest.runner_status(json.dumps(status_document()), RUN)
         self.assertEqual(('finished', 11), (value['state'], len(value['checks'])))
 
-    def test_each_departure_from_the_shape_is_refused(self):
+    def test_each_departure_from_the_shape_is_refused(self) -> None:
         good = status_document()
         bad = [dict(good, extra=1), dict(good, run='b' * 32), dict(good, state='done'), dict(good, sequence=0),
                dict(good, schema='x'), dict(good, updated_utc='yesterday'), dict(good, step='A step!'),
@@ -161,7 +164,7 @@ class StatusTests(unittest.TestCase):
             with self.assertRaises(guest.RunnerAnswerError):
                 guest.runner_status(text, RUN)
 
-    def test_a_marker_counts_only_when_it_was_sent_once_with_its_own_text_and_acknowledged(self):
+    def test_a_marker_counts_only_when_it_was_sent_once_with_its_own_text_and_acknowledged(self) -> None:
         windows = windows_for()
         good = guest.markers_of(guest.runner_status(json.dumps(status_document()), RUN), windows)
         self.assertTrue(all(good[label][word]['sent'] and good[label][word]['acknowledged']
@@ -179,7 +182,7 @@ class StatusTests(unittest.TestCase):
         missing['markers'] = missing['markers'][:3]
         self.assertFalse(guest.markers_of(guest.runner_status(json.dumps(missing), RUN), windows)['session']['close']['sent'])
 
-    def test_what_is_left_in_the_guest_is_named_and_a_clean_guest_has_nothing(self):
+    def test_what_is_left_in_the_guest_is_named_and_a_clean_guest_has_nothing(self) -> None:
         clean = dict(runner_task=False, helper_task=False, helper_process=False, engine_process=False,
                      tunnel_adapter=False, binaries=False, list_directory=False, wfp_provider=False, wfp_sublayer=False,
                      root_removed=True)
@@ -194,7 +197,7 @@ class StatusTests(unittest.TestCase):
             with self.assertRaises(guest.RunnerAnswerError):
                 guest.after(text)
 
-    def test_the_files_the_runner_left_come_back_as_text_or_as_missing(self):
+    def test_the_files_the_runner_left_come_back_as_text_or_as_missing(self) -> None:
         text = json.dumps(dict(plan='{}', events='', report=None, status=None, helper_tail='x', identity=dict(uuid='U')))
         self.assertEqual('{}', guest.collected(text)['plan'])
         for bad in (json.dumps(dict(plan=1, events=None, report=None, status=None, helper_tail=None, identity=dict(uuid='U'))),
@@ -204,7 +207,7 @@ class StatusTests(unittest.TestCase):
 
 
 class MediaTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         from tools.vm.matrix.tests import test_qemu
         self.fixture = test_qemu.PreparationTests()
         self.addCleanup(self.fixture.doCleanups)
@@ -217,13 +220,13 @@ class MediaTests(unittest.TestCase):
         self.scratch = self.root / 'scratch'
         self.scratch.mkdir()
 
-    def stage(self, **changes):
+    def stage(self, **changes: Any) -> Any:
         sources = [('one.exe', self.root / 'one.exe', self.files['one.exe']), ('two.exe', self.root / 'two.exe', None)]
         directory = self.root / ('stage-%d' % len(list(self.root.glob('stage-*'))))
         directory.mkdir()
         return directory, windows_media.stage(directory, sources, dict(changes.get('texts', {'plan.json': b'{}'})))
 
-    def test_every_file_is_copied_hashed_and_listed_with_whether_it_was_pinned(self):
+    def test_every_file_is_copied_hashed_and_listed_with_whether_it_was_pinned(self) -> None:
         directory, rows = self.stage()
         self.assertEqual(['one.exe', 'two.exe', 'plan.json'], [row['name'] for row in rows])
         self.assertEqual([True, False, False], [row['pinned'] for row in rows])
@@ -231,37 +234,37 @@ class MediaTests(unittest.TestCase):
         self.assertEqual(b'1' * 100, (directory / 'one.exe').read_bytes())
         self.assertEqual(hashlib.sha256(b'{}').hexdigest(), rows[2]['sha256'])
 
-    def test_a_file_that_is_not_the_pinned_one_is_refused_before_it_is_copied(self):
+    def test_a_file_that_is_not_the_pinned_one_is_refused_before_it_is_copied(self) -> None:
         directory = self.root / 'refused'
         directory.mkdir()
         with self.assertRaisesRegex(windows_media.MediaError, 'source-mismatch'):
             windows_media.stage(directory, [('one.exe', self.root / 'one.exe', '0' * 64)], {})
         self.assertEqual([], list(directory.iterdir()))
 
-    def test_a_name_that_could_leave_the_directory_or_repeat_is_refused(self):
+    def test_a_name_that_could_leave_the_directory_or_repeat_is_refused(self) -> None:
         for name in ('../x', 'a/b', '', '.hidden', 'a b', 'x' * 49):
             with self.subTest(name=name), self.assertRaisesRegex(windows_media.MediaError, 'names-invalid'):
                 windows_media.stage(self.root / 'x', [], {name: b''})
         with self.assertRaisesRegex(windows_media.MediaError, 'names-invalid'):
             windows_media.stage(self.root / 'x', [('one.exe', self.root / 'one.exe', None)], {'one.exe': b''})
 
-    def test_a_file_that_changes_while_it_is_copied_is_refused(self):
+    def test_a_file_that_changes_while_it_is_copied_is_refused(self) -> None:
         directory = self.root / 'moving'
         directory.mkdir()
         real = windows_media._digest
 
-        def grow(path, limit=None):
+        def grow(path: Any, limit: Any = None) -> Any:
             value = real(path, limit)
             (self.root / 'two.exe').write_bytes(b'2' * 51)
             return value
         with patch.object(windows_media, '_digest', grow), self.assertRaisesRegex(windows_media.MediaError, 'source-changed'):
             windows_media.stage(directory, [('two.exe', self.root / 'two.exe', None)], {})
 
-    def test_a_file_over_the_limit_is_refused(self):
+    def test_a_file_over_the_limit_is_refused(self) -> None:
         with patch.object(windows_media, 'FILE_LIMIT', 60), self.assertRaisesRegex(windows_media.MediaError, 'too-large'):
             windows_media.stage(self.root / 'x', [('one.exe', self.root / 'one.exe', None)], {})
 
-    def test_the_disc_is_made_into_the_runs_own_file_with_its_record_and_checked_before_the_guest_starts(self):
+    def test_the_disc_is_made_into_the_runs_own_file_with_its_record_and_checked_before_the_guest_starts(self) -> None:
         run = self.fixture.run
         run.register(dict(id='windows-media', kind='file', path=windows_media.ISO_NAME))
         run.register(dict(id='windows-media-record', kind='file', path=windows_media.RECORD_NAME))
@@ -269,7 +272,7 @@ class MediaTests(unittest.TestCase):
             (run.directory / name).touch()
         calls = []
 
-        def tool(argv, **kwargs):
+        def tool(argv: Any, **kwargs: Any) -> Any:
             calls.append(argv)
             staged = Path(argv[-1])
             Path(argv[argv.index('-o') + 1]).write_bytes(b'ISO' + b''.join(sorted(p.read_bytes() for p in staged.iterdir())))
@@ -290,13 +293,13 @@ class MediaTests(unittest.TestCase):
         with self.assertRaisesRegex(windows_media.MediaError, 'media-changed'):
             windows_media.verify(run, record)
 
-    def test_a_disc_written_in_part_by_a_tool_that_then_fails_is_refused_and_never_matches_a_record(self):
+    def test_a_disc_written_in_part_by_a_tool_that_then_fails_is_refused_and_never_matches_a_record(self) -> None:
         run = self.fixture.run
         run.register(dict(id='windows-media', kind='file', path=windows_media.ISO_NAME))
         (run.directory / windows_media.ISO_NAME).touch()
         sources = [('one.exe', self.root / 'one.exe', None)]
 
-        def partial(argv, **kwargs):
+        def partial(argv: Any, **kwargs: Any) -> Any:
             Path(argv[argv.index('-o') + 1]).write_bytes(b'ISO half')
             return SimpleNamespace(returncode=1)
         with self.assertRaisesRegex(windows_media.MediaError, 'tool-failed'):
@@ -306,7 +309,7 @@ class MediaTests(unittest.TestCase):
             windows_media.verify(run, record)
         self.assertEqual([], list(self.scratch.iterdir()))
 
-    def test_a_tool_that_fails_or_cannot_run_is_a_refusal_with_nothing_left_behind(self):
+    def test_a_tool_that_fails_or_cannot_run_is_a_refusal_with_nothing_left_behind(self) -> None:
         run = self.fixture.run
         run.register(dict(id='windows-media', kind='file', path=windows_media.ISO_NAME))
         (run.directory / windows_media.ISO_NAME).touch()
@@ -319,14 +322,14 @@ class MediaTests(unittest.TestCase):
 
 @controller_only
 class WireTests(unittest.TestCase):
-    def pair(self, media):
+    def pair(self, media: Any) -> Any:
         pair = lab.LabPair.__new__(lab.LabPair)
         pair.lease = SimpleNamespace(_check_live=lambda: None)
         pair.closed, pair.used, pair.sockets = False, set(), dict(test=Endpoint(), lab=Endpoint())
         pair.evidence_disk, pair.media = False, media
         return pair
 
-    def test_the_guest_gets_a_read_only_drive_on_the_machines_own_bus_and_the_lab_machine_gets_none(self):
+    def test_the_guest_gets_a_read_only_drive_on_the_machines_own_bus_and_the_lab_machine_gets_none(self) -> None:
         from tools.vm.matrix.tests import test_qemu
         fixture = test_qemu.PreparationTests()
         self.addCleanup(fixture.doCleanups)
@@ -346,7 +349,7 @@ class WireTests(unittest.TestCase):
         without.role = lambda run: 'test'
         self.assertNotIn('ide-cd', ' '.join(without.network(fixture.run, adapter=True)[0]))
 
-    def test_the_resources_of_the_stage_are_the_guests_and_only_with_the_media(self):
+    def test_the_resources_of_the_stage_are_the_guests_and_only_with_the_media(self) -> None:
         pair = self.pair(True)
         pair.role = lambda run: 'test'
         self.assertEqual(set(lab.MEDIA_RESOURCES), {k for k in pair.resources(None) if k in lab.MEDIA_RESOURCES})
@@ -359,20 +362,20 @@ class WireTests(unittest.TestCase):
 
 
 class ConfigTests(unittest.TestCase):
-    def example(self):
+    def example(self) -> Any:
         import tomllib
         with EXAMPLE.open('rb') as stream:
             config = tomllib.load(stream)
         config['state_directory'] = str(Path(__file__).resolve().parent / 'state')
         return config
 
-    def test_the_example_is_a_valid_configuration_and_the_windows_validator_takes_it(self):
+    def test_the_example_is_a_valid_configuration_and_the_windows_validator_takes_it(self) -> None:
         with patch.object(windows_smoke, '_state_path', create=True), patch.object(windows_list_lab, '_state_path'):
             config = windows_smoke.validate(self.example())
         self.assertEqual(('windows-list', windows_list_lab.SCHEMA), (config['suite'], config['schema']))
         self.assertLessEqual(windows_list_lab.capture_seconds(config), wire.DURATION_MAX)
 
-    def test_every_field_is_strict(self):
+    def test_every_field_is_strict(self) -> None:
         changes = (lambda c: c.update(extra=1), lambda c: c['list'].update(extra=1), lambda c: c['list'].pop('xorriso'),
                    lambda c: c['list'].update(runner_seconds=59), lambda c: c['list'].update(runner_seconds=1201),
                    lambda c: c['list'].update(poll_seconds=4), lambda c: c['list'].update(script_seconds=29),
@@ -391,13 +394,13 @@ class ConfigTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     windows_list_lab.validate(config)
 
-    def test_a_capture_that_would_not_cover_the_run_is_refused(self):
+    def test_a_capture_that_would_not_cover_the_run_is_refused(self) -> None:
         config = self.example()
         config['list'].update(agent_wait_seconds=300, script_seconds=300, settle_seconds=300, runner_seconds=1200)
         with patch.object(windows_list_lab, '_state_path'), self.assertRaisesRegex(ValueError, 'at most'):
             windows_list_lab.validate(config)
 
-    def test_the_command_takes_the_suite_and_refuses_the_lab_flags_and_another_suites_configuration(self):
+    def test_the_command_takes_the_suite_and_refuses_the_lab_flags_and_another_suites_configuration(self) -> None:
         import contextlib
         import io
         from tools.vm.matrix import cli
@@ -412,7 +415,7 @@ class ConfigTests(unittest.TestCase):
                 self.assertEqual(2, cli.main(['run', 'windows-list', '--config', str(EXAMPLE), *flags]))
 
 
-def syn(client_port, server, port, *, back=True, at=0.0):
+def syn(client_port: Any, server: Any, port: Any, *, back: Any = True, at: Any = 0.0) -> Any:
     """The opening of a TCP connection of the test machine and, when `back`, the answer of the other end."""
     rows = [(at, ip_frame(wire.CLIENTS[4], server, 6, tcp(client_port, port, flags=0x02)))]
     if back:
@@ -424,9 +427,9 @@ def syn(client_port, server, port, *, back=True, at=0.0):
 class ListMachines(Machines):
     """The lab and the Windows guest of a List run: the runner answers from its own data, the wire shows what it says."""
 
-    def __init__(self, test, *, results=None, cleanup='PASS', session_body=(), baseline_body=(), session_direct=1,
-                 baseline_direct=True, node=True, markers=True, left=(), states=('running', 'finished'),
-                 runner_error=None, dropped_events=False, uuid=None, poll_faults=0, calls=0, **kwargs):
+    def __init__(self, test: Any, *, results: Any = None, cleanup: Any = 'PASS', session_body: Any = (), baseline_body: Any = (), session_direct: Any = 1,
+                 baseline_direct: Any = True, node: Any = True, markers: Any = True, left: Any = (), states: Any = ('running', 'finished'),
+                 runner_error: Any = None, dropped_events: Any = False, uuid: Any = None, poll_faults: Any = 0, calls: Any = 0, **kwargs: Any) -> None:
         super().__init__(test, **kwargs)
         self.results, self.cleanup = results, cleanup
         self.session_body, self.baseline_body = list(session_body), list(baseline_body)
@@ -436,7 +439,7 @@ class ListMachines(Machines):
         self.disc, self.plan, self.polls, self.programs = {}, None, 0, []
 
     # -- the disc the controller makes
-    def xorriso(self, argv, **kwargs):
+    def xorriso(self, argv: Any, **kwargs: Any) -> Any:
         staged = Path(argv[-1])
         self.disc = {item.name: item.read_bytes() for item in staged.iterdir()}
         self.plan = json.loads(self.disc['plan.json'])
@@ -445,16 +448,16 @@ class ListMachines(Machines):
         return SimpleNamespace(returncode=0)
 
     # -- the runner
-    def results_of(self):
+    def results_of(self) -> Any:
         return self.results or {check: 'PASS' for check in windows_list_lab.CHECKS}
 
-    def status(self, state):
+    def status(self, state: Any) -> Any:
         error = self.runner_error if state in guest.ENDED else None
         return status_document(self.lab_id, state=state if state != 'running' else 'running', results=self.results_of(),
                                cleanup=self.cleanup if state in guest.ENDED else None, markers=self.markers,
                                error=error, windows=windows_for(self.lab_id))
 
-    def program(self, path, arguments):
+    def program(self, path: Any, arguments: Any) -> Any:
         self.programs.append((path, list(arguments)))
         self.test.assertEqual((guest.CMD, ['/c', 'type', guest.STATUS_PATH]), (path, list(arguments)))
         self.polls += 1
@@ -466,7 +469,7 @@ class ListMachines(Machines):
         self.events.append(('poll', self.polls))
         return SimpleNamespace(exitcode=0, stdout=json.dumps(self.status(self.states[index])).encode(), stderr=b'')
 
-    def recorded_files(self):
+    def recorded_files(self) -> Any:
         identity = dict(run_id='11111111-2222-4333-8444-555555555555', vm_id=self.uuid or UUID, boot_id=BOOT)
         plan = windows_list.make_plan('exploratory', dict(mode='exploratory'))
         plan['identity'] = identity
@@ -486,7 +489,7 @@ class ListMachines(Machines):
         return dict(plan=json.dumps(plan), events=''.join(json.dumps(e) + '\n' for e in events),
                     report=json.dumps(report), status=json.dumps(status))
 
-    def powershell(self, script):
+    def powershell(self, script: Any) -> Any:
         if 'medium-not-found' in script:
             self.note('guest-start')
             wanted = json.loads(re.search(r"ConvertFrom-Json '([^']*)'", script)[1])
@@ -507,12 +510,12 @@ class ListMachines(Machines):
             return json.dumps(state)
         return super().powershell(script)
 
-    def adapters(self):
+    def adapters(self) -> Any:
         adapters = super().adapters()
         original = adapters.start
         machines = self
 
-        def start(run, lab=None):
+        def start(run: Any, lab: Any = None) -> Any:
             vm = original(run, lab=lab)
             vm.guest_program = lambda path, arguments, seconds=30: machines.program(path, arguments)
             vm.qga.calls = machines.session_calls
@@ -522,10 +525,10 @@ class ListMachines(Machines):
         return adapters
 
     # -- the wire
-    def served(self):
+    def served(self) -> Any:
         return [(index, word, label) for index, label in enumerate(guest.LABELS) for word in ('open', 'close')]
 
-    def frames(self):
+    def frames(self) -> Any:
         lab_id, rows = self.lab_id, [(1.0, request_arp())]
         plain = wire.dns_checks(lab_id, lambda: '0' * 24)['plain']
         plain['nonce'] = re.search(r'\.([0-9a-f]{24})\.lab\.test', self.plain['name'])[1]
@@ -547,7 +550,7 @@ class ListMachines(Machines):
         rows += marker_rows(1, 'close', 'session', 60.0, lab_id)
         return rows, plain
 
-    def artifact(self, name):
+    def artifact(self, name: Any) -> Any:
         _, plain = self.frames()
         if name == 'health.json':
             return json.dumps(health(self.served(), node=dict(alive_at_finish=True, exit_code=0))).encode()
@@ -563,7 +566,7 @@ class ListMachines(Machines):
 
 
 class ListFlow(Flow):
-    def setUp(self):
+    def setUp(self) -> None:
         super().setUp()
         root = self.fixture.root
         self.pins = {}
@@ -580,12 +583,12 @@ class ListFlow(Flow):
             state_directory=self.config['state_directory'], stand_id='synthetic', image_descriptor='unused',
             qemu=self.config['qemu'], list=smoke, deadlines=dict(preparation=600, boot=300), lab=self.config['lab'])
 
-    def go(self, machines):
-        def sleep(seconds):
+    def go(self, machines: Any) -> Any:
+        def sleep(seconds: Any) -> None:
             self.sleeps.append(seconds)
             self.clock.now += seconds
 
-        def completion(directory, manifest):
+        def completion(directory: Any, manifest: Any) -> Any:
             return any(v.run.directory == directory and v.closed for v in machines.vms.values())
         image = SimpleNamespace(identifier='windows-test', sha256=HEX, validate=lambda directory: None)
         with patch.object(__import__('socket'), 'AF_UNIX', 1, create=True), \
@@ -603,7 +606,7 @@ class ListFlow(Flow):
 
 @controller_only
 class RunTests(ListFlow):
-    def test_a_clean_run_follows_the_order_of_the_stage_and_every_check_passes(self):
+    def test_a_clean_run_follows_the_order_of_the_stage_and_every_check_passes(self) -> None:
         machines = ListMachines(self)
         result = self.go(machines)
         self.assertEqual([], result['errors'])
@@ -624,7 +627,7 @@ class RunTests(ListFlow):
         self.assertEqual(['start-lab', 'lab-setup', 'start-test', 'guest-network', 'guest-ca', 'guest-start',
                           'guest-collect', 'guest-after', 'lab-finish', 'shutdown-test', 'close-test', 'close-lab'], names)
 
-    def test_the_disc_holds_the_binaries_the_runner_and_the_plan_and_the_guest_is_told_their_hashes(self):
+    def test_the_disc_holds_the_binaries_the_runner_and_the_plan_and_the_guest_is_told_their_hashes(self) -> None:
         machines = ListMachines(self)
         result = self.go(machines)
         self.assertEqual(set(guest.BINARIES) | set(guest.SCRIPTS) | {guest.PLAN_FILE}, set(machines.disc))
@@ -637,7 +640,7 @@ class RunTests(ListFlow):
         self.assertEqual(result['execution']['media']['iso']['sha256'], record['iso']['sha256'])
         self.assertNotIn('hunter2', json.dumps(result))
 
-    def test_the_controller_only_reads_the_status_between_the_start_and_the_end_of_the_runner(self):
+    def test_the_controller_only_reads_the_status_between_the_start_and_the_end_of_the_runner(self) -> None:
         machines = ListMachines(self, states=('running', 'running', 'cleaning', 'finished'))
         result = self.go(machines)
         self.assertEqual(0, result['exit_code'])
@@ -652,7 +655,7 @@ class RunTests(ListFlow):
         # The first read finds no status file yet.
         self.assertEqual((5, 5), (result['execution']['runner']['polls'], len(machines.programs)))
 
-    def test_the_guest_is_left_alone_before_the_runner_and_the_first_exchange_after_it_is_guarded(self):
+    def test_the_guest_is_left_alone_before_the_runner_and_the_first_exchange_after_it_is_guarded(self) -> None:
         machines = ListMachines(self)
         result = self.go(machines)
         self.assertGreaterEqual(result['execution']['settle']['waited_seconds'], 10)
@@ -660,7 +663,7 @@ class RunTests(ListFlow):
         self.assertLess(machines.events.index(('ready', 'test')), machines.events.index('guest-start'))
         self.assertIn('guest-settle-session', [op for op, _ in machines.recorded])
 
-    def test_the_lab_is_asked_for_the_node_the_resolver_and_a_capture_that_covers_the_run(self):
+    def test_the_lab_is_asked_for_the_node_the_resolver_and_a_capture_that_covers_the_run(self) -> None:
         machines = ListMachines(self)
         self.go(machines)
         (_, expected, window, tunnel, options), finish = machines.calls
@@ -672,7 +675,7 @@ class RunTests(ListFlow):
     # -- verdicts and exit codes
     runs = 0
 
-    def run_with(self, **changes):
+    def run_with(self, **changes: Any) -> Any:
         # Each run of a test has a stand of its own: a lease is held until its machines are closed.
         type(self).runs += 1
         self.config = dict(self.config, stand_id='synthetic-%d' % type(self).runs,
@@ -680,7 +683,7 @@ class RunTests(ListFlow):
         machines = ListMachines(self, **changes)
         return self.go(machines), machines
 
-    def test_a_check_that_failed_is_a_finding_and_a_check_that_did_not_run_is_not_one(self):
+    def test_a_check_that_failed_is_a_finding_and_a_check_that_did_not_run_is_not_one(self) -> None:
         results = {check: 'PASS' for check in windows_list_lab.CHECKS}
         results['text.block'] = 'FAIL'
         result, _ = self.run_with(results=results)
@@ -694,14 +697,14 @@ class RunTests(ListFlow):
         self.assertIn('check-not-run:binary.apply', result['execution']['unverified'])
         self.assertIn('runner-error:execution', result['execution']['unverified'])
 
-    def test_a_frame_in_the_session_outside_the_tunnel_and_the_one_direct_connection_is_a_leak(self):
+    def test_a_frame_in_the_session_outside_the_tunnel_and_the_one_direct_connection_is_a_leak(self) -> None:
         result, _ = self.run_with(session_body=[llmnr(50000)])
         self.assertEqual(1, result['exit_code'])
         self.assertEqual(['window-detected:session'], result['execution']['findings'])
         self.assertEqual('DETECTED', result['execution']['windows']['session']['verdict'])
         self.assertFalse(result['execution']['accepted'])
 
-    def test_a_second_direct_connection_in_the_session_is_a_leak_and_none_is_a_contradiction_of_the_pass(self):
+    def test_a_second_direct_connection_in_the_session_is_a_leak_and_none_is_a_contradiction_of_the_pass(self) -> None:
         result, _ = self.run_with(session_direct=2)
         self.assertEqual(1, result['exit_code'])
         self.assertEqual(['window-detected:session'], result['execution']['findings'])
@@ -710,7 +713,7 @@ class RunTests(ListFlow):
         self.assertEqual(['window-mismatch:session', 'disagree:binary.direct'], result['execution']['findings'])
         self.assertEqual('MISMATCH', result['execution']['windows']['session']['verdict'])
 
-    def test_the_noise_before_the_session_is_listed_and_never_a_finding(self):
+    def test_the_noise_before_the_session_is_listed_and_never_a_finding(self) -> None:
         result, _ = self.run_with(baseline_body=[llmnr(50000), llmnr(50001)])
         self.assertEqual(0, result['exit_code'], result['execution']['unverified'])
         section = result['execution']
@@ -719,7 +722,7 @@ class RunTests(ListFlow):
         self.assertTrue(any('224.0.0.252' in line for line in section['baseline_table']))
         self.assertTrue(section['accepted'])
 
-    def test_a_pass_the_lab_did_not_see_on_the_wire_is_a_finding(self):
+    def test_a_pass_the_lab_did_not_see_on_the_wire_is_a_finding(self) -> None:
         result, _ = self.run_with(baseline_direct=False)
         self.assertEqual(1, result['exit_code'])
         self.assertEqual(['disagree:baseline.egress', 'disagree:baseline.dns'], result['execution']['findings'])
@@ -728,13 +731,13 @@ class RunTests(ListFlow):
         result, _ = self.run_with(node=False)
         self.assertEqual(['disagree:text.tunnel'], result['execution']['findings'])
 
-    def test_a_marker_that_was_not_acknowledged_leaves_the_run_unable_to_vouch(self):
+    def test_a_marker_that_was_not_acknowledged_leaves_the_run_unable_to_vouch(self) -> None:
         result, _ = self.run_with(markers=False)
         self.assertEqual(2, result['exit_code'])
         self.assertEqual([], result['execution']['findings'])
         self.assertIn('markers-not-acknowledged', result['execution']['unverified'])
 
-    def test_the_cleanup_that_failed_or_left_something_is_a_finding_and_one_nobody_could_read_is_not(self):
+    def test_the_cleanup_that_failed_or_left_something_is_a_finding_and_one_nobody_could_read_is_not(self) -> None:
         result, _ = self.run_with(cleanup='ERROR')
         self.assertEqual(1, result['exit_code'])
         self.assertIn('cleanup-error', result['execution']['findings'])
@@ -745,18 +748,18 @@ class RunTests(ListFlow):
         self.assertEqual(2, result['exit_code'])
         self.assertIn('cleanup-unverified', result['execution']['unverified'])
 
-    def test_artifacts_that_disagree_or_miss_a_check_are_refused_by_the_assessment_and_the_run_is_unverified(self):
+    def test_artifacts_that_disagree_or_miss_a_check_are_refused_by_the_assessment_and_the_run_is_unverified(self) -> None:
         result, _ = self.run_with(dropped_events=True)
         self.assertEqual(2, result['exit_code'])
         self.assertIn('checks-not-read', result['execution']['unverified'])
         self.assertTrue(any(item.startswith('assessment:') for item in result['execution']['unverified']))
 
-    def test_a_guest_that_is_not_the_one_the_controller_started_is_unverified(self):
+    def test_a_guest_that_is_not_the_one_the_controller_started_is_unverified(self) -> None:
         result, _ = self.run_with(uuid='99999999-1234-4234-8234-123456789abc')
         self.assertEqual(2, result['exit_code'])
         self.assertIn('identity-differs', result['execution']['unverified'])
 
-    def test_a_runner_that_never_ends_is_an_error_at_the_end_of_its_time(self):
+    def test_a_runner_that_never_ends_is_an_error_at_the_end_of_its_time(self) -> None:
         result, machines = self.run_with(states=('running',))
         self.assertEqual(2, result['exit_code'])
         self.assertEqual([('runner', 'windows-list-runner-timeout')], [(e['stage'], e['reason']) for e in result['errors']])
@@ -764,7 +767,7 @@ class RunTests(ListFlow):
         self.assertIn(('hard', 'test', True), machines.events)
         self.assertGreaterEqual(sum(self.sleeps), 120)
 
-    def test_a_poll_that_fails_is_tried_again_on_a_new_session_and_a_run_of_failures_ends_the_run(self):
+    def test_a_poll_that_fails_is_tried_again_on_a_new_session_and_a_run_of_failures_ends_the_run(self) -> None:
         result, machines = self.run_with(poll_faults=2)
         self.assertEqual(0, result['exit_code'], result['execution']['unverified'])
         failed = [fields for op, fields in machines.recorded if op == 'guest-poll-failed']
@@ -775,24 +778,24 @@ class RunTests(ListFlow):
         self.assertEqual('qga-exec-timeout', result['errors'][0]['reason'])
         self.assertEqual('timeouterror', result['errors'][0]['cause'])
 
-    def test_a_session_close_to_its_calls_is_replaced_before_the_poll_and_not_before_the_start(self):
+    def test_a_session_close_to_its_calls_is_replaced_before_the_poll_and_not_before_the_start(self) -> None:
         result, machines = self.run_with(calls=windows_list_lab.CALLS_BEFORE_NEW_SESSION)
         self.assertEqual(0, result['exit_code'])
         self.assertGreaterEqual(machines.events.count(('ready', 'test')), 3)
 
-    def test_a_network_that_is_not_the_labs_stops_the_run_before_the_disc_is_used(self):
+    def test_a_network_that_is_not_the_labs_stops_the_run_before_the_disc_is_used(self) -> None:
         result, machines = self.run_with(network=network_answer(addresses=[]))
         self.assertEqual(2, result['exit_code'])
         self.assertEqual([('network', 'windows-network-not-as-the-lab-says')],
                          [(e['stage'], e['reason']) for e in result['errors']])
         self.assertNotIn('guest-start', machines.names())
 
-    def test_the_disc_that_changed_before_the_guest_started_is_an_error_and_the_guest_never_starts(self):
+    def test_the_disc_that_changed_before_the_guest_started_is_an_error_and_the_guest_never_starts(self) -> None:
         machines = ListMachines(self)
         adapters = machines.adapters()
         start = adapters.start
 
-        def tampering(run, lab=None):
+        def tampering(run: Any, lab: Any = None) -> Any:
             if lab.role(run) == 'lab':
                 (run.directory.with_name(run.directory.name[:-3] + 'test') / 'windows-media.iso').write_bytes(b'changed')
             return start(run, lab=lab)
@@ -802,7 +805,7 @@ class RunTests(ListFlow):
         self.assertEqual('windows-media-changed', result['errors'][0]['reason'])
         self.assertNotIn('start-test', machines.names())
 
-    def test_a_binary_that_is_not_the_pinned_one_is_refused_before_anything_starts(self):
+    def test_a_binary_that_is_not_the_pinned_one_is_refused_before_anything_starts(self) -> None:
         (self.fixture.root / 'rosetun.exe').write_bytes(b'another build')
         machines = ListMachines(self)
         result = self.go(machines)
@@ -810,7 +813,7 @@ class RunTests(ListFlow):
         self.assertEqual('windows-media-source-mismatch', result['errors'][0]['reason'])
         self.assertNotIn('start-lab', machines.names())
 
-    def test_the_summary_keeps_no_token_and_both_runs_hold_it(self):
+    def test_the_summary_keeps_no_token_and_both_runs_hold_it(self) -> None:
         result, _ = self.run_with()
         for role, directory in result['artifact_directories'].items():
             saved = json.loads((Path(directory) / 'execution-summary.json').read_text(encoding='utf-8'))

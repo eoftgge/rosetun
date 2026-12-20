@@ -1,10 +1,17 @@
 """Journal/report agreement shared by the Windows List and Proxy producers."""
+from __future__ import annotations
+
+from collections.abc import Sequence
 import json
 from pathlib import Path
+from typing import Any
+
 from .catalog import digest
 from .report import ASSESSMENT_SCHEMA, read_json, _unique_object, _invalid_constant
 
-def assess(report, status, events, plan, event_problems=(), *, adapter, expected_end_boot_id=None):
+def assess(report: Any, status: Any, events: Sequence[Any], plan: dict[str, Any],
+           event_problems: Sequence[str] = (), *, adapter: Any,
+           expected_end_boot_id: str | None = None) -> dict[str, Any]:
     adapter.validate_plan(plan)
     PREFIX = adapter.PREFIX
     proxy = plan["suite"] == "windows-proxy"
@@ -140,7 +147,8 @@ def assess(report, status, events, plan, event_problems=(), *, adapter, expected
     return assessment
 
 
-def assess_files(report_path, plan_path, *, adapter, expected_end_boot_id=None):
+def assess_files(report_path: str | Path, plan_path: str | Path, *, adapter: Any,
+                 expected_end_boot_id: str | None = None) -> dict[str, Any]:
     plan, plan_hash = read_json(plan_path)
     try:
         adapter.validate_plan(plan)
@@ -163,13 +171,13 @@ def assess_files(report_path, plan_path, *, adapter, expected_end_boot_id=None):
     except (OSError, UnicodeError):
         events_hash = None
         problems.append('unreadable event stream')
-    def optional(path):
+    def optional(path: Path) -> tuple[Any, str | None]:
         try:
             return read_json(path)
         except (OSError, ValueError):
             problems.append('unreadable artifact')
             return None, None
-    report, report_hash = optional(report_path)
+    report, report_hash = optional(Path(report_path))
     status, status_hash = optional(directory / 'status.json')
     if expected_end_boot_id is not None:
         result = adapter.assess(report, status, events, plan, problems, expected_end_boot_id=expected_end_boot_id)

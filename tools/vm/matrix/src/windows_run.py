@@ -7,11 +7,15 @@ starts from copies of the firmware variables and of the TPM state of the image, 
 directory, so that the image is never written and every run begins from the same state.
 """
 
+from __future__ import annotations
+
+from collections.abc import Callable
 import hashlib
 import json
 import os
 from pathlib import Path
 import stat
+from typing import Any
 
 from .images import FIRMWARE_LIMIT, sha256_of
 from .resources import resource_path
@@ -29,7 +33,7 @@ TPM_ID = 'windows-tpm-'
 JOURNAL_MARGIN = 4
 
 
-def run_files(facts):
+def run_files(facts: dict[str, Any]) -> list[tuple[str, str]]:
     """The files a run holds copies of: (resource id, path relative to the run directory), in a fixed order."""
     files = [(VARS_ID, RUN_VARS)]
     files += [(TPM_ID + str(index), TPM_DIRECTORY + '/' + name)
@@ -37,14 +41,14 @@ def run_files(facts):
     return files
 
 
-def expected_digests(facts):
+def expected_digests(facts: dict[str, Any]) -> dict[str, str]:
     """The SHA-256 each copy must have until the guest has run: that of the image's own file."""
     digests = {RUN_VARS: facts['vars'][1]}
     digests.update({TPM_DIRECTORY + '/' + name: digest for name, digest in facts['tpm_files'].items()})
     return digests
 
 
-def swtpm_argv(config, run_directory):
+def swtpm_argv(config: Any, run_directory: str | Path) -> list[str]:
     """`--terminate` makes swtpm end when QEMU closes its control connection, so no TPM outlives a run.
 
     The socket is the owner's alone: swtpm gives its control socket mode 0660 whatever the umask says, and the
@@ -56,7 +60,7 @@ def swtpm_argv(config, run_directory):
             '--log', f'file={directory}/{SWTPM_LOG},level=1']
 
 
-def check(config, image):
+def check(config: Any, image: Any) -> None:
     """The configuration must name what the image was built with: any other firmware or machine is refused."""
     facts = image.facts()
     if (config.machine != facts['machine'] or config.bios != facts['code'][0]
@@ -65,7 +69,7 @@ def check(config, image):
         raise ValueError('windows-configuration-image-mismatch')
 
 
-def launch(config, image, overlay, vm_uuid):
+def launch(config: Any, image: Any, overlay: Path, vm_uuid: str) -> tuple[list[str], dict[str, Any]]:
     """The QEMU argv (without the monitor, the agent channel and `-S`, which `lifecycle.start` adds) and the
     record of the run's own files and of the swtpm command; the run directory is the overlay's."""
     facts = image.facts()
@@ -111,7 +115,7 @@ def launch(config, image, overlay, vm_uuid):
 WIRE_BACKEND = 'labwire'
 
 
-def join_wire(argv, mac, wire_id='test-wire'):
+def join_wire(argv: list[str], mac: str, wire_id: str = 'test-wire') -> list[str]:
     """`argv` with the image's network adapter attached to the lab's wire backend.
 
     The adapter is the one the launch profile names, with the image's MAC; it is never added a second time, because
@@ -128,7 +132,7 @@ def join_wire(argv, mac, wire_id='test-wire'):
     return [item + ',netdev=' + WIRE_BACKEND if index == found[0] else item for index, item in enumerate(argv)]
 
 
-def _copy(source, target, digest):
+def _copy(source: str | Path, target: str | Path, digest: str) -> None:
     """Copy one small file into the run, checking the bytes against the image's digest while they move."""
     hasher = hashlib.sha256()
     descriptor = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, 'O_NOFOLLOW', 0), 0o600)
@@ -147,7 +151,7 @@ def _copy(source, target, digest):
         raise ValueError('windows-state-copy-mismatch')
 
 
-def prepare_files(run, image, event):
+def prepare_files(run: Any, image: Any, event: Callable[[dict[str, Any]], Any]) -> None:
     """Copy the firmware variables and the TPM state of the image into the run, registering each file first.
 
     The image's own files are only read. `event` receives one diagnostics row naming the copies and their digests.
@@ -170,7 +174,7 @@ def prepare_files(run, image, event):
     event({'stage': 'windows-files', 'status': 'copied', 'digests': digests})
 
 
-def verify_files(run_directory, image):
+def verify_files(run_directory: str | Path, image: Any) -> None:
     """Before the launch the copies still are the image's files, byte for byte."""
     facts = image.facts()
     for relative, digest in expected_digests(facts).items():
@@ -179,7 +183,7 @@ def verify_files(run_directory, image):
             raise ValueError('windows-state-copy-mismatch')
 
 
-def check_resources(manifest, image):
+def check_resources(manifest: dict[str, Any], image: Any) -> None:
     """The copies of the run are exactly the ones the image calls for, no more and no fewer."""
     wanted = dict(run_files(image.facts()))
     found = {r['id']: r['path'] for r in manifest['resources']

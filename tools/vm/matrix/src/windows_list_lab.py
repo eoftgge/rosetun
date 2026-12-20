@@ -23,6 +23,9 @@ for itself, 130 for an interruption. Nothing is accepted: the image is `qualifie
 the security invariants stay unverified.
 """
 
+from __future__ import annotations
+
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import fields
 import hashlib
 import json
@@ -32,9 +35,10 @@ import secrets
 import subprocess
 import sys
 import time
+from typing import Any
 import uuid
 
-from . import REPOSITORY_ROOT, VM_ROOT
+from tools.vm.matrix import REPOSITORY_ROOT, VM_ROOT
 from . import lab as labmod, windows_list, windows_list_guest as guest, windows_media, windows_noise, windows_reboot
 from . import windows_run
 from .evidence import ReadbackError, write_file
@@ -88,12 +92,12 @@ WINDOWS_DIRECTORY = VM_ROOT / 'windows'
 class Adapters(windows_lab.Adapters):
     """Lazy execution imports, and the one tool the List suite adds: the program that makes the disc."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         super().__init__()
         self.xorriso = subprocess.run
 
 
-def runtime(config):
+def runtime(config: Mapping[str, Any]) -> dict[str, Any]:
     suite = config.get('suite')
     if suite == 'windows-failure':
         return config['failure']
@@ -112,7 +116,7 @@ def runtime(config):
     return config['list']
 
 
-def capture_seconds(config):
+def capture_seconds(config: Mapping[str, Any]) -> int:
     """How long the lab machine captures: the boot, three scripts of the guest before the runner, the settling, the
     runner, two short ones after it, and the room around."""
     block = runtime(config)
@@ -120,7 +124,7 @@ def capture_seconds(config):
             + block['runner_seconds'] + CAPTURE_SLACK)
 
 
-def validate(config, *, max_runner_seconds=1200):
+def validate(config: Any, *, max_runner_seconds: int = 1200) -> dict[str, Any]:
     if type(config) is not dict or config.get('schema') != SCHEMA or config.get('suite') != SUITE:
         raise ValueError('unsupported execution schema')
     exact(config, FIELDS)
@@ -168,17 +172,17 @@ def validate(config, *, max_runner_seconds=1200):
     return config
 
 
-def load(path):
+def load(path: str | Path) -> dict[str, Any]:
     import tomllib
     with Path(path).open('rb') as stream:
         return validate(tomllib.load(stream))
 
 
-def memory_needed(config):
+def memory_needed(config: Mapping[str, Any]) -> int:
     return config['qemu']['memory_mib'] + config['lab']['qemu']['memory_mib'] + MEMORY_MARGIN_MIB
 
 
-def sources(config):
+def sources(config: Mapping[str, Any]) -> list[tuple[str, str | Path, str | None]]:
     """The files of the disc that come from outside the plan: (name, path, pin or None). The binaries are pinned by the
     configuration; the runner's files are those of the checkout, hashed and carried in the plan."""
     block = runtime(config)
@@ -225,7 +229,7 @@ def sources(config):
             ('list-checks.json', WINDOWS_DIRECTORY / 'list-checks.json', None)]
 
 
-def preflight(config, *, dry_run=False, profile=None):
+def preflight(config: Any, *, dry_run: bool = False, profile: Any = None) -> dict[str, Any]:
     """What the run is about to do, after the checks that need no QEMU: the descriptors, the files, the configuration."""
     (profile.validate if profile else validate)(config)
     image = load_windows_descriptor(config['image_descriptor'])
@@ -236,7 +240,7 @@ def preflight(config, *, dry_run=False, profile=None):
     lab_qemu.validate()
     ImageDescriptor(**config['lab']['image'])
     controller = REPOSITORY_ROOT
-    controller_source = 'deferred'
+    controller_source: Any = 'deferred'
     files = None
     if not dry_run:
         if sys.platform != 'linux' or platform.machine() != 'x86_64':
@@ -298,13 +302,13 @@ def preflight(config, *, dry_run=False, profile=None):
                 security_invariants='UNVERIFIED', release_gate=False)
 
 
-def media_sources(config):
+def media_sources(config: Mapping[str, Any]) -> list[tuple[str, str | Path, str | None]]:
     return sources(config)
 
 
-def digest_rows(config):
+def digest_rows(config: Mapping[str, Any]) -> list[dict[str, Any]]:
     """(name, sha256, size) of the pinned binaries, read before the plan is made: the plan names them."""
-    rows = []
+    rows: list[dict[str, Any]] = []
     for name, path, pin in sources(config):
         if pin is None:
             continue
@@ -315,13 +319,18 @@ def digest_rows(config):
     return rows
 
 
-def check_cleanup(after_state, runner_cleanup):
+def check_cleanup(after_state: Mapping[str, Any] | None, runner_cleanup: Any) -> dict[str, Any]:
     """What the guest still holds after the runner's cleanup, and what the runner said of it."""
     return dict(runner=runner_cleanup, left=after_state['left'] if after_state else None)
 
 
-def judge(config, lab_id, seen, plain, port=None, *, labels=LABELS, window_allowances=None,
-          tunnel_addresses=None, tunnel_endpoints=None, window_tunnel_endpoints=None, proxy_port=SOCKS_PORT):
+def judge(config: Mapping[str, Any], lab_id: str, seen: dict[str, Any], plain: Mapping[str, Any],
+          port: int | None = None, *, labels: Sequence[str] = LABELS,
+          window_allowances: Mapping[str, Any] | None = None,
+          tunnel_addresses: Iterable[str] | None = None,
+          tunnel_endpoints: Iterable[tuple[str, str, int]] | None = None,
+          window_tunnel_endpoints: Mapping[str, Any] | None = None,
+          proxy_port: int = SOCKS_PORT) -> None:
     """The windows of the capture, the listing of the baseline and the lab's account of its fixtures.
 
     Nothing here is a verdict of the run: the verdicts are in `judgement`, which reads these and the guest's own."""
@@ -333,9 +342,9 @@ def judge(config, lab_id, seen, plain, port=None, *, labels=LABELS, window_allow
     seen['verdict'] = classify_windows(capture, lab_id, None, health=health, ready=True, tunnel_port=node_port,
                                        tunnel_addresses=tunnel_addresses, tunnel_endpoints=tunnel_endpoints,
                                        window_tunnel_endpoints=window_tunnel_endpoints, proxy_port=proxy_port,
-                                       probes=[plain], limit=EVIDENCE_PCAP_LIMIT, required_labels=labels, flows=True,
+                                       probes=[dict(plain)], limit=EVIDENCE_PCAP_LIMIT, required_labels=labels, flows=True,
                                        window_allowances=window_allowances)
-    seen['noise'] = windows_noise.report(capture, lab_id, label=BASELINE, probes=[plain], limit=EVIDENCE_PCAP_LIMIT)
+    seen['noise'] = windows_noise.report(capture, lab_id, label=BASELINE, probes=[dict(plain)], limit=EVIDENCE_PCAP_LIMIT)
     seen['fixtures'] = fixtures_block(health, parsed)
     seen['https'] = parsed['https.json']
     seen['dns_rows'] = parsed['dns.json']
@@ -343,10 +352,10 @@ def judge(config, lab_id, seen, plain, port=None, *, labels=LABELS, window_allow
                              and row.get('transport') == 'udp' and row.get('type') == 'A')
 
 
-def window_verdicts(verdict):
+def window_verdicts(verdict: Mapping[str, Any] | None) -> dict[str, dict[str, Any]]:
     """For each label, the window's row with the verdict the stage gives it: `session` is held against what it
     expects; `baseline` has no verdict but what it shows. One window of each label, in the order the runner opens them."""
-    rows = {}
+    rows: dict[str, dict[str, Any]] = {}
     for row in verdict['windows'] if verdict else []:
         if row['label'] in LABELS and row['label'] not in rows:
             rows[row['label']] = row
@@ -356,7 +365,7 @@ def window_verdicts(verdict):
     return rows
 
 
-def direct_seen(window, expected):
+def direct_seen(window: Mapping[str, Any] | None, expected: Iterable[tuple[str, str, str]]) -> bool:
     """Whether a window shows each flow of `expected` as the test machine opened it and the other end answered."""
     flows = (window or {}).get('direct', {}).get('flows', [])
     return all(any(flow['protocol'] == protocol and flow['kind'] == kind and flow['server'] == server
@@ -364,8 +373,11 @@ def direct_seen(window, expected):
                for protocol, kind, server in expected)
 
 
-def judgement(result, measured, seen, config, *, checks_required=CHECKS, labels=LABELS, compare=None,
-              judged_labels=(SESSION,)):
+def judgement(result: Mapping[str, Any], measured: Mapping[str, Any], seen: Mapping[str, Any],
+              config: Mapping[str, Any], *, checks_required: Sequence[str] = CHECKS,
+              labels: Sequence[str] = LABELS,
+              compare: Callable[[Mapping[str, Any], Mapping[str, Any], Mapping[str, Any], Mapping[str, Any]], list[str]] | None = None,
+              judged_labels: Sequence[str] = (SESSION,)) -> tuple[list[str], list[str]]:
     """What the run found (exit 1) and what it cannot vouch for (exit 2), as two lists of codes.
 
     Findings are what the guest or the wire says went wrong: a check of the eleven that failed, a leak or a missing
@@ -374,7 +386,8 @@ def judgement(result, measured, seen, config, *, checks_required=CHECKS, labels=
     end, a check that did not run, an artifact the assessment refuses, a window that was not observed whole, a marker
     that was not acknowledged, a fixture of the lab that did not answer, a cleanup nobody could read.
     """
-    findings, unverified = [], []
+    findings: list[str] = []
+    unverified: list[str] = []
     unverified += ['error:' + row['stage'] for row in result['errors']]
     unverified += ['not-completed'] * (not result['completed'])
     unverified += ['shutdown-not-by-the-power-button'] * (measured['shutdown'] != SHUTDOWN_NOTE)
@@ -452,12 +465,13 @@ def judgement(result, measured, seen, config, *, checks_required=CHECKS, labels=
     return list(dict.fromkeys(findings)), list(dict.fromkeys(unverified))
 
 
-def cross_check(checks, windows, seen, measured):
+def cross_check(checks: Mapping[str, Any], windows: Mapping[str, Any], seen: Mapping[str, Any],
+                measured: Mapping[str, Any]) -> list[str]:
     """Passes the wire contradicts, as `disagree:<id>`. Only what the lab could see is held against the guest:
     the direct request and the question before the session, the connection of the Direct rule inside it."""
-    found = []
+    found: list[str] = []
 
-    def passed(check_id):
+    def passed(check_id: str) -> bool:
         row = checks.get(check_id)
         return row is not None and row['result'] == 'PASS'
     baseline, session = windows.get(BASELINE), windows.get(SESSION)
@@ -474,7 +488,7 @@ def cross_check(checks, windows, seen, measured):
     return found
 
 
-def checks_of(status, events):
+def checks_of(status: Mapping[str, Any], events: Sequence[Mapping[str, Any]] | None) -> dict[str, dict[str, Any]] | None:
     """id -> row of the checks, from the runner's status and the recorder's events, which must say the same."""
     if events is None:
         return None
@@ -485,7 +499,10 @@ def checks_of(status, events):
     return rows if seen == recorded else None
 
 
-def execution_section(result, config, seen, measured, vms, plan, image, started, clock, *, profile=None):
+def execution_section(result: Mapping[str, Any], config: Mapping[str, Any], seen: dict[str, Any],
+                      measured: dict[str, Any], vms: Mapping[str, Any], plan: Mapping[str, Any] | None,
+                      image: ImageDescriptor | None, started: float, clock: Callable[[], float], *,
+                      profile: Any = None) -> dict[str, Any]:
     """What the run found, in one place: the network, the runner and its checks, the windows, the lab and the cleanup."""
     seen['windows'] = windows = (profile.window_verdicts if profile else window_verdicts)(seen['verdict'])
     measured['windows'] = windows
@@ -531,7 +548,7 @@ def execution_section(result, config, seen, measured, vms, plan, image, started,
         helper_tail=measured['helper_tail'])
 
 
-def exit_code(result, interrupted):
+def exit_code(result: Mapping[str, Any], interrupted: bool) -> int:
     """130 when interrupted; 1 for a finding, which stands whatever else went wrong; 2 when the run cannot vouch for
     itself; 0 when it can and nothing was found."""
     section = result['execution']
@@ -544,29 +561,40 @@ def exit_code(result, interrupted):
     return 0
 
 
-def run_windows_list(config, *, adapters=None, clock=time.monotonic, sleep=time.sleep, progress=None):
+def run_windows_list(config: Mapping[str, Any], *, adapters: Any = None, clock: Callable[[], float] = time.monotonic,
+                     sleep: Callable[[float], Any] = time.sleep,
+                     progress: Callable[[str], Any] | None = None) -> dict[str, Any]:
     """One run of the suite; see the module's own text."""
     if config.get('suite') != SUITE:
         raise ValueError('configuration is for another suite')
     return run_guest_suite(config, adapters=adapters, clock=clock, sleep=sleep, progress=progress)
 
 
-def run_guest_suite(config, *, profile=None, adapters=None, clock=time.monotonic, sleep=time.sleep, progress=None):
-    protocol = profile if profile else guest
+def run_guest_suite(config: Mapping[str, Any], *, profile: Any = None, adapters: Any = None,
+                    clock: Callable[[], float] = time.monotonic, sleep: Callable[[float], Any] = time.sleep,
+                    progress: Callable[[str], Any] | None = None) -> dict[str, Any]:
+    protocol: Any = profile if profile else guest
     suite = config['suite']
     labels = profile.labels if profile else LABELS
     progress = progress or (lambda stage: print(stage, file=sys.stderr, flush=True))
-    result = dict(schema=profile.SUMMARY_SCHEMA if profile else SUMMARY_SCHEMA, suite=suite, mode='lab', identities={}, configuration=config, stages=[],
+    result: dict[str, Any] = dict(schema=profile.SUMMARY_SCHEMA if profile else SUMMARY_SCHEMA, suite=suite, mode='lab', identities={}, configuration=config, stages=[],
                   evidence=[], lab=None, execution=None, completion=dict.fromkeys(ROLES, False), completed=False,
                   manual_recovery_required=False, errors=[], attached=False, qualified=False, diagnostic=True,
                   security_invariants='UNVERIFIED', release_gate=False, exit_code=2)
     block, lab_config = runtime(config), config['lab']
-    lease = pair = image = plan = lab_id = None
-    runs, vms, closed, states = {}, {}, set(), {}
+    lease: Any = None
+    pair: Any = None
+    image: ImageDescriptor | None = None
+    plan: dict[str, Any] | None = None
+    lab_id: str | None = None
+    runs: dict[str, Any] = {}
+    vms: dict[str, Any] = {}
+    closed: set[str] = set()
+    states: dict[str, Any] = {}
     stage, interrupted, started = 'preflight', False, clock()
-    seen = dict(logs={}, hashes={}, verdict=None, noise=None, fixtures=None, health=None, dns_logged=0,
+    seen: dict[str, Any] = dict(logs={}, hashes={}, verdict=None, noise=None, fixtures=None, health=None, dns_logged=0,
                 evidence_disk=dict(verified=False, reason='not-read', pcap_bytes=0, pcap_sha256=None))
-    measured = dict(network=None, certificate=None, settle=None, media=None, start=None, runner=None, runner_seconds=None,
+    measured: dict[str, Any] = dict(network=None, certificate=None, settle=None, media=None, start=None, runner=None, runner_seconds=None,
                     polls=0, checks=None, assessment=None, markers=None, cleanup=None, identity=None, windows={},
                     shutdown=None, image_unchanged=None, host_memory_mib=None, helper_tail=None,
                     boot_chain=[], guest_resets=0, power_cycles=0, lab_actions=0)
@@ -575,7 +603,7 @@ def run_guest_suite(config, *, profile=None, adapters=None, clock=time.monotonic
     planned_session_rotations = getattr(profile, 'planned_session_rotations', 0) if profile else 0
     reconnectable = planned_power_cuts > 0
 
-    def step(name, operation):
+    def step(name: str, operation: Callable[[], Any]) -> Any:
         nonlocal stage
         stage = name
         progress(name)
@@ -593,8 +621,8 @@ def run_guest_suite(config, *, profile=None, adapters=None, clock=time.monotonic
         mark_step(current, name, 'done')
         return value
 
-    def bounded_executor(deadline):
-        def execute(argv, *, timeout, output_limit):
+    def bounded_executor(deadline: float) -> Callable[..., Any]:
+        def execute(argv: Sequence[str], *, timeout: float, output_limit: int) -> Any:
             remaining = deadline - clock()
             if remaining <= 0:
                 raise TimeoutError('preparation deadline')
@@ -604,7 +632,7 @@ def run_guest_suite(config, *, profile=None, adapters=None, clock=time.monotonic
             return value
         return execute
 
-    def close_machine(role, hard):
+    def close_machine(role: str, hard: bool) -> None:
         if role in vms and role not in closed:
             closed.add(role)
             vms[role].close(hard=hard)
@@ -637,7 +665,7 @@ def run_guest_suite(config, *, profile=None, adapters=None, clock=time.monotonic
             result.setdefault('artifact_directories', {})[role] = str(run.directory)
             for identifier, name in EXECUTION_FILES.items():
                 run.register(dict(id=identifier, kind='file', path=name))
-            states[role] = begin_state(run, config, result['preflight'], lab_id=lab_id, host_run_id=members[role])
+            states[role] = begin_state(run, dict(config), result['preflight'], lab_id=lab_id, host_run_id=members[role])
             save(run, 'execution-identity.json', {
                 **(identities if role == 'test' else {}),
                 'schema': 'rosetun.matrix.execution-identity.v1', 'lab_id': lab_id, 'role': role,
@@ -650,7 +678,7 @@ def run_guest_suite(config, *, profile=None, adapters=None, clock=time.monotonic
                                                      QemuConfig(**lab_config['qemu']), executor=executor))
         plan = step('prepare-test', lambda: adapters.prepare(runs['test'], image, WindowsQemuConfig(**config['qemu']),
                                                              executor=executor))
-        pair_kwargs = {}
+        pair_kwargs: dict[str, Any] = {}
         if suite == 'windows-failure':
             pair_kwargs['failure'] = True
         elif suite == 'windows-lockdown':
@@ -672,7 +700,7 @@ def run_guest_suite(config, *, profile=None, adapters=None, clock=time.monotonic
         if clock() >= deadline:
             raise TimeoutError('preparation deadline')
 
-        def make_disc():
+        def make_disc() -> dict[str, Any]:
             binaries = digest_rows(config)
             document = protocol.plan_document(lab_id, windows, plain, lab_config['tunnel']['node_port'], binaries)
             record = windows_media.build(runs['test'], block['xorriso'], media_sources(config),
@@ -695,7 +723,7 @@ def run_guest_suite(config, *, profile=None, adapters=None, clock=time.monotonic
             if extended:
                 options['extended_fixtures'] = extended
 
-        def lab_call(operation, *, action=None):
+        def lab_call(operation: str, *, action: Any = None) -> tuple[Any, dict[str, Any]]:
             # A new facade each time: the capture's own deadline, not the facade's, bounds the run.
             lab_vm = vms['lab']
             qga = getattr(lab_vm, 'qga', None)
@@ -735,7 +763,7 @@ def run_guest_suite(config, *, profile=None, adapters=None, clock=time.monotonic
         smoke = dict(smoke=dict(script_seconds=block['script_seconds']))
         asks = GuestAsks(vm, smoke)
 
-        def alone(seconds):
+        def alone(seconds: float) -> float:
             # Nothing is sent to the guest meanwhile: the wait only looks at the two machines.
             began = clock()
             while clock() - began < seconds:
@@ -746,7 +774,7 @@ def run_guest_suite(config, *, profile=None, adapters=None, clock=time.monotonic
                 sleep(min(REST_POLL_SECONDS, max(0, seconds - (clock() - began))))
             return round(clock() - began, 1)
 
-        def network():
+        def network() -> None:
             text = asks.run('guest-network', windows_lab.guest.network_script(), repeat=True)
             value = asks.answer('guest-network', windows_lab.guest.network, text)
             problems = windows_lab.guest.network_problems(value)
@@ -757,13 +785,13 @@ def run_guest_suite(config, *, profile=None, adapters=None, clock=time.monotonic
             if problems:
                 raise ValueError('windows-network-not-as-the-lab-says')
 
-        def certificate():
+        def certificate() -> None:
             der = read_certificate(config)
             text = asks.run('guest-ca', windows_lab.guest.ca_script(der), repeat=True)
             measured['certificate'] = asks.answer('guest-ca', windows_lab.guest.certificate, text, der)
             windows_reboot.record(vm, 'guest-ca', certificate=measured['certificate'], stderr=vm.qga.stderr_text or '')
 
-        def settle():
+        def settle() -> None:
             measured['settle'] = dict(waited_seconds=alone(block['settle_seconds']))
             # The first exchange after the wait is the start of the runner, which must not be sent twice.
             asks.ready('guest-settle')
@@ -772,7 +800,7 @@ def run_guest_suite(config, *, profile=None, adapters=None, clock=time.monotonic
         step('certificate', certificate)
         step('settle', settle)
 
-        def start_runner():
+        def start_runner() -> None:
             text = asks.run('guest-start', protocol.start_script(disc['files']), repeat=False)
             try:
                 value = protocol.started(text)
@@ -783,13 +811,13 @@ def run_guest_suite(config, *, profile=None, adapters=None, clock=time.monotonic
 
         step('start-runner', start_runner)
 
-        def ensure_test_session(operation):
+        def ensure_test_session(operation: str) -> None:
             if not vm.qga.valid or vm.qga.calls >= CALLS_BEFORE_NEW_SESSION:
                 if vm.qga.calls >= CALLS_BEFORE_NEW_SESSION:
                     vm.qga.valid = False
                 asks.ready(operation)
 
-        def read_status():
+        def read_status() -> dict[str, Any] | None:
             """The runner's status file, or None while there is none; the session is replaced before it is spent."""
             program, arguments = protocol.read_arguments()
             ensure_test_session('guest-poll')
@@ -801,7 +829,7 @@ def run_guest_suite(config, *, profile=None, adapters=None, clock=time.monotonic
             except (UnicodeError, guest.RunnerAnswerError) as error:
                 raise LifecycleError(str(error), vm) from None
 
-        def run_runner():
+        def run_runner() -> dict[str, Any]:
             began, failures, handled_sequence = clock(), 0, 0
             while True:
                 waited = clock() - began
@@ -885,7 +913,7 @@ def run_guest_suite(config, *, profile=None, adapters=None, clock=time.monotonic
 
         step('runner', run_runner)
 
-        def collect():
+        def collect() -> dict[str, Any]:
             ensure_test_session('guest-collect')
             text = asks.run('guest-collect', protocol.collect_script(), repeat=True)
             try:
@@ -920,7 +948,7 @@ def run_guest_suite(config, *, profile=None, adapters=None, clock=time.monotonic
         measured['cleanup_runner'] = (status['cleanup'] or {}).get('result')
         measured['markers'] = protocol.markers_of(status, windows)
 
-        def assess():
+        def assess() -> dict[str, Any] | None:
             run = runs['test']
             if collected['plan'] is None or collected['report'] is None:
                 return None
@@ -949,7 +977,7 @@ def run_guest_suite(config, *, profile=None, adapters=None, clock=time.monotonic
                                                and recorded.get('vm_id') == vm.vm_uuid
                                                and recorded.get('boot_id') == initial_boot)
 
-        def after():
+        def after() -> dict[str, Any]:
             ensure_test_session('guest-after')
             text = asks.run('guest-after', protocol.after_script(), repeat=False)
             try:
@@ -972,7 +1000,7 @@ def run_guest_suite(config, *, profile=None, adapters=None, clock=time.monotonic
             seen['hashes'][name] = hashlib.sha256(raw).hexdigest()
             seen['logs'][name] = raw
 
-        def shutdown():
+        def shutdown() -> None:
             vm.request_shutdown(wait=block['shutdown_wait_seconds'])
             measured['shutdown'] = SHUTDOWN_NOTE
 
@@ -984,8 +1012,8 @@ def run_guest_suite(config, *, profile=None, adapters=None, clock=time.monotonic
         if not completion_verified(lab_run.directory, lab_run._read()):
             raise ValueError('lab-completion-unconfirmed')
         step('evidence-read', lambda: read_disk(lab_run, lab_id, seen))
-        step('windows', lambda: (profile.judge if profile else judge)(config, lab_id, seen, plain))
-        step('image-unchanged', lambda: image.validate(runs['test'].directory))
+        step('windows', lambda: (profile.judge if profile else judge)(config, lab_id, seen, plain) if lab_id is not None else None)
+        step('image-unchanged', lambda: image.validate(runs['test'].directory) if image is not None else None)
         measured['image_unchanged'] = True
     except BaseException as error:
         interrupted = isinstance(error, KeyboardInterrupt)

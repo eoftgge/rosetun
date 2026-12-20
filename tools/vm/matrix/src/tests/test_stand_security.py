@@ -16,7 +16,7 @@ from tools.vm.macos import lab_proxy, sonoma_stand as mac
 
 
 class StandSecurityTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
@@ -28,7 +28,7 @@ class StandSecurityTests(unittest.TestCase):
         }})
         self.cfg.known_hosts.touch()
 
-    def test_preview_never_builds(self):
+    def test_preview_never_builds(self) -> None:
         with patch.object(stand, 'build_and_stage') as build, patch.object(stand, 'render_config', return_value=''), \
                 patch.object(stand.subprocess, 'run', return_value=Mock(returncode=0)) as run:
             for mode in ('--dry-run', '--print-config'):
@@ -38,7 +38,7 @@ class StandSecurityTests(unittest.TestCase):
             run.assert_called_once()
             self.assertFalse((self.root / 'state').exists())
 
-    def test_unsupported_modes_do_not_launch(self):
+    def test_unsupported_modes_do_not_launch(self) -> None:
         with patch.object(stand.subprocess, 'run') as run, contextlib.redirect_stderr(io.StringIO()):
             for suite in ('macos-pf', 'macos-tunnel', 'qualify'):
                 for option in ('--print-config', '--recover'):
@@ -47,7 +47,7 @@ class StandSecurityTests(unittest.TestCase):
                     self.assertEqual(error.exception.code, 2)
             run.assert_not_called()
 
-    def test_windows_build_requires_cargo_and_both_reported_outputs(self):
+    def test_windows_build_requires_cargo_and_both_reported_outputs(self) -> None:
         release = self.root / 'target' / 'release'
         release.mkdir(parents=True)
         output = self.root / 'bin'
@@ -69,7 +69,7 @@ class StandSecurityTests(unittest.TestCase):
             stand.build_and_stage('windows-list', config, self.root)
             self.assertEqual(len(list(output.iterdir())), 2)
 
-    def test_running_preview_and_host_key(self):
+    def test_running_preview_and_host_key(self) -> None:
         args = mac.ssh_base_args(self.cfg)
         self.assertIn('StrictHostKeyChecking=yes', args)
         self.assertIn(f'UserKnownHostsFile="{self.cfg.known_hosts.as_posix()}"', args)
@@ -81,7 +81,7 @@ class StandSecurityTests(unittest.TestCase):
                 mac.run_suite(self.cfg, connect_running=True)
             self.assertFalse(processes.mock_calls)
 
-    def test_guest_cleanup_and_untrusted_directory(self):
+    def test_guest_cleanup_and_untrusted_directory(self) -> None:
         with patch.object(mac.subprocess, 'run') as run:
             run.return_value.stdout = '/private/var/tmp/rosetun.abcdefghijkl'
             with self.assertRaises(RuntimeError), mac.guest_workspace(self.cfg, mac.GUEST_SCRIPT, False):
@@ -93,7 +93,7 @@ class StandSecurityTests(unittest.TestCase):
                 self.fail('accepted unsafe directory')
             run.assert_called_once()
 
-    def test_proxy_policy(self):
+    def test_proxy_policy(self) -> None:
         with self.assertRaises(ValueError):
             lab_proxy.LabSocks5Server('127.0.0.1')
         for host, port, allowed in [('127.0.0.1', 443, False), ('192.0.2.1', 80, False),
@@ -110,7 +110,7 @@ class StandSecurityTests(unittest.TestCase):
                 elif not allowed:
                     self.assertEqual(conn.sendall.call_args.args[0][1], 2)
 
-    def test_control_distinguishes_unavailable_service_from_block(self):
+    def test_control_distinguishes_unavailable_service_from_block(self) -> None:
         bash = 'bash'
         if os.name == 'nt':
             git_bash = Path(os.environ.get('ProgramFiles', 'C:/Program Files')) / 'Git/bin/bash.exe'

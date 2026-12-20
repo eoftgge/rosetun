@@ -9,17 +9,21 @@ accepts nothing else), so a run is diagnostic whatever it reports: the summary s
 exit code of 0 means only what the suite says.
 """
 
+from __future__ import annotations
+
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import fields
 import hashlib
+import os
 from pathlib import Path
 import platform
-import os
 import sys
 import time
 import tomllib
+from typing import Any
 import uuid
 
-from . import REPOSITORY_ROOT
+from tools.vm.matrix import REPOSITORY_ROOT
 from . import (windows_failure, windows_lab, windows_lan, windows_list_lab, windows_lockdown,
                windows_protocols, windows_proxy_lab, windows_reboot, windows_run, windows_twohop, windows_upgrade)
 from .images import load_windows_descriptor
@@ -40,12 +44,12 @@ FIELDS = {'schema', 'suite', 'mode', 'platform', 'state_directory', 'stand_id', 
 POLL_SECONDS = 10
 
 
-def _exact(value, names):
+def _exact(value: Any, names: Iterable[str]) -> None:
     if type(value) is not dict or set(value) != set(names):
         raise ValueError('unknown or missing execution configuration fields')
 
 
-def validate(config):
+def validate(config: Any) -> dict[str, Any]:
     if type(config) is dict and config.get('schema') == windows_lab.SCHEMA:
         return windows_lab.validate(config)
     if type(config) is dict and config.get('schema') == windows_list_lab.SCHEMA:
@@ -88,12 +92,12 @@ def validate(config):
     return config
 
 
-def load(path):
+def load(path: str | Path) -> dict[str, Any]:
     with Path(path).open('rb') as stream:
         return validate(tomllib.load(stream))
 
 
-def preflight(config, *, dry_run=False):
+def preflight(config: dict[str, Any], *, dry_run: bool = False) -> dict[str, Any]:
     """What the run is about to do, after the checks that need no QEMU: the descriptor, its files, the configuration.
 
     The image's disk is hashed by the preparation, not here, so a dry run is quick and touches nothing.
@@ -122,7 +126,7 @@ def preflight(config, *, dry_run=False):
     qemu.validate()
     windows_run.check(qemu, image)
     controller = REPOSITORY_ROOT
-    controller_source = 'deferred'
+    controller_source: Any = 'deferred'
     if not dry_run:
         if sys.platform != 'linux' or platform.machine() != 'x86_64':
             raise ValueError('execution requires Linux x86_64 KVM')
@@ -177,13 +181,13 @@ def preflight(config, *, dry_run=False):
 class Adapters:
     """Lazy execution imports; tests replace operations, not the run."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         from .lifecycle import start
         from .qemu import execute, prepare
         self.prepare, self.execute, self.start = prepare, execute, start
 
 
-def _watch(vm, seconds, clock, sleep):
+def _watch(vm: Any, seconds: int | float, clock: Callable[[], float], sleep: Callable[[float], Any]) -> int:
     """Ask for the machine's state until the time is up; a machine that is not running, or one that reset, is an error."""
     deadline = clock() + seconds
     samples = 0
@@ -199,32 +203,41 @@ def _watch(vm, seconds, clock, sleep):
         sleep(min(POLL_SECONDS, remaining))
 
 
-def run_windows_boot_smoke(config, **options):
+def run_windows_boot_smoke(config: dict[str, Any], **options: Any) -> dict[str, Any]:
     if config.get('suite') != SUITE:
         raise ValueError('configuration is for another suite')
     return run_windows(config, **options)
 
 
-def run_windows_reboot_smoke(config, **options):
+def run_windows_reboot_smoke(config: dict[str, Any], **options: Any) -> dict[str, Any]:
     if config.get('suite') != REBOOT_SUITE:
         raise ValueError('configuration is for another suite')
     return run_windows(config, **options)
 
 
-def run_windows(config, *, adapters=None, clock=time.monotonic, sleep=time.sleep, progress=None):
+def run_windows(config: dict[str, Any], *, adapters: Any = None,
+                clock: Callable[[], float] = time.monotonic,
+                sleep: Callable[[float], Any] = time.sleep,
+                progress: Callable[[str], Any] | None = None) -> dict[str, Any]:
     """One path for both suites: the frame of the run, and between the resume and the close the suite's own steps."""
     progress = progress or (lambda stage: print(stage, file=sys.stderr, flush=True))
     suite = config.get('suite')
     boot = suite == SUITE
-    result = dict(schema=SUMMARY_SCHEMA, suite=suite, identities={}, configuration=config, stages=[],
-                  evidence=[], assessment=None, delivery=None, execution=None,
-                  completion=False, manual_recovery_required=False, errors=[],
-                  attached=False, attachments=0, qualified=False, diagnostic=True,
-                  security_invariants='UNVERIFIED', release_gate=False, exit_code=2)
-    lease = run = vm = state = image = plan = None
+    result: dict[str, Any] = dict(schema=SUMMARY_SCHEMA, suite=suite, identities={}, configuration=config, stages=[],
+                                  evidence=[], assessment=None, delivery=None, execution=None,
+                                  completion=False, manual_recovery_required=False, errors=[],
+                                  attached=False, attachments=0, qualified=False, diagnostic=True,
+                                  security_invariants='UNVERIFIED', release_gate=False, exit_code=2)
+    lease: StandLease | None = None
+    run: Any = None
+    vm: Any = None
+    state: Any = None
+    image: Any = None
+    plan: dict[str, Any] | None = None
     stage = 'preflight'
     interrupted = False
     smoke = config.get('smoke', {})
+    measured: dict[str, Any]
     if boot:
         measured = dict(boot_wait_seconds=smoke.get('boot_wait_seconds'), samples=0,
                         guest_status=None, screenshot=None, shutdown=None, image_unchanged=None)
@@ -232,7 +245,7 @@ def run_windows(config, *, adapters=None, clock=time.monotonic, sleep=time.sleep
         measured = dict(smoke, agent_ready_seconds=None, guest=None, guest_after=None, reset_seconds=None,
                         reboot_seconds=None, shutdown=None, image_unchanged=None)
 
-    def step(name, operation):
+    def step(name: str, operation: Callable[[], Any]) -> Any:
         nonlocal stage
         stage = name
         progress(name)
@@ -250,8 +263,8 @@ def run_windows(config, *, adapters=None, clock=time.monotonic, sleep=time.sleep
         mark_step(states, name, 'done')
         return value
 
-    def bounded_executor(deadline):
-        def execute(argv, *, timeout, output_limit):
+    def bounded_executor(deadline: float) -> Callable[..., Any]:
+        def execute(argv: Sequence[str], *, timeout: int | float, output_limit: int) -> Any:
             remaining = deadline - clock()
             if remaining <= 0:
                 raise TimeoutError('preparation deadline')
@@ -261,14 +274,14 @@ def run_windows(config, *, adapters=None, clock=time.monotonic, sleep=time.sleep
             return value
         return execute
 
-    def screenshot():
+    def screenshot() -> None:
         vm.screendump()
         path = Path(run.directory) / windows_run.SCREENSHOT
         raw = path.read_bytes()
         measured['screenshot'] = dict(path=windows_run.SCREENSHOT, bytes=len(raw),
                                       sha256=hashlib.sha256(raw).hexdigest())
 
-    def shutdown():
+    def shutdown() -> None:
         # The image's power button shuts the machine down; a guest that does not answer it in time is an error
         # and is stopped the way a Linux run stops after an error.
         vm.request_shutdown(wait=config['smoke']['shutdown_wait_seconds'])
@@ -373,7 +386,10 @@ def run_windows(config, *, adapters=None, clock=time.monotonic, sleep=time.sleep
     return result
 
 
-def attach_reboot(run, state, vm, result, *, clock=time.monotonic, sleep=time.sleep, progress=None):
+def attach_reboot(run: Any, state: Any, vm: Any, result: dict[str, Any], *,
+                  clock: Callable[[], float] = time.monotonic,
+                  sleep: Callable[[float], Any] = time.sleep,
+                  progress: Callable[[str], Any] | None = None) -> tuple[dict[str, Any], bool]:
     """Finish a `windows-reboot-smoke` whose controller died after it asked the guest to restart (`attach`).
 
     `result` is the summary the dead controller saved first, already marked attached; it comes back with its errors,
@@ -388,7 +404,7 @@ def attach_reboot(run, state, vm, result, *, clock=time.monotonic, sleep=time.sl
                     reboot_seconds=None, shutdown=None, image_unchanged=None)
     started = clock()
 
-    def step(name, operation):
+    def step(name: str, operation: Callable[[], Any]) -> Any:
         nonlocal stage
         stage = name
         progress(name)
@@ -405,7 +421,7 @@ def attach_reboot(run, state, vm, result, *, clock=time.monotonic, sleep=time.sl
         mark_step([state], name, 'done')
         return value
 
-    def shutdown():
+    def shutdown() -> None:
         vm.request_shutdown(wait=config['smoke']['shutdown_wait_seconds'])
         measured['shutdown'] = 'acpi'
 

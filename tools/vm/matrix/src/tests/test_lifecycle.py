@@ -1,5 +1,8 @@
 """Offline lifecycle tests: fake children and scripted QMP, no QEMU processes."""
 
+from __future__ import annotations
+
+from typing import Any
 import json
 import io
 import subprocess
@@ -16,21 +19,21 @@ REAL_SOCKETPAIR = lifecycle.socket.socketpair
 
 
 class Stream:
-    def __init__(self, chunks=()):
+    def __init__(self, chunks: Any = ()) -> None:
         self.chunks = list(chunks)
         self.sent = []
         self.closed = False
 
-    def dup(self):
+    def dup(self) -> Any:
         return Stream(self.chunks)
 
-    def settimeout(self, timeout):
+    def settimeout(self, timeout: Any) -> None:
         assert 0 < timeout <= 60
 
-    def sendall(self, data):
+    def sendall(self, data: Any) -> None:
         self.sent.append(json.loads(data))
 
-    def recv(self, size):
+    def recv(self, size: Any) -> Any:
         if not self.chunks:
             raise TimeoutError('untrusted peer details')
         block = self.chunks.pop(0)
@@ -38,46 +41,46 @@ class Stream:
             self.chunks.insert(0, block[size:])
         return block[:size]
 
-    def close(self):
+    def close(self) -> None:
         self.closed = True
 
-    def fileno(self):
+    def fileno(self) -> Any:
         return 42
 
 
-def line(value):
+def line(value: Any) -> Any:
     return json.dumps(value).encode() + b'\r\n'
 
 
 class Child:
     pid = 12345
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.stderr = io.BytesIO(b'synthetic diagnostic')
         self.returncode = None
         self.signals = []
         self.stubborn = False
 
-    def poll(self):
+    def poll(self) -> Any:
         return self.returncode
 
-    def wait(self, timeout):
+    def wait(self, timeout: Any) -> Any:
         assert 0 < timeout <= 60
         if self.returncode is None:
             raise subprocess.TimeoutExpired('private', timeout)
         return self.returncode
 
-    def terminate(self):
+    def terminate(self) -> None:
         self.signals.append('terminate')
 
-    def kill(self):
+    def kill(self) -> None:
         self.signals.append('kill')
         if not self.stubborn:
             self.returncode = -9
 
 
 class Control:
-    def __init__(self, plan):
+    def __init__(self, plan: Any) -> None:
         self.plan = plan
         self.state = 'prelaunch'
         self.commands = []
@@ -86,17 +89,17 @@ class Control:
         # `ResetEvent` with its reason and QEMU's time. A bare boolean carries no time, so it is never merged.
         self.resets = []
 
-    def handshake(self, timeout):
+    def handshake(self, timeout: Any) -> None:
         pass
 
-    def pump(self, seconds):
+    def pump(self, seconds: Any) -> None:
         pass
 
-    def take_resets(self):
+    def take_resets(self) -> Any:
         taken, self.resets = self.resets, []
         return [item if isinstance(item, ResetEvent) else ResetEvent(item) for item in taken]
 
-    def command(self, name, timeout, *, event=None):
+    def command(self, name: Any, timeout: Any, *, event: Any = None) -> Any:
         self.commands.append(name)
         if name == 'query-uuid':
             return {'UUID': 'wrong' if self.bad_uuid else self.plan['uuid']}
@@ -113,13 +116,13 @@ class Control:
             self.resets.append(False)
         return {}
 
-    def close(self):
+    def close(self) -> None:
         pass
 
 
 @controller_only
 class LifecycleTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         # Reuse preparation fixtures, not its test cases or real command runner.
         self.fixture = test_qemu.PreparationTests()
         self.addCleanup(self.fixture.doCleanups)
@@ -143,13 +146,13 @@ class LifecycleTests(unittest.TestCase):
         # Last preparation call was overlay-info; allow exactly that observation.
         self.fixture.calls = self.fixture.calls[:2]
 
-    def start(self):
-        def info(argv, *, timeout, output_limit):
+    def start(self) -> Any:
+        def info(argv: Any, *, timeout: Any, output_limit: Any) -> Any:
             self.assertEqual(0.01, timeout)
             return self.fixture.fake(argv, timeout=30, output_limit=output_limit)
         return lifecycle.start(self.run, timeout=0.01, executor=info)
 
-    def enable_qga(self):
+    def enable_qga(self) -> None:
         from dataclasses import replace
         from tools.vm.matrix.qemu import _launch_plan
         self.fixture.config = replace(self.fixture.config, qga=True)
@@ -157,7 +160,7 @@ class LifecycleTests(unittest.TestCase):
                                  self.run.directory / 'root.qcow2', self.plan['uuid'])
         (self.run.directory / 'launch-plan.json').write_text(json.dumps(self.plan))
 
-    def test_qga_is_separate_and_completion_requires_its_close(self):
+    def test_qga_is_separate_and_completion_requires_its_close(self) -> None:
         from tools.vm.matrix.resources import completion_verified
         from tools.vm.matrix.tests.test_qga import Client, Relay, Stream as AgentStream
         from tools.vm.matrix.qga import Qga
@@ -219,7 +222,7 @@ class LifecycleTests(unittest.TestCase):
         self.assertNotIn(self.run._identity[2], journal)
         self.assertNotIn(self.run._identity[2].encode(), b''.join(agent_parent.sent))
 
-    def test_no_control_connection_is_made_when_spawn_fails(self):
+    def test_no_control_connection_is_made_when_spawn_fails(self) -> None:
         self.enable_qga()
         with patch.object(lifecycle, '_open_control') as opened, patch.object(
                 lifecycle.subprocess, 'Popen', side_effect=OSError('spawn failed')):
@@ -231,7 +234,7 @@ class LifecycleTests(unittest.TestCase):
         from tools.vm.matrix.resources import lock_run, unlock_run
         unlock_run(lock_run(self.run.directory))
 
-    def test_completion_rejects_qga_close_before_final_reap_and_later_failure(self):
+    def test_completion_rejects_qga_close_before_final_reap_and_later_failure(self) -> None:
         import hashlib
         from tools.vm.matrix.resources import completion_verified
         from unittest.mock import Mock
@@ -263,7 +266,7 @@ class LifecycleTests(unittest.TestCase):
             proof_path.write_text(json.dumps(proof))
             self.assertFalse(completion_verified(self.run.directory, manifest), mode)
 
-    def test_pending_launch_endpoint_blocks_otherwise_complete_vm(self):
+    def test_pending_launch_endpoint_blocks_otherwise_complete_vm(self) -> None:
         vm = self.start()
         endpoint = Stream()
         vm.launch_sockets.append(endpoint)
@@ -277,7 +280,7 @@ class LifecycleTests(unittest.TestCase):
         self.assertTrue(endpoint.closed)
         self.assertTrue(vm.completed)
 
-    def test_failed_agent_connection_close_blocks_completion_and_retains_vm_handle(self):
+    def test_failed_agent_connection_close_blocks_completion_and_retains_vm_handle(self) -> None:
         from tools.vm.matrix.tests.test_qga import Stream as AgentStream
         self.enable_qga()
         agent = AgentStream(b'')
@@ -298,7 +301,7 @@ class LifecycleTests(unittest.TestCase):
         self.assertTrue(agent.closed)
         self.assertFalse(vm.completed)
 
-    def test_lost_qga_does_not_prevent_qmp_quit(self):
+    def test_lost_qga_does_not_prevent_qmp_quit(self) -> None:
         from unittest.mock import Mock
         vm = self.start()
         vm.qga = Mock()
@@ -319,7 +322,7 @@ class LifecycleTests(unittest.TestCase):
         self.assertIn('quit', self.control.commands)
         self.assertTrue(vm.completed)
 
-    def test_controls_confirm_states_and_lease_is_held_until_child_exit(self):
+    def test_controls_confirm_states_and_lease_is_held_until_child_exit(self) -> None:
         vm = self.start()
         with self.assertRaises(ValueError):
             self.fixture.lease.release()
@@ -340,7 +343,7 @@ class LifecycleTests(unittest.TestCase):
         self.assertNotIn(self.run._identity[2], (self.run.directory / 'lifecycle.jsonl').read_text())
         self.assertFalse(json.loads((self.run.directory / 'launch-plan.json').read_text())['executed'])
 
-    def test_unconfirmed_exit_keeps_lease_and_handle_for_retry(self):
+    def test_unconfirmed_exit_keeps_lease_and_handle_for_retry(self) -> None:
         vm = self.start()
         self.child.stubborn = True
         with self.assertRaises(lifecycle.LifecycleError) as caught:
@@ -352,14 +355,14 @@ class LifecycleTests(unittest.TestCase):
         vm.close()
         self.assertTrue(vm.exited)
 
-    def test_uuid_mismatch_tears_down_child_and_retains_evidence(self):
+    def test_uuid_mismatch_tears_down_child_and_retains_evidence(self) -> None:
         self.control.bad_uuid = True
         with self.assertRaises(lifecycle.LifecycleError) as caught:
             self.start()
         self.assertTrue(caught.exception.vm.exited)
         self.assertEqual('quarantined', self.run._read()['state'])
 
-    def test_startup_failure_preserves_live_handle_when_kill_does_not_finish(self):
+    def test_startup_failure_preserves_live_handle_when_kill_does_not_finish(self) -> None:
         self.control.bad_uuid = True
         self.child.stubborn = True
         with self.assertRaises(lifecycle.LifecycleError) as caught:
@@ -371,7 +374,7 @@ class LifecycleTests(unittest.TestCase):
         self.child.stubborn = False
         vm.close()
 
-    def test_early_exit_is_reaped_without_signalling(self):
+    def test_early_exit_is_reaped_without_signalling(self) -> None:
         vm = self.start()
         self.child.returncode = 7
         with self.assertRaises(lifecycle.LifecycleError):
@@ -382,7 +385,7 @@ class LifecycleTests(unittest.TestCase):
         self.assertTrue(vm.exited)
         self.assertEqual([], self.child.signals)
 
-    def test_lost_manifest_ownership_stops_commands_and_signals(self):
+    def test_lost_manifest_ownership_stops_commands_and_signals(self) -> None:
         vm = self.start()
         path = self.run.directory / 'manifest.json'
         original = path.read_bytes()
@@ -401,7 +404,7 @@ class LifecycleTests(unittest.TestCase):
             path.write_bytes(original)
             vm.close()
 
-    def test_spawn_failure_retains_safe_evidence_without_leaking_exception(self):
+    def test_spawn_failure_retains_safe_evidence_without_leaking_exception(self) -> None:
         lifecycle.subprocess.Popen.side_effect = OSError('SECRET')
         with self.assertRaises(lifecycle.LifecycleError):
             self.start()
@@ -409,7 +412,7 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual('quarantined', self.run._read()['state'])
         self.assertNotIn('SECRET', (self.run.directory / 'lifecycle.jsonl').read_text())
 
-    def assert_failed_before_process(self, caught):
+    def assert_failed_before_process(self, caught: Any) -> None:
         self.assertEqual('vm-start-failed', str(caught.exception))
         self.assertIsNone(caught.exception.vm)
         self.assertIsNone(caught.exception.__cause__)
@@ -421,10 +424,10 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual('quarantined', manifest['state'])
         self.assertEqual(['vm-start-failed'], manifest['reasons'])
 
-    def test_registration_failure_before_the_process_quarantines_the_run(self):
+    def test_registration_failure_before_the_process_quarantines_the_run(self) -> None:
         from tools.vm.matrix.resources import PreparedRun
         original = PreparedRun.register
-        def register(run, resource):
+        def register(run: Any, resource: Any) -> Any:
             if resource['id'] == 'completion':
                 raise OSError('SECRET')
             return original(run, resource)
@@ -435,11 +438,11 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(['qemu-stderr'], [r['id'] for r in self.run._read()['resources']
                                            if r['id'] == 'qemu-stderr'])
 
-    def test_touch_failure_before_the_process_quarantines_the_run(self):
+    def test_touch_failure_before_the_process_quarantines_the_run(self) -> None:
         from pathlib import Path
         self.enable_qga()
         original = Path.touch
-        def touch(path, *args, **kwargs):
+        def touch(path: Any, *args: Any, **kwargs: Any) -> Any:
             if path.parent.name == 'linux-l2':
                 raise OSError('SECRET')
             return original(path, *args, **kwargs)
@@ -447,7 +450,7 @@ class LifecycleTests(unittest.TestCase):
             self.start()
         self.assert_failed_before_process(caught)
 
-    def test_runtime_argv_uses_only_private_qmp_and_original_plan(self):
+    def test_runtime_argv_uses_only_private_qmp_and_original_plan(self) -> None:
         import os
         import stat
         vm = self.start()
@@ -472,7 +475,7 @@ class LifecycleTests(unittest.TestCase):
         finally:
             vm.close()
 
-    def test_named_control_sockets_leave_the_journal_of_an_ordinary_run_unchanged(self):
+    def test_named_control_sockets_leave_the_journal_of_an_ordinary_run_unchanged(self) -> None:
         # The rows of start, resume and close as the inherited socket pair wrote them.
         vm = self.start()
         vm.resume()
@@ -485,18 +488,18 @@ class LifecycleTests(unittest.TestCase):
                          [(row['action'], row['result']) for row in rows])
         self.assertEqual(list(range(1, len(rows) + 1)), [row['sequence'] for row in rows])
 
-    def test_plan_tampering_blocks_spawn(self):
+    def test_plan_tampering_blocks_spawn(self) -> None:
         self.plan['argv'].append('-enable-kvm')
         (self.run.directory / 'launch-plan.json').write_text(json.dumps(self.plan))
         with self.assertRaises(lifecycle.LifecycleError):
             self.start()
         lifecycle.subprocess.Popen.assert_not_called()
 
-    def test_shutdown_confirmed_child_exit_and_reuse(self):
+    def test_shutdown_confirmed_child_exit_and_reuse(self) -> None:
         from tools.vm.matrix.resources import StandLease, create_run, inspect_runs
         vm = self.start()
         original = self.control.command
-        def shutdown(name, timeout, **kwargs):
+        def shutdown(name: Any, timeout: Any, **kwargs: Any) -> Any:
             if name == 'system_powerdown':
                 self.child.returncode = 0
             return original(name, timeout, **kwargs)
@@ -508,7 +511,7 @@ class LifecycleTests(unittest.TestCase):
         with StandLease(self.fixture.root / 'state', 'stand') as lease:
             create_run(lease)
 
-    def test_shutdown_timeout_remains_error_after_successful_close(self):
+    def test_shutdown_timeout_remains_error_after_successful_close(self) -> None:
         vm = self.start()
         with self.assertRaisesRegex(lifecycle.LifecycleError, 'shutdown-unconfirmed'):
             vm.request_shutdown(timeout=0.01)
@@ -519,7 +522,7 @@ class LifecycleTests(unittest.TestCase):
         self.assertIn('"action": "shutdown",', records)
         self.assertIn('"result": "error"', records)
 
-    def test_hard_off_never_sends_acpi_or_quit(self):
+    def test_hard_off_never_sends_acpi_or_quit(self) -> None:
         vm = self.start()
         self.control.commands.clear()
         vm.hard_off()
@@ -527,10 +530,10 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(['kill'], self.child.signals)
         self.assertTrue(vm.completed)
 
-    def test_missing_reset_event_stays_an_operation_error(self):
+    def test_missing_reset_event_stays_an_operation_error(self) -> None:
         vm = self.start()
         original = self.control.command
-        def missing(name, timeout, **kwargs):
+        def missing(name: Any, timeout: Any, **kwargs: Any) -> Any:
             if name == 'system_reset':
                 self.control.last_command_accepted = True
                 raise TimeoutError('SECRET')
@@ -542,10 +545,10 @@ class LifecycleTests(unittest.TestCase):
         self.assertIn('reset-unconfirmed', vm.operation_errors)
         self.assertNotIn('SECRET', (self.run.directory / 'lifecycle.jsonl').read_text())
 
-    def test_pid_persistence_failure_kills_child_and_blocks_reuse(self):
+    def test_pid_persistence_failure_kills_child_and_blocks_reuse(self) -> None:
         from tools.vm.matrix.resources import PreparedRun, StandLease
         original = PreparedRun.register
-        def register(run, resource):
+        def register(run: Any, resource: Any) -> Any:
             if resource['kind'] == 'process':
                 raise OSError('PID storage failed')
             return original(run, resource)
@@ -556,14 +559,14 @@ class LifecycleTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             StandLease(self.fixture.root / 'state', 'stand').acquire()
 
-    def test_completion_write_failure_blocks_new_lease_and_retains_foreign_file(self):
+    def test_completion_write_failure_blocks_new_lease_and_retains_foreign_file(self) -> None:
         from pathlib import Path
         from tools.vm.matrix.resources import StandLease
         vm = self.start()
         foreign = self.fixture.root / 'foreign.txt'
         foreign.write_text('retain')
         original = Path.open
-        def fail(path, *args, **kwargs):
+        def fail(path: Any, *args: Any, **kwargs: Any) -> Any:
             if path.name == 'completion.json':
                 raise OSError('evidence unavailable')
             return original(path, *args, **kwargs)
@@ -575,17 +578,17 @@ class LifecycleTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             StandLease(self.fixture.root / 'state', 'stand').acquire()
 
-    def test_keyboard_interrupt_startup_reaps_child(self):
+    def test_keyboard_interrupt_startup_reaps_child(self) -> None:
         with patch.object(lifecycle, '_identity', side_effect=KeyboardInterrupt):
             with self.assertRaises(KeyboardInterrupt):
                 self.start()
         self.assertIsNotNone(self.child.poll())
 
-    def test_keyboard_interrupt_close_preserved_after_hard_teardown(self):
+    def test_keyboard_interrupt_close_preserved_after_hard_teardown(self) -> None:
         vm = self.start()
         original = self.child.wait
         first = True
-        def interrupt(timeout):
+        def interrupt(timeout: Any) -> Any:
             nonlocal first
             if first:
                 first = False
@@ -597,7 +600,7 @@ class LifecycleTests(unittest.TestCase):
         self.assertIsNotNone(self.child.poll())
         self.assertTrue(vm.completed)
 
-    def exhaust_ordinary_journal(self, vm):
+    def exhaust_ordinary_journal(self, vm: Any) -> Any:
         from tools.vm.matrix.lifecycle import ORDINARY_ROWS
         while True:
             before = list(self.control.commands)
@@ -609,7 +612,7 @@ class LifecycleTests(unittest.TestCase):
                 return before
             self.assertLessEqual(vm.events, ORDINARY_ROWS)
 
-    def test_ordinary_journal_limit_refuses_cleanly_and_close_still_completes(self):
+    def test_ordinary_journal_limit_refuses_cleanly_and_close_still_completes(self) -> None:
         from tools.vm.matrix.resources import completion_verified
         vm = self.start()
         before = self.exhaust_ordinary_journal(vm)
@@ -631,14 +634,14 @@ class LifecycleTests(unittest.TestCase):
         self.assertTrue(completion_verified(self.run.directory, manifest))
         self.assertLessEqual(vm.events, lifecycle.JOURNAL_LIMIT)
 
-    def test_interrupted_close_after_exhausted_ordinary_journal_still_completes(self):
+    def test_interrupted_close_after_exhausted_ordinary_journal_still_completes(self) -> None:
         from tools.vm.matrix.resources import completion_verified
         vm = self.start()
         self.exhaust_ordinary_journal(vm)
         used = vm.events
         original = self.child.wait
         first = True
-        def interrupt(timeout):
+        def interrupt(timeout: Any) -> Any:
             nonlocal first
             if first:
                 first = False
@@ -652,7 +655,7 @@ class LifecycleTests(unittest.TestCase):
         self.assertGreater(vm.events, used)
         self.assertLessEqual(vm.events, lifecycle.JOURNAL_LIMIT)
 
-    def test_failed_start_rows_fit_the_teardown_reserve(self):
+    def test_failed_start_rows_fit_the_teardown_reserve(self) -> None:
         self.control.bad_uuid = True
         with self.assertRaises(lifecycle.LifecycleError) as caught:
             self.start()
@@ -660,7 +663,7 @@ class LifecycleTests(unittest.TestCase):
         self.assertTrue(vm.exited)
         self.assertLessEqual(vm.events, lifecycle.TEARDOWN_ROWS)
 
-    def test_legacy_exited_and_corrupt_completion_block_reuse(self):
+    def test_legacy_exited_and_corrupt_completion_block_reuse(self) -> None:
         from tools.vm.matrix.resources import StandLease
         vm = self.start()
         vm.close()
@@ -672,7 +675,7 @@ class LifecycleTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             StandLease(self.fixture.root / 'state', 'stand').acquire()
 
-    def test_legacy_exited_without_proof_and_truncated_journal_are_blocking(self):
+    def test_legacy_exited_without_proof_and_truncated_journal_are_blocking(self) -> None:
         from tools.vm.matrix.resources import completion_verified
         vm = self.start()
         vm.close()
@@ -689,7 +692,7 @@ class LifecycleTests(unittest.TestCase):
         proof.rename(self.run.directory / 'completion.saved')
         self.assertFalse(completion_verified(self.run.directory, manifest))
 
-    def test_real_host_gate_rejects_windows(self):
+    def test_real_host_gate_rejects_windows(self) -> None:
         with patch.object(lifecycle.sys, 'platform', 'win32'):
             with self.assertRaises(lifecycle.LifecycleError):
                 REAL_HOST()

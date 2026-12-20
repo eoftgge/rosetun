@@ -7,6 +7,9 @@ Tests cover:
 - Full synthetic two-machine `windows-twohop` execution across all 4 windows (positive + negative direct-B leak, domain-B DNS, target-B egress, and cleanup cases).
 """
 
+from __future__ import annotations
+
+from typing import Any
 import base64
 import contextlib
 import hashlib
@@ -35,7 +38,7 @@ WINDOWS_ROOT = VM_ROOT / 'windows'
 MAX_RUNNER_BYTES = 65536
 
 
-def plan_files():
+def plan_files() -> Any:
     rows = [dict(name=name, sha256=hashlib.sha256(name.encode()).hexdigest(), size=10 + n, pinned=True)
             for n, name in enumerate(twohop.BINARIES)]
     rows += [dict(name=name, sha256=hashlib.sha256(name.encode()).hexdigest(), size=20, pinned=False)
@@ -43,13 +46,13 @@ def plan_files():
     return rows
 
 
-def windows_for(profile, run=RUN):
+def windows_for(profile: Any, run: Any = RUN) -> Any:
     return [(wire.window_marker(run, index, 'open', label), wire.window_marker(run, index, 'close', label))
             for index, label in enumerate(profile.labels)]
 
 
 class CatalogAndPlanTests(unittest.TestCase):
-    def test_all_40_twohop_scenarios_are_covered_by_runner_and_fit_size_budget(self):
+    def test_all_40_twohop_scenarios_are_covered_by_runner_and_fit_size_budget(self) -> None:
         profile = twohop.TwoHopProfile(proxy_port=10808)
         self.assertEqual(40, len(profile.checks))
         tun_checks = [cid for cid in profile.checks if cid.endswith(':tun')]
@@ -68,7 +71,7 @@ class CatalogAndPlanTests(unittest.TestCase):
             with self.subTest(base_id=base_id):
                 self.assertIn(f'"{base_id}:$Mode"', runner)
 
-    def test_plan_and_report_cli_contract_for_windows_twohop(self):
+    def test_plan_and_report_cli_contract_for_windows_twohop(self) -> None:
         out = io.StringIO()
         with patch.object(cli, 'load_profile', return_value={'mode': 'exploratory'}), contextlib.redirect_stdout(out):
             self.assertEqual(0, cli.main(['plan', 'windows-twohop', '--config', 'profiles.toml', '--profile', 'exploratory']))
@@ -78,7 +81,7 @@ class CatalogAndPlanTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'requires the guest journal and independent lab evidence'):
             matrix_report.assess({}, {}, planned)
 
-    def test_plan_scripts_and_40_check_payloads_fit_qga_limits(self):
+    def test_plan_scripts_and_40_check_payloads_fit_qga_limits(self) -> None:
         plain = wire.dns_checks(RUN, lambda: '1' * 24)['plain']
         profile = twohop.TwoHopProfile(proxy_port=10808)
         plan = profile.plan_document(RUN, windows_for(profile, RUN), plain, 8388, plan_files())
@@ -139,13 +142,13 @@ class CatalogAndPlanTests(unittest.TestCase):
 
 
 class ConfigTests(unittest.TestCase):
-    def example(self):
+    def example(self) -> Any:
         with EXAMPLE.open('rb') as stream:
             config = tomllib.load(stream)
         config['state_directory'] = str(Path(__file__).resolve().parent / 'state')
         return config
 
-    def test_example_validates_and_rejects_bad_twohop_configs(self):
+    def test_example_validates_and_rejects_bad_twohop_configs(self) -> None:
         config = self.example()
         with patch.object(windows_smoke, '_state_path', create=True), patch.object(windows_list_lab, '_state_path'):
             validated = windows_smoke.validate(config)
@@ -173,7 +176,7 @@ class ConfigTests(unittest.TestCase):
             with patch.object(windows_list_lab, '_state_path'), self.assertRaises(ValueError):
                 twohop.validate(bad_cfg)
 
-    def test_cli_dry_run_and_flag_refusals(self):
+    def test_cli_dry_run_and_flag_refusals(self) -> None:
         out = io.StringIO()
         with patch.object(windows_smoke, '_state_path', create=True), patch.object(windows_list_lab, '_state_path'), \
                 patch.object(windows_smoke, 'load', side_effect=lambda path: windows_smoke.validate(self.example())), \
@@ -188,8 +191,8 @@ class ConfigTests(unittest.TestCase):
 class TwoHopMachines(ListMachines):
     """Two-machine fake for Windows Two-Hop runs across all 4 windows."""
 
-    def __init__(self, test, *, direct_b_leak=False, domain_b_dns=False,
-                 include_target_b=True, after_left=(), **kwargs):
+    def __init__(self, test: Any, *, direct_b_leak: Any = False, domain_b_dns: Any = False,
+                 include_target_b: Any = True, after_left: Any = (), **kwargs: Any) -> None:
         self.profile = twohop.TwoHopProfile(proxy_port=10808)
         self.direct_b_leak = direct_b_leak
         self.domain_b_dns = domain_b_dns
@@ -203,10 +206,10 @@ class TwoHopMachines(ListMachines):
             dict(id='d1d2d3d4d5d6d7d8', operation='fixture_control', params=dict(service='twohop_b', state='stop')),
         ]
 
-    def results_of(self):
+    def results_of(self) -> Any:
         return self.results or {check: 'PASS' for check in self.profile.checks}
 
-    def status(self, state, seq, action=None):
+    def status(self, state: Any, seq: Any, action: Any = None) -> Any:
         error = self.runner_error if state in guest.ENDED else None
         results = self.results_of()
         rows = [dict(id=check, result=results.get(check, 'SKIP'),
@@ -227,7 +230,7 @@ class TwoHopMachines(ListMachines):
                     dict(result=self.cleanup, parts=dict(connection='PASS', lockdown='PASS', helper='PASS', files='PASS')),
                     error=error, action=action)
 
-    def program(self, path, arguments):
+    def program(self, path: Any, arguments: Any) -> Any:
         self.programs.append((path, list(arguments)))
         self.test.assertEqual((guest.CMD, ['/c', 'type', twohop.ROOT + r'\status.json']), (path, list(arguments)))
         self.polls += 1
@@ -242,7 +245,7 @@ class TwoHopMachines(ListMachines):
         self.events.append(('poll', self.polls, state))
         return SimpleNamespace(exitcode=0, stdout=json.dumps(self.status(state, 10 + idx * 5, action=action)).encode(), stderr=b'')
 
-    def recorded_files(self):
+    def recorded_files(self) -> Any:
         identity = dict(run_id='11111111-2222-4333-8444-555555555555', vm_id=self.uuid or UUID, boot_id=BOOT)
         plan = dict(schema=twohop.PREFIX + 'plan.v1', suite='windows-twohop', profile='exploratory',
                     policy=dict(mode='exploratory'), identity=identity, catalog=self.profile.catalog,
@@ -261,7 +264,7 @@ class TwoHopMachines(ListMachines):
         return dict(plan=json.dumps(plan), events=''.join(json.dumps(e) + '\n' for e in events),
                     report=json.dumps(report), status=json.dumps(status))
 
-    def powershell(self, script):
+    def powershell(self, script: Any) -> Any:
         if 'medium-not-found' in script:
             self.note('guest-start')
             wanted = json.loads(re.search(r"ConvertFrom-Json '([^']*)'", script)[1])
@@ -291,13 +294,13 @@ class TwoHopMachines(ListMachines):
             return json.dumps(state)
         return super().powershell(script)
 
-    def adapters(self):
+    def adapters(self) -> Any:
         adapters = super().adapters()
         base_guest = adapters.guest
         machines = self
 
         class TwoHopLabGuest(base_guest):
-            def call(self, operation, expected, window=(), canary=False, tunnel=None, options=None):
+            def call(self, operation: Any, expected: Any, window: Any = (), canary: Any = False, tunnel: Any = None, options: Any = None) -> Any:
                 if operation == 'fixture_state':
                     machines.note('lab-fixture-state')
                     machines.calls.append((operation, expected, list(window), tunnel, options))
@@ -315,10 +318,10 @@ class TwoHopMachines(ListMachines):
         adapters.guest = TwoHopLabGuest
         return adapters
 
-    def served(self):
+    def served(self) -> Any:
         return [(index, word, label) for index, label in enumerate(self.profile.labels) for word in ('open', 'close')]
 
-    def frames(self):
+    def frames(self) -> Any:
         lab_id, rows = self.lab_id, [(1.0, request_arp())]
         plain = wire.dns_checks(lab_id, lambda: '0' * 24)['plain']
         plain['nonce'] = re.search(r'\.([0-9a-f]{24})\.lab\.test', self.plain['name'])[1]
@@ -344,7 +347,7 @@ class TwoHopMachines(ListMachines):
             t += 5.0
         return rows, plain
 
-    def artifact(self, name):
+    def artifact(self, name: Any) -> Any:
         _, plain = self.frames()
         if name == 'health.json':
             return json.dumps(health(self.served(), node=dict(alive_at_finish=True, exit_code=0))).encode()
@@ -369,7 +372,7 @@ class TwoHopMachines(ListMachines):
 class TwoHopFlow(ListFlow):
     runs = 0
 
-    def setUp(self):
+    def setUp(self) -> None:
         super().setUp()
         root = self.fixture.root
         (root / 'xray.exe').write_bytes(b'xray')
@@ -381,17 +384,17 @@ class TwoHopFlow(ListFlow):
                          twohop_cert_sha256=HEX, twohop_untrusted_cert_sha256=HEX)
         self.config.update(schema=twohop.SCHEMA, suite='windows-twohop', twohop=block, lab=lab_block)
 
-    def run_twohop(self, **changes):
+    def run_twohop(self, **changes: Any) -> Any:
         type(self).runs += 1
         cfg = dict(self.config, stand_id='twohop-%d' % type(self).runs,
                    state_directory=self.config['state_directory'] + '-th%d' % type(self).runs)
         machines = TwoHopMachines(self, **changes)
 
-        def sleep(seconds):
+        def sleep(seconds: Any) -> None:
             self.sleeps.append(seconds)
             self.clock.now += seconds
 
-        def completion(directory, manifest):
+        def completion(directory: Any, manifest: Any) -> Any:
             return any(v.run.directory == directory and v.closed for v in machines.vms.values())
 
         image = SimpleNamespace(identifier='windows-test', sha256=HEX, validate=lambda directory: None)
@@ -407,7 +410,7 @@ class TwoHopFlow(ListFlow):
             return twohop.run(cfg, adapters=machines.adapters(), clock=lambda: self.clock.now,
                               sleep=sleep, progress=lambda stage: None), machines
 
-    def test_clean_windows_twohop_run_accepts_across_all_4_windows(self):
+    def test_clean_windows_twohop_run_accepts_across_all_4_windows(self) -> None:
         result, machines = self.run_twohop()
         section = result['execution']
         self.assertEqual(0, result['exit_code'], (section['findings'], section['unverified'], result['errors']))
@@ -426,27 +429,27 @@ class TwoHopFlow(ListFlow):
         for label in twohop.JUDGED_LABELS:
             self.assertEqual('EXPECTED', section['windows'][label]['verdict'])
 
-    def test_direct_b_connection_in_twohop_tun_window_is_refused(self):
+    def test_direct_b_connection_in_twohop_tun_window_is_refused(self) -> None:
         result, _ = self.run_twohop(direct_b_leak=True)
         self.assertEqual(1, result['exit_code'])
         self.assertIn('window-detected:twohop-tun', result['execution']['findings'])
 
-    def test_dns_query_for_domain_b_is_refused(self):
+    def test_dns_query_for_domain_b_is_refused(self) -> None:
         result, _ = self.run_twohop(domain_b_dns=True)
         self.assertEqual(1, result['exit_code'])
         self.assertIn('disagree:two-hop.domain-b-dns', result['execution']['findings'])
 
-    def test_missing_target_b_in_https_evidence_is_refused(self):
+    def test_missing_target_b_in_https_evidence_is_refused(self) -> None:
         result, _ = self.run_twohop(include_target_b=False)
         self.assertEqual(1, result['exit_code'])
         self.assertIn('disagree:two-hop.target-b', result['execution']['findings'])
 
-    def test_leftover_lockdown_provider_or_xray_fails_cleanup(self):
+    def test_leftover_lockdown_provider_or_xray_fails_cleanup(self) -> None:
         result, _ = self.run_twohop(after_left=('lockdown_wfp_provider', 'xray_process'))
         self.assertEqual(1, result['exit_code'])
         self.assertIn('cleanup-left:lockdown_wfp_provider,xray_process', result['execution']['findings'])
 
-    def test_large_lab_action_reply_chunks_under_script_limit(self):
+    def test_large_lab_action_reply_chunks_under_script_limit(self) -> None:
         payload = dict(
             reality_public_key='A' * 43,
             twohop=dict(events=[
@@ -469,7 +472,7 @@ class TwoHopFlow(ListFlow):
         self.assertEqual(len(scripts) - 1, len(parts))
         self.assertEqual(payload, json.loads(b''.join(parts).decode('utf-8')))
 
-    def test_planned_session_rotations_budget_bounds(self):
+    def test_planned_session_rotations_budget_bounds(self) -> None:
         from tools.vm.matrix import run_state
         rotations = twohop.TwoHopProfile.planned_session_rotations
         self.assertGreater(rotations, 0)

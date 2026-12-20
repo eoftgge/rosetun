@@ -1,15 +1,19 @@
 """Local stand ownership and evidence retention. No resource cleanup is executed."""
 
-import hashlib
+from __future__ import annotations
+
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+import hashlib
 import json
 import os
 from pathlib import Path
 import re
 import secrets
 import stat
+import sys
 import tempfile
+from typing import Any, IO
 import uuid
 
 from . import evidence
@@ -26,7 +30,7 @@ EXECUTION_FILES = {'execution-identity': 'execution-identity.json',
 RUN_STATE_FILE = {'run-state': 'run-state.json'}
 
 
-def execution_resources(data):
+def execution_resources(data: dict[str, Any]) -> list[dict[str, Any]]:
     """Files a controller registers before preparation: its identity and summary, and the run state."""
     entries = [r for r in data['resources'] if r['id'] in EXECUTION_FILES]
     if entries and {r['id']: r.get('path') for r in entries} != EXECUTION_FILES:
@@ -37,23 +41,23 @@ def execution_resources(data):
     return entries + state
 
 
-def _identifier(value):
+def _identifier(value: Any) -> str:
     if type(value) is not str or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,95}", value):
         raise ValueError("invalid identifier")
     return value
 
 
-def _keys(value, keys):
+def _keys(value: Any, keys: str) -> None:
     if type(value) is not dict or set(value) != set(keys.split()):
         raise ValueError("invalid object fields")
 
 
-def _text(value):
+def _text(value: Any) -> None:
     if type(value) is not str or not value or len(value) > 1024:
         raise ValueError("invalid text field")
 
 
-def _no_links(path):
+def _no_links(path: Path) -> None:
     # lstat catches Windows junctions as well as symbolic links, including parents.
     for part in reversed((path, *path.parents)):
         try:
@@ -64,19 +68,19 @@ def _no_links(path):
             raise ValueError("symlink or reparse point is not allowed")
 
 
-def _regular_file(path):
+def _regular_file(path: Path) -> None:
     _no_links(path)
     if not stat.S_ISREG(path.stat().st_mode):
         raise ValueError("expected a regular file")
 
 
-def _state_path(value):
+def _state_path(value: str | Path) -> Path:
     path = Path(value)
     if not path.is_absolute() or str(path).startswith(("\\\\", "//")):
         raise ValueError("state directory must be an absolute local path")
     if ".." in path.parts:
         raise ValueError("parent traversal is not allowed")
-    if os.name == "nt":
+    if sys.platform == "win32":
         import ctypes
         if ctypes.windll.kernel32.GetDriveTypeW(str(path.anchor)) != 3:
             raise ValueError("state directory requires a fixed local drive")
@@ -84,7 +88,7 @@ def _state_path(value):
     return path
 
 
-def resource_path(run_directory, value):
+def resource_path(run_directory: str | Path, value: str) -> Path:
     """Validate a portable relative entry, including all existing ancestors."""
     _text(value)
     parts = value.split("/")
@@ -100,12 +104,12 @@ def resource_path(run_directory, value):
     return path
 
 
-def _file_key(value):
+def _file_key(value: str) -> str:
     # Use portable case-insensitive ownership even on a case-sensitive filesystem.
     return value.casefold()
 
 
-def _resource(value, directory):
+def _resource(value: Any, directory: Path) -> None:
     if type(value) is not dict:
         raise ValueError("invalid resource")
     if value.get("kind") in ("file", "socket"):
@@ -124,7 +128,8 @@ def _resource(value, directory):
     _identifier(value["id"])
 
 
-def read_manifest(directory, *, run_id=None, stand_id=None, owner_token=None):
+def read_manifest(directory: str | Path, *, run_id: str | None = None,
+                  stand_id: str | None = None, owner_token: str | None = None) -> dict[str, Any]:
     """Read strictly; optional expected identities come from the caller's record."""
     directory = Path(directory)
     _regular_file(directory / "manifest.json")
@@ -160,7 +165,7 @@ def read_manifest(directory, *, run_id=None, stand_id=None, owner_token=None):
     return data
 
 
-def _atomic_manifest(directory, data):
+def _atomic_manifest(directory: Path, data: dict[str, Any]) -> None:
     _no_links(directory / "manifest.json")
     fd, name = tempfile.mkstemp(prefix=".manifest-", dir=directory)
     # A failed write retains its temporary evidence; readers never infer ownership from it.
@@ -173,11 +178,11 @@ def _atomic_manifest(directory, data):
     evidence.fsync_directory(directory)
 
 
-def _proc_text(path):
+def _proc_text(path: str | Path) -> str:
     return Path(path).read_text()
 
 
-def _process_status(resource):
+def _process_status(resource: dict[str, Any]) -> str:
     """Compare one recorded process with the live host. No side effects."""
     if resource['platform'] != 'posix':
         return 'unknown'
@@ -201,7 +206,7 @@ def _process_status(resource):
     return 'alive' if start == resource['start_id'] else 'absent'
 
 
-def _start_intent_recorded(directory):
+def _start_intent_recorded(directory: Path) -> bool:
     """True unless the journal is provably free of a `start intent` row.
 
     A missing journal means the controller never got as far as writing one.
@@ -225,7 +230,7 @@ def _start_intent_recorded(directory):
         return True
 
 
-def _may_have_spawned(directory, data):
+def _may_have_spawned(directory: Path, data: dict[str, Any]) -> bool:
     """Whether a run with no process resource could still own a QEMU process.
 
     The process is registered only after it is spawned, so a controller that
@@ -238,7 +243,7 @@ def _may_have_spawned(directory, data):
     return True
 
 
-def _reconcile(directory, data):
+def _reconcile(directory: Path, data: dict[str, Any]) -> dict[str, Any]:
     processes = [{'id': r['id'], 'pid': r['pid'], 'status': _process_status(r)}
                  for r in data['resources'] if r['kind'] == 'process']
     statuses = {p['status'] for p in processes}
@@ -248,7 +253,7 @@ def _reconcile(directory, data):
     return {'run_id': data['run_id'], 'status': overall, 'processes': processes}
 
 
-def reconcile_run(state_directory, run_id):
+def reconcile_run(state_directory: str | Path, run_id: str) -> dict[str, Any]:
     """Report whether the recorded VM processes of one run still exist.
 
     Only the manifest, the lifecycle journal and /proc are read. `absent` means
@@ -265,11 +270,11 @@ def reconcile_run(state_directory, run_id):
     return _reconcile(directory, read_manifest(directory, run_id=run_id))
 
 
-def inspect_runs(state_directory):
+def inspect_runs(state_directory: str | Path) -> list[dict[str, Any]]:
     """Read-only inventory. Invalid evidence has no inferred owner or stand."""
     root = _state_path(state_directory) / "runs"
     _no_links(root)
-    result = []
+    result: list[dict[str, Any]] = []
     if not root.exists():
         return result
     for directory in sorted(root.iterdir()):
@@ -293,7 +298,7 @@ def inspect_runs(state_directory):
     return result
 
 
-def recovery_plan(state_directory):
+def recovery_plan(state_directory: str | Path) -> dict[str, Any]:
     runs = inspect_runs(state_directory)
     return {"schema": "rosetun.matrix.recovery.v1", "dry_run": True,
             "runs": runs, "actions": [
@@ -305,12 +310,12 @@ def recovery_plan(state_directory):
             ] if runs else [], "cleanup_executed": False}
 
 
-def _lock(stream, acquire):
+def _lock(stream: IO[bytes], acquire: bool) -> None:
     stream.seek(0)
-    if os.name == "nt":
+    if sys.platform == "win32":
         import msvcrt
         msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK if acquire else msvcrt.LK_UNLCK, 1)
-    elif os.name == "posix":
+    elif sys.platform != "win32" and os.name == "posix":
         import fcntl
         fcntl.flock(stream.fileno(), (fcntl.LOCK_EX | fcntl.LOCK_NB) if acquire else fcntl.LOCK_UN)
     else:
@@ -320,7 +325,7 @@ def _lock(stream, acquire):
 RUN_LOCK = "control.lock"
 
 
-def lock_run(directory):
+def lock_run(directory: Path) -> IO[bytes]:
     """Take the control lock of one run: one controller is connected to its VM at a time.
 
     The lock is an OS lock on `control.lock` beside the control sockets. It goes
@@ -343,14 +348,14 @@ def lock_run(directory):
     return stream
 
 
-def unlock_run(stream):
+def unlock_run(stream: IO[bytes]) -> None:
     try:
         _lock(stream, False)
     finally:
         stream.close()
 
 
-def _lock_stand(root, stand):
+def _lock_stand(root: Path, stand: str) -> tuple[IO[bytes], Path]:
     """Take the OS lock of a stand; the file is never unlinked or rewritten here."""
     locks = root / "locks"
     _no_links(locks)
@@ -377,18 +382,18 @@ def _lock_stand(root, stand):
 class StandLease:
     """One-shot lease; re-entry fails, repeated release is harmless. Never unlink locks."""
 
-    def __init__(self, state_directory, stand_id):
+    def __init__(self, state_directory: str | Path, stand_id: str) -> None:
         self._root = _state_path(state_directory)
         self._stand = _identifier(stand_id)
-        self._stream = None
+        self._stream: IO[bytes] | None = None
         self._used = False
-        self._pid = None
-        self._lock_path = None
-        self._active = set()
+        self._pid: int | None = None
+        self._lock_path: Path | None = None
+        self._active: set[Any] = set()
         self._recovery = False
 
-    def _check_live(self):
-        if self._stream is None or self._pid != os.getpid():
+    def _check_live(self) -> None:
+        if self._stream is None or self._lock_path is None or self._pid != os.getpid():
             raise ValueError("run requires its original process and live stand lease")
         _regular_file(self._lock_path)
         current = self._lock_path.stat()
@@ -396,7 +401,7 @@ class StandLease:
         if (current.st_dev, current.st_ino) != (held.st_dev, held.st_ino):
             raise ValueError("stand lock file was replaced; retain resources")
 
-    def acquire(self, *, recovery=False):
+    def acquire(self, *, recovery: bool = False) -> StandLease:
         """`recovery` takes the stand to finish runs that are already there; it never creates one."""
         if self._used:
             raise ValueError("lease cannot be re-entered")
@@ -420,7 +425,7 @@ class StandLease:
             raise
         return self
 
-    def release(self):
+    def release(self) -> None:
         if self._pid == os.getpid() and self._active:
             raise ValueError("stand lease has an unconfirmed VM exit")
         if self._stream is not None:
@@ -432,10 +437,10 @@ class StandLease:
             finally:
                 stream.close()
 
-    def __enter__(self):
+    def __enter__(self) -> StandLease:
         return self.acquire()
 
-    def __exit__(self, *args):
+    def __exit__(self, *args: object) -> None:
         self.release()
 
 
@@ -445,12 +450,12 @@ ARCHIVE_SCHEMA = "rosetun.matrix.archive.v1"
 class ArchiveRefused(ValueError):
     """A named, expected refusal; nothing was changed."""
 
-    def __init__(self, reason):
+    def __init__(self, reason: str) -> None:
         super().__init__(reason)
         self.reason = reason
 
 
-def archive_run(state_directory, run_id):
+def archive_run(state_directory: str | Path, run_id: str) -> dict[str, Any]:
     """Move one reconciled run from runs/ to archive/ so it stops blocking its stand.
 
     Nothing is deleted or signalled and the run's files are not touched: the
@@ -517,18 +522,18 @@ class PreparedRun:
     _lease: StandLease
     _identity: tuple[str, str, str]
     # What this controller keeps for the run beside the ledger, such as its run state.
-    _cache: dict = field(default_factory=dict, compare=False, repr=False)
+    _cache: dict[str, Any] = field(default_factory=dict, compare=False, repr=False)
 
     @property
-    def directory(self):
+    def directory(self) -> Path:
         return self._lease._root / "runs" / self._identity[0]
 
-    def _read(self):
+    def _read(self) -> dict[str, Any]:
         self._lease._check_live()
         return read_manifest(self.directory, run_id=self._identity[0],
                              stand_id=self._identity[1], owner_token=self._identity[2])
 
-    def register(self, resource):
+    def register(self, resource: dict[str, Any]) -> None:
         data = self._read()
         power_cycle_process = (data["state"] == "running" and isinstance(resource, dict)
                                and resource.get("kind") == "process" and isinstance(resource.get("id"), str)
@@ -544,7 +549,7 @@ class PreparedRun:
         data["resources"].append(resource)
         _atomic_manifest(self.directory, data)
 
-    def mark(self, state, reason=None):
+    def mark(self, state: str, reason: str | None = None) -> None:
         data = self._read()
         if state not in STATES or state == "preparing":
             raise ValueError("invalid state transition")
@@ -564,7 +569,7 @@ class PreparedRun:
         data["state"] = state
         _atomic_manifest(self.directory, data)
 
-    def _complete(self, exits, vm_uuid):
+    def _complete(self, exits: list[dict[str, Any]], vm_uuid: str) -> None:
         data = self._read()
         processes = [r for r in data['resources'] if r['kind'] == 'process']
         if (data['state'] != 'exited' or not processes
@@ -583,7 +588,7 @@ class PreparedRun:
             raise ValueError('completion-readback-failed')
 
 
-def completion_verified(directory, data):
+def completion_verified(directory: str | Path, data: dict[str, Any]) -> bool:
     """Consistency evidence only; a malicious local owner can forge these files."""
     if data['state'] != 'exited':
         return False
@@ -661,7 +666,7 @@ def completion_verified(directory, data):
         return False
 
 
-def bind_run(lease, run_id):
+def bind_run(lease: StandLease, run_id: str) -> PreparedRun:
     """The ledger of an existing run under a recovery lease, with the owner token its manifest records."""
     lease._check_live()
     if not lease._recovery:
@@ -672,14 +677,14 @@ def bind_run(lease, run_id):
     return PreparedRun(lease, (run_id, lease._stand, data["owner_token"]))
 
 
-def stand_of(state_directory, run_id):
+def stand_of(state_directory: str | Path, run_id: str) -> str:
     """The stand a run's manifest names, read without a lock; the caller reads it again under one."""
     directory = _state_path(state_directory) / "runs" / _identifier(run_id)
     _no_links(directory)
     return read_manifest(directory, run_id=run_id)["stand_id"]
 
 
-def create_run(lease, run_id=None):
+def create_run(lease: StandLease, run_id: str | None = None) -> PreparedRun:
     """Exclusively create a preparation record; this is never a test result."""
     lease._check_live()
     if getattr(lease, "_recovery", False):

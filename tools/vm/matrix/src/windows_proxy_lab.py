@@ -1,4 +1,10 @@
 """Windows Proxy on the isolated lab wire (stage 10d): all 46 checks of proxy-checks.json."""
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+from typing import Any
+
 from . import lab_protocol, l3_requests, windows_list_guest as guest, windows_list_lab as lab, windows_proxy
 from .catalog import digest
 from .l3_summary import TARGET_FLOW, expectation_verdict
@@ -22,7 +28,7 @@ SHARING_STRICT_ALLOWANCES = ('lan-peer-arp', 'shared-proxy-peer', 'shared-proxy-
 LOCKDOWN_ALLOWANCES = ('lan-peer-arp', 'shared-proxy-peer')
 
 
-def validate(config):
+def validate(config: Any) -> dict[str, Any]:
     if not isinstance(config, dict) or config.get('schema') != SCHEMA or config.get('suite') != SUITE:
         raise ValueError('unsupported Windows Proxy configuration')
     if any(key in config for key in ('list', 'failure', 'lockdown', 'lan')) or not isinstance(config.get('proxy'), dict):
@@ -55,13 +61,13 @@ class ProxyProfile:
     listed_labels = LISTED_LABELS
     validate = staticmethod(validate)
 
-    def __init__(self, proxy_port=10808):
+    def __init__(self, proxy_port: int = 10808) -> None:
         self.proxy_port = proxy_port
         self.catalog = windows_proxy.make_plan(
             'exploratory', dict(mode='exploratory'), use_host_node=True, keep_node=False,
             proxy_port=proxy_port)['catalog']
         self.checks = tuple(row['id'] for row in self.catalog)
-        self.expectations = {
+        self.expectations: dict[str, dict[tuple[str, str, str], int]] = {
             'baseline': {TARGET_FLOW: 1},
             'strict': {},
             'sharing-strict': {},
@@ -73,7 +79,7 @@ class ProxyProfile:
             'lockdown': LOCKDOWN_ALLOWANCES,
         }
 
-    def preflight(self, config, *, dry_run=False):
+    def preflight(self, config: dict[str, Any], *, dry_run: bool = False) -> dict[str, Any]:
         plan = lab.preflight(config, dry_run=dry_run, profile=self)
         plan['proxy_port'] = self.proxy_port
         plan['catalog_digest'] = digest(self.catalog)
@@ -86,7 +92,8 @@ class ProxyProfile:
         ]
         return plan
 
-    def plan_document(self, lab_id, windows, plain, port, files):
+    def plan_document(self, lab_id: str, windows: Sequence[tuple[Mapping[str, Any], Mapping[str, Any]]],
+                      plain: Mapping[str, Any], port: int, files: Sequence[dict[str, Any]]) -> dict[str, Any]:
         plan = guest.plan_document(lab_id, windows, plain, port, files, labels=self.labels, binaries=BINARIES)
         plan.pop('config')
         request = l3_requests.template()
@@ -97,46 +104,47 @@ class ProxyProfile:
         return plan
 
     @staticmethod
-    def assess_files(report_path, plan_path):
+    def assess_files(report_path: str | Path, plan_path: str | Path) -> dict[str, Any]:
         return windows_proxy.assess_files(report_path, plan_path)
 
     @staticmethod
-    def start_script(files):
+    def start_script(files: Sequence[dict[str, Any]]) -> str:
         return guest.start_script(files, scripts=SCRIPTS, root=ROOT, task=TASK, entry=ENTRY)
 
     @staticmethod
-    def started(text):
+    def started(text: str) -> dict[str, Any]:
         return guest.started(text, scripts=SCRIPTS, task=TASK)
 
     @staticmethod
-    def read_arguments():
+    def read_arguments() -> tuple[str, list[str]]:
         return guest.read_arguments(ROOT + r'\status.json')
 
-    def runner_status(self, text, run):
+    def runner_status(self, text: str, run: str) -> dict[str, Any]:
         return guest.runner_status(text, run, labels=self.labels, states=guest.ACTION_STATES,
                                    max_checks=64, max_notes=64, max_markers=16, allow_action=True,
                                    answer_limit=STATUS_ANSWER_LIMIT)
 
-    def markers_of(self, status, windows):
+    def markers_of(self, status: dict[str, Any],
+                   windows: Sequence[tuple[Mapping[str, Any], Mapping[str, Any]]]) -> dict[str, dict[str, dict[str, Any]]]:
         return guest.markers_of(status, windows, labels=self.labels)
 
     @staticmethod
-    def collect_script():
+    def collect_script() -> str:
         return guest.collect_script(ROOT, limits=COLLECT_LIMITS)
 
     @staticmethod
-    def collected(text):
+    def collected(text: str) -> dict[str, Any]:
         return guest.collected(text, limit=COLLECT_ANSWER_LIMIT)
 
     @staticmethod
-    def after_script():
+    def after_script() -> str:
         return guest.after_script(ROOT, TASK, proxy=True)
 
     @staticmethod
-    def after(text):
+    def after(text: str) -> dict[str, Any]:
         return guest.after(text, proxy=True)
 
-    def judge(self, config, lab_id, seen, plain):
+    def judge(self, config: dict[str, Any], lab_id: str, seen: dict[str, Any], plain: Mapping[str, Any]) -> None:
         node = lab_protocol.GATEWAYS[4]
         port = config['lab']['tunnel']['node_port']
         # The strict window includes native TUN, whose UDP associations
@@ -145,7 +153,7 @@ class ProxyProfile:
         lab.judge(config, lab_id, seen, plain, labels=self.labels, window_allowances=self.window_allowances,
                   window_tunnel_endpoints=endpoints, proxy_port=self.proxy_port)
 
-    def window_verdicts(self, verdict):
+    def window_verdicts(self, verdict: dict[str, Any] | None) -> dict[str, dict[str, Any]]:
         windows = {row['label']: row for row in (verdict or {}).get('windows', []) if row['label'] in self.labels}
         for label in self.judged_labels:
             window = windows.get(label)
@@ -153,17 +161,18 @@ class ProxyProfile:
                 window['verdict'] = expectation_verdict(window, self.expectations[label])
         return windows
 
-    def _proxy_connections(self, window, source_ip):
+    def _proxy_connections(self, window: Mapping[str, Any] | None, source_ip: str) -> list[dict[str, Any]]:
         proxy_endpoint = f'{lab_protocol.CLIENTS[4]}:{self.proxy_port}'
         prefix = source_ip + ':'
         connections = ((window or {}).get('flows') or {}).get('connections') or []
         return [row for row in connections if row.get('client') == proxy_endpoint
                 and isinstance(row.get('server'), str) and row['server'].startswith(prefix)]
 
-    def cross_check(self, checks, windows, seen, measured):
-        findings = []
+    def cross_check(self, checks: Mapping[str, dict[str, Any]], windows: Mapping[str, dict[str, Any]],
+                    seen: Mapping[str, Any], measured: Mapping[str, Any]) -> list[str]:
+        findings: list[str] = []
 
-        def passed(check_id):
+        def passed(check_id: str) -> bool:
             row = checks.get(check_id)
             return row is not None and row.get('result') == 'PASS'
 
@@ -209,11 +218,11 @@ class ProxyProfile:
         return findings
 
     @staticmethod
-    def control_name(plain, phase):
+    def control_name(plain: Mapping[str, Any], phase: str) -> str:
         name = lab_protocol.dns_name(plain)
         return name if phase == 'baseline' else 'after.' + name
 
-    def execution_section(self, *args):
+    def execution_section(self, *args: Any) -> dict[str, Any]:
         section = lab.execution_section(*args, profile=self)
         missing = [item for item in section['findings'] if item.startswith('control-')]
         for item in missing:
@@ -227,15 +236,15 @@ class ProxyProfile:
         return section
 
 
-def _profile_of(config):
+def _profile_of(config: dict[str, Any]) -> ProxyProfile:
     return ProxyProfile(proxy_port=config['proxy']['proxy_port'])
 
 
-def preflight(config, *, dry_run=False):
+def preflight(config: dict[str, Any], *, dry_run: bool = False) -> dict[str, Any]:
     validate(config)
     return _profile_of(config).preflight(config, dry_run=dry_run)
 
 
-def run(config, **options):
+def run(config: dict[str, Any], **options: Any) -> dict[str, Any]:
     validate(config)
     return lab.run_guest_suite(config, profile=_profile_of(config), **options)

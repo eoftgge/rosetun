@@ -10,9 +10,13 @@ The eleven checks use the ids in `tools/vm/windows/list-checks.json` and address
 (see `NAMES` and the README of the stage).
 """
 
+from __future__ import annotations
+
 import base64
+from collections.abc import Mapping, Sequence
 import json
 import re
+from typing import Any
 
 from . import l3_requests, windows_guest
 from .lab_protocol import ACK_PREFIX, CLIENTS, RESOLVER, TARGETS, dns_name, marker_query
@@ -51,7 +55,7 @@ class RunnerAnswerError(ValueError):
     pass
 
 
-def config_document(node_port):
+def config_document(node_port: int) -> dict[str, Any]:
     """The configuration of the matrix: the lab's node, one rule on one list.
 
     Version 3 of the format exercises the existing migration; the list's size and
@@ -74,7 +78,9 @@ def config_document(node_port):
     return config
 
 
-def plan_document(lab_id, windows, dns_check, node_port, files, *, labels=LABELS, binaries=BINARIES):
+def plan_document(lab_id: str, windows: Sequence[tuple[Mapping[str, Any], Mapping[str, Any]]],
+                  dns_check: Mapping[str, Any], node_port: int, files: Sequence[dict[str, Any]], *,
+                  labels: Sequence[str] = LABELS, binaries: Sequence[str] = BINARIES) -> dict[str, Any]:
     """The plan of one run. `windows` are the two (opening, closing) markers in the order of `LABELS`; `files` are the
     rows of the medium (`windows_media.stage`): the binaries are listed with their hashes, which the runner checks."""
     if len(windows) != len(labels):
@@ -93,11 +99,11 @@ def plan_document(lab_id, windows, dns_check, node_port, files, *, labels=LABELS
         config=config_document(node_port))
 
 
-def plan_bytes(plan):
+def plan_bytes(plan: dict[str, Any]) -> bytes:
     return (json.dumps(plan, sort_keys=True, indent=2) + '\n').encode('ascii')
 
 
-def _quoted(text):
+def _quoted(text: str) -> str:
     if "'" in text or '\n' in text:
         raise ValueError('invalid-guest-script-data')
     return text
@@ -125,7 +131,8 @@ Start-ScheduledTask -TaskName '%(task)s'
 ConvertTo-Json -Compress -InputObject @{ medium = $medium; files = @($expected.PSObject.Properties.Name).Count; task = '%(task)s' }'''
 
 
-def start_script(rows, *, scripts=SCRIPTS, root=ROOT, task=RUNNER_TASK, entry='run-windows-list.ps1'):
+def start_script(rows: Sequence[Mapping[str, Any]], *, scripts: Sequence[str] = SCRIPTS, root: str = ROOT,
+                 task: str = RUNNER_TASK, entry: str = 'run-windows-list.ps1') -> str:
     """The script that starts the runner: the plan and the runner's own files, by name and hash, as the medium holds."""
     from .windows_media import files_of
     named = files_of(dict(files=rows))
@@ -137,7 +144,7 @@ def start_script(rows, *, scripts=SCRIPTS, root=ROOT, task=RUNNER_TASK, entry='r
     return script
 
 
-def _object(text, names, limit=ANSWER_LIMIT):
+def _object(text: str, names: Sequence[str], limit: int = ANSWER_LIMIT) -> dict[str, Any]:
     if type(text) is not str or len(text) > limit:
         raise RunnerAnswerError('invalid-guest-answer')
     try:
@@ -149,7 +156,7 @@ def _object(text, names, limit=ANSWER_LIMIT):
     return value
 
 
-def started(text, *, scripts=SCRIPTS, task=RUNNER_TASK):
+def started(text: str, *, scripts: Sequence[str] = SCRIPTS, task: str = RUNNER_TASK) -> dict[str, Any]:
     """The answer of the start script: the drive the disc was found on, and that the task was made."""
     value = _object(text, ('medium', 'files', 'task'))
     if (type(value['medium']) is not str or not re.fullmatch(r'[A-Z]:\\', value['medium'])
@@ -158,14 +165,15 @@ def started(text, *, scripts=SCRIPTS, task=RUNNER_TASK):
     return value
 
 
-def _words(value, limit=170):
+def _words(value: Any, limit: int = 170) -> str:
     if type(value) is not str or len(value) > limit or not _CODE.fullmatch(value):
         raise RunnerAnswerError('invalid-runner-status')
     return value
 
 
-def runner_status(text, lab_id, *, labels=LABELS, states=STATES, max_checks=32, max_notes=32,
-                  max_markers=16, allow_action=False, answer_limit=ANSWER_LIMIT):
+def runner_status(text: str, lab_id: str, *, labels: Sequence[str] = LABELS, states: Sequence[str] = STATES,
+                  max_checks: int = 32, max_notes: int = 32, max_markers: int = 16,
+                  allow_action: bool = False, answer_limit: int = ANSWER_LIMIT) -> dict[str, Any]:
     """The runner's status file, checked in shape: states, checks, markers, notes and the cleanup it reports."""
     expected = ('schema', 'run', 'state', 'step', 'sequence', 'started_utc', 'updated_utc', 'checks',
                 'markers', 'notes', 'cleanup', 'error') + (('action',) if allow_action else ())
@@ -249,7 +257,7 @@ ConvertTo-Json -Compress -InputObject @{ wrote = $true; id = '%(id)s' }'''
 REPLY_CHUNK_BYTES = 3600
 
 
-def write_reply_script(root, action_id, payload):
+def write_reply_script(root: str, action_id: str, payload: Any) -> str:
     """Write a controller lab-action reply atomically for the autonomous guest runner."""
     if type(action_id) is not str or not _ACTION_ID.fullmatch(action_id):
         raise ValueError('invalid-action-id')
@@ -258,7 +266,7 @@ def write_reply_script(root, action_id, payload):
         root=_quoted(root), id=action_id, b64=encoded)).splitlines() if line.strip())
 
 
-def write_reply_scripts(root, action_id, payload, *, chunk_bytes=REPLY_CHUNK_BYTES):
+def write_reply_scripts(root: str, action_id: str, payload: Any, *, chunk_bytes: int = REPLY_CHUNK_BYTES) -> list[str]:
     """One atomic script for small replies, or idempotent part writes + atomic commit for large replies."""
     if type(action_id) is not str or not _ACTION_ID.fullmatch(action_id):
         raise ValueError('invalid-action-id')
@@ -277,19 +285,20 @@ def write_reply_scripts(root, action_id, payload, *, chunk_bytes=REPLY_CHUNK_BYT
     return scripts
 
 
-def reply_written(text, action_id):
+def reply_written(text: str, action_id: str) -> dict[str, Any]:
     value = _object(text, ('wrote', 'id'))
     if value['wrote'] is not True or value['id'] != action_id:
         raise RunnerAnswerError('invalid-guest-answer')
     return value
 
 
-def read_arguments(path=STATUS_PATH):
+def read_arguments(path: str = STATUS_PATH) -> tuple[str, list[str]]:
     """The program that reads the status file: `cmd /c type`, which starts in a moment, where a PowerShell does not."""
     return CMD, ['/c', 'type', path]
 
 
-def markers_of(status, windows, *, labels=LABELS):
+def markers_of(status: Mapping[str, Any], windows: Sequence[tuple[Mapping[str, Any], Mapping[str, Any]]],
+               *, labels: Sequence[str] = LABELS) -> dict[str, dict[str, dict[str, Any]]]:
     """What the runner says of the markers, against the ones the plan names: for each window label, whether its two
     markers were sent and acknowledged exactly once with the lab's own text. Anything else is not acknowledged."""
     result = {}
@@ -327,14 +336,14 @@ ConvertTo-Json -Compress -InputObject @{
 COLLECT_LIMITS = dict(plan=8000, events=6000, report=8000, status=2000, helper_tail=3000)
 
 
-def collect_script(root=ROOT, limits=None):
+def collect_script(root: str = ROOT, limits: Mapping[str, int] | None = None) -> str:
     sizes = dict(COLLECT_LIMITS)
     if limits:
         sizes.update(limits)
     return '\n'.join(line.strip() for line in (_COLLECT % dict(root=_quoted(root), **sizes)).splitlines() if line.strip())
 
 
-def collected(text, *, limit=48 * 1024):
+def collected(text: str, *, limit: int = 48 * 1024) -> dict[str, Any]:
     """The files the recorder left, as text, each of which may be missing (None)."""
     value = _object(text, ('plan', 'events', 'report', 'status', 'helper_tail', 'identity'), limit=limit)
     for name in ('plan', 'events', 'report', 'status', 'helper_tail'):
@@ -436,8 +445,9 @@ TWOHOP_AFTER_FIELDS = AFTER_FIELDS[:-1] + (
     'root_removed')
 
 
-def after_script(root=ROOT, task=RUNNER_TASK, *, lockdown=False, proxy=False, lan=False, upgrade=False,
-                 protocols=False, twohop=False):
+def after_script(root: str = ROOT, task: str = RUNNER_TASK, *, lockdown: bool = False, proxy: bool = False,
+                 lan: bool = False, upgrade: bool = False, protocols: bool = False,
+                 twohop: bool = False) -> str:
     if sum((bool(lockdown), bool(proxy), bool(lan), bool(upgrade), bool(protocols), bool(twohop))) > 1:
         raise ValueError('conflicting-after-modes')
     extra = (_AFTER_LOCKDOWN_EXTRA if lockdown else _AFTER_PROXY_EXTRA if proxy
@@ -447,7 +457,8 @@ def after_script(root=ROOT, task=RUNNER_TASK, *, lockdown=False, proxy=False, la
         root=_quoted(root), task=_quoted(task), alias=TUN_ALIAS, extra=extra)).splitlines() if line.strip())
 
 
-def after(text, *, lockdown=False, proxy=False, lan=False, upgrade=False, protocols=False, twohop=False):
+def after(text: str, *, lockdown: bool = False, proxy: bool = False, lan: bool = False,
+          upgrade: bool = False, protocols: bool = False, twohop: bool = False) -> dict[str, Any]:
     """What is left in the guest, as the controller sees it: a leftover is True, except `root_removed`, which is the aim."""
     if sum((bool(lockdown), bool(proxy), bool(lan), bool(upgrade), bool(protocols), bool(twohop))) > 1:
         raise ValueError('conflicting-after-modes')
@@ -461,6 +472,6 @@ def after(text, *, lockdown=False, proxy=False, lan=False, upgrade=False, protoc
     return dict(left=left, clean=not left, fields=value)
 
 
-def script_limit_ok(script):
+def script_limit_ok(script: str) -> bool:
     """The scripts of this suite must fit what `windows_guest.arguments` takes for the lab."""
     return len(script) <= windows_guest.SCRIPT_LIMIT_MAX

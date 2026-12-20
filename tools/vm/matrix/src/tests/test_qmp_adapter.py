@@ -1,5 +1,8 @@
 """Fake public API contract tests, not qemu.qmp integration qualification."""
 
+from __future__ import annotations
+
+from typing import Any
 import asyncio
 import json
 from importlib.metadata import version, PackageNotFoundError
@@ -23,29 +26,29 @@ except PackageNotFoundError:
 
 class Relay:
     client = object()
-    def __init__(self, stream):
+    def __init__(self, stream: Any) -> None:
         self.closed = False
-    def close(self):
+    def close(self) -> None:
         self.closed = True
 
 
 class Client:
-    def __init__(self, **kwargs):
+    def __init__(self, **kwargs: Any) -> None:
         assert kwargs == {'readbuflen': 65536}
         self.events = SimpleNamespace(accept=None)
         self.listeners = []
         self.emit = True
         self.connected = False
 
-    def remove_listener(self, listener):
+    def remove_listener(self, listener: Any) -> Any:
         raise AssertionError('the real API forbids removing the default listener')
 
     @contextmanager
-    def listener(self, names=None, event_filter=None):
+    def listener(self, names: Any = None, event_filter: Any = None) -> Any:
         class Listener:
-            def __init__(self):
+            def __init__(self) -> None:
                 self.queue = asyncio.Queue()
-            async def get(self):
+            async def get(self) -> Any:
                 return await self.queue.get()
         listener = Listener()
         self.listeners.append((names, listener))
@@ -54,13 +57,13 @@ class Client:
         finally:
             self.listeners.remove((names, listener))
 
-    async def connect(self, stream):
+    async def connect(self, stream: Any) -> None:
         self.connected = True
 
-    async def disconnect(self):
+    async def disconnect(self) -> None:
         self.connected = False
 
-    async def execute(self, name):
+    async def execute(self, name: Any) -> Any:
         if name == 'system_reset':
             listeners = [l for n, l in self.listeners if n == 'RESET']
             assert len(listeners) == 1, 'must subscribe before command'
@@ -72,7 +75,7 @@ class Client:
 
 class AdapterTests(unittest.TestCase):
     @unittest.skipUnless(hasattr(socket, 'AF_UNIX'), 'Unix sockets unavailable')
-    def test_sequential_relays_close_duplicates_without_shutting_down_vm_endpoint(self):
+    def test_sequential_relays_close_duplicates_without_shutting_down_vm_endpoint(self) -> None:
         parent, guest = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
         copies = []
         try:
@@ -99,18 +102,18 @@ class AdapterTests(unittest.TestCase):
             guest.close()
         self.assertTrue(all(stream.fileno() == -1 for stream in copies))
 
-    def adapter(self):
+    def adapter(self) -> Any:
         adapter = Qmp(object(), client_factory=Client, relay_factory=Relay)
         self.addCleanup(adapter.close)
         adapter.handshake(0.1)
         return adapter
 
-    def test_reset_before_command_response_is_retained(self):
+    def test_reset_before_command_response_is_retained(self) -> None:
         adapter = self.adapter()
         self.assertEqual({'event': 'RESET'}, adapter.command('system_reset', 0.1, event='RESET'))
         self.assertTrue(adapter.last_command_accepted)
 
-    def test_command_response_without_event_times_out(self):
+    def test_command_response_without_event_times_out(self) -> None:
         adapter = self.adapter()
         adapter.client.emit = False
         with self.assertRaises(ValueError):
@@ -118,7 +121,7 @@ class AdapterTests(unittest.TestCase):
         self.assertTrue(adapter.last_command_accepted)
         self.assertFalse(adapter.valid)
 
-    def test_unsupported_commands_and_event_limits(self):
+    def test_unsupported_commands_and_event_limits(self) -> None:
         adapter = self.adapter()
         for timeout in (0, -1, True, float('nan'), float('inf'), 61):
             with self.assertRaises(ValueError):
@@ -126,19 +129,19 @@ class AdapterTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             adapter.command('human-monitor-command', 0.1)
         class Message:
-            def __bytes__(self):
+            def __bytes__(self) -> Any:
                 return b'{}'
         for _ in range(128):
             self.assertFalse(adapter._event(Message()))
         with self.assertRaises(ValueError):
             adapter._event(Message())
 
-    def test_a_reset_event_is_noted_as_the_guests_or_not_and_taken_once(self):
+    def test_a_reset_event_is_noted_as_the_guests_or_not_and_taken_once(self) -> None:
         adapter = self.adapter()
         class Message:
-            def __init__(self, text):
+            def __init__(self, text: Any) -> None:
                 self.text = text
-            def __bytes__(self):
+            def __bytes__(self) -> Any:
                 return self.text
         for raw in (b'{"event":"RESET","data":{"guest":true,"reason":"guest-reset"}}',
                     b'{"event":"RESET","data":{"guest":false,"reason":"host-qmp-system-reset"}}',
@@ -151,17 +154,17 @@ class AdapterTests(unittest.TestCase):
         # Every event counts against the budget, the ones that say nothing as well.
         self.assertEqual(7, adapter.events)
 
-    def test_a_reset_event_keeps_its_reason_and_qemus_time_and_nothing_malformed(self):
+    def test_a_reset_event_keeps_its_reason_and_qemus_time_and_nothing_malformed(self) -> None:
         adapter = self.adapter()
 
         class Message:
-            def __init__(self, value):
+            def __init__(self, value: Any) -> None:
                 self.text = json.dumps(value).encode()
 
-            def __bytes__(self):
+            def __bytes__(self) -> Any:
                 return self.text
 
-        def reset(data, stamp):
+        def reset(data: Any, stamp: Any) -> None:
             event = {'event': 'RESET', 'data': data}
             if stamp is not None:
                 event['timestamp'] = stamp
@@ -177,7 +180,7 @@ class AdapterTests(unittest.TestCase):
         self.assertEqual([ResetEvent(True, 'guest-reset', 1700000000067000), ResetEvent(True, None, 5000000),
                           ResetEvent(True)] + [ResetEvent(True)] * 4, adapter.take_resets())
 
-    def test_pump_runs_the_loop_without_sending_a_command_or_spending_the_budget(self):
+    def test_pump_runs_the_loop_without_sending_a_command_or_spending_the_budget(self) -> None:
         adapter = self.adapter()
         adapter.pump(0.01)
         self.assertEqual(0, adapter.calls)
@@ -185,7 +188,7 @@ class AdapterTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             adapter.pump(0.01)
 
-    def test_quit_keeps_the_last_command_after_ordinary_commands_are_exhausted(self):
+    def test_quit_keeps_the_last_command_after_ordinary_commands_are_exhausted(self) -> None:
         adapter = self.adapter()
         for _ in range(127):
             adapter.command('query-status', 0.1)
@@ -197,14 +200,14 @@ class AdapterTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'qmp-command-limit'):
             adapter.command('quit', 0.1)
 
-    def test_byte_relay_overflow_closes_only_owned_sockets(self):
+    def test_byte_relay_overflow_closes_only_owned_sockets(self) -> None:
         class Stream:
             closed = False
-            def setblocking(self, value):
+            def setblocking(self, value: Any) -> None:
                 pass
-            def recv(self, size):
+            def recv(self, size: Any) -> Any:
                 return b'xx'
-            def close(self):
+            def close(self) -> None:
                 self.closed = True
         relay = ByteRelay.__new__(ByteRelay)
         relay.stream, relay.peer = Stream(), Stream()
@@ -217,7 +220,7 @@ class AdapterTests(unittest.TestCase):
         self.assertTrue(relay.failed)
         self.assertTrue(relay.stream.closed and relay.peer.closed)
 
-    def test_relay_close_failure_attempts_every_endpoint_and_blocks_confirmation(self):
+    def test_relay_close_failure_attempts_every_endpoint_and_blocks_confirmation(self) -> None:
         from unittest.mock import Mock
         relay = ByteRelay.__new__(ByteRelay)
         relay.stop = threading.Event()
@@ -232,7 +235,7 @@ class AdapterTests(unittest.TestCase):
         relay.stream.close.side_effect = None
         relay.close()
 
-    def test_relay_thread_start_failure_closes_new_pair(self):
+    def test_relay_thread_start_failure_closes_new_pair(self) -> None:
         from unittest.mock import Mock
         client, peer, external = Mock(), Mock(), Mock()
         with patch('socket.AF_UNIX', 1, create=True), patch(
@@ -245,19 +248,19 @@ class AdapterTests(unittest.TestCase):
         # Construction did not transfer the caller's stream to a worker.
         external.close.assert_not_called()
 
-    def test_byte_relay_flushes_a_reply_before_peer_eof(self):
+    def test_byte_relay_flushes_a_reply_before_peer_eof(self) -> None:
         class Stream:
-            def __init__(self):
+            def __init__(self) -> None:
                 self.blocks = [b'reply', b'']
                 self.sent = bytearray()
-            def setblocking(self, value):
+            def setblocking(self, value: Any) -> None:
                 pass
-            def recv(self, size):
+            def recv(self, size: Any) -> Any:
                 return self.blocks.pop(0)
-            def send(self, block):
+            def send(self, block: Any) -> Any:
                 self.sent.extend(block)
                 return len(block)
-            def close(self):
+            def close(self) -> None:
                 pass
         relay = ByteRelay.__new__(ByteRelay)
         relay.stream, relay.peer = Stream(), Stream()
@@ -272,7 +275,7 @@ class AdapterTests(unittest.TestCase):
 
 
 class StderrTests(unittest.TestCase):
-    def test_cross_chunk_token_redaction_and_bounded_file(self):
+    def test_cross_chunk_token_redaction_and_bounded_file(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'stderr.log'
             token = 'a' * 64
@@ -286,14 +289,14 @@ class StderrTests(unittest.TestCase):
             self.assertNotIn(token.encode(), path.read_bytes())
             self.assertIn(b'[owner-redacted]', path.read_bytes())
 
-    def test_stuck_reader_has_bounded_close_and_can_be_retried(self):
+    def test_stuck_reader_has_bounded_close_and_can_be_retried(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             gate = threading.Event()
             class Pipe:
-                def read(self, size):
+                def read(self, size: Any) -> Any:
                     gate.wait(5)
                     return b''
-                def close(self):
+                def close(self) -> None:
                     pass
             sink = StderrSink(Path(directory) / 'stderr.log', 'b' * 64)
             sink.start(Pipe())
@@ -308,16 +311,16 @@ class StderrTests(unittest.TestCase):
 
 @unittest.skipUnless(INSTALLED, 'optional qemu.qmp 0.0.6 and Unix socket support')
 class InstalledAdapterTests(unittest.TestCase):
-    def test_public_client_reads_an_unsolicited_reset_while_the_loop_pumps(self):
+    def test_public_client_reads_an_unsolicited_reset_while_the_loop_pumps(self) -> None:
         parent, peer = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
         errors = []
         release = threading.Event()
 
-        def server():
+        def server() -> None:
             try:
                 peer.settimeout(3)
                 with peer.makefile('rwb', buffering=0) as stream:
-                    def send(value):
+                    def send(value: Any) -> None:
                         stream.write(json.dumps(value).encode() + b'\r\n')
                     send({'QMP': {'version': {'qemu': {'major': 10, 'minor': 0, 'micro': 0},
                                              'package': 'synthetic'}, 'capabilities': []}})
@@ -357,18 +360,18 @@ class InstalledAdapterTests(unittest.TestCase):
             thread.join(timeout=3)
         self.assertEqual([], errors)
 
-    def test_public_client_accepts_socket_and_reset_before_reply(self):
+    def test_public_client_accepts_socket_and_reset_before_reply(self) -> None:
         parent, peer = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
         errors = []
         observations = []
 
-        def server():
+        def server() -> None:
             try:
                 peer.settimeout(3)
                 with peer.makefile('rwb', buffering=0) as stream:
-                    def send(value):
+                    def send(value: Any) -> None:
                         stream.write(json.dumps(value).encode() + b'\r\n')
-                    def request():
+                    def request() -> Any:
                         # QMP clients need not append newlines to commands.
                         buffer = bytearray()
                         while len(buffer) < 4096:

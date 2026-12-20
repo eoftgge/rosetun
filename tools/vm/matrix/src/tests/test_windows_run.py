@@ -5,6 +5,9 @@ that listen on the sockets the controller names, so the process ownership, the r
 variables and of the TPM state, and the order in which the two processes start and stop are the real ones.
 """
 
+from __future__ import annotations
+
+from typing import Any
 import contextlib
 from copy import deepcopy
 from dataclasses import asdict, fields
@@ -42,23 +45,23 @@ LINUX_IMAGE_FIELDS = ['schema', 'identifier', 'guest_os', 'architecture', 'path'
                       'profile']
 
 
-def values(argv, option):
+def values(argv: Any, option: Any) -> Any:
     return [argv[index + 1] for index, item in enumerate(argv) if item == option]
 
 
 class Base(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.fixture = windows_fixture.WindowsFixture()
         self.addCleanup(self.fixture.doCleanups)
         self.fixture.setUp()
         self.run_directory = self.fixture.run.directory
 
-    def plan(self, **changes):
+    def plan(self, **changes: Any) -> Any:
         fixture = self.fixture
         return _launch_plan(changes.get('config', fixture.config), changes.get('image', fixture.image),
                             self.run_directory / 'root.qcow2', UUID)
 
-    def with_record(self, *path, value):
+    def with_record(self, *path: Any, value: Any) -> Any:
         record = deepcopy(self.fixture.record)
         target = record['windows']
         for key in path[:-1]:
@@ -68,7 +71,7 @@ class Base(unittest.TestCase):
 
 
 class DescriptorTests(Base):
-    def test_the_descriptor_the_image_tool_writes_is_accepted(self):
+    def test_the_descriptor_the_image_tool_writes_is_accepted(self) -> None:
         image = self.fixture.image
         self.assertEqual(self.fixture.base, image.validate(self.run_directory))
         facts = image.facts()
@@ -78,7 +81,7 @@ class DescriptorTests(Base):
         self.assertFalse(facts['smm'])
         self.assertEqual(['.lock', 'tpm2-00.permall'], list(facts['tpm_files']))
 
-    def test_the_descriptor_file_is_read_strictly(self):
+    def test_the_descriptor_file_is_read_strictly(self) -> None:
         path = self.fixture.descriptor_file
         self.assertEqual(self.fixture.image, load_windows_descriptor(path))
         text = path.read_text(encoding='utf-8')
@@ -96,7 +99,7 @@ class DescriptorTests(Base):
         with self.assertRaises(ValueError):
             load_windows_descriptor(linux)
 
-    def test_what_the_image_does_not_claim_or_cannot_be_trusted_with_is_refused(self):
+    def test_what_the_image_does_not_claim_or_cannot_be_trusted_with_is_refused(self) -> None:
         slots = dict(image_plan.PCI_SLOTS, vga='0x3')
         cases = [(('activated',), True), (('qualified',), True), (('qualified',), 'false'),
                  (('uefi', 'secure_boot'), False), (('uefi', 'smm'), 'no'), (('uefi', 'code', 'sha256'), 'abc'),
@@ -116,7 +119,7 @@ class DescriptorTests(Base):
         with self.assertRaises(ValueError):
             WindowsImageDescriptor(**record).facts()
 
-    def test_a_changed_file_of_the_image_is_refused_whichever_it_is(self):
+    def test_a_changed_file_of_the_image_is_refused_whichever_it_is(self) -> None:
         directory = self.fixture.directory
         for path in (self.fixture.base, self.fixture.vars, self.fixture.code, directory / 'tpm' / 'tpm2-00.permall',
                      directory / 'tpm' / '.lock'):
@@ -129,7 +132,7 @@ class DescriptorTests(Base):
                 path.write_bytes(original)
         self.fixture.image.validate(self.run_directory)
 
-    def test_the_linux_contract_keeps_its_fields_and_refuses_a_windows_image(self):
+    def test_the_linux_contract_keeps_its_fields_and_refuses_a_windows_image(self) -> None:
         self.assertEqual(LINUX_IMAGE_FIELDS, [f.name for f in fields(ImageDescriptor)])
         self.assertEqual(LINUX_FIELDS, [f.name for f in fields(QemuConfig)])
         linux = {k: v for k, v in self.fixture.record.items() if k != 'windows'}
@@ -139,7 +142,7 @@ class DescriptorTests(Base):
                                                            profile='bios-i440fx-v1')).record())
         self.assertIn('windows', self.fixture.image.record())
 
-    def test_the_disk_is_hashed_in_full_once_and_again_when_asked_or_when_the_file_changed(self):
+    def test_the_disk_is_hashed_in_full_once_and_again_when_asked_or_when_the_file_changed(self) -> None:
         image, directory = self.fixture.image, self.run_directory
         with patch.object(ImageDescriptor, 'verify_bytes', autospec=True,
                           side_effect=ImageDescriptor.verify_bytes) as hashed:
@@ -156,7 +159,7 @@ class DescriptorTests(Base):
         with self.assertRaises(ValueError):
             image.verify_bytes()
 
-    def test_a_descriptor_of_another_contract_is_refused(self):
+    def test_a_descriptor_of_another_contract_is_refused(self) -> None:
         for name, value in (('profile', 'bios-i440fx-v1'), ('guest_os', 'linux'), ('format', 'raw'),
                             ('architecture', 'aarch64'), ('schema', 'rosetun.matrix.image.v2')):
             record = dict(self.fixture.record, **{name: value})
@@ -165,7 +168,7 @@ class DescriptorTests(Base):
 
 
 class PlanTests(Base):
-    def test_the_command_line_has_the_images_firmware_disk_and_tpm_and_no_network_or_display(self):
+    def test_the_command_line_has_the_images_firmware_disk_and_tpm_and_no_network_or_display(self) -> None:
         fixture = self.fixture
         plan = self.plan()
         argv, directory = plan['argv'], str(self.run_directory)
@@ -193,7 +196,7 @@ class PlanTests(Base):
         self.assertFalse(plan['kvm_qualified'])
         self.assertEqual('windows-uefi-q35-v1', plan['firmware_profile'])
 
-    def test_the_devices_slots_mac_and_cpu_are_the_ones_the_build_used(self):
+    def test_the_devices_slots_mac_and_cpu_are_the_ones_the_build_used(self) -> None:
         fixture = self.fixture
         plan = self.plan()
         built = image_plan.qemu_argv(fixture.build_config, image_plan.Layout(fixture.directory), UUID, install=False)
@@ -214,7 +217,7 @@ class PlanTests(Base):
         for option in ('-machine', '-cpu', '-global', '-m', '-smp'):
             self.assertEqual(values(built, option), values(plan['argv'], option))
 
-    def test_the_machine_with_system_management_mode_has_the_secure_flash_property(self):
+    def test_the_machine_with_system_management_mode_has_the_secure_flash_property(self) -> None:
         image = self.with_record('uefi', 'smm', value=True)
         argv = self.plan(image=image)['argv']
         self.assertEqual(['q35,smm=on'], values(argv, '-machine'))
@@ -222,14 +225,14 @@ class PlanTests(Base):
         self.assertEqual(['ICH9-LPC.disable_s3=1', 'driver=cfi.pflash01,property=secure,value=on'],
                          values(argv, '-global'))
 
-    def test_the_tpm_command_ends_with_its_only_client_and_writes_into_the_run(self):
+    def test_the_tpm_command_ends_with_its_only_client_and_writes_into_the_run(self) -> None:
         directory = str(self.run_directory)
         argv = self.plan()['windows_run']['swtpm_argv']
         self.assertEqual([self.fixture.config.swtpm, 'socket', '--tpm2', '--tpmstate', f'dir={directory}/tpm',
                           '--ctrl', f'type=unixio,path={directory}/swtpm.sock,mode=0600', '--terminate',
                           '--log', f'file={directory}/swtpm.log,level=1'], argv)
 
-    def test_the_configuration_must_name_what_the_image_was_built_with(self):
+    def test_the_configuration_must_name_what_the_image_was_built_with(self) -> None:
         from dataclasses import replace
         fixture = self.fixture
         for name, value in (('bios', str(fixture.vars)), ('memory_mib', 2048), ('vcpus', 2), ('qga', False),
@@ -238,7 +241,7 @@ class PlanTests(Base):
             with self.subTest(name=name), self.assertRaises(ValueError):
                 self.plan(config=replace(fixture.config, **{name: value}))
 
-    def test_a_linux_image_and_a_windows_configuration_do_not_mix(self):
+    def test_a_linux_image_and_a_windows_configuration_do_not_mix(self) -> None:
         fixture = self.fixture
         path = str(fixture.base)
         linux_image = ImageDescriptor('rosetun.matrix.image.v1', 'linux-test', 'linux', 'x86_64', path,
@@ -252,7 +255,7 @@ class PlanTests(Base):
         self.assertNotIn('windows_run', _launch_plan(linux_config, linux_image, self.run_directory / 'root.qcow2',
                                                       UUID))
 
-    def test_the_plan_is_deterministic_and_carries_no_secret(self):
+    def test_the_plan_is_deterministic_and_carries_no_secret(self) -> None:
         plan = self.plan()
         self.assertEqual(plan, self.plan())
         text = json.dumps(plan)
@@ -264,7 +267,7 @@ class PlanTests(Base):
         self.assertEqual(linux, qemu_config_of(asdict(linux)))
 
     @linux_stand_paths
-    def test_the_example_configuration_validates(self):
+    def test_the_example_configuration_validates(self) -> None:
         with EXAMPLE.open('rb') as stream:
             config = windows_smoke.validate(tomllib.load(stream))
         self.assertEqual('windows-boot-smoke', config['suite'])
@@ -272,13 +275,13 @@ class PlanTests(Base):
 
 
 class PrepareTests(Base):
-    def image_files(self):
+    def image_files(self) -> Any:
         directory = self.fixture.directory
         return {path.name: path.read_bytes() for path in (self.fixture.base, self.fixture.vars, self.fixture.code,
                                                           directory / 'tpm' / '.lock',
                                                           directory / 'tpm' / 'tpm2-00.permall')}
 
-    def test_the_run_gets_its_own_copies_and_the_image_is_not_touched(self):
+    def test_the_run_gets_its_own_copies_and_the_image_is_not_touched(self) -> None:
         before = self.image_files()
         plan = self.fixture.prepare()
         self.assertEqual(before, self.image_files())
@@ -299,21 +302,21 @@ class PrepareTests(Base):
         self.assertEqual(plan, json.loads((self.run_directory / 'launch-plan.json').read_text()))
         self.assertIn('windows_run', plan)
 
-    def test_a_changed_image_file_stops_the_preparation_before_anything_is_created(self):
+    def test_a_changed_image_file_stops_the_preparation_before_anything_is_created(self) -> None:
         self.fixture.vars.write_bytes(b'someone wrote the store of the image')
         self.fixture.failed()
         self.assertEqual([], self.fixture.calls)
         self.assertFalse((self.run_directory / 'OVMF_VARS.fd').exists())
         self.assertFalse((self.run_directory / 'tpm').exists())
 
-    def test_a_source_that_changes_after_it_was_checked_is_not_taken_as_the_image(self):
-        def tamper(argv):
+    def test_a_source_that_changes_after_it_was_checked_is_not_taken_as_the_image(self) -> None:
+        def tamper(argv: Any) -> None:
             if argv[1] == 'create':
                 self.fixture.vars.write_bytes(b'tampered between the check and the copy')
         self.fixture.hook = tamper
         self.fixture.failed(state='quarantined')
 
-    def test_the_run_is_refused_when_the_configuration_names_other_firmware(self):
+    def test_the_run_is_refused_when_the_configuration_names_other_firmware(self) -> None:
         from dataclasses import replace
         self.fixture.config = replace(self.fixture.config, bios=str(self.fixture.vars))
         self.fixture.failed()
@@ -323,7 +326,7 @@ class PrepareTests(Base):
 class Running(Base):
     """A real `lifecycle.start` on the stand-in QEMU and swtpm."""
 
-    def setUp(self):
+    def setUp(self) -> None:
         super().setUp()
         self.spawned = []
         for item in fake_controller.patches():
@@ -334,7 +337,7 @@ class Running(Base):
         # The prelaunch check repeats the overlay observation, the third call of the fake.
         self.fixture.calls = self.fixture.calls[:2]
 
-    def stop_leftovers(self):
+    def stop_leftovers(self) -> None:
         try:
             resources = read_manifest(self.run_directory)['resources']
         except (OSError, ValueError):
@@ -343,21 +346,21 @@ class Running(Base):
             if resource['kind'] == 'process' and _process_status(resource) == 'alive':
                 os.kill(resource['pid'], signal.SIGKILL)
 
-    def start(self):
-        def info(argv, *, timeout, output_limit):
+    def start(self) -> Any:
+        def info(argv: Any, *, timeout: Any, output_limit: Any) -> Any:
             return self.fixture.fake(argv, timeout=30, output_limit=output_limit)
         return lifecycle.start(self.fixture.run, timeout=5, executor=info)
 
-    def processes(self):
+    def processes(self) -> Any:
         return [r for r in read_manifest(self.run_directory)['resources'] if r['kind'] == 'process']
 
-    def journal(self):
+    def journal(self) -> Any:
         return [json.loads(line) for line in (self.run_directory / 'lifecycle.jsonl').read_text().splitlines()]
 
-    def actions(self):
+    def actions(self) -> Any:
         return [(row['action'], row['result']) for row in self.journal()]
 
-    def test_the_tpm_starts_before_qemu_and_both_are_owned_processes(self):
+    def test_the_tpm_starts_before_qemu_and_both_are_owned_processes(self) -> None:
         vm = self.start()
         processes = self.processes()
         self.assertEqual(['swtpm', 'qemu'], [r['id'] for r in processes])
@@ -376,7 +379,7 @@ class Running(Base):
         self.assertFalse([p for p in resources.values() if p.startswith(('linux-', 'smoke-package'))])
         vm.hard_off()
 
-    def test_an_acpi_shutdown_ends_qemu_then_the_tpm_and_the_run_completes(self):
+    def test_an_acpi_shutdown_ends_qemu_then_the_tpm_and_the_run_completes(self) -> None:
         vm = self.start()
         vm.resume()
         vm.screendump()
@@ -396,7 +399,7 @@ class Running(Base):
         self.fixture.image.validate(self.run_directory)
         self.assertEqual(windows_fixture.VARS, self.fixture.vars.read_bytes())
 
-    def test_a_hard_off_leaves_neither_process(self):
+    def test_a_hard_off_leaves_neither_process(self) -> None:
         vm = self.start()
         vm.resume()
         vm.hard_off()
@@ -405,7 +408,7 @@ class Running(Base):
                          [(e['resource']['id'], e['returncode']) for e in proof['exits']])
         self.assertTrue(completion_verified(self.run_directory, read_manifest(self.run_directory)))
 
-    def test_a_guest_that_ignores_its_power_button_is_an_error_and_a_hard_close_still_completes(self):
+    def test_a_guest_that_ignores_its_power_button_is_an_error_and_a_hard_close_still_completes(self) -> None:
         with patch.dict(os.environ, FAKE_QEMU_IGNORE_POWERDOWN='1'):
             vm = self.start()
         vm.resume()
@@ -414,15 +417,15 @@ class Running(Base):
         vm.close(hard=True)
         self.assertTrue(completion_verified(self.run_directory, read_manifest(self.run_directory)))
 
-    def test_the_wait_for_the_shutdown_is_bounded(self):
+    def test_the_wait_for_the_shutdown_is_bounded(self) -> None:
         vm = self.start()
         for wait in (0, -1, 601, float('inf'), 'long'):
             with self.subTest(wait=wait), self.assertRaisesRegex(lifecycle.LifecycleError, 'invalid-shutdown-wait'):
                 vm.request_shutdown(wait=wait)
         vm.hard_off()
 
-    def test_a_qemu_that_cannot_be_spawned_takes_the_tpm_with_it(self):
-        def popen(argv, **kwargs):
+    def test_a_qemu_that_cannot_be_spawned_takes_the_tpm_with_it(self) -> None:
+        def popen(argv: Any, **kwargs: Any) -> Any:
             if argv[1:2] == ['socket']:
                 return fake_controller.fake_popen(argv, **kwargs)
             raise OSError('spawn failed')
@@ -435,7 +438,7 @@ class Running(Base):
         self.assertEqual('quarantined', read_manifest(self.run_directory)['state'])
         self.assertIn(('swtpm', 'child-reaped'), self.actions())
 
-    def test_a_tpm_that_does_not_start_stops_the_start_before_qemu(self):
+    def test_a_tpm_that_does_not_start_stops_the_start_before_qemu(self) -> None:
         with patch.dict(os.environ, FAKE_SWTPM_FAIL='1'):
             with self.assertRaises(lifecycle.LifecycleError):
                 self.start()
@@ -443,7 +446,7 @@ class Running(Base):
         self.assertEqual('quarantined', read_manifest(self.run_directory)['state'])
         self.assertFalse((self.run_directory / 'qmp.sock').exists())
 
-    def test_a_copy_that_is_not_the_images_file_is_refused_before_any_process(self):
+    def test_a_copy_that_is_not_the_images_file_is_refused_before_any_process(self) -> None:
         (self.run_directory / 'OVMF_VARS.fd').write_bytes(b'not what the image holds')
         with patch.object(lifecycle.subprocess, 'Popen', side_effect=AssertionError('no process')):
             with self.assertRaisesRegex(lifecycle.LifecycleError, 'prelaunch-validation-failed'):
@@ -451,7 +454,7 @@ class Running(Base):
         self.assertEqual('prepared', read_manifest(self.run_directory)['state'])
         self.assertEqual([], self.processes())
 
-    def test_a_run_without_its_copies_is_refused(self):
+    def test_a_run_without_its_copies_is_refused(self) -> None:
         manifest_path = self.run_directory / 'manifest.json'
         manifest = json.loads(manifest_path.read_text())
         manifest['resources'] = [r for r in manifest['resources'] if r['id'] != 'windows-tpm-1']
@@ -465,7 +468,7 @@ class Running(Base):
 class AttachTests(unittest.TestCase):
     """A controller killed with both processes running; a later one closes the run (`recover --close`)."""
 
-    def setUp(self):
+    def setUp(self) -> None:
         temp = tempfile.TemporaryDirectory(prefix='windows 9b ')
         self.addCleanup(temp.cleanup)
         self.state = Path(temp.name) / 'state'
@@ -474,7 +477,7 @@ class AttachTests(unittest.TestCase):
             self.addCleanup(item.stop)
         self.addCleanup(self.stop_leftovers)
 
-    def stop_leftovers(self):
+    def stop_leftovers(self) -> None:
         for directory in (self.state / 'runs').glob('*'):
             try:
                 for resource in read_manifest(directory)['resources']:
@@ -483,7 +486,7 @@ class AttachTests(unittest.TestCase):
             except (OSError, ValueError):
                 pass
 
-    def killed(self, phase):
+    def killed(self, phase: Any) -> Any:
         process = fake_controller.REAL_POPEN(
             [sys.executable, '-B', '-m', 'tools.vm.matrix.tests.fake_controller', str(self.state), phase, 'windows'],
             cwd=REPOSITORY, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True)
@@ -498,17 +501,17 @@ class AttachTests(unittest.TestCase):
         process.wait()
         return run_id
 
-    def directory(self, run_id):
+    def directory(self, run_id: Any) -> Any:
         return self.state / 'runs' / run_id
 
-    def processes(self, run_id):
+    def processes(self, run_id: Any) -> Any:
         return [r for r in read_manifest(self.directory(run_id))['resources'] if r['kind'] == 'process']
 
-    def journal(self, run_id):
+    def journal(self, run_id: Any) -> Any:
         return [(row['action'], row['result']) for row in
                 map(json.loads, (self.directory(run_id) / 'lifecycle.jsonl').read_text().splitlines())]
 
-    def test_recover_close_sees_the_tpm_and_ends_both_processes(self):
+    def test_recover_close_sees_the_tpm_and_ends_both_processes(self) -> None:
         run_id = self.killed('watch')
         processes = self.processes(run_id)
         self.assertEqual(['swtpm', 'qemu'], [r['id'] for r in processes])
@@ -527,7 +530,7 @@ class AttachTests(unittest.TestCase):
         self.assertTrue(all(run['completion_verified'] for run in inspect_runs(self.state)))
         StandLease(self.state, 'stand').acquire().release()
 
-    def test_a_tpm_that_is_already_gone_does_not_stop_the_close(self):
+    def test_a_tpm_that_is_already_gone_does_not_stop_the_close(self) -> None:
         run_id = self.killed('watch')
         swtpm = self.processes(run_id)[0]
         os.kill(swtpm['pid'], signal.SIGKILL)
@@ -540,7 +543,7 @@ class AttachTests(unittest.TestCase):
         self.assertEqual((0, True), (code, answer['completion_verified']))
         self.assertEqual(['absent', 'absent'], [_process_status(r) for r in self.processes(run_id)])
 
-    def test_a_controller_killed_before_the_start_leaves_nothing_to_close(self):
+    def test_a_controller_killed_before_the_start_leaves_nothing_to_close(self) -> None:
         run_id = self.killed('start')
         self.assertEqual([], self.processes(run_id))
         answer, code = orchestrator.close_run(self.state, run_id)
@@ -552,7 +555,7 @@ class AttachTests(unittest.TestCase):
 class SmokeTests(Base):
     """`run windows-boot-smoke` end to end on the stand-in processes."""
 
-    def setUp(self):
+    def setUp(self) -> None:
         super().setUp()
         fixture = self.fixture
         for item in [*fake_controller.patches(),
@@ -571,17 +574,17 @@ class SmokeTests(Base):
                            smoke=dict(boot_wait_seconds=1, shutdown_wait_seconds=20),
                            deadlines=dict(preparation=600))
 
-        def prepare_run(run, image, config, *, executor):
+        def prepare_run(run: Any, image: Any, config: Any, *, executor: Any) -> Any:
             fixture.run = run
             return prepare(run, image, config, executor=fixture.fake)
 
-        def start(run, *, timeout):
+        def start(run: Any, *, timeout: Any) -> Any:
             fixture.calls = fixture.calls[:2]
             return lifecycle.start(run, timeout=timeout, executor=lambda argv, *, timeout, output_limit:
                                    fixture.fake(argv, timeout=30, output_limit=output_limit))
         self.adapters = SimpleNamespace(prepare=prepare_run, execute=fixture.fake, start=start)
 
-    def stop_leftovers(self):
+    def stop_leftovers(self) -> None:
         for directory in (self.state / 'runs').glob('*'):
             try:
                 for resource in read_manifest(directory)['resources']:
@@ -590,10 +593,10 @@ class SmokeTests(Base):
             except (OSError, ValueError):
                 pass
 
-    def smoke(self):
+    def smoke(self) -> Any:
         return windows_smoke.run_windows_boot_smoke(self.config, adapters=self.adapters, progress=lambda stage: None)
 
-    def test_a_clean_run_starts_watches_photographs_and_shuts_down_by_the_power_button(self):
+    def test_a_clean_run_starts_watches_photographs_and_shuts_down_by_the_power_button(self) -> None:
         result = self.smoke()
         self.assertEqual([], result['errors'])
         self.assertEqual(0, result['exit_code'])
@@ -623,7 +626,7 @@ class SmokeTests(Base):
                                                 if r['kind'] == 'process'])
         self.fixture.image.validate(run)
 
-    def test_a_guest_that_does_not_shut_down_is_an_error_and_is_stopped_the_way_linux_is(self):
+    def test_a_guest_that_does_not_shut_down_is_an_error_and_is_stopped_the_way_linux_is(self) -> None:
         self.config['smoke']['shutdown_wait_seconds'] = 1
         with patch.dict(os.environ, FAKE_QEMU_IGNORE_POWERDOWN='1'):
             result = self.smoke()
@@ -636,7 +639,7 @@ class SmokeTests(Base):
         run = self.state / 'runs' / result['identities']['host_run_id']
         self.assertEqual('completed', json.loads((run / 'run-state.json').read_text())['phase'])
 
-    def test_an_image_that_changed_before_the_run_is_refused_before_any_process(self):
+    def test_an_image_that_changed_before_the_run_is_refused_before_any_process(self) -> None:
         self.fixture.vars.write_bytes(b'changed')
         with patch.object(lifecycle.subprocess, 'Popen', side_effect=AssertionError('no process')):
             result = self.smoke()
@@ -647,20 +650,20 @@ class SmokeTests(Base):
         self.assertFalse(result['execution']['accepted'])
         self.assertIsNone(result['execution']['uuid'])
 
-    def refused(self):
+    def refused(self) -> Any:
         with patch.object(lifecycle.subprocess, 'Popen', side_effect=AssertionError('no process')):
             result = self.smoke()
         return [(e['stage'], e['reason']) for e in result['errors']]
 
-    def test_the_reason_of_a_refusal_of_the_disk_is_in_the_summary(self):
+    def test_the_reason_of_a_refusal_of_the_disk_is_in_the_summary(self) -> None:
         self.fixture.base.write_bytes(self.fixture.base.read_bytes()[:-1] + b'!')
         self.assertEqual([('prepare', 'base image size or digest mismatch')], self.refused())
 
-    def test_the_reason_of_a_refusal_of_the_tpm_state_is_in_the_summary(self):
+    def test_the_reason_of_a_refusal_of_the_tpm_state_is_in_the_summary(self) -> None:
         (self.fixture.directory / 'tpm' / 'tpm2-00.permall').write_bytes(b'changed')
         self.assertEqual([('prepare', 'Windows image TPM state digest mismatch')], self.refused())
 
-    def test_a_message_that_is_not_one_of_the_fixed_refusals_stays_unnamed(self):
+    def test_a_message_that_is_not_one_of_the_fixed_refusals_stays_unnamed(self) -> None:
         self.assertEqual('operation-failed', orchestrator.failure(
             'x', lifecycle.LifecycleError('a path /home/x was not found'))['reason'])
         self.assertEqual('base image size or digest mismatch', orchestrator.failure(
@@ -668,7 +671,7 @@ class SmokeTests(Base):
 
 
 class CommandTests(Base):
-    def toml(self, config):
+    def toml(self, config: Any) -> Any:
         lines = []
         for key, value in config.items():
             if not isinstance(value, dict):
@@ -679,7 +682,7 @@ class CommandTests(Base):
                 lines += ['%s = %s' % (name, json.dumps(item)) for name, item in value.items()]
         return '\n'.join(lines) + '\n'
 
-    def config(self):
+    def config(self) -> Any:
         fixture = self.fixture
         config = dict(schema=windows_smoke.SCHEMA, suite='windows-boot-smoke', mode='exploratory',
                       platform='linux-x86_64-kvm', state_directory=str(fixture.root / 'cli-state'),
@@ -689,13 +692,13 @@ class CommandTests(Base):
         path.write_text(self.toml(config), encoding='utf-8')
         return config, path
 
-    def command(self, *arguments):
+    def command(self, *arguments: Any) -> Any:
         output = io.StringIO()
         with contextlib.redirect_stdout(output):
             code = cli.main([*arguments, '--json'])
         return code, json.loads(output.getvalue())
 
-    def test_the_dry_run_prints_the_plan_and_creates_nothing(self):
+    def test_the_dry_run_prints_the_plan_and_creates_nothing(self) -> None:
         config, path = self.config()
         code, plan = self.command('run', 'windows-boot-smoke', '--config', str(path), '--dry-run')
         self.assertEqual(0, code)
@@ -705,7 +708,7 @@ class CommandTests(Base):
         self.assertEqual('UNVERIFIED', plan['security_invariants'])
         self.assertFalse(Path(config['state_directory']).exists())
 
-    def test_the_options_of_the_lab_and_the_linux_suites_are_refused(self):
+    def test_the_options_of_the_lab_and_the_linux_suites_are_refused(self) -> None:
         _, path = self.config()
         for option in (['--lab'], ['--diagnostic'], ['--control', 'stop-helper']):
             with self.subTest(option=option):
@@ -715,7 +718,7 @@ class CommandTests(Base):
         code, answer = self.command('run', 'linux-l2', '--config', str(path), '--dry-run')
         self.assertEqual(2, code)
 
-    def test_a_configuration_with_other_fields_or_times_is_refused(self):
+    def test_a_configuration_with_other_fields_or_times_is_refused(self) -> None:
         config, _ = self.config()
         for change in (lambda c: c.update(extra=1), lambda c: c['smoke'].update(boot_wait_seconds=0),
                        lambda c: c['smoke'].update(shutdown_wait_seconds=601), lambda c: c.update(mode='release'),
@@ -728,22 +731,22 @@ class CommandTests(Base):
 
 
 class ScreenshotCommandTests(unittest.TestCase):
-    def qmp(self):
+    def qmp(self) -> Any:
         executed = []
 
         class Client:
             events = SimpleNamespace(accept=None)
 
-            def __init__(self, **kwargs):
+            def __init__(self, **kwargs: Any) -> None:
                 pass
 
-            async def execute(self, name, arguments=None):
+            async def execute(self, name: Any, arguments: Any = None) -> Any:
                 executed.append((name, arguments))
                 return {}
         relay = SimpleNamespace(client=None, close=lambda: None)
         return qmp_adapter.Qmp(None, client_factory=Client, relay_factory=lambda stream: relay), executed
 
-    def test_a_screenshot_takes_one_absolute_file_and_a_known_format_and_nothing_else(self):
+    def test_a_screenshot_takes_one_absolute_file_and_a_known_format_and_nothing_else(self) -> None:
         qmp, executed = self.qmp()
         arguments = dict(filename='/run/directory/screendump.png', format='png')
         qmp.command('screendump', 5, arguments=arguments)

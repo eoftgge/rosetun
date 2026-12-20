@@ -1,8 +1,11 @@
 """Small, versioned TOML profiles and self-contained plans."""
 
+from __future__ import annotations
+
 import json
 from pathlib import Path
 import tomllib
+from typing import Any
 
 from .catalog import LINUX_ROOT, SUITES, digest, read_catalog, validate_snapshot
 
@@ -30,11 +33,11 @@ PHASES = {"linux-l4": 3}
 REBOOT_SECONDS = 240
 
 
-def planned_reboots_of(suite):
+def planned_reboots_of(suite: str) -> int:
     return PLANNED_REBOOTS.get(suite, 0)
 
 
-def job_span(suite, job_timeout):
+def job_span(suite: str, job_timeout: int) -> int:
     """The longest a job of the suite may take: each phase gets the job timeout, each planned reboot its room.
 
     A job of one phase has the job timeout alone. Only the suites of `PHASES` run in several, each at the job timeout
@@ -44,12 +47,12 @@ def job_span(suite, job_timeout):
     return job_timeout * phases + REBOOT_SECONDS * (phases - 1)
 
 
-def wait_seconds(suite, job_timeout):
+def wait_seconds(suite: str, job_timeout: int) -> int:
     """How long the controller waits for the job's status to be final: its span and 125 seconds for the end."""
     return job_span(suite, job_timeout) + 125
 
 
-def validate_profile(profile):
+def validate_profile(profile: Any) -> dict[str, Any]:
     if not isinstance(profile, dict) or set(profile) - {"mode", "run_id", "boot_id"}:
         raise ValueError("unknown profile fields")
     if profile.get("mode") not in ("exploratory", "release"):
@@ -62,7 +65,7 @@ def validate_profile(profile):
     return profile
 
 
-def load_profile(path, name):
+def load_profile(path: str | Path, name: str) -> dict[str, Any]:
     with Path(path).open("rb") as source:
         config = tomllib.load(source)
     if set(config) != {"schema", "profiles"} or type(config["schema"]) is not int or config["schema"] != 1:
@@ -75,11 +78,11 @@ def load_profile(path, name):
     return profiles[name]
 
 
-def upgrade_catalog():
+def upgrade_catalog() -> list[dict[str, Any]]:
     return validate_snapshot(json.loads(UPGRADE_CATALOG.read_text(encoding="utf-8-sig")))
 
 
-def twohop_catalog(path=TWOHOP_CATALOG):
+def twohop_catalog(path: str | Path = TWOHOP_CATALOG) -> list[dict[str, Any]]:
     """Parse two-hop-scenarios.tsv (`id`, `mode`, `expectation`) into the standard 6-field catalog snapshot."""
     lines = [line for line in Path(path).read_text(encoding="utf-8-sig").splitlines() if line.strip()]
     if not lines or lines[0].split("\t") != ["id", "mode", "expectation"]:
@@ -101,14 +104,14 @@ def twohop_catalog(path=TWOHOP_CATALOG):
     return validate_snapshot(rows)
 
 
-def make_plan(suite, profile_name, profile):
+def make_plan(suite: str, profile_name: str, profile: dict[str, Any]) -> dict[str, Any]:
     validate_profile(profile)
     if suite == "windows-proxy":
-        from .windows_proxy import make_plan as windows_plan
-        return windows_plan(profile_name, profile)
+        from .windows_proxy import make_plan as proxy_plan
+        return proxy_plan(profile_name, profile)
     if suite == "windows-list":
-        from .windows_list import make_plan as windows_plan
-        return windows_plan(profile_name, profile)
+        from .windows_list import make_plan as list_plan
+        return list_plan(profile_name, profile)
     if suite not in SUITES and suite not in WIRE_SUITES:
         raise ValueError("unknown suite")
     if suite == UPGRADE_SUITE:
@@ -132,7 +135,7 @@ def make_plan(suite, profile_name, profile):
     }
 
 
-def validate_plan(plan):
+def validate_plan(plan: Any) -> dict[str, Any]:
     if isinstance(plan, dict) and plan.get("schema") in ("rosetun.windows-list.plan.v1", "rosetun.windows-list.plan.v2"):
         from .windows_list import validate_plan as validate_windows_plan
         return validate_windows_plan(plan)

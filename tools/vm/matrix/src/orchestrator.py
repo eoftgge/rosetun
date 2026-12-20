@@ -1,5 +1,8 @@
 """Sequential exploratory L2 or L3 execution under the original stand lease."""
 
+from __future__ import annotations
+
+from collections.abc import Callable, Sequence
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -7,9 +10,10 @@ from pathlib import Path
 import re
 import sys
 import time
+from typing import Any
 import uuid
 
-from . import REPOSITORY_ROOT
+from tools.vm.matrix import REPOSITORY_ROOT
 from .config import REBOOT_SECONDS, planned_reboots_of, wait_seconds
 from .evidence import write_file
 from .execution import preflight
@@ -21,13 +25,13 @@ from .resources import (StandLease, bind_run, create_run, resource_path, stand_o
 from .run_state import RunState, RESOURCE as RUN_STATE_RESOURCE, FINAL
 
 SUMMARY_SCHEMA = 'rosetun.matrix.execution-summary.v1'
-_RETAINED_LEASES = []
+_RETAINED_LEASES: list[StandLease] = []
 
 
 _PACKAGE_DIRECTORY = Path(__file__).resolve().parent
 
 
-def _raised_here(error):
+def _raised_here(error: BaseException) -> bool:
     """Whether the innermost frame of the traceback is code of this package, not of the standard library."""
     frame = error.__traceback__
     while frame is not None and frame.tb_next is not None:
@@ -43,7 +47,7 @@ def _raised_here(error):
         return False
 
 
-def failure(stage, error):
+def failure(stage: str, error: BaseException) -> dict[str, Any]:
     reason = str(error)
     # The refusals of an image's files are fixed sentences of the controller's own, so they are shown as they are,
     # also when preparation reports them under its own name.
@@ -68,7 +72,7 @@ def failure(stage, error):
     return row
 
 
-def phase_of(step, current):
+def phase_of(step: str, current: str) -> str:
     """The run-state phase a controller step belongs to: steps never move a run back."""
     if step.startswith('close'):
         return 'closing'
@@ -79,24 +83,24 @@ def phase_of(step, current):
     return 'running'
 
 
-def controller_commit(preflight_result):
+def controller_commit(preflight_result: Any) -> str | None:
     source = preflight_result.get('controller_source') if type(preflight_result) is dict else None
     sha = source.get('source_sha') if type(source) is dict else None
     return sha if type(sha) is str and re.fullmatch('[0-9a-f]{40}', sha) else None
 
 
-def configuration_digest(config):
+def configuration_digest(config: Any) -> str:
     return hashlib.sha256(json.dumps(config, sort_keys=True).encode()).hexdigest()
 
 
-def begin_state(run, config, preflight_result, **identities):
+def begin_state(run: Any, config: dict[str, Any], preflight_result: Any, **identities: Any) -> RunState:
     """Register the run state beside the execution files and record the run as preparing."""
     run.register(dict(RUN_STATE_RESOURCE))
     return RunState.create(run, phase='preparing', commit=controller_commit(preflight_result),
                            configuration_sha256=configuration_digest(config), **identities)
 
 
-def mark_step(states, name, status):
+def mark_step(states: Sequence[RunState], name: str, status: str) -> None:
     """Record a step of every run that has a state; a failed intent or done stops the controller."""
     for state in states:
         if state.phase in ('completed', 'quarantined'):
@@ -108,7 +112,7 @@ def mark_step(states, name, status):
                 raise ValueError('run-state-write-failed') from None
 
 
-def finish_state(state, completed, result):
+def finish_state(state: RunState | None, completed: bool, result: dict[str, Any]) -> None:
     """The final phase: completed only with verified completion; otherwise quarantined with the first reason."""
     if state is None or state.phase in ('completed', 'quarantined'):
         return
@@ -124,7 +128,7 @@ def finish_state(state, completed, result):
         result['errors'].append(dict(stage='summary', kind='RunStateError', reason='run-state-write-failed'))
 
 
-def save(run, name, value, *, initial=False):
+def save(run: Any, name: str, value: Any, *, initial: bool = False) -> None:
     """Registered output; replace atomically without altering lifecycle evidence."""
     if name not in EXECUTION_FILES.values():
         raise ValueError('unregistered execution output')
@@ -138,7 +142,7 @@ def save(run, name, value, *, initial=False):
 
 
 
-def seal(run, result, interrupted):
+def seal(run: Any, result: dict[str, Any], interrupted: bool) -> dict[str, Any]:
     """Exit code, evidence digests and the saved summary; shared by a run and by a later attach."""
     accepted = bool(result['execution'] and result['execution']['accepted'])
     result['exit_code'] = (130 if interrupted else 2 if result['errors'] or not result['completion']
@@ -175,7 +179,7 @@ def seal(run, result, interrupted):
 class AttachRefused(ValueError):
     """A named refusal before anything of the run was changed."""
 
-    def __init__(self, reason):
+    def __init__(self, reason: str) -> None:
         super().__init__(reason)
         self.reason = reason
 
@@ -184,7 +188,7 @@ class AttachRefused(ValueError):
 RESUMABLE = ('submit', 'submit-recovery', 'wait', 'collect', 'collect-recovery', 'collect-final', 'close')
 
 
-def _resumable(run):
+def _resumable(run: Any) -> tuple[str, ...]:
     """The steps an attach may carry on from for the suite the run's saved summary names (the Linux ones if unreadable)."""
     try:
         summary, _ = read_json(resource_path(run.directory, 'execution-summary.json'))
@@ -196,7 +200,7 @@ def _resumable(run):
     return RESUMABLE
 
 
-def _current_commit():
+def _current_commit() -> str | None:
     try:
         from .linux_l2 import source_identity
         return controller_commit(dict(controller_source=source_identity(REPOSITORY_ROOT)))
@@ -204,7 +208,8 @@ def _current_commit():
         return None
 
 
-def _claim(state_directory, run_id, timeout, commit, check=None):
+def _claim(state_directory: str | Path, run_id: str, timeout: int | float, commit: str | None,
+           check: Callable[[Any, RunState], str | None] | None = None) -> tuple[StandLease, Any, RunState, Any, int]:
     """Recovery lease, the run's ledger and state, and the attached VM; any refusal leaves the run as it was.
 
     `check(run, state)` names a reason to refuse before anything is connected.
@@ -238,7 +243,7 @@ def _claim(state_directory, run_id, timeout, commit, check=None):
     return lease, run, state, vm, attachments
 
 
-def _release(lease, result, interrupted):
+def _release(lease: StandLease, result: dict[str, Any], interrupted: bool) -> None:
     if lease._active:
         _RETAINED_LEASES.append(lease)
     elif lease._stream is not None:
@@ -249,8 +254,10 @@ def _release(lease, result, interrupted):
             result['exit_code'] = 130 if interrupted else 2
 
 
-def attach_run(state_directory, run_id, *, timeout=5, sleep=time.sleep, now=time.time, progress=None,
-               commit=None, clock=time.monotonic):
+def attach_run(state_directory: str | Path, run_id: str, *, timeout: int | float = 5,
+               sleep: Callable[[float], Any] = time.sleep, now: Callable[[], float] = time.time,
+               progress: Callable[[str], Any] | None = None, commit: str | None = None,
+               clock: Callable[[], float] = time.monotonic) -> dict[str, Any]:
     """Carry on a `run linux-l2`/`linux-l3` whose controller died after the job was submitted.
 
     The summary it finishes says `attached: true` and how many controllers
@@ -259,11 +266,11 @@ def attach_run(state_directory, run_id, *, timeout=5, sleep=time.sleep, now=time
     """
     progress = progress or (lambda stage: print(stage, file=sys.stderr, flush=True))
     commit = _current_commit() if commit is None else commit
-    refusal = dict(schema=SUMMARY_SCHEMA, run_id=run_id, attached=False, refused=None, exit_code=2,
-                   security_invariants='UNVERIFIED', release_gate=False)
-    found = {}
+    refusal: dict[str, Any] = dict(schema=SUMMARY_SCHEMA, run_id=run_id, attached=False, refused=None, exit_code=2,
+                                   security_invariants='UNVERIFIED', release_gate=False)
+    found: dict[str, Any] = {}
 
-    def check(run, state):
+    def check(run: Any, state: RunState) -> str | None:
         steps = {row['step'] for row in state.document['transitions']}
         if state.document['identities']['lab_id'] is not None:
             return 'attach-lab-run-not-resumable'
@@ -297,11 +304,11 @@ def attach_run(state_directory, run_id, *, timeout=5, sleep=time.sleep, now=time
         result = seal(run, result, interrupted)
         _release(lease, result, interrupted)
         return result
-    job = None
+    job: Any = None
     stage = 'attach'
     interrupted = False
 
-    def step(name, operation):
+    def step(name: str, operation: Callable[[], Any]) -> Any:
         nonlocal stage
         stage = name
         progress(name)
@@ -318,7 +325,7 @@ def attach_run(state_directory, run_id, *, timeout=5, sleep=time.sleep, now=time
         mark_step([state], name, 'done')
         return value
 
-    def collected():
+    def collected() -> bool:
         return any(row['step'] in ('collect', 'collect-final') and row['status'] == 'done'
                    for row in state.document['transitions'])
 
@@ -375,7 +382,8 @@ def attach_run(state_directory, run_id, *, timeout=5, sleep=time.sleep, now=time
     return result
 
 
-def close_run(state_directory, run_id, *, timeout=5, commit=None):
+def close_run(state_directory: str | Path, run_id: str, *, timeout: int | float = 5,
+              commit: str | None = None) -> tuple[dict[str, Any], int]:
     """`recover --close`: connect to a live run, quit QEMU, wait for its exit and record completion.
 
     The run state ends `quarantined` with reason `closed-by-recover`, so the run
@@ -426,7 +434,7 @@ def close_run(state_directory, run_id, *, timeout=5, commit=None):
 class Adapters:
     """Lazy execution imports; tests replace operations, not the orchestrator."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         from .qemu import prepare, execute, QemuConfig
         from .images import ImageDescriptor
         from .lifecycle import start
@@ -437,59 +445,65 @@ class Adapters:
         self.requests = write_requests
 
 
-def run_linux_l2(config, **options):
+def run_linux_l2(config: dict[str, Any], **options: Any) -> dict[str, Any]:
     if config.get('suite', 'linux-l2') != 'linux-l2':
         raise ValueError('configuration is for another suite')
     return run_linux(config, **options)
 
 
-def run_linux_l3(config, **options):
+def run_linux_l3(config: dict[str, Any], **options: Any) -> dict[str, Any]:
     if config.get('suite') != 'linux-l3':
         raise ValueError('configuration is for another suite')
     return run_linux(config, **options)
 
 
-def run_linux_proxy(config, **options):
+def run_linux_proxy(config: dict[str, Any], **options: Any) -> dict[str, Any]:
     if config.get('suite') != 'linux-proxy':
         raise ValueError('configuration is for another suite')
     return run_linux(config, **options)
 
 
-def run_linux_l5(config, **options):
+def run_linux_l5(config: dict[str, Any], **options: Any) -> dict[str, Any]:
     if config.get('suite') != 'linux-l5':
         raise ValueError('configuration is for another suite')
     return run_linux(config, **options)
 
 
-def run_linux_l4(config, **options):
+def run_linux_l4(config: dict[str, Any], **options: Any) -> dict[str, Any]:
     if config.get('suite') != 'linux-l4':
         raise ValueError('configuration is for another suite')
     return run_linux(config, **options)
 
 
-def run_linux_reboot_smoke(config, **options):
+def run_linux_reboot_smoke(config: dict[str, Any], **options: Any) -> dict[str, Any]:
     if config.get('suite') != 'linux-reboot-smoke':
         raise ValueError('configuration is for another suite')
     return run_linux(config, **options)
 
 
-def run_linux(config, *, adapters=None, clock=time.monotonic, sleep=time.sleep,
-              progress=None):
+def run_linux(config: dict[str, Any], *, adapters: Any = None,
+              clock: Callable[[], float] = time.monotonic, sleep: Callable[[float], Any] = time.sleep,
+              progress: Callable[[str], Any] | None = None) -> dict[str, Any]:
     """One path for every stage; only L3, Proxy and L5 add their requests to the run and pass their profile on."""
     progress = progress or (lambda stage: print(stage, file=sys.stderr, flush=True))
     suite = config.get('suite', 'linux-l2')
     l3 = config.get('l3') if suite in ('linux-l3', 'linux-proxy', 'linux-l5', 'linux-l4') else None
     profile = {'linux-proxy': 'proxy', 'linux-l5': 'l5', 'linux-l4': 'l4'}.get(suite, 'l3')
-    result = dict(schema=SUMMARY_SCHEMA, suite=suite, identities={}, configuration=config, stages=[],
-                  evidence=[], assessment=None, delivery=None, execution=None,
-                  completion=False, manual_recovery_required=False, errors=[],
-                  attached=False, attachments=0,
-                  security_invariants='UNVERIFIED', release_gate=False, exit_code=2)
-    lease = run = vm = attempt = job = state = None
+    result: dict[str, Any] = dict(schema=SUMMARY_SCHEMA, suite=suite, identities={}, configuration=config, stages=[],
+                                  evidence=[], assessment=None, delivery=None, execution=None,
+                                  completion=False, manual_recovery_required=False, errors=[],
+                                  attached=False, attachments=0,
+                                  security_invariants='UNVERIFIED', release_gate=False, exit_code=2)
+    lease: StandLease | None = None
+    run: Any = None
+    vm: Any = None
+    attempt: Any = None
+    job: Any = None
+    state: RunState | None = None
     stage = 'preflight'
     interrupted = False
 
-    def step(name, operation):
+    def step(name: str, operation: Callable[[], Any]) -> Any:
         nonlocal stage
         stage = name
         progress(name)
@@ -507,8 +521,8 @@ def run_linux(config, *, adapters=None, clock=time.monotonic, sleep=time.sleep,
         mark_step(states, name, 'done')
         return value
 
-    def bounded_executor(deadline):
-        def execute(argv, *, timeout, output_limit):
+    def bounded_executor(deadline: float) -> Callable[..., Any]:
+        def execute(argv: Sequence[str], *, timeout: int | float, output_limit: int) -> Any:
             remaining = deadline - clock()
             if remaining <= 0:
                 raise TimeoutError('preparation deadline')
@@ -518,7 +532,7 @@ def run_linux(config, *, adapters=None, clock=time.monotonic, sleep=time.sleep,
             return value
         return execute
 
-    def recovery():
+    def recovery() -> Any:
         # One refresh after import, one after uncertain submit/collection. Never exec again.
         return vm.recover_guest()
 

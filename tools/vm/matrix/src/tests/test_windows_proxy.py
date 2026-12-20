@@ -1,3 +1,6 @@
+from __future__ import annotations
+
+from typing import Any
 import copy
 import unittest
 
@@ -5,7 +8,7 @@ from tools.vm.matrix.catalog import digest
 from tools.vm.matrix.windows_proxy import COMPONENTS, assess, make_plan, validate_plan
 
 
-def synthetic_run(use_host_node=True):
+def synthetic_run(use_host_node: Any = True) -> Any:
     plan = make_plan('test', {'mode': 'exploratory'}, use_host_node)
     identity = {
         'run_id': 'synthetic-run',
@@ -54,7 +57,7 @@ def synthetic_run(use_host_node=True):
 
 
 class ProxyPolicyTests(unittest.TestCase):
-    def test_plan_variants_and_digest(self):
+    def test_plan_variants_and_digest(self) -> None:
         for use in (True, False):
             plan = make_plan('test', {'mode': 'exploratory'}, use)
             self.assertEqual(len(plan['catalog']), 46)
@@ -65,7 +68,7 @@ class ProxyPolicyTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 validate_plan(plan)
 
-    def test_corrupt_artifacts_identities_skips_and_components(self):
+    def test_corrupt_artifacts_identities_skips_and_components(self) -> None:
         plan, report, status, events = synthetic_run()
         cases = []
         for name in ('run_id', 'vm_id', 'boot_id'):

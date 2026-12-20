@@ -30,20 +30,25 @@ else changes), `boot BOOT_ID` (a boot ID changes with no event), `agent-down` an
 that `shutdown.exe` starts, with no request).
 """
 
+from __future__ import annotations
+
 import base64
+from collections.abc import Iterator, Mapping, Sequence
 import json
 import os
 import socket
 import sys
 import threading
+from typing import Any
 
 BOOT = '12345678-1234-4234-8234-123456789abc'
 AGENT_COMMANDS = ('guest-sync-delimited', 'guest-ping', 'guest-info', 'guest-file-open', 'guest-file-read',
                   'guest-file-close', 'guest-exec', 'guest-exec-status', 'guest-file-write')
 
 
-def options(argv):
-    paths, uuid = {}, None
+def options(argv: Sequence[str]) -> tuple[str | None, dict[str, str]]:
+    paths: dict[str, str] = {}
+    uuid: str | None = None
     for index, value in enumerate(argv):
         if value == '-uuid':
             uuid = argv[index + 1]
@@ -55,14 +60,14 @@ def options(argv):
     return uuid, paths
 
 
-def listen(path):
+def listen(path: str) -> socket.socket:
     server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     server.bind(path)
     server.listen(4)
     return server
 
 
-def lines(stream):
+def lines(stream: socket.socket) -> Iterator[bytes]:
     buffer = b''
     while True:
         block = stream.recv(4096)
@@ -74,11 +79,11 @@ def lines(stream):
             yield line
 
 
-def send(stream, value, prefix=b''):
+def send(stream: socket.socket, value: Any, prefix: bytes = b'') -> None:
     stream.sendall(prefix + json.dumps(value).encode() + b'\n')
 
 
-def monitor(server, uuid, state):
+def monitor(server: socket.socket, uuid: str | None, state: dict[str, Any]) -> None:
     while True:
         stream, _ = server.accept()
         state['monitor'] = stream
@@ -87,7 +92,7 @@ def monitor(server, uuid, state):
             for line in lines(stream):
                 request = json.loads(line)
                 name, ident = request.get('execute'), request.get('id')
-                value = {}
+                value: Any = {}
                 if name == 'query-uuid':
                     value = {'UUID': uuid}
                 elif name == 'query-kvm':
@@ -108,21 +113,21 @@ def monitor(server, uuid, state):
                     os._exit(0)
 
 
-def windows_boot(state):
+def windows_boot(state: Mapping[str, Any]) -> dict[str, Any]:
     """The two readings a Windows guest gives of its boot: the count of boots and the time of the last one."""
     guest = state['windows']
     return {'last_boot': '2026-11-19T07:%02d:50.5000000Z' % (10 + guest['boots']), 'counter': 100 + guest['boots']}
 
 
-def windows_exec(state, arguments):
+def windows_exec(state: dict[str, Any], arguments: Mapping[str, Any]) -> dict[str, int]:
     """`guest-exec` of a Windows guest: `reg.exe` and PowerShell are answered, `shutdown.exe` restarts the guest."""
     guest = state['windows']
     guest['pid'] += 1
     pid = guest['pid']
     path, words = arguments['path'], arguments.get('arg') or []
-    answer = {'exited': True, 'exitcode': 0}
+    answer: dict[str, Any] = {'exited': True, 'exitcode': 0}
 
-    def say(data, code=0, err=b''):
+    def say(data: bytes, code: int = 0, err: bytes = b'') -> dict[str, Any]:
         return {'exited': True, 'exitcode': code, 'out-data': base64.b64encode(data).decode(),
                 'err-data': base64.b64encode(err).decode()}
     if path.lower().endswith('shutdown.exe') and words == ['/r', '/t', '0']:
@@ -158,7 +163,7 @@ def windows_exec(state, arguments):
     return {'pid': pid}
 
 
-def windows_restart(state):
+def windows_restart(state: dict[str, Any]) -> None:
     """What a restart of a Windows guest looks like from outside: the agent goes, RESETs, the agent comes back new."""
     import time
     time.sleep(float(os.environ.get('FAKE_QEMU_RESTART_DELAY', '0.2')))
@@ -178,8 +183,8 @@ def windows_restart(state):
     state['agent_up'] = True
 
 
-def agent(server, files, state):
-    handles = {}
+def agent(server: socket.socket, files: dict[str, bytes], state: dict[str, Any]) -> None:
+    handles: dict[int, bytes] = {}
     while True:
         stream, _ = server.accept()
         state['agent'] = stream
@@ -194,7 +199,7 @@ def agent(server, files, state):
                     send(stream, {'return': arguments['id']}, prefix=b'\xff' if synced else b'')
                     continue
                 if name == 'guest-info':
-                    value = {'version': '9.2.0', 'supported_commands': [
+                    value: Any = {'version': '9.2.0', 'supported_commands': [
                         {'name': n, 'enabled': True, 'success-response': True} for n in AGENT_COMMANDS]}
                 elif name == 'guest-ping':
                     value = {}
@@ -227,7 +232,7 @@ def agent(server, files, state):
                 send(stream, {'return': value, 'id': ident})
 
 
-def steer(server, files, state):
+def steer(server: socket.socket, files: dict[str, bytes], state: dict[str, Any]) -> None:
     """The test's own channel: it is not part of QEMU and the controller never sees it."""
     while True:
         stream, _ = server.accept()
@@ -259,13 +264,13 @@ def steer(server, files, state):
                 send(stream, {'ok': words[0]})
 
 
-def event(state, guest, reason, stamp=(1, 0)):
+def event(state: Mapping[str, Any], guest: bool, reason: str, stamp: tuple[int, int] = (1, 0)) -> None:
     with state['lock']:
         send(state['monitor'], {'event': 'RESET', 'data': {'guest': guest, 'reason': reason},
                                 'timestamp': {'seconds': stamp[0], 'microseconds': stamp[1]}})
 
 
-def main(argv):
+def main(argv: Sequence[str]) -> None:
     uuid, paths = options(argv)
     if 'vars' in paths:
         with open(paths['vars'], 'ab') as store:

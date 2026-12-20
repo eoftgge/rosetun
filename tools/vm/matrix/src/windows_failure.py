@@ -1,6 +1,10 @@
 """Windows Failure on the isolated wire. Each selected case starts from its own disposable guest."""
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
 import json
 from pathlib import Path
+from typing import Any
 
 from . import lab_protocol, l3_requests, windows_list_guest as guest, windows_list_lab as lab, windows_results
 from .catalog import digest, read_catalog
@@ -21,7 +25,7 @@ CASES = ('engine-killed', 'helper-killed', 'no-network', 'apply-rules', 'reconne
 V6_FLOW = ('tcp', 'other', f'[{lab_protocol.TARGETS[6]}]:{lab_protocol.PORTS["http"]}')
 
 
-def validate(config):
+def validate(config: Any) -> dict[str, Any]:
     if not isinstance(config, dict) or config.get('schema') != SCHEMA or config.get('suite') != FAILURE_SUITE:
         raise ValueError('unsupported Windows Failure configuration')
     if 'list' in config or not isinstance(config.get('failure'), dict):
@@ -35,7 +39,7 @@ def validate(config):
     return config
 
 
-def selected(case):
+def selected(case: str) -> list[dict[str, Any]]:
     groups = {'engine-killed': ('engine killed', 'disconnect'), 'helper-killed': ('helper killed',),
               'no-network': ('no network',), 'apply-rules': ('apply rules',),
               'temporary': ('temporary', 'temporary disconnect'), 'dns-lock': ('dns lock',),
@@ -55,15 +59,16 @@ class Case:
     labels = ('baseline', 'session', 'recovery')
     validate = staticmethod(validate)
 
-    def __init__(self, name):
+    def __init__(self, name: str) -> None:
         self.name = name
         self.catalog = selected(name)
         self.checks = tuple(row['id'] for row in self.catalog)
-        self.expectations = dict(baseline={TARGET_FLOW: 1, V6_FLOW: 1},
-                                 session={TARGET_FLOW: 1} if name == 'temporary' else {},
-                                 recovery={TARGET_FLOW: 1, V6_FLOW: 1})
+        self.expectations: dict[str, dict[tuple[str, str, str], int]] = dict(
+            baseline={TARGET_FLOW: 1, V6_FLOW: 1},
+            session={TARGET_FLOW: 1} if name == 'temporary' else {},
+            recovery={TARGET_FLOW: 1, V6_FLOW: 1})
 
-    def preflight(self, config, *, dry_run=False):
+    def preflight(self, config: dict[str, Any], *, dry_run: bool = False) -> dict[str, Any]:
         plan = lab.preflight(config, dry_run=dry_run, profile=self)
         plan['case'] = self.name
         plan['catalog_digest'] = digest(self.catalog)
@@ -73,7 +78,8 @@ class Case:
                                'server-check probes require public HTTPS endpoints and are omitted in the isolated lab']
         return plan
 
-    def plan_document(self, lab_id, windows, plain, port, files):
+    def plan_document(self, lab_id: str, windows: Sequence[tuple[Mapping[str, Any], Mapping[str, Any]]],
+                      plain: Mapping[str, Any], port: int, files: Sequence[dict[str, Any]]) -> dict[str, Any]:
         plan = guest.plan_document(lab_id, windows, plain, port, files, labels=self.labels)
         plan.pop('config')
         request = l3_requests.template()
@@ -86,7 +92,7 @@ class Case:
                                  http_port=lab_protocol.PORTS['http'])
         return plan
 
-    def validate_plan(self, plan):
+    def validate_plan(self, plan: Any) -> dict[str, Any]:
         keys = {'schema', 'suite', 'identity', 'profile', 'policy', 'catalog', 'catalog_digest'}
         if (not isinstance(plan, dict) or set(plan) != keys or plan['schema'] != PREFIX + 'plan.v1'
                 or plan['suite'] != FAILURE_SUITE or plan['profile'] != 'exploratory'
@@ -99,49 +105,52 @@ class Case:
             raise ValueError('invalid Failure case identity')
         return plan
 
-    def assess(self, report, status, events, plan, problems=()):
+    def assess(self, report: Any, status: Any, events: Sequence[Any], plan: dict[str, Any],
+               problems: Sequence[str] = ()) -> dict[str, Any]:
         return windows_results.assess(report, status, events, plan, problems, adapter=self)
 
-    def assess_files(self, report_path, plan_path):
+    def assess_files(self, report_path: str | Path, plan_path: str | Path) -> dict[str, Any]:
         return windows_results.assess_files(report_path, plan_path, adapter=self)
 
     @staticmethod
-    def start_script(files):
+    def start_script(files: Sequence[dict[str, Any]]) -> str:
         return guest.start_script(files, scripts=SCRIPTS, root=ROOT, task=TASK, entry=ENTRY)
 
     @staticmethod
-    def started(text):
+    def started(text: str) -> dict[str, Any]:
         return guest.started(text, scripts=SCRIPTS, task=TASK)
 
     @staticmethod
-    def read_arguments():
+    def read_arguments() -> tuple[str, list[str]]:
         return guest.read_arguments(ROOT + r'\status.json')
 
-    def runner_status(self, text, run):
+    def runner_status(self, text: str, run: str) -> dict[str, Any]:
         return guest.runner_status(text, run, labels=self.labels)
 
-    def markers_of(self, status, windows):
+    def markers_of(self, status: dict[str, Any],
+                   windows: Sequence[tuple[Mapping[str, Any], Mapping[str, Any]]]) -> dict[str, dict[str, dict[str, Any]]]:
         return guest.markers_of(status, windows, labels=self.labels)
 
     @staticmethod
-    def collect_script():
+    def collect_script() -> str:
         return guest.collect_script(ROOT)
 
     @staticmethod
-    def after_script():
+    def after_script() -> str:
         return guest.after_script(ROOT, TASK)
 
-    def judge(self, config, lab_id, seen, plain):
+    def judge(self, config: dict[str, Any], lab_id: str, seen: dict[str, Any], plain: Mapping[str, Any]) -> None:
         lab.judge(config, lab_id, seen, plain, labels=self.labels)
 
-    def window_verdicts(self, verdict):
+    def window_verdicts(self, verdict: dict[str, Any] | None) -> dict[str, dict[str, Any]]:
         windows = {row['label']: row for row in (verdict or {}).get('windows', []) if row['label'] in self.labels}
         session = windows.get('session')
         if session is not None:
             session['verdict'] = expectation_verdict(session, self.expectations['session'])
         return windows
 
-    def cross_check(self, checks, windows, seen, measured):
+    def cross_check(self, checks: Mapping[str, dict[str, Any]], windows: Mapping[str, dict[str, Any]],
+                    seen: Mapping[str, Any], measured: Mapping[str, Any]) -> list[str]:
         # Refusal of a connection alone cannot prove a block. Both ends of the run calibrate the physical paths.
         findings = []
         for phase in ('baseline', 'recovery'):
@@ -162,11 +171,11 @@ class Case:
         return findings
 
     @staticmethod
-    def control_name(plain, phase):
+    def control_name(plain: Mapping[str, Any], phase: str) -> str:
         name = lab_protocol.dns_name(plain)
         return name if phase == 'baseline' else 'after.' + name
 
-    def execution_section(self, *args):
+    def execution_section(self, *args: Any) -> dict[str, Any]:
         section = lab.execution_section(*args, profile=self)
         missing = [item for item in section['findings'] if item.startswith('control-')]
         for item in missing:
@@ -176,11 +185,11 @@ class Case:
         return section
 
 
-def preflight(config, *, dry_run=False):
+def preflight(config: dict[str, Any], *, dry_run: bool = False) -> dict[str, Any]:
     validate(config)
     return Case(config['failure']['case']).preflight(config, dry_run=dry_run)
 
 
-def run(config, **options):
+def run(config: dict[str, Any], **options: Any) -> dict[str, Any]:
     validate(config)
     return lab.run_guest_suite(config, profile=Case(config['failure']['case']), **options)

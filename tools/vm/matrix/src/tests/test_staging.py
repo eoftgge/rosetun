@@ -1,5 +1,8 @@
 """Offline delivery tests: original Vm lifecycle with in-memory QGA peers."""
 
+from __future__ import annotations
+
+from typing import Any
 import base64
 import hashlib
 import importlib.util
@@ -25,20 +28,20 @@ ATTEMPT = '0123456789abcdef' * 2
 @controller_only
 class StagingTests(JobsTests):
     # Inherited jobs tests also verify that the manual path remains available.
-    def build(self, **kw):
+    def build(self, **kw: Any) -> Any:
         del self.vm._smoke_job
         return staging.SmokePackage.build(self.vm, checkout=CHECKOUT, enabled=True,
                                           guest_run_id=GUEST, attempt_id=ATTEMPT, **kw)
 
-    def peer(self, package):
+    def peer(self, package: Any) -> None:
         commands = self.agent.client.responses['guest-info']['supported_commands']
         commands.append(dict(name='guest-file-write', enabled=True, **{'success-response': True}))
         self.sent = {}
         self.path = None
-        def opened():
+        def opened() -> Any:
             self.path = self.agent.client.commands[-1][1]['path']
             return 8
-        def written():
+        def written() -> Any:
             args = self.agent.client.commands[-1][1]
             data = base64.b64decode(args['buf-b64'])
             self.sent[self.path] = self.sent.get(self.path, b'') + data
@@ -50,7 +53,7 @@ class StagingTests(JobsTests):
         self.agent.client.responses['guest-file-read'] = lambda: {
             'count': len(self.receipt), 'eof': True, 'buf-b64': base64.b64encode(self.receipt).decode()}
 
-    def test_exact_bytes_manifest_and_existing_job_path(self):
+    def test_exact_bytes_manifest_and_existing_job_path(self) -> None:
         package = self.build(delay_seconds=1)
         original = tuple(package._files)
         self.peer(package)
@@ -72,7 +75,7 @@ class StagingTests(JobsTests):
         self.vm.hard_off()
         self.assertTrue(self.vm.completed)
 
-    def test_write_counts_fail_closed_and_close_known_handle(self):
+    def test_write_counts_fail_closed_and_close_known_handle(self) -> None:
         for count in (0, 1, True, -1, staging.BLOCK + 1):
             with self.subTest(count=count):
                 # Each subcase has a separate original live Vm.
@@ -93,7 +96,7 @@ class StagingTests(JobsTests):
                 with self.assertRaises(JobError):
                     package.smoke_job(enabled=True)
 
-    def test_lost_open_write_close_and_finalize_never_repeat(self):
+    def test_lost_open_write_close_and_finalize_never_repeat(self) -> None:
         for operation in ('guest-file-open', 'guest-file-write', 'guest-file-close', 'finalize'):
             with self.subTest(operation=operation):
                 if hasattr(self.vm, '_smoke_package'):
@@ -103,7 +106,7 @@ class StagingTests(JobsTests):
                 package = self.build()
                 self.peer(package)
                 if operation == 'finalize':
-                    def execute():
+                    def execute() -> Any:
                         args = self.agent.client.commands[-1][1]['arg']
                         if args[0] == 'finalize':
                             raise TimeoutError()
@@ -130,7 +133,7 @@ class StagingTests(JobsTests):
                     package.check_receipt()
                     self.assertFalse(any(n in ('guest-exec', 'guest-file-write') for n, _ in replacement.client.commands))
 
-    def test_foreign_receipt_and_boot_change_block_submit(self):
+    def test_foreign_receipt_and_boot_change_block_submit(self) -> None:
         package = self.build()
         self.peer(package)
         self.receipt = b'{}\n'
@@ -150,7 +153,7 @@ class StagingTests(JobsTests):
         with self.assertRaises(JobError):
             job.submit()
 
-    def test_registration_stays_closed_and_sources_are_strict(self):
+    def test_registration_stays_closed_and_sources_are_strict(self) -> None:
         with self.assertRaises(ValueError):
             self.vm.run.register({'id': 'arbitrary', 'kind': 'file', 'path': 'foreign'})
         with tempfile.TemporaryDirectory() as folder:
@@ -161,7 +164,7 @@ class StagingTests(JobsTests):
             source.write_bytes(b'echo test\n')
             real_regular = staging._regular_file
             calls = [0]
-            def changed(path):
+            def changed(path: Any) -> Any:
                 calls[0] += 1
                 if calls[0] == 2:
                     source.write_bytes(b'echo changed\n')
@@ -175,7 +178,7 @@ class StagingTests(JobsTests):
                 with self.assertRaises(ValueError):
                     staging._read_source(link)
 
-    def test_limits_reparse_opt_in_and_traversal(self):
+    def test_limits_reparse_opt_in_and_traversal(self) -> None:
         with self.assertRaises(JobError):
             staging.SmokePackage.build(self.vm, checkout=CHECKOUT, guest_run_id=GUEST, attempt_id=ATTEMPT)
         del self.vm._smoke_job
@@ -194,7 +197,7 @@ class StagingTests(JobsTests):
                 with self.assertRaises(ValueError):
                     staging._read_source(source)
 
-    def test_live_boot_change_without_observation_blocks_launcher(self):
+    def test_live_boot_change_without_observation_blocks_launcher(self) -> None:
         package = self.build()
         self.peer(package)
         package.stage()
@@ -205,7 +208,7 @@ class StagingTests(JobsTests):
         self.assertFalse(any(n == 'guest-exec' and a['path'].endswith('/launch')
                              for n, a in self.agent.client.commands))
 
-    def test_attempt_budgets_survive_recovery_and_deadline(self):
+    def test_attempt_budgets_survive_recovery_and_deadline(self) -> None:
         package = self.build()
         self.peer(package)
         package.stage()
@@ -219,11 +222,11 @@ class StagingTests(JobsTests):
         with self.assertRaises(JobError):
             package.smoke_job(enabled=True)
 
-    def test_failed_ready_evidence_never_authorizes_launch(self):
+    def test_failed_ready_evidence_never_authorizes_launch(self) -> None:
         package = self.build()
         self.peer(package)
         real_evidence = package._evidence
-        def evidence(operation, **extra):
+        def evidence(operation: Any, **extra: Any) -> Any:
             if operation == 'ready':
                 raise JobError('simulated-evidence-failure')
             return real_evidence(operation, **extra)
@@ -235,11 +238,11 @@ class StagingTests(JobsTests):
         with self.assertRaises(JobError):
             package.smoke_job(enabled=True)
 
-    def test_helper_polling_keeps_four_polls_and_one_second_intervals(self):
+    def test_helper_polling_keeps_four_polls_and_one_second_intervals(self) -> None:
         package = self.build()
         self.peer(package)
         polls = [0]
-        def status():
+        def status() -> Any:
             polls[0] += 1
             return {'exited': True, 'exitcode': 0} if polls[0] % 4 == 0 else {'exited': False}
         self.agent.client.responses['guest-exec-status'] = status
@@ -252,12 +255,12 @@ class StagingTests(JobsTests):
 
 
 class GuestHelperTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         spec = importlib.util.spec_from_file_location('stage_smoke', CHECKOUT / 'tools/vm/linux/guest/stage-smoke.py')
         self.helper = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(self.helper)
 
-    def test_trust_rejects_foreign_owner_permissions_and_links(self):
+    def test_trust_rejects_foreign_owner_permissions_and_links(self) -> None:
         import stat
         for mode, uid, links in ((stat.S_IFREG | 0o600, 1, 1),
                                  (stat.S_IFREG | 0o666, 0, 1),
@@ -267,7 +270,7 @@ class GuestHelperTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     self.helper.trusted(Path('foreign'))
 
-    def test_guest_create_finalize_exact_package_and_retention(self):
+    def test_guest_create_finalize_exact_package_and_retention(self) -> None:
         h = self.helper
         machine = '12345678-1234-4234-8234-123456789abd'
         boot = '12345678-1234-4234-8234-123456789abc'
@@ -281,11 +284,11 @@ class GuestHelperTests(unittest.TestCase):
             payload['manifest.sha256'] = manifest
             args = ['create', 'host', GUEST, machine, boot, ATTEMPT, hashlib.sha256(manifest).hexdigest()]
             # Only temporary filesystem operations; all root/system probes are fakes.
-            def trusted(path, *, directory=False, private=False):
+            def trusted(path: Any, *, directory: Any = False, private: Any = False) -> Any:
                 info = path.lstat()
                 h.require(not path.is_symlink() and (path.is_dir() if directory else path.is_file()))
                 return info
-            def publish(source, target):
+            def publish(source: Any, target: Any) -> None:
                 if os.path.lexists(target):
                     raise FileExistsError()
                 os.rename(source, target)
@@ -340,7 +343,7 @@ class GuestHelperTests(unittest.TestCase):
                     h.main(args)
                 self.assertTrue((attempt / 'ready.json').exists())
 
-    def test_identifiers_are_checked_before_system_operations(self):
+    def test_identifiers_are_checked_before_system_operations(self) -> None:
         args = ['create', 'host', GUEST, '12345678-1234-4234-8234-123456789abd',
                 '12345678-1234-4234-8234-123456789abc', ATTEMPT, 'a' * 64]
         with patch.object(self.helper.os, 'geteuid', return_value=0, create=True):

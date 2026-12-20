@@ -8,29 +8,33 @@ Startup failures carry the VM handle so an unconfirmed child can still be
 stopped without surrendering its lease.
 """
 
+from __future__ import annotations
+
+from collections.abc import Callable, Sequence
+from datetime import datetime, timezone
+from functools import wraps
 import json
 import math
 import os
 from pathlib import Path
 import platform
+import secrets
 import select
 import signal
 import socket
 import stat
 import subprocess
 import sys
-import secrets
 import threading
 import time
-from functools import wraps
-from datetime import datetime, timezone
+from typing import Any, IO
 
 from .qmp_adapter import Qmp
 from .qga import Qga, QgaError, LINE_LIMIT, DIAGNOSTIC_LINE_LIMIT
 from .diagnostics import StderrSink
 
 from .images import WindowsImageDescriptor, image_chain, image_of, local_file
-from .qemu import CommandResult, _launch_plan, execute, qemu_config_of, OUTPUT_LIMIT
+from .qemu import CommandResult, WindowsQemuConfig, _launch_plan, execute, qemu_config_of, OUTPUT_LIMIT
 from .report import _unique_object, _invalid_constant
 from .evidence import append_row
 from .resources import resource_path, execution_resources, lock_run, unlock_run, RUN_LOCK
@@ -83,7 +87,7 @@ BOOT_REFUSALS = ('unplanned-guest-reset', 'host-reset-outside-reset', 'guest-res
 class LifecycleError(ValueError):
     """`cause` is what ended an exchange of the agent (`qga.cause_of`): a code of the fixed alphabet, or None."""
 
-    def __init__(self, reason, vm=None, cause=None):
+    def __init__(self, reason: str, vm: Vm | None = None, cause: str | None = None) -> None:
         super().__init__(reason)
         self.vm = vm
         self.cause = cause
@@ -93,13 +97,13 @@ class _BootRefused(Exception):
     """A boot ID the controller must not take; the observation row says why."""
 
 
-def _limit(value):
+def _limit(value: Any) -> float:
     if type(value) not in (int, float) or not math.isfinite(value) or not 0 < value <= 60:
         raise LifecycleError('invalid-lifecycle-timeout')
     return value
 
 
-def _json(data):
+def _json(data: bytes) -> Any:
     try:
         return json.loads(data.decode('utf-8'), object_pairs_hook=_unique_object,
                           parse_constant=_invalid_constant)
@@ -107,7 +111,7 @@ def _json(data):
         raise LifecycleError('invalid-qmp-json') from None
 
 
-def _host():
+def _host() -> None:
     if sys.platform != 'linux' or platform.machine() != 'x86_64':
         raise LifecycleError('execution-requires-linux-x86-64-kvm')
     # Opening KVM is an availability gate, not hardware or image qualification.
@@ -115,7 +119,7 @@ def _host():
     os.close(fd)
 
 
-def _identity(process, executable, identifier='qemu'):
+def _identity(process: Any, executable: str, identifier: str = 'qemu') -> dict[str, Any]:
     boot = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
     text = Path(f'/proc/{process.pid}/stat').read_text()
     start = text[text.rfind(')') + 2:].split()[19]
@@ -126,7 +130,7 @@ def _identity(process, executable, identifier='qemu'):
             'boot_id': boot, 'start_id': start, 'executable': executable}
 
 
-def _private_directory(directory):
+def _private_directory(directory: Path) -> None:
     """The run directory must be the controller user's alone: the sockets inside carry no other check."""
     if os.name != 'posix':
         return
@@ -136,21 +140,23 @@ def _private_directory(directory):
         raise LifecycleError('run-directory-not-private')
 
 
-def socket_path(run_directory, name):
+def socket_path(run_directory: str | Path, name: str) -> Path:
     path = resource_path(run_directory, name)
     if len(os.fsencode(str(path))) > SOCKET_PATH_LIMIT or ',' in str(path):
         raise LifecycleError('control-socket-path-unusable')
     return path
 
 
-def _own_socket(path):
+def _own_socket(path: Path) -> None:
     info = os.lstat(path)
     if (not stat.S_ISSOCK(info.st_mode) or info.st_uid != os.getuid()
             or stat.S_IMODE(info.st_mode) & 0o077):
         raise LifecycleError('control-socket-not-private')
 
 
-def _open_control(path, timeout, alive, *, sleep=time.sleep, clock=time.monotonic):
+def _open_control(path: Path, timeout: int | float, alive: Callable[[], bool], *,
+                  sleep: Callable[[float], Any] = time.sleep,
+                  clock: Callable[[], float] = time.monotonic) -> socket.socket:
     """Connect to one of QEMU's listening control sockets within `timeout` seconds.
 
     QEMU binds the socket while it starts, so a missing or refusing socket is
@@ -190,11 +196,11 @@ class ForeignProcess:
 
     EXITED = 'exit-status-unobservable'
 
-    def __init__(self, resource):
+    def __init__(self, resource: dict[str, Any]) -> None:
         from .resources import _process_status
-        self.pid = resource['pid']
-        self.returncode = None
-        self.fd = None
+        self.pid: int = resource['pid']
+        self.returncode: int | None = None
+        self.fd: int | None = None
         if _process_status(resource) != 'alive':
             raise LifecycleError('vm-process-not-alive')
         try:
@@ -210,24 +216,26 @@ class ForeignProcess:
             self.close()
             raise LifecycleError('vm-process-identity-mismatch')
 
-    def poll(self):
+    def poll(self) -> str | None:
         if self.fd is None:
             return self.EXITED
         ready, _, _ = select.select([self.fd], [], [], 0)
         return self.EXITED if ready else None
 
-    def wait(self, timeout):
+    def wait(self, timeout: int | float) -> None:
         if self.fd is not None and not select.select([self.fd], [], [], timeout)[0]:
             raise subprocess.TimeoutExpired('qemu', timeout)
         return None
 
-    def terminate(self):
+    def terminate(self) -> None:
+        assert self.fd is not None
         signal.pidfd_send_signal(self.fd, signal.SIGTERM)
 
-    def kill(self):
+    def kill(self) -> None:
+        assert self.fd is not None
         signal.pidfd_send_signal(self.fd, signal.SIGKILL)
 
-    def close(self):
+    def close(self) -> None:
         if self.fd is not None:
             fd, self.fd = self.fd, None
             os.close(fd)
@@ -236,28 +244,28 @@ class ForeignProcess:
 class _Gone:
     """A recorded process that was already gone when a controller attached: nothing to signal, no status to read."""
 
-    returncode = None
+    returncode: int | None = None
 
-    def __init__(self, resource):
-        self.pid = resource['pid']
+    def __init__(self, resource: dict[str, Any]) -> None:
+        self.pid: int = resource['pid']
 
-    def poll(self):
+    def poll(self) -> str:
         return ForeignProcess.EXITED
 
-    def wait(self, timeout):
+    def wait(self, timeout: int | float) -> None:
         return None
 
-    def terminate(self):
+    def terminate(self) -> None:
         pass
 
-    def kill(self):
+    def kill(self) -> None:
         pass
 
-    def close(self):
+    def close(self) -> None:
         pass
 
 
-def _journal_rows(run):
+def _journal_rows(run: Any) -> int:
     """The number of rows of a complete, consecutive lifecycle journal: the journal is its own counter."""
     raw = resource_path(run.directory, 'lifecycle.jsonl').read_bytes()
     if raw and not raw.endswith(b'\n'):
@@ -270,9 +278,9 @@ def _journal_rows(run):
     return len(rows)
 
 
-def _guest_serialized(method):
+def _guest_serialized(method: Callable[..., Any]) -> Callable[..., Any]:
     @wraps(method)
-    def call(self, *args, **kwargs):
+    def call(self: Any, *args: Any, **kwargs: Any) -> Any:
         if not self._guest_lock.acquire(blocking=False):
             raise LifecycleError('qga-operation-in-progress', self)
         try:
@@ -283,65 +291,66 @@ def _guest_serialized(method):
 
 
 class Vm:
-    def __init__(self, run, timeout):
+    def __init__(self, run: Any, timeout: float) -> None:
         self.run = run
         self._owner_run = run
         self.timeout = timeout
-        self.process = None
+        self.process: Any = None
         # The software TPM of a Windows run: started before QEMU, which connects to it, and stopped after it.
-        self.swtpm = None
+        self.swtpm: Any = None
         self.swtpm_done = False
         self.windows = False
         self.ordinary_rows = ORDINARY_ROWS
-        self.qmp = None
-        self.qga = None
-        self.qga_path = None
-        self.control_lock = None
+        self.qmp: Any = None
+        self.qga: Any = None
+        self.qga_path: Path | None = None
+        self.control_lock: IO[bytes] | None = None
         # The run's state on disk: the budgets below are recorded there before they are spent.
-        self.state = None
+        self.state: run_state.RunState | None = None
         # Connected again by a later controller: the child is not ours to reap.
         self.attached = False
         self.qga_line_limit = LINE_LIMIT
         self._guest_lock = threading.Lock()
         self.qga_recoveries = 0
         self._sync_seed = secrets.randbits(63)
-        self.last_boot_id = None
-        self.reset_boot_id = None
+        self.last_boot_id: str | None = None
+        self.reset_boot_id: str | None = None
         self.reset_pending = False
         # The boot IDs the controller confirmed, the first being the boot the job started on; the last is `last_boot_id`.
-        self.boot_chain = []
+        self.boot_chain: list[str] = []
         # Who made the pending reset: `guest` (a RESET event seen by the controller) or `controller` (`reset()`).
-        self.reset_kind = None
+        self.reset_kind: str | None = None
         self.guest_resets = 0
         # QEMU's time (microseconds) of the first RESET of the reboot pending, and how many more were merged into it.
-        self.reset_first_us = None
+        self.reset_first_us: int | None = None
         self.reset_merged = 0
-        self.unplanned_reset = None
+        self.unplanned_reset: str | None = None
         self._planned_reboots = 0
         self._planned_power_cuts = 0
         self._planned_session_rotations = 0
         self.power_cycles = 0
-        self._processes = {}
-        self._launch = None
+        self._processes: dict[str, Any] = {}
+        self._launch: dict[str, Any] | None = None
         self.qga_reason = 'initial'
-        self.launch_sockets = []
-        self.guest_observation = None
-        self.wire = None
+        self.launch_sockets: list[socket.socket] = []
+        self.guest_observation: dict[str, Any] | None = None
+        self.wire: str | None = None
         self.qga_observations = 0
         self.exited = False
         self.events = 0
-        self.vm_uuid = None
-        self.stderr = None
+        self.vm_uuid: str | None = None
+        self.stderr: StderrSink | None = None
         self.evidence_failed = False
         self.completed = False
         self.controls_closed = False
-        self.operation_errors = []
+        self.operation_errors: list[str] = []
+        self._l2_media: dict[str, Any] | None = None
 
-    def _new_qmp(self, stream):
+    def _new_qmp(self, stream: Any) -> Qmp:
         if self.state is None:
             return Qmp(stream)
         budgets = self.state.document['budgets']
-        extra = {}
+        extra: dict[str, Any] = {}
         if self._planned_power_cuts > 0:
             extra['call_limit'] = run_state.limit('qmp_calls', self._planned_reboots, self._planned_power_cuts)
             extra['event_limit'] = run_state.limit('qmp_events', self._planned_reboots, self._planned_power_cuts)
@@ -350,11 +359,11 @@ class Vm:
                    persist=self.state.record, **extra)
 
     @property
-    def planned_reboots(self):
+    def planned_reboots(self) -> int:
         return self._planned_reboots
 
     @planned_reboots.setter
-    def planned_reboots(self, value):
+    def planned_reboots(self, value: int) -> None:
         """How many guest resets the run plans: more than that is an error, and each earns one QGA recovery."""
         if type(value) is not int or not 0 <= value <= run_state.MAX_PLANNED_REBOOTS:
             raise ValueError('invalid-planned-reboots')
@@ -363,11 +372,11 @@ class Vm:
             self.state.planned_reboots = value
 
     @property
-    def planned_power_cuts(self):
+    def planned_power_cuts(self) -> int:
         return self._planned_power_cuts
 
     @planned_power_cuts.setter
-    def planned_power_cuts(self, value):
+    def planned_power_cuts(self, value: int) -> None:
         """How many abrupt QEMU power cycles the run plans: each earns a QGA recovery and expanded budgets."""
         if type(value) is not int or not 0 <= value <= run_state.MAX_PLANNED_POWER_CUTS:
             raise ValueError('invalid-planned-power-cuts')
@@ -378,11 +387,11 @@ class Vm:
                 self.state.update('collected', planned_power_cuts=value)
 
     @property
-    def planned_session_rotations(self):
+    def planned_session_rotations(self) -> int:
         return self._planned_session_rotations
 
     @planned_session_rotations.setter
-    def planned_session_rotations(self, value):
+    def planned_session_rotations(self, value: int) -> None:
         """How many QGA session rotations a long multi-action run plans: each earns one recovery and observation."""
         if type(value) is not int or not 0 <= value <= run_state.MAX_PLANNED_SESSION_ROTATIONS:
             raise ValueError('invalid-planned-session-rotations')
@@ -393,16 +402,16 @@ class Vm:
                 self.state.update('collected', planned_session_rotations=value)
 
     @property
-    def qga_recovery_limit(self):
+    def qga_recovery_limit(self) -> int:
         return run_state.limit('qga_recoveries', self._planned_reboots, self._planned_power_cuts,
                                self._planned_session_rotations)
 
     @property
-    def qga_observation_limit(self):
+    def qga_observation_limit(self) -> int:
         return run_state.limit('qga_observations', self._planned_reboots, self._planned_power_cuts,
                                self._planned_session_rotations)
 
-    def _spend(self, name):
+    def _spend(self, name: str) -> None:
         """Record one more of a per-run budget before it is used; no record, no use."""
         if self.state is not None:
             self.state.planned_reboots = self._planned_reboots
@@ -413,14 +422,14 @@ class Vm:
             except (OSError, ValueError):
                 raise LifecycleError('run-state-budget-record-failed', self) from None
 
-    def _check(self):
+    def _check(self) -> None:
         if self.run is not self._owner_run:
             raise LifecycleError('vm-owner-mismatch', self)
         self.run._read()
         if self.completed or self not in self.run._lease._active:
             raise LifecycleError('vm-is-not-active')
 
-    def _reserve(self, rows):
+    def _reserve(self, rows: int) -> None:
         """Refuse an ordinary operation whose rows would eat into the teardown reserve.
 
         Called before the operation's first row and before any command, so the
@@ -429,7 +438,7 @@ class Vm:
         if self.events + rows > self.ordinary_rows:
             raise LifecycleError('lifecycle-journal-limit')
 
-    def _event(self, action, result, *, teardown=False):
+    def _event(self, action: str, result: str, *, teardown: bool = False) -> None:
         try:
             self.run._read()
             if self.events >= (JOURNAL_LIMIT if teardown else self.ordinary_rows):
@@ -445,30 +454,31 @@ class Vm:
             self.evidence_failed = True
             raise LifecycleError('lifecycle-evidence-write-failed', self) from None
 
-    def _alive(self):
+    def _alive(self) -> bool:
         return self.process is not None and self.process.poll() is None
 
-    def _new_qga(self):
+    def _new_qga(self) -> None:
         """A new session is a new connection; QEMU serves one client of the agent socket at a time."""
         if self.qga is not None and not self.qga.closed:
             raise LifecycleError('qga-old-session-not-closed', self)
+        assert self.qga_path is not None
         stream = _open_control(self.qga_path, self.timeout, self._alive)
         self.launch_sockets.append(stream)
         # Only a session that asks for a longer line says so, so that nothing else is told of the option.
-        extra = {} if self.qga_line_limit == LINE_LIMIT else dict(line_limit=self.qga_line_limit)
+        extra: dict[str, Any] = {} if self.qga_line_limit == LINE_LIMIT else dict(line_limit=self.qga_line_limit)
         extra.update(self._qga_options())
         self.qga = Qga(stream, sync_id=(self._sync_seed + self.qga_recoveries) % 2**63, **extra)
         self.launch_sockets.remove(stream)
 
-    def _qga_options(self):
+    def _qga_options(self) -> dict[str, Any]:
         return dict(guest_os='windows') if self.windows else {}
 
     @_guest_serialized
-    def observe_guest(self):
+    def observe_guest(self) -> dict[str, Any]:
         return self._observe_guest()
 
     @_guest_serialized
-    def attach_guest(self):
+    def attach_guest(self) -> dict[str, Any]:
         """Open an agent session for an attached VM; it is one of the run's recoveries."""
         self._check()
         if self.qga_path is None:
@@ -486,7 +496,8 @@ class Vm:
             raise LifecycleError('qga-attach-failed', self) from None
         return self._observe_guest()
 
-    def wait_initial_guest(self, *, timeout, clock=time.monotonic, sleep=time.sleep, try_seconds=10):
+    def wait_initial_guest(self, *, timeout: int | float, clock: Callable[[], float] = time.monotonic,
+                           sleep: Callable[[float], Any] = time.sleep, try_seconds: int | float = 10) -> dict[str, Any]:
         """Bound first-agent startup separately from post-operation recovery.
 
         `try_seconds` is how long one try may take: the synchronization with an agent that has not started waits its
@@ -518,7 +529,7 @@ class Vm:
             self.timeout = previous
 
     @_guest_serialized
-    def recover_guest(self):
+    def recover_guest(self) -> dict[str, Any]:
         """Replace a confirmed closed client under the original live lease."""
         self._check()
         if self.qga_path is None:
@@ -552,7 +563,7 @@ class Vm:
             raise LifecycleError('qga-session-replacement-failed', self) from None
         return self._observe_guest(deadline=deadline, old_session_id=old)
 
-    def _observation_row(self):
+    def _observation_row(self) -> dict[str, Any]:
         return {'run_id': self.run._identity[0], 'vm_uuid': self.vm_uuid,
                 'qga_session_id': self.qga.session_id,
                 'sync_id': self.qga.sync_id,
@@ -561,14 +572,14 @@ class Vm:
                 'reset_boot_id': self.reset_boot_id, 'reset_pending': self.reset_pending,
                 'boot_comparison': 'unobserved', 'new_boot_confirmed': False}
 
-    def _guest_row(self, row):
+    def _guest_row(self, row: dict[str, Any]) -> None:
         try:
             append_row(self.run, 'qga-observations.jsonl', row, forbid=self.run._identity[2])
         except (OSError, ValueError):
             self.evidence_failed = True
             raise LifecycleError('qga-evidence-write-failed', self) from None
 
-    def _observe_guest(self, *, deadline=None, old_session_id=None):
+    def _observe_guest(self, *, deadline: float | None = None, old_session_id: str | None = None) -> dict[str, Any]:
         """Observe agent availability and Linux boot identity, never OS readiness."""
         self._check()
         self.guest_observation = None
@@ -607,13 +618,14 @@ class Vm:
                 raise _BootRefused('guest-reset-boot-id-unchanged')
             if row['new_boot_confirmed'] and row['boot_id'] in self.boot_chain:
                 raise _BootRefused('boot-id-repeated')
-            self.last_boot_id = row['boot_id']
+            boot_id = str(row['boot_id'])
+            self.last_boot_id = boot_id
             if row['new_boot_confirmed']:
                 self.reset_pending = False
                 self.reset_kind = None
                 self.reset_first_us, self.reset_merged = None, 0
             elif not self.boot_chain:
-                self.boot_chain = [row['boot_id']]
+                self.boot_chain = [boot_id]
             row['result'] = 'observed'
             row['sync_id'] = self.qga.sync_id
             self.qga_reason = 'explicit'
@@ -634,11 +646,11 @@ class Vm:
                 self.qga.invalidate()
             self._guest_row(row)
         if row['new_boot_confirmed']:
-            self._extend_chain(row['boot_id'], kind)
+            self._extend_chain(boot_id, kind)
         self.guest_observation = row
         return row
 
-    def watch_resets(self):
+    def watch_resets(self) -> None:
         """Read the resets QEMU has reported since the last look; an unplanned one is an error.
 
         The wait of a job calls it every few seconds, because QMP events are only read while the controller
@@ -647,7 +659,8 @@ class Vm:
         self._check()
         self._sync_resets()
 
-    def wait_guest_reset(self, *, timeout, clock=time.monotonic, sleep=time.sleep, every=2):
+    def wait_guest_reset(self, *, timeout: int | float, clock: Callable[[], float] = time.monotonic,
+                         sleep: Callable[[float], Any] = time.sleep, every: int | float = 2) -> None:
         """After the guest was asked to restart: read QMP until its RESET is registered, within `timeout` seconds.
 
         QMP events are read only while the controller looks, so it looks every `every` seconds. Whatever a reset of
@@ -665,7 +678,7 @@ class Vm:
                 raise LifecycleError('guest-reset-deadline', self)
             sleep(min(every, remaining))
 
-    def _windows_session(self):
+    def _windows_session(self) -> None:
         """The agent session a Windows guest's program may use: observed on a confirmed boot, none reset since."""
         self._check()
         if not self.windows:
@@ -676,7 +689,8 @@ class Vm:
             raise LifecycleError('guest-boot-not-confirmed', self)
 
     @_guest_serialized
-    def guest_powershell(self, script, *, seconds=60, limit=windows_guest.SCRIPT_LIMIT):
+    def guest_powershell(self, script: str, *, seconds: int | float = 60,
+                         limit: int = windows_guest.SCRIPT_LIMIT) -> str:
         """One PowerShell script on the current session of a Windows guest: the text it returned, as UTF-8."""
         self._windows_session()
         self.qga.deadline = time.monotonic() + seconds + 5
@@ -686,7 +700,7 @@ class Vm:
             raise LifecycleError(str(error), self, getattr(error, 'cause', None)) from None
 
     @_guest_serialized
-    def guest_program(self, path, arguments, *, seconds=30):
+    def guest_program(self, path: str, arguments: Sequence[str], *, seconds: int | float = 30) -> Any:
         """One program on the current session of a Windows guest, without a shell: its exit code and both streams.
 
         For what must come back at once and cost the least: reading a small file with `cmd /c type`, which starts
@@ -700,7 +714,7 @@ class Vm:
             raise LifecycleError(str(error), self, error.cause) from None
 
     @_guest_serialized
-    def _ping_guest(self, timeout):
+    def _ping_guest(self, timeout: int | float) -> tuple[int, str | None]:
         """One `guest-ping`, asked again once when no reply comes: (pings asked, what ended it or None)."""
         self._check()
         if self.qga is None or self.qga.closed or not self.qga.valid or self.qga.info is None:
@@ -711,7 +725,7 @@ class Vm:
         except QgaError as error:
             return 2, str(error) + (':' + error.cause if error.cause else '')
 
-    def ready_guest(self, *, timeout=10):
+    def ready_guest(self, *, timeout: int | float = 10) -> dict[str, Any]:
         """Make the session fit for the first exchange after a long wait: a cheap ping, and a new session when it fails.
 
         A session that has sat idle for minutes may be dead without anyone having said so, and the first real exchange
@@ -727,7 +741,7 @@ class Vm:
         return dict(pings=pings, recovered=True, ended=ended)
 
     @_guest_serialized
-    def request_guest_reboot(self):
+    def request_guest_reboot(self) -> None:
         """Ask a Windows guest to restart itself, as the plan says it will: `shutdown /r /t 0` through the agent.
 
         The program is started and not waited for: the agent goes down with the guest, so the session is of no more
@@ -748,7 +762,7 @@ class Vm:
         self.qga.invalidate()
         self._event('guest-reboot', 'requested')
 
-    def _sync_resets(self):
+    def _sync_resets(self) -> None:
         if self.unplanned_reset is not None:
             raise LifecycleError(self.unplanned_reset, self)
         if self.qmp is None:
@@ -764,7 +778,7 @@ class Vm:
             raise LifecycleError('qmp-events-unavailable', self) from None
         self._ingest_resets(resets)
 
-    def _ingest_resets(self, resets, *, expected_host=0):
+    def _ingest_resets(self, resets: Sequence[Any], *, expected_host: int = 0) -> None:
         """Register each RESET: only a guest's own reset within the plan is accepted, the host's `reset()` apart.
 
         A guest RESET that comes while the boot of an earlier one is unconfirmed, within `RESET_MERGE_US` of that one
@@ -790,14 +804,14 @@ class Vm:
             self._register_guest_reset(event)
 
     @staticmethod
-    def _described(event):
+    def _described(event: Any) -> str:
         """What QEMU said of a RESET, as the tail of a journal result: its reason and its time, as far as it gave them."""
         text = '' if event is None or event.reason is None else ' reason=%s' % event.reason
         if event is not None and event.at is not None:
             text += ' qemu=%d.%06d' % divmod(event.at, 10**6)
         return text
 
-    def _refuse_reset(self, reason, event=None):
+    def _refuse_reset(self, reason: str, event: Any = None) -> None:
         """An unplanned reset ends the run: no boot ID is taken after it, and the row says what was seen."""
         self.unplanned_reset = reason
         self.reset_pending = True
@@ -805,7 +819,7 @@ class Vm:
         self._event('guest-reset-observed', reason + self._described(event))
         raise LifecycleError(reason, self)
 
-    def _merges(self, event):
+    def _merges(self, event: Any) -> bool:
         """Whether a guest RESET is one more of the reboot already pending; with no time to judge by, it is not."""
         if not (self.reset_pending and self.reset_kind == 'guest' and self.unplanned_reset is None):
             return False
@@ -813,18 +827,19 @@ class Vm:
             return False
         return 0 <= event.at - self.reset_first_us <= RESET_MERGE_US
 
-    def _merge_guest_reset(self, event):
+    def _merge_guest_reset(self, event: Any) -> None:
         if self.reset_merged >= RESET_MERGE_LIMIT:
             self._refuse_reset('guest-reset-merge-limit', event)
         # The row of the merge and, still to come, the one that confirms the boot.
         self._reserve(RESET_ROWS)
         self.reset_merged += 1
         self._record_reset_time()
+        assert self.reset_first_us is not None
         self._event('guest-reset-coalesced', '%d-of-%d merged=%d +%dms%s' % (
             self.guest_resets, self._planned_reboots, self.reset_merged,
             (event.at - self.reset_first_us) // 1000, self._described(event)))
 
-    def _record_reset_time(self):
+    def _record_reset_time(self) -> None:
         """Keep the first RESET's time and the merged count with the run state, so that an attached controller goes on."""
         if self.state is None or self.reset_first_us is None:
             return
@@ -835,7 +850,7 @@ class Vm:
             self.evidence_failed = True
             raise LifecycleError('run-state-write-failed', self) from None
 
-    def _step(self, name, status):
+    def _step(self, name: str, status: str) -> None:
         """One step of the run state, in the phase it is in; it says that a reset was seen or that its boot was taken."""
         if self.state is not None:
             try:
@@ -844,7 +859,7 @@ class Vm:
                 self.evidence_failed = True
                 raise LifecycleError('run-state-write-failed', self) from None
 
-    def _register_guest_reset(self, event):
+    def _register_guest_reset(self, event: Any) -> None:
         self._reserve(RESET_ROWS)
         self.guest_resets += 1
         self.reset_first_us, self.reset_merged = event.at, 0
@@ -861,7 +876,7 @@ class Vm:
         self._event('guest-reset-observed', '%d-of-%d%s' % (self.guest_resets, self._planned_reboots,
                                                             self._described(event)))
 
-    def _extend_chain(self, boot_id, kind):
+    def _extend_chain(self, boot_id: str, kind: str | None) -> None:
         """Take a boot ID the controller confirmed: the run state first, then the journal."""
         if self.state is not None:
             try:
@@ -882,8 +897,9 @@ class Vm:
         self.boot_chain.append(boot_id)
         self._event('boot-chain-extended', str(len(self.boot_chain)))
 
-    def await_rebooted_guest(self, *, timeout, clock=time.monotonic, sleep=time.sleep, attempts=RESET_ATTEMPTS,
-                             try_seconds=10, retry_seconds=RESET_RETRY_SECONDS):
+    def await_rebooted_guest(self, *, timeout: int | float, clock: Callable[[], float] = time.monotonic,
+                             sleep: Callable[[float], Any] = time.sleep, attempts: int = RESET_ATTEMPTS,
+                             try_seconds: int | float = 10, retry_seconds: int | float = RESET_RETRY_SECONDS) -> dict[str, Any]:
         """After a planned guest reset or power cycle: the one recovery it earns, then bounded tries until the new boot answers.
 
         The first try is `recover_guest` and spends the recovery. The guest needs a while to boot, so a try that
@@ -923,7 +939,7 @@ class Vm:
         finally:
             self.timeout = previous
 
-    def status(self):
+    def status(self) -> dict[str, Any]:
         self._check()
         if self.process.poll() is not None:
             raise LifecycleError('vm-child-has-exited')
@@ -935,7 +951,7 @@ class Vm:
             raise LifecycleError('invalid-qmp-status')
         return value
 
-    def _control(self, name, expected=None):
+    def _control(self, name: str, expected: str | None = None) -> dict[str, Any]:
         self._check()
         if self.process.poll() is not None:
             raise LifecycleError('vm-child-has-exited')
@@ -955,7 +971,7 @@ class Vm:
             self._event(name, 'error')
             raise LifecycleError('control-operation-unconfirmed', self) from None
 
-    def set_link(self, up):
+    def set_link(self, up: bool) -> None:
         """Raise or drop the carrier of this machine's lab wire; the journal says which and whether QEMU took it."""
         if type(up) is not bool:
             raise ValueError('invalid-link-state')
@@ -975,14 +991,14 @@ class Vm:
             self._event(action, 'error')
             raise LifecycleError('control-operation-unconfirmed', self) from None
 
-    def pause(self):
+    def pause(self) -> dict[str, Any]:
         return self._control('stop', 'paused')
 
-    def resume(self):
+    def resume(self) -> dict[str, Any]:
         return self._control('cont', 'running')
 
     @_guest_serialized
-    def reset(self):
+    def reset(self) -> dict[str, Any]:
         """Confirm RESET, not guest boot readiness or a new guest boot ID."""
         self._check()
         # A reset the guest made before this one is registered first, so that this one is told apart from it.
@@ -1014,11 +1030,11 @@ class Vm:
         self._ingest_resets(self.qmp.take_resets(), expected_host=1)
         return value
 
-    def powerdown(self):
+    def powerdown(self) -> dict[str, Any]:
         """Compatibility API: request ACPI only, without confirming shutdown."""
         return self._control('system_powerdown')
 
-    def screendump(self, name=windows_run.SCREENSHOT, form='png'):
+    def screendump(self, name: str = windows_run.SCREENSHOT, form: str = 'png') -> None:
         """Ask QEMU to write the guest's display into a registered, empty file of the run; an empty result is an error."""
         self._check()
         if self.process.poll() is not None:
@@ -1038,7 +1054,8 @@ class Vm:
             self._event('screendump', 'error')
             raise LifecycleError('control-operation-unconfirmed', self) from None
 
-    def request_shutdown(self, *, timeout=None, wait=None):
+    def request_shutdown(self, *, timeout: int | float | None = None,
+                         wait: int | float | None = None) -> int | None:
         """ACPI request plus bounded child-exit observation. Timeout stays an error.
 
         `wait` is how long the child may take to exit, up to ten minutes: a guest that shuts itself down needs more
@@ -1063,12 +1080,12 @@ class Vm:
         self.close()
         return self.process.returncode
 
-    def hard_off(self):
+    def hard_off(self) -> None:
         """Kill/reap the owned process; no ACPI and no physical disk power-loss claim."""
         return self.close(hard=True)
 
     @_guest_serialized
-    def power_cycle(self):
+    def power_cycle(self) -> None:
         """Abruptly kill QEMU (SIGKILL) and restart QEMU + swtpm in the same run on the same disk/NVRAM/TPM.
 
         Models sudden power loss without ACPI shutdown or QMP quit. Requires `planned_power_cuts > 0`
@@ -1167,7 +1184,7 @@ class Vm:
         self._event('power-cycle', f'restarted {index}-of-{self._planned_power_cuts}')
 
     @_guest_serialized
-    def close(self, *, hard=False):
+    def close(self, *, hard: bool = False) -> None:
         if self.completed:
             return
         self._check()
@@ -1183,7 +1200,7 @@ class Vm:
             self._close(True)
             raise
 
-    def _close(self, hard):
+    def _close(self, hard: bool) -> None:
         try:
             try:
                 if self.run._read()['state'] != 'stopping':
@@ -1237,6 +1254,7 @@ class Vm:
             self._event('hard-off' if hard else 'close', 'confirmed', teardown=True)
             self.run.mark('exited')
             self._event('completion', 'controls-closed-child-reaped', teardown=True)
+            assert self.vm_uuid is not None
             self.run._complete(exits, self.vm_uuid)
             self.completed = True
         except (OSError, ValueError, subprocess.TimeoutExpired):
@@ -1269,7 +1287,7 @@ class Vm:
                     if self.completed:
                         self._release_control_lock()
 
-    def _exits(self, processes):
+    def _exits(self, processes: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
         """The exit of each recorded process in the ledger's order; a process that is not this VM's refuses completion."""
         if self._processes:
             known = dict(self._processes)
@@ -1282,7 +1300,7 @@ class Vm:
             raise LifecycleError('completion-process-identity-missing', self)
         return [{'resource': r, 'returncode': known[r['id']].returncode} for r in processes]
 
-    def _start_swtpm(self, argv, executable, path, identifier='swtpm'):
+    def _start_swtpm(self, argv: Sequence[str], executable: str, path: Path, identifier: str = 'swtpm') -> None:
         """Start the TPM and wait for its control socket. The controller never connects to it: swtpm ends when
         the first connection closes, and that connection is QEMU's."""
         self.run._read()
@@ -1304,7 +1322,7 @@ class Vm:
             time.sleep(.05)
         _own_socket(path)
 
-    def _stop_swtpm(self):
+    def _stop_swtpm(self) -> None:
         """The TPM ends by itself once QEMU is gone (`--terminate`); a signal is for one that does not."""
         if self.swtpm is None or self.swtpm_done:
             return
@@ -1325,7 +1343,7 @@ class Vm:
         self.swtpm_done = True
         self._event('swtpm', 'exit-observed' if self.attached else 'child-reaped', teardown=True)
 
-    def _release_control_lock(self):
+    def _release_control_lock(self) -> None:
         for process in (self.process, self.swtpm):
             if isinstance(process, ForeignProcess):
                 process.close()
@@ -1336,14 +1354,14 @@ class Vm:
             except (OSError, ValueError):
                 pass
 
-    def __enter__(self):
+    def __enter__(self) -> Vm:
         return self
 
-    def __exit__(self, *args):
+    def __exit__(self, *args: object) -> None:
         self.close()
 
 
-def attach(run, *, timeout=5):
+def attach(run: Any, *, timeout: int | float = 5) -> Vm:
     """Connect again to the live VM of a run whose controller is gone.
 
     Refuses and leaves the run as it was unless the recorded process is alive
@@ -1356,7 +1374,7 @@ def attach(run, *, timeout=5):
     resources = {r['id']: r for r in manifest['resources']}
     processes = [r for r in manifest['resources'] if r['kind'] == 'process']
     by_id = {r['id']: r for r in processes}
-    def _process_gen(item_id):
+    def _process_gen(item_id: str) -> tuple[str | None, int]:
         if item_id in ('qemu', 'swtpm'):
             return item_id, 0
         head, sep, tail = item_id.partition('-')
@@ -1364,7 +1382,7 @@ def attach(run, *, timeout=5):
             return head, int(tail)
         return None, -1
 
-    latest = {}
+    latest: dict[str, tuple[int, dict[str, Any]]] = {}
     valid_ids = True
     for r in processes:
         kind, gen = _process_gen(r['id'])
@@ -1391,7 +1409,7 @@ def attach(run, *, timeout=5):
     if state.document['host']['boot_id'] != run_state.host_boot_id():
         raise LifecycleError('host-boot-changed')
     process = ForeignProcess(latest['qemu'][1])
-    swtpm = None
+    swtpm: ForeignProcess | _Gone | None = None
     if windows:
         # The TPM ends when QEMU's connection to it does; one that is gone already is closed with the run.
         try:
@@ -1452,7 +1470,8 @@ def attach(run, *, timeout=5):
     return vm
 
 
-def start(run, *, timeout=5, executor=execute, lab=None):
+def start(run: Any, *, timeout: int | float = 5, executor: Callable[..., CommandResult] = execute,
+          lab: Any = None) -> Vm:
     """Launch one verified prepared VM, initially paused, with optional lab ownership.
 
     Executor replaces only prelaunch qemu-img observations in offline tests.
@@ -1468,8 +1487,8 @@ def start(run, *, timeout=5, executor=execute, lab=None):
     if manifest['state'] != 'prepared' or (lab is None and run._lease._active):
         raise LifecycleError('launch-requires-prepared-idle-run')
     _host()
-    expected = {'preparation': 'preparation.jsonl', 'launch-plan': 'launch-plan.json',
-                'overlay': 'root.qcow2'}
+    expected: dict[str, str | None] = {'preparation': 'preparation.jsonl', 'launch-plan': 'launch-plan.json',
+                                       'overlay': 'root.qcow2'}
     expected.update({r['id']: r['path'] for r in execution_resources(manifest)})
     # A Windows run holds copies of the image's firmware variables and TPM state; `windows_run` checks them below.
     expected.update({r['id']: r['path'] for r in manifest['resources']
@@ -1536,7 +1555,7 @@ def start(run, *, timeout=5, executor=execute, lab=None):
         sockets['qga-socket'] = socket_path(run.directory, QGA_SOCKET)
     tpm_socket = socket_path(run.directory, windows_run.SWTPM_SOCKET) if windows else None
     if any(os.path.lexists(path) for path in (*sockets.values(), resource_path(run.directory, RUN_LOCK),
-                                              *([tpm_socket] if windows else []))):
+                                              *([tpm_socket] if tpm_socket is not None else []))):
         raise LifecycleError('control-path-exists')
     # No process exists yet, so a failure here leaves partial resources and a
     # quarantined run instead of a prepared one that later starts refuse.
@@ -1608,6 +1627,7 @@ def start(run, *, timeout=5, executor=execute, lab=None):
         if lab is not None:
             network_argv, network_fd = lab.network(run, adapter=windows)
             if windows:
+                assert isinstance(image, WindowsImageDescriptor)
                 # The image's own adapter takes the wire; the guest's addresses are set in it during the run.
                 try:
                     argv = windows_run.join_wire(argv, image.facts()['mac'])
@@ -1631,6 +1651,8 @@ def start(run, *, timeout=5, executor=execute, lab=None):
         if media is not None:
             verify_media(media)
         if windows:
+            assert isinstance(config, WindowsQemuConfig)
+            assert tpm_socket is not None
             # QEMU connects to the TPM while it starts, so the TPM goes first.
             vm._start_swtpm(plan['windows_run']['swtpm_argv'], config.swtpm, tpm_socket)
         # umask 0177: QEMU creates the sockets owner read-write only.
@@ -1646,7 +1668,8 @@ def start(run, *, timeout=5, executor=execute, lab=None):
             base_argv=base_argv, qmp_socket=sockets['qmp-socket'], qga_socket=sockets.get('qga-socket'),
             qga_argv=qga_argv, config=config, windows=windows,
             swtpm_argv=plan['windows_run']['swtpm_argv'] if windows else None,
-            swtpm_executable=config.swtpm if windows else None, tpm_socket=tpm_socket, lab=lab)
+            swtpm_executable=config.swtpm if isinstance(config, WindowsQemuConfig) else None,
+            tpm_socket=tpm_socket, lab=lab)
         stream = _open_control(sockets['qmp-socket'], timeout, vm._alive)
         vm.launch_sockets.append(stream)
         vm.qmp = vm._new_qmp(stream)

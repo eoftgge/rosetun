@@ -4,10 +4,14 @@ The generator reads the public template next to it and nothing else: no owner
 request, no file path, no environment. Only the node address and port vary.
 """
 
+from __future__ import annotations
+
+from collections.abc import Iterator
 import copy
 import ipaddress
 import json
 from pathlib import Path
+from typing import Any
 
 TEMPLATE = Path(__file__).with_name('l3-request-template.json')
 DOCUMENTATION = tuple(ipaddress.ip_network(n) for n in (
@@ -40,8 +44,8 @@ L5_NAMES = ('request-kill-switch.json', 'request-lan.json', 'request-dns-lock.js
 L4_NAMES = L5_NAMES
 
 
-def _unique(pairs):
-    result = {}
+def _unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result: dict[str, Any] = {}
     for key, value in pairs:
         if key in result:
             raise ValueError('l3-request-duplicate-key')
@@ -49,7 +53,7 @@ def _unique(pairs):
     return result
 
 
-def _leaves(value):
+def _leaves(value: Any) -> Iterator[Any]:
     if type(value) is dict:
         for item in value.values():
             yield from _leaves(item)
@@ -60,7 +64,7 @@ def _leaves(value):
         yield value
 
 
-def documentation_address(text):
+def documentation_address(text: str) -> bool:
     """True for a literal address or interface inside a documentation network."""
     try:
         address = ipaddress.ip_interface(text).ip
@@ -69,7 +73,7 @@ def documentation_address(text):
     return any(address in net for net in DOCUMENTATION)
 
 
-def check_documentation_only(request):
+def check_documentation_only(request: Any) -> None:
     """Reject any address-looking string that is not a documentation address."""
     for leaf in _leaves(request):
         if type(leaf) is not str:
@@ -82,7 +86,7 @@ def check_documentation_only(request):
             raise ValueError('l3-request-address-not-documentation')
 
 
-def template():
+def template() -> dict[str, Any]:
     value = json.loads(TEMPLATE.read_bytes().decode('utf-8'), object_pairs_hook=_unique)
     if type(value) is not dict or not {'node', 'settings'} <= set(value):
         raise ValueError('l3-request-template-shape')
@@ -90,12 +94,12 @@ def template():
     return value
 
 
-def _serialize(request):
+def _serialize(request: dict[str, Any]) -> bytes:
     check_documentation_only(request)
     return (json.dumps(request, indent=2) + '\n').encode('ascii')
 
 
-def render_all(server=DEFAULT_SERVER, port=DEFAULT_PORT, *, diagnostic=False):
+def render_all(server: str = DEFAULT_SERVER, port: int = DEFAULT_PORT, *, diagnostic: bool = False) -> dict[str, bytes]:
     """Return the six request files as name -> bytes, in the order the job uses them.
 
     A diagnostic run sets `verbose_log_until` in every request, as the two program requests
@@ -110,8 +114,8 @@ def render_all(server=DEFAULT_SERVER, port=DEFAULT_PORT, *, diagnostic=False):
     base = template()
     base['node']['server'] = server
     base['node']['port'] = port
-    files = {}
-    kill_switch = None
+    files: dict[str, bytes] = {}
+    kill_switch: dict[str, Any] | None = None
     for name, (kill, lan, private) in CONNECT.items():
         request = copy.deepcopy(base)
         request['settings'].update(kill_switch=kill, allow_lan=lan, private_networks=private,
@@ -122,6 +126,7 @@ def render_all(server=DEFAULT_SERVER, port=DEFAULT_PORT, *, diagnostic=False):
         if name == 'request-kill-switch.json':
             kill_switch = request
     for name, (default_target, target) in PROGRAM.items():
+        assert kill_switch is not None
         request = copy.deepcopy(kill_switch)
         request['rule_set'] = dict(
             id='l3-program', name='L3 rules by program',
@@ -133,7 +138,7 @@ def render_all(server=DEFAULT_SERVER, port=DEFAULT_PORT, *, diagnostic=False):
     return files
 
 
-def render_proxy(server=DEFAULT_SERVER, port=DEFAULT_PORT, *, diagnostic=False):
+def render_proxy(server: str = DEFAULT_SERVER, port: int = DEFAULT_PORT, *, diagnostic: bool = False) -> dict[str, bytes]:
     """Return the four request files of the Proxy job as name -> bytes, in the order the job uses them.
 
     `request-kill-switch.json` is the L3 file byte for byte (`mode.change` starts from it); the three others are
@@ -149,13 +154,13 @@ def render_proxy(server=DEFAULT_SERVER, port=DEFAULT_PORT, *, diagnostic=False):
     return files
 
 
-def render_l5(server=DEFAULT_SERVER, port=DEFAULT_PORT, *, diagnostic=False):
+def render_l5(server: str = DEFAULT_SERVER, port: int = DEFAULT_PORT, *, diagnostic: bool = False) -> dict[str, bytes]:
     """Return the three request files of the L5 job: the L3 files of the same names, byte for byte."""
     files = render_all(server, port, diagnostic=diagnostic)
     return {name: files[name] for name in L5_NAMES}
 
 
-def render_l4(server=DEFAULT_SERVER, port=DEFAULT_PORT, *, diagnostic=False):
+def render_l4(server: str = DEFAULT_SERVER, port: int = DEFAULT_PORT, *, diagnostic: bool = False) -> dict[str, bytes]:
     """Return the three request files of the L4 job (`L4_NAMES`): the L3 files of the same names, byte for byte."""
     files = render_all(server, port, diagnostic=diagnostic)
     return {name: files[name] for name in L4_NAMES}
@@ -164,7 +169,8 @@ def render_l4(server=DEFAULT_SERVER, port=DEFAULT_PORT, *, diagnostic=False):
 RENDERERS = {'l3': render_all, 'proxy': render_proxy, 'l5': render_l5, 'l4': render_l4}
 
 
-def render_for(profile, server=DEFAULT_SERVER, port=DEFAULT_PORT, *, diagnostic=False):
+def render_for(profile: str, server: str = DEFAULT_SERVER, port: int = DEFAULT_PORT,
+               *, diagnostic: bool = False) -> dict[str, bytes]:
     """The request files of a stage profile that has generated requests."""
     try:
         render = RENDERERS[profile]
@@ -173,7 +179,8 @@ def render_for(profile, server=DEFAULT_SERVER, port=DEFAULT_PORT, *, diagnostic=
     return render(server, port, diagnostic=diagnostic)
 
 
-def write_all(directory, server=DEFAULT_SERVER, port=DEFAULT_PORT, *, profile='l3'):
+def write_all(directory: str | Path, server: str = DEFAULT_SERVER, port: int = DEFAULT_PORT,
+              *, profile: str = 'l3') -> None:
     """Create the files, or confirm that identical ones are already there."""
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)

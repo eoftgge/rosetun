@@ -1,5 +1,8 @@
 """Offline jobs and real Vm recovery contracts; all QEMU and QGA peers are fakes."""
 
+from __future__ import annotations
+
+from typing import Any
 import hashlib
 import json
 import unittest
@@ -18,7 +21,7 @@ GUEST = '20261111T010203Z-0123abcd'
 
 @controller_only
 class JobsTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.fixture = test_lifecycle.LifecycleTests()
         self.addCleanup(self.fixture.doCleanups)
         self.fixture.setUp()
@@ -35,7 +38,7 @@ class JobsTests(unittest.TestCase):
         self.current = None
         self.install_files(self.agent)
 
-    def close_vm(self):
+    def close_vm(self) -> None:
         if not self.vm.completed:
             try:
                 self.vm.hard_off()
@@ -43,7 +46,7 @@ class JobsTests(unittest.TestCase):
                 # Evidence-failure tests deliberately prohibit completion.
                 self.assertTrue(self.vm.exited)
 
-    def agent_new(self):
+    def agent_new(self) -> Any:
         agent = Qga(Stream(b'\xff{"return":123}\n'), client_factory=Client, relay_factory=Relay, sync_id=123)
         self.addCleanup(agent.close)
         with patch('socket.socketpair', test_lifecycle.REAL_SOCKETPAIR):
@@ -56,8 +59,8 @@ class JobsTests(unittest.TestCase):
                                        'guest-exec-status': {'exited': True, 'exitcode': 0}})
         return agent
 
-    def install_files(self, agent):
-        def opened():
+    def install_files(self, agent: Any) -> None:
+        def opened() -> Any:
             path = agent.client.commands[-1][1]['path']
             if path == '/proc/sys/kernel/random/boot_id':
                 self.current = (BOOT + '\n').encode()
@@ -70,16 +73,16 @@ class JobsTests(unittest.TestCase):
         agent.client.responses['guest-file-open'] = opened
         agent.client.responses['guest-file-read'] = lambda: read(self.current)
 
-    def record(self, state='succeeded', **changes):
+    def record(self, state: Any = 'succeeded', **changes: Any) -> Any:
         return json.dumps(dict(self.job.identity, schema=SCHEMA, state=state,
                                artifact_sha256=hashlib.sha256(b'diagnostic\n').hexdigest()
                                if state == 'succeeded' else '', **changes)).encode()
 
-    def terminal(self, state='succeeded'):
+    def terminal(self, state: Any = 'succeeded') -> None:
         self.files['smoke-terminal.json'] = self.record(state)
         self.files['smoke-artifact.txt'] = b'diagnostic\n'
 
-    def test_submit_is_fixed_and_duplicate_cannot_execute(self):
+    def test_submit_is_fixed_and_duplicate_cannot_execute(self) -> None:
         self.job.identity['guest_run_id'] = '../escape'
         result = self.job.submit()
         self.assertEqual('UNVERIFIED', result['verification'])
@@ -92,7 +95,7 @@ class JobsTests(unittest.TestCase):
             SmokeJob(self.vm, enabled=True, guest_run_id=GUEST, manifest_sha256='a' * 64)
         self.assertEqual(1, sum(n == 'guest-exec' for n, _ in self.agent.client.commands))
 
-    def test_exec_timeout_never_retries_and_collects_after_real_recover_method(self):
+    def test_exec_timeout_never_retries_and_collects_after_real_recover_method(self) -> None:
         self.agent.client.responses['guest-exec'] = TimeoutError()
         with self.assertRaises(QgaError):
             self.job.submit()
@@ -107,7 +110,7 @@ class JobsTests(unittest.TestCase):
         with self.assertRaises(JobError):
             self.job.submit()
 
-    def test_launcher_exit_does_not_prove_job_and_started_is_not_terminal(self):
+    def test_launcher_exit_does_not_prove_job_and_started_is_not_terminal(self) -> None:
         self.job.submit()
         with self.assertRaises(JobError):
             self.job.collect()
@@ -118,7 +121,7 @@ class JobsTests(unittest.TestCase):
         with self.assertRaises(JobError):
             self.job.collect()
 
-    def test_foreign_stale_incomplete_and_corrupt_results_are_unverified(self):
+    def test_foreign_stale_incomplete_and_corrupt_results_are_unverified(self) -> None:
         self.job.submit()
         for key in self.job.identity:
             value = json.loads(self.record())
@@ -132,7 +135,7 @@ class JobsTests(unittest.TestCase):
                 self.job.collect()
             self.assertEqual('UNVERIFIED', self.job.verification)
 
-    def test_artifact_corruption_and_handles_are_retained_in_evidence(self):
+    def test_artifact_corruption_and_handles_are_retained_in_evidence(self) -> None:
         self.job.submit()
         self.terminal()
         self.files['smoke-artifact.txt'] = b'corrupt'
@@ -143,7 +146,7 @@ class JobsTests(unittest.TestCase):
         self.assertTrue(any(r['operation'] == 'file' for r in rows))
         self.assertEqual('collect-unverified', rows[-1]['operation'])
 
-    def test_bad_read_fields_and_lost_close_never_verify(self):
+    def test_bad_read_fields_and_lost_close_never_verify(self) -> None:
         self.job.submit()
         self.terminal()
         for change in ({'count': True}, {'eof': 1}, {'buf-b64': '!'}, {'count': 0}):
@@ -158,7 +161,7 @@ class JobsTests(unittest.TestCase):
         self.assertIn('close-unconfirmed', self.job.handles.values())
         self.assertFalse(self.agent.valid)
 
-    def test_poll_rpc_and_deadline_limits(self):
+    def test_poll_rpc_and_deadline_limits(self) -> None:
         self.job.submit()
         self.job.polls = 12
         with self.assertRaises(JobError):
@@ -171,7 +174,7 @@ class JobsTests(unittest.TestCase):
         with self.assertRaises(JobError):
             self.job.collect()
 
-    def test_completion_does_not_mask_timeout_job(self):
+    def test_completion_does_not_mask_timeout_job(self) -> None:
         self.job.submit()
         self.terminal('timeout')
         result = self.job.collect()
@@ -181,7 +184,7 @@ class JobsTests(unittest.TestCase):
         self.assertTrue(completion_verified(self.vm.run.directory, self.vm.run._read()))
         self.assertEqual('timeout', self.job.snapshot()['job'])
 
-    def test_traversal_and_opt_in(self):
+    def test_traversal_and_opt_in(self) -> None:
         del self.vm._smoke_job
         for guest in ('../escape', 'x/y', GUEST + '/..', 'a' * 32):
             with self.assertRaises(JobError):
@@ -189,7 +192,7 @@ class JobsTests(unittest.TestCase):
         with self.assertRaises(JobError):
             SmokeJob(self.vm, guest_run_id=GUEST, manifest_sha256='a' * 64)
 
-    def test_no_progress_and_missing_eof_close_handles(self):
+    def test_no_progress_and_missing_eof_close_handles(self) -> None:
         self.job.submit()
         self.terminal()
         for value in (read(b'', eof=False), read(b'x' * 4096, eof=False)):
@@ -198,7 +201,7 @@ class JobsTests(unittest.TestCase):
                 self.job.collect()
             self.assertEqual('closed', self.job.handles[self.agent.session_id + ':7'])
 
-    def test_unregistered_or_failed_evidence_prevents_submission(self):
+    def test_unregistered_or_failed_evidence_prevents_submission(self) -> None:
         with patch.object(type(self.vm.run), '_read', return_value={'resources': []}):
             with self.assertRaises(JobError):
                 self.job.submit()

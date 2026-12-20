@@ -1,22 +1,26 @@
 """Bounded stderr sink with streaming owner-token redaction; never publish raw logs."""
 
+from __future__ import annotations
+
 import os
+from pathlib import Path
 import threading
+from typing import BinaryIO, IO
 
 
 class StderrSink:
-    def __init__(self, path, token, limit=256 * 1024, *, append=False):
-        self.file = path.open('ab' if append else 'xb', buffering=0)
-        self.token = token.encode()
+    def __init__(self, path: Path, token: str, limit: int = 256 * 1024, *, append: bool = False) -> None:
+        self.file: IO[bytes] = path.open('ab' if append else 'xb', buffering=0)
+        self.token: bytes = token.encode()
         self.limit = limit
         self.total = path.stat().st_size if append else 0
         self.pending = b''
         self.overflow = False
         self.error = False
-        self.thread = None
-        self.pipe = None
+        self.thread: threading.Thread | None = None
+        self.pipe: BinaryIO | None = None
 
-    def feed(self, block, final=False):
+    def feed(self, block: bytes, final: bool = False) -> None:
         self.total += len(block)
         if self.total > self.limit:
             self.overflow = True
@@ -27,10 +31,10 @@ class StderrSink:
         self.file.write(self.pending[:cut])
         self.pending = self.pending[cut:]
 
-    def start(self, pipe):
+    def start(self, pipe: BinaryIO) -> None:
         self.pipe = pipe
 
-        def drain():
+        def drain() -> None:
             try:
                 while block := pipe.read(4096):
                     self.feed(block)
@@ -41,12 +45,13 @@ class StderrSink:
         self.thread = threading.Thread(target=drain, daemon=True)
         self.thread.start()
 
-    def close(self):
+    def close(self) -> None:
         if self.thread is not None:
             self.thread.join(timeout=1)
             if self.thread.is_alive():
                 # Raw unbuffered pipe: closing does not wait on a reader lock.
-                self.pipe.close()
+                if self.pipe is not None:
+                    self.pipe.close()
                 self.thread.join(timeout=1)
             if self.thread.is_alive():
                 raise ValueError('stderr-reader-close-unconfirmed')

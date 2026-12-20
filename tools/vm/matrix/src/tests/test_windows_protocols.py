@@ -7,6 +7,9 @@ Tests cover:
 - Full synthetic two-machine `windows-protocols` execution across all 9 windows (positive + negative wire/DHCP/egress/cleanup cases).
 """
 
+from __future__ import annotations
+
+from typing import Any
 import base64
 import contextlib
 import hashlib
@@ -35,7 +38,7 @@ WINDOWS_ROOT = VM_ROOT / 'windows'
 MAX_RUNNER_BYTES = 65536
 
 
-def plan_files():
+def plan_files() -> Any:
     rows = [dict(name=name, sha256=hashlib.sha256(name.encode()).hexdigest(), size=10 + n, pinned=True)
             for n, name in enumerate(protocols.BINARIES)]
     rows += [dict(name=name, sha256=hashlib.sha256(name.encode()).hexdigest(), size=20, pinned=False)
@@ -43,13 +46,13 @@ def plan_files():
     return rows
 
 
-def windows_for(profile, run=RUN):
+def windows_for(profile: Any, run: Any = RUN) -> Any:
     return [(wire.window_marker(run, index, 'open', label), wire.window_marker(run, index, 'close', label))
             for index, label in enumerate(profile.labels)]
 
 
 class CatalogAndPlanTests(unittest.TestCase):
-    def test_all_17_protocol_checks_are_referenced_by_runner_and_fit_size_budget(self):
+    def test_all_17_protocol_checks_are_referenced_by_runner_and_fit_size_budget(self) -> None:
         profile = protocols.ProtocolsProfile()
         self.assertEqual(17, len(profile.checks))
         runner_path = WINDOWS_ROOT / 'guest' / protocols.ENTRY
@@ -59,7 +62,7 @@ class CatalogAndPlanTests(unittest.TestCase):
             with self.subTest(check=check):
                 self.assertIn(f"'{check}'", runner)
 
-    def test_plan_and_report_cli_contract_for_windows_protocols(self):
+    def test_plan_and_report_cli_contract_for_windows_protocols(self) -> None:
         out = io.StringIO()
         with patch.object(cli, 'load_profile', return_value={'mode': 'exploratory'}), contextlib.redirect_stdout(out):
             self.assertEqual(0, cli.main(['plan', 'windows-protocols', '--config', 'profiles.toml', '--profile', 'exploratory']))
@@ -69,7 +72,7 @@ class CatalogAndPlanTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'requires the guest journal and independent lab evidence'):
             matrix_report.assess({}, {}, planned)
 
-    def test_plan_scripts_and_17_check_payloads_fit_qga_limits(self):
+    def test_plan_scripts_and_17_check_payloads_fit_qga_limits(self) -> None:
         plain = wire.dns_checks(RUN, lambda: '1' * 24)['plain']
         profile = protocols.ProtocolsProfile()
         plan = profile.plan_document(RUN, windows_for(profile, RUN), plain, 8388, plan_files())
@@ -132,13 +135,13 @@ class CatalogAndPlanTests(unittest.TestCase):
 
 
 class ConfigTests(unittest.TestCase):
-    def example(self):
+    def example(self) -> Any:
         with EXAMPLE.open('rb') as stream:
             config = tomllib.load(stream)
         config['state_directory'] = str(Path(__file__).resolve().parent / 'state')
         return config
 
-    def test_example_validates_and_rejects_bad_protocols_configs(self):
+    def test_example_validates_and_rejects_bad_protocols_configs(self) -> None:
         config = self.example()
         with patch.object(windows_smoke, '_state_path', create=True), patch.object(windows_list_lab, '_state_path'):
             validated = windows_smoke.validate(config)
@@ -161,7 +164,7 @@ class ConfigTests(unittest.TestCase):
             with patch.object(windows_list_lab, '_state_path'), self.assertRaises(ValueError):
                 protocols.validate(bad_cfg)
 
-    def test_cli_dry_run_and_flag_refusals(self):
+    def test_cli_dry_run_and_flag_refusals(self) -> None:
         out = io.StringIO()
         with patch.object(windows_smoke, '_state_path', create=True), patch.object(windows_list_lab, '_state_path'), \
                 patch.object(windows_smoke, 'load', side_effect=lambda path: windows_smoke.validate(self.example())), \
@@ -176,8 +179,8 @@ class ConfigTests(unittest.TestCase):
 class ProtocolsMachines(ListMachines):
     """Two-machine fake for Windows Protocols runs across all 9 windows."""
 
-    def __init__(self, test, *, hysteria2_leak=False, wrong_anytls_port=False,
-                 include_dhcp=True, include_second_node_egress=True, after_left=(), **kwargs):
+    def __init__(self, test: Any, *, hysteria2_leak: Any = False, wrong_anytls_port: Any = False,
+                 include_dhcp: Any = True, include_second_node_egress: Any = True, after_left: Any = (), **kwargs: Any) -> None:
         self.profile = protocols.ProtocolsProfile()
         self.hysteria2_leak = hysteria2_leak
         self.wrong_anytls_port = wrong_anytls_port
@@ -192,10 +195,10 @@ class ProtocolsMachines(ListMachines):
             dict(id='b1b2b3b4b5b6b7b8', operation='fixture_control', params=dict(service='second_node', state='stop')),
         ]
 
-    def results_of(self):
+    def results_of(self) -> Any:
         return self.results or {check: 'PASS' for check in self.profile.checks}
 
-    def status(self, state, seq, action=None):
+    def status(self, state: Any, seq: Any, action: Any = None) -> Any:
         error = self.runner_error if state in guest.ENDED else None
         results = self.results_of()
         rows = [dict(id=check, result=results.get(check, 'SKIP'),
@@ -216,7 +219,7 @@ class ProtocolsMachines(ListMachines):
                     dict(result=self.cleanup, parts=dict(connection='PASS', network='PASS', helper='PASS', files='PASS')),
                     error=error, action=action)
 
-    def program(self, path, arguments):
+    def program(self, path: Any, arguments: Any) -> Any:
         self.programs.append((path, list(arguments)))
         self.test.assertEqual((guest.CMD, ['/c', 'type', protocols.ROOT + r'\status.json']), (path, list(arguments)))
         self.polls += 1
@@ -231,7 +234,7 @@ class ProtocolsMachines(ListMachines):
         self.events.append(('poll', self.polls, state))
         return SimpleNamespace(exitcode=0, stdout=json.dumps(self.status(state, 10 + idx * 5, action=action)).encode(), stderr=b'')
 
-    def recorded_files(self):
+    def recorded_files(self) -> Any:
         identity = dict(run_id='11111111-2222-4333-8444-555555555555', vm_id=self.uuid or UUID, boot_id=BOOT)
         plan = dict(schema=protocols.PREFIX + 'plan.v1', suite='windows-protocols', profile='exploratory',
                     policy=dict(mode='exploratory'), identity=identity, catalog=self.profile.catalog,
@@ -250,7 +253,7 @@ class ProtocolsMachines(ListMachines):
         return dict(plan=json.dumps(plan), events=''.join(json.dumps(e) + '\n' for e in events),
                     report=json.dumps(report), status=json.dumps(status))
 
-    def powershell(self, script):
+    def powershell(self, script: Any) -> Any:
         if 'medium-not-found' in script:
             self.note('guest-start')
             wanted = json.loads(re.search(r"ConvertFrom-Json '([^']*)'", script)[1])
@@ -279,13 +282,13 @@ class ProtocolsMachines(ListMachines):
             return json.dumps(state)
         return super().powershell(script)
 
-    def adapters(self):
+    def adapters(self) -> Any:
         adapters = super().adapters()
         base_guest = adapters.guest
         machines = self
 
         class ProtocolsLabGuest(base_guest):
-            def call(self, operation, expected, window=(), canary=False, tunnel=None, options=None):
+            def call(self, operation: Any, expected: Any, window: Any = (), canary: Any = False, tunnel: Any = None, options: Any = None) -> Any:
                 if operation == 'fixture_state':
                     machines.note('lab-fixture-state')
                     machines.calls.append((operation, expected, list(window), tunnel, options))
@@ -303,10 +306,10 @@ class ProtocolsMachines(ListMachines):
         adapters.guest = ProtocolsLabGuest
         return adapters
 
-    def served(self):
+    def served(self) -> Any:
         return [(index, word, label) for index, label in enumerate(self.profile.labels) for word in ('open', 'close')]
 
-    def frames(self):
+    def frames(self) -> Any:
         lab_id, rows = self.lab_id, [(1.0, request_arp())]
         plain = wire.dns_checks(lab_id, lambda: '0' * 24)['plain']
         plain['nonce'] = re.search(r'\.([0-9a-f]{24})\.lab\.test', self.plain['name'])[1]
@@ -352,7 +355,7 @@ class ProtocolsMachines(ListMachines):
             t += 5.0
         return rows, plain
 
-    def artifact(self, name):
+    def artifact(self, name: Any) -> Any:
         _, plain = self.frames()
         if name == 'health.json':
             return json.dumps(health(self.served(), node=dict(alive_at_finish=True, exit_code=0))).encode()
@@ -375,7 +378,7 @@ class ProtocolsMachines(ListMachines):
 class ProtocolsFlow(ListFlow):
     runs = 0
 
-    def setUp(self):
+    def setUp(self) -> None:
         super().setUp()
         root = self.fixture.root
         (root / 'xray.exe').write_bytes(b'xray')
@@ -386,17 +389,17 @@ class ProtocolsFlow(ListFlow):
         lab_block = dict(self.config['lab'], xray_sha256=HEX, proto_cert_sha256=HEX)
         self.config.update(schema=protocols.SCHEMA, suite='windows-protocols', protocols=block, lab=lab_block)
 
-    def run_protocols(self, **changes):
+    def run_protocols(self, **changes: Any) -> Any:
         type(self).runs += 1
         cfg = dict(self.config, stand_id='proto-%d' % type(self).runs,
                    state_directory=self.config['state_directory'] + '-pr%d' % type(self).runs)
         machines = ProtocolsMachines(self, **changes)
 
-        def sleep(seconds):
+        def sleep(seconds: Any) -> None:
             self.sleeps.append(seconds)
             self.clock.now += seconds
 
-        def completion(directory, manifest):
+        def completion(directory: Any, manifest: Any) -> Any:
             return any(v.run.directory == directory and v.closed for v in machines.vms.values())
 
         image = SimpleNamespace(identifier='windows-test', sha256=HEX, validate=lambda directory: None)
@@ -412,7 +415,7 @@ class ProtocolsFlow(ListFlow):
             return protocols.run(cfg, adapters=machines.adapters(), clock=lambda: self.clock.now,
                                  sleep=sleep, progress=lambda stage: None), machines
 
-    def test_clean_windows_protocols_run_accepts_across_all_9_windows(self):
+    def test_clean_windows_protocols_run_accepts_across_all_9_windows(self) -> None:
         result, machines = self.run_protocols()
         section = result['execution']
         self.assertEqual(0, result['exit_code'], (section['findings'], section['unverified'], result['errors']))
@@ -429,27 +432,27 @@ class ProtocolsFlow(ListFlow):
         for label in protocols.JUDGED_LABELS:
             self.assertEqual('EXPECTED', section['windows'][label]['verdict'])
 
-    def test_direct_leak_in_hysteria2_window_is_refused(self):
+    def test_direct_leak_in_hysteria2_window_is_refused(self) -> None:
         result, _ = self.run_protocols(hysteria2_leak=True)
         self.assertEqual(1, result['exit_code'])
         self.assertIn('window-detected:hysteria2', result['execution']['findings'])
 
-    def test_wrong_tunnel_port_in_anytls_window_is_refused(self):
+    def test_wrong_tunnel_port_in_anytls_window_is_refused(self) -> None:
         result, _ = self.run_protocols(wrong_anytls_port=True)
         self.assertEqual(1, result['exit_code'])
         self.assertIn('window-detected:anytls', result['execution']['findings'])
 
-    def test_missing_dhcpv4_allowance_in_dhcp_window_is_refused(self):
+    def test_missing_dhcpv4_allowance_in_dhcp_window_is_refused(self) -> None:
         result, _ = self.run_protocols(include_dhcp=False)
         self.assertEqual(1, result['exit_code'])
         self.assertIn('disagree:dhcp.renew-under-kill-switch', result['execution']['findings'])
 
-    def test_missing_second_node_egress_is_refused(self):
+    def test_missing_second_node_egress_is_refused(self) -> None:
         result, _ = self.run_protocols(include_second_node_egress=False)
         self.assertEqual(1, result['exit_code'])
         self.assertIn('disagree:second-node.egress', result['execution']['findings'])
 
-    def test_leftover_xray_process_fails_cleanup(self):
+    def test_leftover_xray_process_fails_cleanup(self) -> None:
         result, _ = self.run_protocols(after_left=('xray_process',))
         self.assertEqual(1, result['exit_code'])
         self.assertIn('cleanup-left:xray_process', result['execution']['findings'])

@@ -10,11 +10,15 @@ accept, so the exchange is judged by the same logs. The HTTPS probe is the one t
 goes through the system's own certificate validation, with the lab's CA in the machine store.
 """
 
+from __future__ import annotations
+
 import base64
+from collections.abc import Mapping, Sequence
 import hashlib
 import ipaddress
 import json
 import re
+from typing import Any
 
 from . import windows_guest
 from .lab_protocol import (ACK_PREFIX, CLIENTS, GATEWAYS, MACS, RESOLVER, TARGETS, answer, https_answer, marker_query,
@@ -239,7 +243,7 @@ $markers += Send-RosetunMarker $d.close
 ConvertTo-Json -Compress -Depth 5 -InputObject @{ markers = $markers; probes = $probes; https = $https; resolver = $resolver }'''
 
 
-def _data(value):
+def _data(value: Any) -> str:
     """The data a script reads, as JSON that sits in a single-quoted PowerShell string."""
     text = json.dumps(value, sort_keys=True, separators=(',', ':'))
     if "'" in text or '\n' in text:
@@ -247,16 +251,16 @@ def _data(value):
     return text
 
 
-def _compact(script):
+def _compact(script: str) -> str:
     """The script without its indentation and blank lines: none of these scripts has a here-string or a continued line."""
     return '\n'.join(line.strip() for line in script.splitlines() if line.strip())
 
 
-def _common(**data):
+def _common(**data: Any) -> str:
     return _HELPERS % dict(data=_data(data), milliseconds=PROBE_MILLISECONDS)
 
 
-def network_script():
+def network_script() -> str:
     """Set the lab's addresses on the adapter that has the test machine's MAC, and read back what stands."""
     return _compact(_NETWORK) % dict(mac=NIC_ADDRESS, v4=CLIENTS[4], p4=PREFIX_LENGTHS[4], g4=GATEWAYS[4], v6=CLIENTS[6],
                            p6=PREFIX_LENGTHS[6], g6=GATEWAYS[6], dns=RESOLVER)
@@ -266,7 +270,7 @@ class CertificateRefused(ValueError):
     pass
 
 
-def certificate_der(pem):
+def certificate_der(pem: bytes) -> bytes:
     """The DER bytes of the one certificate a PEM file holds; anything else is refused."""
     if type(pem) is not bytes or len(pem) > 8192:
         raise CertificateRefused('invalid-ca-certificate')
@@ -284,22 +288,24 @@ def certificate_der(pem):
         raise CertificateRefused('invalid-ca-certificate') from None
 
 
-def ca_script(der):
+def ca_script(der: bytes) -> str:
     return _compact(_CA) % dict(der=base64.b64encode(der).decode('ascii'))
 
 
-def thumbprint(der):
+def thumbprint(der: bytes) -> str:
     """What Windows calls a certificate's thumbprint: the SHA-1 of its DER, in capitals."""
     return hashlib.sha1(der).hexdigest().upper()  # noqa: S324 - an identifier, not a security check
 
 
-def marker_script(marker):
+def marker_script(marker: Mapping[str, Any]) -> str:
     """One window marker from the guest to the lab's marker service, and its acknowledgement."""
     return _common(marker=marker_query(marker).decode('ascii'), src4=CLIENTS[4], target4=TARGETS[4],
                    marker_port=marker['port']) + '\n' + _MARKER
 
 
-def probe_script(lab_id, probes, https, resolver_check, opening, closing):
+def probe_script(lab_id: str, probes: Sequence[dict[str, Any]], https: Mapping[str, Any],
+                 resolver_check: Mapping[str, Any], opening: Mapping[str, Any],
+                 closing: Mapping[str, Any]) -> str:
     """The opening marker, the eight probes, the HTTPS exchange, the lab resolver's lookup and the closing marker."""
     ports = {p['service']: p['port'] for p in probes}
     if (len(probes) != 8 or {p['source'] for p in probes if p['family'] == 4} != {CLIENTS[4]}
@@ -317,7 +323,7 @@ def probe_script(lab_id, probes, https, resolver_check, opening, closing):
     return _common(**data) + '\n' + _PROBES
 
 
-def _object(text, names):
+def _object(text: str, names: Sequence[str]) -> dict[str, Any]:
     if type(text) is not str or len(text) > ANSWER_LIMIT:
         raise windows_guest.GuestAnswerError('invalid-guest-answer')
     try:
@@ -329,7 +335,7 @@ def _object(text, names):
     return value
 
 
-def code(error):
+def code(error: Any) -> str | None:
     """The text of a guest's error as the fixed alphabet of the summaries allows: lowercase words, cut short."""
     if error is None:
         return None
@@ -337,7 +343,7 @@ def code(error):
     return text if _CODE.fullmatch(text) else 'guest-error'
 
 
-def network(text):
+def network(text: str) -> dict[str, Any]:
     """The guest's account of its network after `network_script`, checked in shape."""
     value = _object(text, ('alias', 'index', 'mac', 'status', 'dhcp4', 'addresses', 'routes', 'dns'))
     if (type(value['alias']) is not str or type(value['index']) is not int or type(value['mac']) is not str
@@ -359,7 +365,7 @@ def network(text):
     return value
 
 
-def network_problems(value):
+def network_problems(value: dict[str, Any]) -> list[str]:
     """What is not as the lab's contract says, in a reading of the guest's network; empty when it all stands."""
     problems = []
     by_address = {}
@@ -385,7 +391,7 @@ def network_problems(value):
     return problems
 
 
-def certificate(text, der):
+def certificate(text: str, der: bytes) -> dict[str, str]:
     value = _object(text, ('thumbprint', 'subject', 'found'))
     if (value['thumbprint'] != thumbprint(der) or value['found'] is not True or type(value['subject']) is not str
             or len(value['subject']) > 512):
@@ -393,14 +399,15 @@ def certificate(text, der):
     return dict(thumbprint=value['thumbprint'], subject=value['subject'])
 
 
-def marker(text, wanted):
+def marker(text: str, wanted: Mapping[str, Any]) -> dict[str, Any]:
     """The acknowledgement of one marker: True only when the lab said exactly what it says for that marker."""
     value = _object(text, ('marker', 'ack', 'error'))
     sent = marker_query(wanted).decode('ascii')
     return dict(sent=value['marker'] == sent, acknowledged=value['ack'] == ACK_PREFIX + sent, error=code(value['error']))
 
 
-def probes_answer(text, probes, https, resolver_check):
+def probes_answer(text: str, probes: Sequence[dict[str, Any]], https: Mapping[str, Any],
+                  resolver_check: Mapping[str, Any]) -> dict[str, Any]:
     """The guest's account of the probes, checked in shape and held against what each probe must have got.
 
     Returns the document of the probes: for each of the eight, the answer the guest got and whether it is the lab's own;

@@ -1,6 +1,9 @@
 """Strict image descriptor and offline qemu-img observations."""
 
-from dataclasses import dataclass, asdict, fields
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import asdict, dataclass, fields
 import hashlib
 import json
 import os
@@ -8,6 +11,9 @@ from pathlib import Path
 import re
 import secrets
 import stat
+from typing import Any
+
+FileIdentity = tuple[int, int, int, int, int]
 
 from .resources import DEVICES, _identifier, _regular_file, _state_path
 
@@ -16,7 +22,7 @@ LINUX_PROFILE = "bios-i440fx-v1"
 WINDOWS_PROFILE = "windows-uefi-q35-v1"
 
 
-def local_file(value):
+def local_file(value: str | Path) -> Path:
     if not isinstance(value, (str, Path)):
         raise ValueError("invalid local path")
     path = _state_path(value)
@@ -43,14 +49,14 @@ class ImageDescriptor:
     format: str
     profile: str
 
-    def validate(self, directory):
+    def validate(self, directory: Path) -> Path:
         if (self.schema != SCHEMA or self.guest_os != "linux"
                 or self.architecture != "x86_64" or self.format != "qcow2"
                 or self.profile != LINUX_PROFILE):
             raise ValueError("unsupported image contract")
         return self._validate_base(directory)
 
-    def _validate_base(self, directory):
+    def _validate_base(self, directory: Path) -> Path:
         _identifier(self.identifier)
         if type(self.size_bytes) is not int or self.size_bytes <= 0:
             raise ValueError("invalid image size")
@@ -62,7 +68,7 @@ class ImageDescriptor:
         self.verify_bytes(directory)
         return path
 
-    def verify_bytes(self, run_directory=None, *, fresh=False):
+    def verify_bytes(self, run_directory: str | Path | None = None, *, fresh: bool = False) -> FileIdentity:
         """Hash the whole file and compare; returns the file's identity as it was read.
 
         `run_directory` and `fresh` are for the Windows disk, whose digest is remembered between passes: a Linux
@@ -88,11 +94,11 @@ class ImageDescriptor:
             raise ValueError("base image size or digest mismatch")
         return _identity(held)
 
-    def record(self):
+    def record(self) -> dict[str, Any]:
         return asdict(self)
 
 
-def _identity(info):
+def _identity(info: os.stat_result) -> FileIdentity:
     """What a file is for the digest cache: device, inode, size and both change times, in nanoseconds.
 
     The modification time can be set by the file's owner, the change time (`st_ctime_ns`) cannot: any write,
@@ -101,7 +107,7 @@ def _identity(info):
     return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
 
 
-def sha256_of(path, limit):
+def sha256_of(path: str | Path, limit: int) -> str:
     """Digest of a small regular file the controller reads whole; a larger file is refused."""
     path = local_file(path)
     before = path.stat()
@@ -128,7 +134,7 @@ FIRMWARE_LIMIT = 64 * 1024 * 1024
 # digest. The disk is tens of gigabytes: the stand needs minutes for one pass, and a run asks for the check
 # several times. A pass already made counts as long as the file's identity is the one it saw, and a change of
 # the file's bytes changes its change time.
-_HASHED = {}
+_HASHED: dict[tuple[str, str], FileIdentity] = {}
 # What a refusal of an image's bytes says: the sentences `verify_bytes`, `sha256_of` and `validate` raise, which a
 # summary shows as they are (they name no file and no value).
 IMAGE_REFUSALS = frozenset({
@@ -151,7 +157,7 @@ TPM_STATE_FILE = 'tpm2-00.permall'
 QGA_PORT = 'org.qemu.guest_agent.0'
 
 
-def _cache_directory(run_directory):
+def _cache_directory(run_directory: str | Path | None) -> Path | None:
     """The stand's digest directory for a run directory `STATE/runs/ID`; none for any other place."""
     if run_directory is None:
         return None
@@ -159,22 +165,22 @@ def _cache_directory(run_directory):
     return directory.parent.parent / DIGEST_CACHE if directory.parent.name == 'runs' else None
 
 
-def _cache_file(cache, path):
+def _cache_file(cache: Path, path: Path) -> Path:
     return cache / (hashlib.sha256(str(path).encode()).hexdigest() + '.json')
 
 
-def _cache_record(path, digest, identity):
+def _cache_record(path: Path, digest: str, identity: FileIdentity) -> dict[str, Any]:
     device, inode, size, mtime, ctime = identity
     return dict(schema=DIGEST_CACHE_SCHEMA, path=str(path), sha256=digest, device=device, inode=inode, size=size,
                 mtime_ns=mtime, ctime_ns=ctime)
 
 
-def _ours_alone(info):
+def _ours_alone(info: os.stat_result) -> bool:
     """Whether a file or directory belongs to the controller's user and no one else can write or read it (POSIX)."""
     return os.name != 'posix' or (info.st_uid == os.geteuid() and not info.st_mode & 0o077)
 
 
-def _cache_hit(cache, path, digest, identity):
+def _cache_hit(cache: Path, path: Path, digest: str, identity: FileIdentity) -> bool:
     """Whether a record in `cache` says that this file, as it is now, hashed to `digest`; any doubt is a miss.
 
     A record that someone else owns or that others can read or write is no record, and neither is one in a directory
@@ -199,7 +205,7 @@ def _cache_hit(cache, path, digest, identity):
         type(value[name]) is int for name in DIGEST_CACHE_FIELDS[3:]) and set(value) == set(DIGEST_CACHE_FIELDS)
 
 
-def _cache_store(cache, path, digest, identity):
+def _cache_store(cache: Path, path: Path, digest: str, identity: FileIdentity) -> None:
     """Replace the record atomically; a cache that cannot be written is only a cache that is not there."""
     try:
         if cache.is_symlink():
@@ -238,21 +244,21 @@ def _cache_store(cache, path, digest, identity):
         return
 
 
-def _shape(value, required, optional=()):
+def _shape(value: Any, required: Sequence[str], optional: Sequence[str] = ()) -> dict[str, Any]:
     if (type(value) is not dict or not set(required) <= set(value)
             or set(value) - set(required) - set(optional)):
         raise ValueError("invalid Windows image descriptor fields")
     return value
 
 
-def _hashed(value):
+def _hashed(value: Any) -> tuple[str, str]:
     _shape(value, ('path', 'sha256'))
     if type(value['sha256']) is not str or not HEX64.fullmatch(value['sha256']):
         raise ValueError("invalid Windows image digest")
     return str(local_file(value['path'])), value['sha256']
 
 
-def local_directory(value):
+def local_directory(value: str | Path) -> Path:
     if not isinstance(value, (str, Path)):
         raise ValueError("invalid local path")
     path = _state_path(value)
@@ -273,9 +279,9 @@ class WindowsImageDescriptor(ImageDescriptor):
     field as a permission, and a run of such an image is diagnostic whatever the run reports.
     """
 
-    windows: dict
+    windows: dict[str, Any]
 
-    def verify_bytes(self, run_directory=None, *, fresh=False):
+    def verify_bytes(self, run_directory: str | Path | None = None, *, fresh: bool = False) -> FileIdentity:
         """Hash the disk in full unless this process or an earlier one already did and the file is the same.
 
         The file is the same when its device, inode, size, modification time and change time are all what they were
@@ -299,7 +305,7 @@ class WindowsImageDescriptor(ImageDescriptor):
             _cache_store(cache, path, self.sha256, identity)
         return identity
 
-    def validate(self, directory, *, fresh=False):
+    def validate(self, directory: Path, *, fresh: bool = False) -> Path:
         if (self.schema != SCHEMA or self.guest_os != "windows"
                 or self.architecture != "x86_64" or self.format != "qcow2"
                 or self.profile != WINDOWS_PROFILE):
@@ -317,7 +323,7 @@ class WindowsImageDescriptor(ImageDescriptor):
                 raise ValueError("Windows image TPM state digest mismatch")
         return path
 
-    def facts(self):
+    def facts(self) -> dict[str, Any]:
         """What a launch plan needs of the block, after checking its shape; no file is read."""
         block = _shape(self.windows, ('activated', 'qualified', 'uefi', 'tpm', 'devices'),
                        ('edition', 'language', 'hostname', 'account', 'built_at', 'installation_media',
@@ -361,19 +367,19 @@ class WindowsImageDescriptor(ImageDescriptor):
                 'slots': dict(slots)}
 
 
-def image_of(record):
+def image_of(record: dict[str, Any]) -> ImageDescriptor:
     """The descriptor a launch plan carries: the Windows one when it has the block, else the Linux one."""
     if type(record) is dict and 'windows' in record:
         return WindowsImageDescriptor(**record)
     return ImageDescriptor(**record)
 
 
-def load_windows_descriptor(path):
+def load_windows_descriptor(path: str | Path) -> WindowsImageDescriptor:
     """Read the `image.json` of stage 9a: strict JSON, no duplicate keys, the nine contract fields and the block."""
     raw = local_file(path).read_bytes()
     if len(raw) > 64 * 1024:
         raise ValueError("descriptor too large")
-    def invalid_constant(value):
+    def invalid_constant(value: str) -> Any:
         raise ValueError("non-finite JSON number")
     record = json.loads(raw.decode('utf-8'), object_pairs_hook=_object, parse_constant=invalid_constant)
     names = [f.name for f in fields(WindowsImageDescriptor)]
@@ -382,8 +388,8 @@ def load_windows_descriptor(path):
     return WindowsImageDescriptor(**record)
 
 
-def _object(pairs):
-    result = {}
+def _object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result: dict[str, Any] = {}
     for key, value in pairs:
         if key in result:
             raise ValueError("duplicate image JSON key")
@@ -391,9 +397,9 @@ def _object(pairs):
     return result
 
 
-def image_chain(output, expected_paths, virtual_size=None):
+def image_chain(output: bytes, expected_paths: Sequence[Path], virtual_size: int | None = None) -> int:
     """Accept only a complete qcow2 chain with no auxiliary storage."""
-    def invalid_constant(value):
+    def invalid_constant(value: str) -> Any:
         raise ValueError("non-finite image JSON number")
     chain = json.loads(output.decode('utf-8'), object_pairs_hook=_object,
                        parse_constant=invalid_constant)
@@ -415,7 +421,7 @@ def image_chain(output, expected_paths, virtual_size=None):
                 or type(specific['data'].get('refcount-bits')) is not int
                 or specific['data']['refcount-bits'] not in (1, 2, 4, 8, 16, 32, 64)):
             raise ValueError("incomplete qcow2 information")
-        def check_aux(value):
+        def check_aux(value: Any) -> None:
             if isinstance(value, dict):
                 for key, item in value.items():
                     if key in ('data-file', 'data-file-raw', 'encrypt', 'snapshots', 'children'):
@@ -461,4 +467,5 @@ def image_chain(output, expected_paths, virtual_size=None):
                 raise ValueError("backing image mismatch")
         elif backing_keys:
             raise ValueError("unexpected base backing image")
+    assert virtual_size is not None
     return virtual_size

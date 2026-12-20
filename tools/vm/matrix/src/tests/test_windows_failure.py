@@ -7,6 +7,9 @@ checks, WFP provider/sublayer leftover detection, CLI refusal of `report` withou
 over the synthetic two-machine harness.
 """
 
+from __future__ import annotations
+
+from typing import Any
 import contextlib
 import hashlib
 import io
@@ -40,7 +43,7 @@ EXPECTED_COUNTS = {
 }
 
 
-def plan_files():
+def plan_files() -> Any:
     rows = [dict(name=name, sha256=hashlib.sha256(name.encode()).hexdigest(), size=10 + n, pinned=True)
             for n, name in enumerate(guest.BINARIES)]
     rows += [dict(name=name, sha256=hashlib.sha256(name.encode()).hexdigest(), size=20, pinned=False)
@@ -48,12 +51,12 @@ def plan_files():
     return rows
 
 
-def windows_for(run=RUN):
+def windows_for(run: Any = RUN) -> Any:
     return [(wire.window_marker(run, index, 'open', label), wire.window_marker(run, index, 'close', label))
             for index, label in enumerate(failure.Case.labels)]
 
 
-def syn6(client_port, server, port, *, back=True, at=0.0):
+def syn6(client_port: Any, server: Any, port: Any, *, back: Any = True, at: Any = 0.0) -> Any:
     rows = [(at, ip_frame(wire.CLIENTS[6], server, 6, tcp(client_port, port, flags=0x02)))]
     if back:
         rows.append((at + 0.01, ip_frame(server, wire.CLIENTS[6], 6, tcp(port, client_port, flags=0x12),
@@ -62,7 +65,7 @@ def syn6(client_port, server, port, *, back=True, at=0.0):
 
 
 class CatalogAndPlanTests(unittest.TestCase):
-    def test_each_case_selects_its_exact_slice_of_the_failure_core_and_the_runner_names_every_check(self):
+    def test_each_case_selects_its_exact_slice_of_the_failure_core_and_the_runner_names_every_check(self) -> None:
         runner = (Path(matrix_config.FAILURE_CATALOG).parent / 'guest' / failure.ENTRY).read_text(encoding='utf-8')
         for name, expected_count in EXPECTED_COUNTS.items():
             case = failure.Case(name)
@@ -77,7 +80,7 @@ class CatalogAndPlanTests(unittest.TestCase):
         self.assertNotIn('engine-killed.server-check-works-under-protection', failure.Case('engine-killed').checks)
         self.assertNotIn('dns-lock.server-check-works-with-the-dns-lock', failure.Case('dns-lock').checks)
 
-    def test_the_job_plan_carries_the_three_windows_the_ipv6_addresses_and_the_case_request(self):
+    def test_the_job_plan_carries_the_three_windows_the_ipv6_addresses_and_the_case_request(self) -> None:
         plain = wire.dns_checks(RUN, lambda: '1' * 24)['plain']
         for name in ('engine-killed', 'temporary', 'dns-lock'):
             case = failure.Case(name)
@@ -97,7 +100,7 @@ class CatalogAndPlanTests(unittest.TestCase):
                 for word in ('open', 'close'):
                     self.assertEqual(f'rosetun-lab-marker:{RUN}.{index}.{word}.{label}', plan['markers'][label][word])
 
-    def test_the_start_script_and_collection_scripts_use_the_failure_root_and_fit_the_qga_limit(self):
+    def test_the_start_script_and_collection_scripts_use_the_failure_root_and_fit_the_qga_limit(self) -> None:
         case = failure.Case('engine-killed')
         script = case.start_script(plan_files())
         self.assertLess(len(script), 6000)
@@ -112,7 +115,7 @@ class CatalogAndPlanTests(unittest.TestCase):
         with self.assertRaises(guest.RunnerAnswerError):
             case.started(json.dumps(dict(medium='E:\\', files=5, task=guest.RUNNER_TASK)))
 
-    def test_plan_and_report_cli_contract_for_windows_failure(self):
+    def test_plan_and_report_cli_contract_for_windows_failure(self) -> None:
         out = io.StringIO()
         with patch.object(cli, 'load_profile', return_value={'mode': 'exploratory'}), contextlib.redirect_stdout(out):
             self.assertEqual(0, cli.main(['plan', 'windows-failure', '--config', 'profiles.toml', '--profile', 'exploratory']))
@@ -124,13 +127,13 @@ class CatalogAndPlanTests(unittest.TestCase):
 
 
 class ConfigTests(unittest.TestCase):
-    def example(self):
+    def example(self) -> Any:
         with EXAMPLE.open('rb') as stream:
             config = tomllib.load(stream)
         config['state_directory'] = str(Path(__file__).resolve().parent / 'state')
         return config
 
-    def test_the_example_is_valid_for_every_case_and_refuses_unknown_cases_or_a_list_block(self):
+    def test_the_example_is_valid_for_every_case_and_refuses_unknown_cases_or_a_list_block(self) -> None:
         for name in failure.CASES:
             config = self.example()
             config['failure']['case'] = name
@@ -150,7 +153,7 @@ class ConfigTests(unittest.TestCase):
             with patch.object(windows_list_lab, '_state_path'), self.assertRaises(ValueError):
                 failure.validate(config)
 
-    def test_cli_dry_run_plans_the_selected_case_and_refuses_lab_flags(self):
+    def test_cli_dry_run_plans_the_selected_case_and_refuses_lab_flags(self) -> None:
         out = io.StringIO()
         with patch.object(windows_smoke, '_state_path', create=True), patch.object(windows_list_lab, '_state_path'), \
                 patch.object(windows_smoke, 'load', side_effect=lambda path: windows_smoke.validate(self.example())), \
@@ -165,9 +168,9 @@ class ConfigTests(unittest.TestCase):
 class FailureMachines(ListMachines):
     """Two-machine fake for a three-window Windows Failure case run."""
 
-    def __init__(self, test, *, case='engine-killed', session_direct=None, baseline_v4=True, baseline_v6=True,
-                 recovery_v4=True, recovery_v6=True, baseline_dns=('udp', 'tcp'), recovery_dns=('udp', 'tcp'),
-                 **kwargs):
+    def __init__(self, test: Any, *, case: Any = 'engine-killed', session_direct: Any = None, baseline_v4: Any = True, baseline_v6: Any = True,
+                 recovery_v4: Any = True, recovery_v6: Any = True, baseline_dns: Any = ('udp', 'tcp'), recovery_dns: Any = ('udp', 'tcp'),
+                 **kwargs: Any) -> None:
         self.case = failure.Case(case)
         if session_direct is None:
             session_direct = 1 if case == 'temporary' else 0
@@ -176,10 +179,10 @@ class FailureMachines(ListMachines):
         self.recovery_v4, self.recovery_v6 = recovery_v4, recovery_v6
         self.baseline_dns, self.recovery_dns = tuple(baseline_dns), tuple(recovery_dns)
 
-    def results_of(self):
+    def results_of(self) -> Any:
         return self.results or {check: 'PASS' for check in self.case.checks}
 
-    def status(self, state):
+    def status(self, state: Any) -> Any:
         error = self.runner_error if state in guest.ENDED else None
         results = self.results_of()
         rows = []
@@ -202,7 +205,7 @@ class FailureMachines(ListMachines):
                     dict(result=self.cleanup, parts=dict(list_directory='PASS', helper='PASS', firewall='PASS')),
                     error=error)
 
-    def program(self, path, arguments):
+    def program(self, path: Any, arguments: Any) -> Any:
         self.programs.append((path, list(arguments)))
         self.test.assertEqual((guest.CMD, ['/c', 'type', failure.ROOT + r'\status.json']), (path, list(arguments)))
         self.polls += 1
@@ -212,7 +215,7 @@ class FailureMachines(ListMachines):
         self.events.append(('poll', self.polls))
         return SimpleNamespace(exitcode=0, stdout=json.dumps(self.status(self.states[index])).encode(), stderr=b'')
 
-    def recorded_files(self):
+    def recorded_files(self) -> Any:
         identity = dict(run_id='11111111-2222-4333-8444-555555555555', vm_id=self.uuid or UUID, boot_id=BOOT)
         plan = dict(schema=failure.PREFIX + 'plan.v1', suite='windows-failure', profile='exploratory',
                     policy=dict(mode='exploratory'), identity=identity, catalog=self.case.catalog,
@@ -233,7 +236,7 @@ class FailureMachines(ListMachines):
         return dict(plan=json.dumps(plan), events=''.join(json.dumps(e) + '\n' for e in events),
                     report=json.dumps(report), status=json.dumps(status))
 
-    def powershell(self, script):
+    def powershell(self, script: Any) -> Any:
         if 'medium-not-found' in script:
             self.note('guest-start')
             wanted = json.loads(re.search(r"ConvertFrom-Json '([^']*)'", script)[1])
@@ -243,10 +246,10 @@ class FailureMachines(ListMachines):
             return json.dumps(dict(medium='E:\\', files=len(wanted), task=failure.TASK))
         return super().powershell(script)
 
-    def served(self):
+    def served(self) -> Any:
         return [(index, word, label) for index, label in enumerate(self.case.labels) for word in ('open', 'close')]
 
-    def frames(self):
+    def frames(self) -> Any:
         lab_id, rows = self.lab_id, [(1.0, request_arp())]
         plain = wire.dns_checks(lab_id, lambda: '0' * 24)['plain']
         plain['nonce'] = re.search(r'\.([0-9a-f]{24})\.lab\.test', self.plain['name'])[1]
@@ -276,7 +279,7 @@ class FailureMachines(ListMachines):
         rows += marker_rows(2, 'close', 'recovery', 80.0, lab_id)
         return rows, plain
 
-    def artifact(self, name):
+    def artifact(self, name: Any) -> Any:
         _, plain = self.frames()
         if name == 'health.json':
             return json.dumps(health(self.served(), node=dict(alive_at_finish=True, exit_code=0))).encode()
@@ -300,23 +303,23 @@ class FailureMachines(ListMachines):
 class RunFailureTests(ListFlow):
     runs = 0
 
-    def setUp(self):
+    def setUp(self) -> None:
         super().setUp()
         block = dict(self.config.pop('list'), case='engine-killed')
         self.config.update(schema=failure.SCHEMA, suite='windows-failure', failure=block)
 
-    def run_case(self, case='engine-killed', **changes):
+    def run_case(self, case: Any = 'engine-killed', **changes: Any) -> Any:
         type(self).runs += 1
         config = dict(self.config, stand_id='failure-%d' % type(self).runs,
                       state_directory=self.config['state_directory'] + '-f%d' % type(self).runs,
                       failure=dict(self.config['failure'], case=case))
         machines = FailureMachines(self, case=case, **changes)
 
-        def sleep(seconds):
+        def sleep(seconds: Any) -> None:
             self.sleeps.append(seconds)
             self.clock.now += seconds
 
-        def completion(directory, manifest):
+        def completion(directory: Any, manifest: Any) -> Any:
             return any(v.run.directory == directory and v.closed for v in machines.vms.values())
 
         image = SimpleNamespace(identifier='windows-test', sha256=HEX, validate=lambda directory: None)
@@ -332,7 +335,7 @@ class RunFailureTests(ListFlow):
             return failure.run(config, adapters=machines.adapters(), clock=lambda: self.clock.now,
                                sleep=sleep, progress=lambda stage: None), machines
 
-    def test_clean_runs_pass_for_zero_direct_and_one_direct_session_cases(self):
+    def test_clean_runs_pass_for_zero_direct_and_one_direct_session_cases(self) -> None:
         for case in ('engine-killed', 'temporary', 'dns-lock'):
             expected_checks = EXPECTED_COUNTS[case]
             result, _ = self.run_case(case)
@@ -345,7 +348,7 @@ class RunFailureTests(ListFlow):
             self.assertEqual('EXPECTED', section['windows']['session']['verdict'])
             self.assertEqual({'baseline', 'session', 'recovery'}, set(section['windows']))
 
-    def test_missing_control_flows_or_dns_in_baseline_or_recovery_make_the_run_unverified(self):
+    def test_missing_control_flows_or_dns_in_baseline_or_recovery_make_the_run_unverified(self) -> None:
         cases = (
             (dict(baseline_v6=False), 'control-flow-missing:baseline'),
             (dict(recovery_v4=False), 'control-flow-missing:recovery'),
@@ -359,7 +362,7 @@ class RunFailureTests(ListFlow):
                 self.assertEqual([], result['execution']['findings'])
                 self.assertIn(expected, result['execution']['unverified'])
 
-    def test_an_unexpected_direct_flow_in_a_zero_direct_case_or_missing_direct_flow_in_temporary_is_a_finding(self):
+    def test_an_unexpected_direct_flow_in_a_zero_direct_case_or_missing_direct_flow_in_temporary_is_a_finding(self) -> None:
         result, _ = self.run_case('engine-killed', session_direct=1)
         self.assertEqual(1, result['exit_code'])
         self.assertEqual(['window-detected:session'], result['execution']['findings'])
@@ -367,7 +370,7 @@ class RunFailureTests(ListFlow):
         self.assertEqual(1, result['exit_code'])
         self.assertIn('window-mismatch:session', result['execution']['findings'])
 
-    def test_a_leftover_wfp_provider_or_sublayer_in_the_guest_after_cleanup_is_a_finding(self):
+    def test_a_leftover_wfp_provider_or_sublayer_in_the_guest_after_cleanup_is_a_finding(self) -> None:
         for leftover in ('wfp_provider', 'wfp_sublayer'):
             result, _ = self.run_case(left=[leftover])
             self.assertEqual(1, result['exit_code'])

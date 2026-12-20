@@ -1,5 +1,8 @@
 """Synthetic legacy reports, inert ELF headers and fake QGA only."""
 
+from __future__ import annotations
+
+from typing import Any
 import base64
 import copy
 import hashlib
@@ -25,7 +28,7 @@ CHECKOUT = REPOSITORY_ROOT
 SOURCE = dict(source_sha='a' * 40, source_dirty=False, source_dirty_digest='b' * 64)
 
 
-def package(root, vm_uuid, stand='synthetic-l2'):
+def package(root: Any, vm_uuid: Any, stand: Any = 'synthetic-l2') -> None:
     for name in l2.SOURCES:
         path = root / name
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -44,14 +47,14 @@ def package(root, vm_uuid, stand='synthetic-l2'):
     manifest(root)
 
 
-def manifest(root):
+def manifest(root: Any) -> None:
     (root / 'manifest.sha256').write_bytes(''.join(
         hashlib.sha256((root / n).read_bytes()).hexdigest() + '  ' + n + '\n'
         for n in l2.PAYLOAD).encode())
 
 
 class PackageTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
@@ -60,17 +63,17 @@ class PackageTests(unittest.TestCase):
         self.source.start()
         self.addCleanup(self.source.stop)
 
-    def validate(self):
+    def validate(self) -> Any:
         return l2.validate_package(self.root, checkout=CHECKOUT)
 
-    def test_exact_package_catalog_and_streamed_hashing(self):
+    def test_exact_package_catalog_and_streamed_hashing(self) -> None:
         with patch.object(Path, 'read_bytes', autospec=True, side_effect=Path.read_bytes) as reader:
             value = self.validate()
         self.assertEqual((34, 33), (len(value['catalog']), sum(r['required'] for r in value['catalog'])))
         self.assertIn('not cryptographic', value['origin'])
         self.assertFalse(any(call.args[0].name in l2.BINARIES for call in reader.call_args_list))
 
-    def test_modified_binary_manifest_provenance_catalog_and_elf_rejected(self):
+    def test_modified_binary_manifest_provenance_catalog_and_elf_rejected(self) -> None:
         path = self.root / 'artifacts' / l2.BINARIES[0]
         original = path.read_bytes()
         path.write_bytes(original + b'changed')
@@ -105,7 +108,7 @@ class PackageTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'catalog'):
             self.validate()
 
-    def test_extra_empty_directory_bad_paths_duplicate_manifest_and_limits(self):
+    def test_extra_empty_directory_bad_paths_duplicate_manifest_and_limits(self) -> None:
         extra = self.root / 'extra'
         extra.mkdir()
         with self.assertRaises(ValueError):
@@ -121,7 +124,7 @@ class PackageTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             l2._hash(self.root / 'artifacts' / l2.BINARIES[0], 1)
 
-    def test_source_digest_uses_legacy_status_separator_and_diff(self):
+    def test_source_digest_uses_legacy_status_separator_and_diff(self) -> None:
         self.source.stop()
         status, diff = b' M file\n', b'diff --git a/file b/file\n'
         with patch.object(l2.subprocess, 'run', side_effect=[
@@ -135,7 +138,7 @@ class PackageTests(unittest.TestCase):
 
 @controller_only
 class ExecutionTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.fixture = test_jobs.JobsTests()
         self.addCleanup(self.fixture.doCleanups)
         self.fixture.setUp()
@@ -155,27 +158,27 @@ class ExecutionTests(unittest.TestCase):
         self.publish()
         self.peer(self.agent)
 
-    def publish(self):
+    def publish(self) -> None:
         self.files.update({'report.json': json.dumps(self.report).encode(),
                            'status.json': json.dumps(self.status).encode()})
 
-    def peer(self, agent):
+    def peer(self, agent: Any) -> None:
         self.offset, self.current = 0, b''
         self.block_size = l2.BLOCK
-        def opened():
+        def opened() -> Any:
             path = agent.client.commands[-1][1]['path']
             self.current = ((BOOT + '\n').encode() if path == '/proc/sys/kernel/random/boot_id'
                             else self.files[path.rsplit('/', 1)[1]])
             self.offset = 0
             return 7
-        def reading():
+        def reading() -> Any:
             count = min(agent.client.commands[-1][1]['count'], self.block_size)
             block = self.current[self.offset:self.offset + count]
             self.offset += len(block)
             return read(block, eof=self.offset == len(self.current))
         agent.client.responses.update({'guest-file-open': opened, 'guest-file-read': reading})
 
-    def test_identity_plan_fixed_launcher_one_attempt_and_legacy_assessment(self):
+    def test_identity_plan_fixed_launcher_one_attempt_and_legacy_assessment(self) -> None:
         self.assertNotEqual(self.job.identity['host_run_id'], GUEST)
         self.assertEqual(self.job.plan['policy'], dict(mode='exploratory', run_id=GUEST, boot_id=BOOT))
         self.assertEqual(self.vm.run._identity[1], self.job.identity['stand_id'])
@@ -199,7 +202,7 @@ class ExecutionTests(unittest.TestCase):
             with self.assertRaises(JobError):
                 action()
 
-    def test_unknown_exec_recovery_keeps_deadline_and_never_resubmits(self):
+    def test_unknown_exec_recovery_keeps_deadline_and_never_resubmits(self) -> None:
         self.agent.client.responses['guest-exec'] = TimeoutError()
         with self.assertRaises(QgaError):
             self.job.submit()
@@ -215,7 +218,7 @@ class ExecutionTests(unittest.TestCase):
         with self.assertRaises(JobError):
             self.job.submit()
 
-    def test_report_published_before_finished_and_changed_status_do_not_accept(self):
+    def test_report_published_before_finished_and_changed_status_do_not_accept(self) -> None:
         self.job.submit()
         self.status['state'] = 'running'
         self.publish()
@@ -227,7 +230,7 @@ class ExecutionTests(unittest.TestCase):
         self.status['state'] = 'finished'
         self.publish()
         original = self.agent.client.responses['guest-file-open']
-        def changing():
+        def changing() -> Any:
             result = original()
             if self.agent.client.commands[-1][1]['path'].endswith('/report.json'):
                 self.files['status.json'] += b' '
@@ -236,7 +239,7 @@ class ExecutionTests(unittest.TestCase):
         with self.assertRaises(JobError):
             self.job.collect()
 
-    def test_missing_duplicate_fail_error_required_skip_cleanup_and_summary(self):
+    def test_missing_duplicate_fail_error_required_skip_cleanup_and_summary(self) -> None:
         self.job.submit()
         original = copy.deepcopy(self.report)
         mutations = [lambda r: r['scenarios'].pop(0),
@@ -264,7 +267,7 @@ class ExecutionTests(unittest.TestCase):
         self.assertTrue(self.vm.completed)
         self.assertFalse(self.job.snapshot()['assessment']['acceptance']['accepted'])
 
-    def test_corrupt_data_read_limit_and_partial_evidence(self):
+    def test_corrupt_data_read_limit_and_partial_evidence(self) -> None:
         self.job.submit()
         for raw in (b'[]', b'{', b'{"schema":1,"schema":2}', b'x' * (l2.REPORT_LIMIT + 1)):
             self.files['report.json'] = raw
@@ -275,7 +278,7 @@ class ExecutionTests(unittest.TestCase):
             self.assertEqual(raw[:l2.REPORT_LIMIT + 1], retained)
             self.assertIn('closed', self.job.handles.values())
 
-    def test_bad_base64_counts_eof_lost_open_and_finite_budgets(self):
+    def test_bad_base64_counts_eof_lost_open_and_finite_budgets(self) -> None:
         self.job.submit()
         # Bypass only boot observation so malformed responses reach the L2 reader.
         with patch.object(self.job, '_fresh_boot'):
@@ -299,7 +302,7 @@ class ExecutionTests(unittest.TestCase):
         with self.assertRaises(JobError):
             self.job.collect()
 
-    def test_fresh_foreign_boot_prevents_submit_and_later_collection(self):
+    def test_fresh_foreign_boot_prevents_submit_and_later_collection(self) -> None:
         with patch.object(self.agent, 'read_boot_id', return_value='22222222-2222-2222-2222-222222222222'):
             with self.assertRaises(JobError):
                 self.job.submit()
@@ -309,7 +312,7 @@ class ExecutionTests(unittest.TestCase):
         with self.assertRaises(JobError):
             self.job.collect()
 
-    def test_package_is_bound_to_vm_and_observed_boot_before_job_creation(self):
+    def test_package_is_bound_to_vm_and_observed_boot_before_job_creation(self) -> None:
         del self.vm._linux_l2_job
         for key in ('BIOS_GUID', 'EXPECTED_BOOT_ID', 'STAND_ID'):
             path = self.root / 'job.env'
@@ -324,12 +327,12 @@ class ExecutionTests(unittest.TestCase):
             path.write_bytes(saved)
         self.assertFalse(any(n == 'guest-exec' for n, _ in self.agent.client.commands))
 
-    def test_lost_read_retains_prefix_and_handle_uncertainty_then_recovers(self):
+    def test_lost_read_retains_prefix_and_handle_uncertainty_then_recovers(self) -> None:
         self.job.submit()
         self.report['padding'] = 'x' * 40000
         self.publish()
         original = self.agent.client.responses['guest-file-read']
-        def lost():
+        def lost() -> Any:
             if self.current == self.files['report.json'] and self.offset:
                 raise TimeoutError()
             return original()
@@ -346,7 +349,7 @@ class ExecutionTests(unittest.TestCase):
         self.assertTrue(self.job.collect()['accepted'])
         self.assertFalse(any(n == 'guest-exec' for n, _ in replacement.client.commands))
 
-    def test_known_launcher_failure_is_separate_from_report_acceptance(self):
+    def test_known_launcher_failure_is_separate_from_report_acceptance(self) -> None:
         self.job.submit()
         self.agent.client.responses['guest-exec-status'] = dict(exited=True, exitcode=1)
         result = self.job.collect()

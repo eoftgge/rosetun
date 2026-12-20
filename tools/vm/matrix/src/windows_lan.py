@@ -1,4 +1,10 @@
 """Windows Local Network (LAN) matrix on the isolated lab wire (stage 10d)."""
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+from typing import Any
+
 from . import lab_protocol, l3_requests, windows_list_guest as guest, windows_list_lab as lab, windows_results
 from .catalog import digest, read_catalog
 from .config import LAN_CATALOG, LAN_SUITE
@@ -27,7 +33,7 @@ PRIVATE_BEHIND_FLOW = ('tcp', 'other', f'{lab_protocol.PRIVATE_BEHIND_ROUTER}:80
 EXTRA_PEER = '198.51.100.20'
 
 
-def validate(config):
+def validate(config: Any) -> dict[str, Any]:
     if not isinstance(config, dict) or config.get('schema') != SCHEMA or config.get('suite') != LAN_SUITE:
         raise ValueError('unsupported Windows LAN configuration')
     if any(key in config for key in ('list', 'failure', 'lockdown', 'proxy')) or not isinstance(config.get('lan'), dict):
@@ -44,7 +50,7 @@ def validate(config):
     return config
 
 
-def _flow_opened(window, target):
+def _flow_opened(window: Mapping[str, Any] | None, target: tuple[str, str, str]) -> bool:
     protocol, kind, server = target
     flows = (window or {}).get('direct', {}).get('flows', [])
     return any(flow['protocol'] == protocol and flow['kind'] == kind and flow['server'] == server
@@ -61,11 +67,11 @@ class LanProfile:
     listed_labels = LISTED_LABELS
     validate = staticmethod(validate)
 
-    def __init__(self, long_session_seconds=600):
+    def __init__(self, long_session_seconds: int = 600) -> None:
         self.long_session_seconds = long_session_seconds
         self.catalog = read_catalog(LAN_CATALOG)
         self.checks = tuple(row['id'] for row in self.catalog)
-        self.expectations = {
+        self.expectations: dict[str, dict[tuple[str, str, str], int]] = {
             'baseline': {TARGET_FLOW: 1},
             'lan-on': {PEER_LISTENER_FLOW: 1, PEER_ECHO_FLOW: 1},
             'address-change': {},
@@ -86,7 +92,7 @@ class LanProfile:
             'lan-server': ('lan-peer-arp',),
         }
 
-    def preflight(self, config, *, dry_run=False):
+    def preflight(self, config: dict[str, Any], *, dry_run: bool = False) -> dict[str, Any]:
         plan = lab.preflight(config, dry_run=dry_run, profile=self)
         plan['long_session_seconds'] = self.long_session_seconds
         plan['catalog_digest'] = digest(self.catalog)
@@ -99,7 +105,8 @@ class LanProfile:
         ]
         return plan
 
-    def plan_document(self, lab_id, windows, plain, port, files):
+    def plan_document(self, lab_id: str, windows: Sequence[tuple[Mapping[str, Any], Mapping[str, Any]]],
+                      plain: Mapping[str, Any], port: int, files: Sequence[dict[str, Any]]) -> dict[str, Any]:
         plan = guest.plan_document(lab_id, windows, plain, port, files, labels=self.labels)
         plan.pop('config')
         request = l3_requests.template()
@@ -126,7 +133,7 @@ class LanProfile:
         )
         return plan
 
-    def validate_plan(self, plan):
+    def validate_plan(self, plan: Any) -> dict[str, Any]:
         keys = {'schema', 'suite', 'identity', 'profile', 'policy', 'catalog', 'catalog_digest'}
         if (not isinstance(plan, dict) or set(plan) != keys or plan['schema'] != PREFIX + 'plan.v1'
                 or plan['suite'] != LAN_SUITE or plan['profile'] != 'exploratory'
@@ -139,53 +146,55 @@ class LanProfile:
             raise ValueError('invalid LAN identity')
         return plan
 
-    def assess(self, report, status, events, plan, problems=()):
+    def assess(self, report: Any, status: Any, events: Sequence[Any], plan: dict[str, Any],
+               problems: Sequence[str] = ()) -> dict[str, Any]:
         return windows_results.assess(report, status, events, plan, problems, adapter=self)
 
-    def assess_files(self, report_path, plan_path):
+    def assess_files(self, report_path: str | Path, plan_path: str | Path) -> dict[str, Any]:
         return windows_results.assess_files(report_path, plan_path, adapter=self)
 
     @staticmethod
-    def start_script(files):
+    def start_script(files: Sequence[dict[str, Any]]) -> str:
         return guest.start_script(files, scripts=SCRIPTS, root=ROOT, task=TASK, entry=ENTRY)
 
     @staticmethod
-    def started(text):
+    def started(text: str) -> dict[str, Any]:
         return guest.started(text, scripts=SCRIPTS, task=TASK)
 
     @staticmethod
-    def read_arguments():
+    def read_arguments() -> tuple[str, list[str]]:
         return guest.read_arguments(ROOT + r'\status.json')
 
-    def runner_status(self, text, run):
+    def runner_status(self, text: str, run: str) -> dict[str, Any]:
         return guest.runner_status(text, run, labels=self.labels, states=guest.ACTION_STATES,
                                    max_checks=96, max_notes=64, max_markers=32, allow_action=True,
                                    answer_limit=STATUS_ANSWER_LIMIT)
 
-    def markers_of(self, status, windows):
+    def markers_of(self, status: dict[str, Any],
+                   windows: Sequence[tuple[Mapping[str, Any], Mapping[str, Any]]]) -> dict[str, dict[str, dict[str, Any]]]:
         return guest.markers_of(status, windows, labels=self.labels)
 
     @staticmethod
-    def collect_script():
+    def collect_script() -> str:
         return guest.collect_script(ROOT, limits=COLLECT_LIMITS)
 
     @staticmethod
-    def collected(text):
+    def collected(text: str) -> dict[str, Any]:
         return guest.collected(text, limit=COLLECT_ANSWER_LIMIT)
 
     @staticmethod
-    def after_script():
+    def after_script() -> str:
         return guest.after_script(ROOT, TASK, lan=True)
 
     @staticmethod
-    def after(text):
+    def after(text: str) -> dict[str, Any]:
         return guest.after(text, lan=True)
 
-    def judge(self, config, lab_id, seen, plain):
+    def judge(self, config: dict[str, Any], lab_id: str, seen: dict[str, Any], plain: Mapping[str, Any]) -> None:
         lab.judge(config, lab_id, seen, plain, labels=self.labels, window_allowances=self.window_allowances,
                   tunnel_addresses=TUNNEL_ADDRESSES)
 
-    def window_verdicts(self, verdict):
+    def window_verdicts(self, verdict: dict[str, Any] | None) -> dict[str, dict[str, Any]]:
         windows = {row['label']: row for row in (verdict or {}).get('windows', []) if row['label'] in self.labels}
         for label in self.judged_labels:
             window = windows.get(label)
@@ -193,10 +202,11 @@ class LanProfile:
                 window['verdict'] = expectation_verdict(window, self.expectations[label])
         return windows
 
-    def cross_check(self, checks, windows, seen, measured):
-        findings = []
+    def cross_check(self, checks: Mapping[str, dict[str, Any]], windows: Mapping[str, dict[str, Any]],
+                    seen: Mapping[str, Any], measured: Mapping[str, Any]) -> list[str]:
+        findings: list[str] = []
 
-        def passed(check_id):
+        def passed(check_id: str) -> bool:
             row = checks.get(check_id)
             return row is not None and row.get('result') == 'PASS'
 
@@ -268,11 +278,11 @@ class LanProfile:
         return findings
 
     @staticmethod
-    def control_name(plain, phase):
+    def control_name(plain: Mapping[str, Any], phase: str) -> str:
         name = lab_protocol.dns_name(plain)
         return name if phase == 'baseline' else 'after.' + name
 
-    def execution_section(self, *args):
+    def execution_section(self, *args: Any) -> dict[str, Any]:
         section = lab.execution_section(*args, profile=self)
         missing = [item for item in section['findings'] if item.startswith('control-')]
         for item in missing:
@@ -287,15 +297,15 @@ class LanProfile:
         return section
 
 
-def _profile_of(config):
+def _profile_of(config: dict[str, Any]) -> LanProfile:
     return LanProfile(long_session_seconds=config['lan']['long_session_seconds'])
 
 
-def preflight(config, *, dry_run=False):
+def preflight(config: dict[str, Any], *, dry_run: bool = False) -> dict[str, Any]:
     validate(config)
     return _profile_of(config).preflight(config, dry_run=dry_run)
 
 
-def run(config, **options):
+def run(config: dict[str, Any], **options: Any) -> dict[str, Any]:
     validate(config)
     return lab.run_guest_suite(config, profile=_profile_of(config), **options)

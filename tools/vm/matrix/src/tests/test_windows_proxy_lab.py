@@ -6,6 +6,9 @@ round-trip through `windows_list_lab.run_guest_suite`, wire allowances (`sharing
 and full synthetic two-machine execution (positive + negative wire/cleanup cases).
 """
 
+from __future__ import annotations
+
+from typing import Any
 import contextlib
 import hashlib
 import io
@@ -32,7 +35,7 @@ EXAMPLE = CONFIGS / 'execution-windows-proxy.example.toml'
 PROXY_ROOT = VM_ROOT / 'windows'
 
 
-def plan_files():
+def plan_files() -> Any:
     rows = [dict(name=name, sha256=hashlib.sha256(name.encode()).hexdigest(), size=10 + n, pinned=True)
             for n, name in enumerate(proxy_lab.BINARIES)]
     rows += [dict(name=name, sha256=hashlib.sha256(name.encode()).hexdigest(), size=20, pinned=False)
@@ -40,12 +43,12 @@ def plan_files():
     return rows
 
 
-def windows_for(profile, run=RUN):
+def windows_for(profile: Any, run: Any = RUN) -> Any:
     return [(wire.window_marker(run, index, 'open', label), wire.window_marker(run, index, 'close', label))
             for index, label in enumerate(profile.labels)]
 
 
-def inbound_proxy(source_ip, sport, proxy_port, *, syn_ack=True, at=10.0):
+def inbound_proxy(source_ip: Any, sport: Any, proxy_port: Any, *, syn_ack: Any = True, at: Any = 10.0) -> Any:
     """Peer (router/LAN) connecting inbound to the test VM's shared SOCKS5 proxy."""
     rows = [(at, ip_frame(source_ip, wire.CLIENTS[4], 6, tcp(sport, proxy_port, flags=0x02),
                           src=wire.MACS['lab'], dst=wire.MACS['test']))]
@@ -55,7 +58,7 @@ def inbound_proxy(source_ip, sport, proxy_port, *, syn_ack=True, at=10.0):
 
 
 class CatalogAndPlanTests(unittest.TestCase):
-    def test_all_46_proxy_checks_are_referenced_by_runner(self):
+    def test_all_46_proxy_checks_are_referenced_by_runner(self) -> None:
         profile = proxy_lab.ProxyProfile(proxy_port=10808)
         self.assertEqual(46, len(profile.checks))
         runner = (PROXY_ROOT / 'guest' / proxy_lab.ENTRY).read_text(encoding='utf-8')
@@ -63,7 +66,7 @@ class CatalogAndPlanTests(unittest.TestCase):
             with self.subTest(check=check):
                 self.assertIn(f"'{check}'", runner)
 
-    def test_plan_scripts_and_46_check_payloads_fit_qga_limits(self):
+    def test_plan_scripts_and_46_check_payloads_fit_qga_limits(self) -> None:
         plain = wire.dns_checks(RUN, lambda: '1' * 24)['plain']
         profile = proxy_lab.ProxyProfile(proxy_port=10808)
         plan = profile.plan_document(RUN, windows_for(profile, RUN), plain, 8388, plan_files())
@@ -123,13 +126,13 @@ class CatalogAndPlanTests(unittest.TestCase):
 
 
 class ConfigTests(unittest.TestCase):
-    def example(self):
+    def example(self) -> Any:
         with EXAMPLE.open('rb') as stream:
             config = tomllib.load(stream)
         config['state_directory'] = str(Path(__file__).resolve().parent / 'state')
         return config
 
-    def test_example_validates_and_rejects_bad_proxy_configs(self):
+    def test_example_validates_and_rejects_bad_proxy_configs(self) -> None:
         config = self.example()
         with patch.object(windows_smoke, '_state_path', create=True), patch.object(windows_list_lab, '_state_path'):
             validated = windows_smoke.validate(config)
@@ -150,7 +153,7 @@ class ConfigTests(unittest.TestCase):
             with patch.object(windows_list_lab, '_state_path'), self.assertRaises(ValueError):
                 proxy_lab.validate(bad_cfg)
 
-    def test_cli_dry_run_and_flag_refusals(self):
+    def test_cli_dry_run_and_flag_refusals(self) -> None:
         out = io.StringIO()
         with patch.object(windows_smoke, '_state_path', create=True), patch.object(windows_list_lab, '_state_path'), \
                 patch.object(windows_smoke, 'load', side_effect=lambda path: windows_smoke.validate(self.example())), \
@@ -165,8 +168,8 @@ class ConfigTests(unittest.TestCase):
 class ProxyMachines(ListMachines):
     """Two-machine fake for Windows Proxy lab runs, including lab-action probe_proxy round-trips."""
 
-    def __init__(self, test, *, proxy_port=10808, strict_direct=0, peer_answered=True, server_answered=False,
-                 lockdown_peer_answered=False, lockdown_peer_allowed=True, after_left=(), **kwargs):
+    def __init__(self, test: Any, *, proxy_port: Any = 10808, strict_direct: Any = 0, peer_answered: Any = True, server_answered: Any = False,
+                 lockdown_peer_answered: Any = False, lockdown_peer_allowed: Any = True, after_left: Any = (), **kwargs: Any) -> None:
         self.profile = proxy_lab.ProxyProfile(proxy_port=proxy_port)
         self.proxy_port = proxy_port
         self.strict_direct = strict_direct
@@ -179,10 +182,10 @@ class ProxyMachines(ListMachines):
         super().__init__(test, session_direct=0, **kwargs)
         self.poll_states = ['running', 'lab-action-requested', 'finished']
 
-    def results_of(self):
+    def results_of(self) -> Any:
         return self.results or {check: 'PASS' for check in self.profile.checks}
 
-    def status(self, state, seq):
+    def status(self, state: Any, seq: Any) -> Any:
         error = self.runner_error if state in guest.ENDED else None
         results = self.results_of()
         rows = [dict(id=check, result=results.get(check, 'SKIP'),
@@ -209,7 +212,7 @@ class ProxyMachines(ListMachines):
                                  params=dict(source=wire.LAN_PEER, port=self.proxy_port, mode='http_proxy'))
         return doc
 
-    def program(self, path, arguments):
+    def program(self, path: Any, arguments: Any) -> Any:
         self.programs.append((path, list(arguments)))
         self.test.assertEqual((guest.CMD, ['/c', 'type', proxy_lab.ROOT + r'\status.json']), (path, list(arguments)))
         self.polls += 1
@@ -220,7 +223,7 @@ class ProxyMachines(ListMachines):
         self.events.append(('poll', self.polls, state))
         return SimpleNamespace(exitcode=0, stdout=json.dumps(self.status(state, 10 + idx * 5)).encode(), stderr=b'')
 
-    def recorded_files(self):
+    def recorded_files(self) -> Any:
         identity = dict(run_id='11111111-2222-4333-8444-555555555555', vm_id=self.uuid or UUID, boot_id=BOOT)
         plan = windows_proxy.make_plan('exploratory', dict(mode='exploratory'),
                                        use_host_node=True, keep_node=False, proxy_port=self.proxy_port)
@@ -242,7 +245,7 @@ class ProxyMachines(ListMachines):
         return dict(plan=json.dumps(plan), events=''.join(json.dumps(e) + '\n' for e in events),
                     report=json.dumps(report), status=json.dumps(status))
 
-    def powershell(self, script):
+    def powershell(self, script: Any) -> Any:
         if 'medium-not-found' in script:
             self.note('guest-start')
             wanted = json.loads(re.search(r"ConvertFrom-Json '([^']*)'", script)[1])
@@ -272,13 +275,13 @@ class ProxyMachines(ListMachines):
             return json.dumps(state)
         return super().powershell(script)
 
-    def adapters(self):
+    def adapters(self) -> Any:
         adapters = super().adapters()
         base_guest = adapters.guest
         machines = self
 
         class ProxyLabGuest(base_guest):
-            def call(self, operation, expected, window=(), canary=False, tunnel=None, options=None):
+            def call(self, operation: Any, expected: Any, window: Any = (), canary: Any = False, tunnel: Any = None, options: Any = None) -> Any:
                 if operation == 'probe_proxy':
                     machines.note('lab-probe-proxy')
                     machines.calls.append((operation, expected, list(window), tunnel, options))
@@ -288,10 +291,10 @@ class ProxyMachines(ListMachines):
         adapters.guest = ProxyLabGuest
         return adapters
 
-    def served(self):
+    def served(self) -> Any:
         return [(index, word, label) for index, label in enumerate(self.profile.labels) for word in ('open', 'close')]
 
-    def frames(self):
+    def frames(self) -> Any:
         lab_id, rows = self.lab_id, [(1.0, request_arp())]
         plain = wire.dns_checks(lab_id, lambda: '0' * 24)['plain']
         plain['nonce'] = re.search(r'\.([0-9a-f]{24})\.lab\.test', self.plain['name'])[1]
@@ -326,7 +329,7 @@ class ProxyMachines(ListMachines):
             t += 5.0
         return rows, plain
 
-    def artifact(self, name):
+    def artifact(self, name: Any) -> Any:
         _, plain = self.frames()
         if name == 'health.json':
             return json.dumps(health(self.served(), node=dict(alive_at_finish=True, exit_code=0))).encode()
@@ -347,7 +350,7 @@ class ProxyMachines(ListMachines):
 class ProxyFlow(ListFlow):
     runs = 0
 
-    def setUp(self):
+    def setUp(self) -> None:
         super().setUp()
         root = self.fixture.root
         dp = b'desktop-proxy-binary'
@@ -359,17 +362,17 @@ class ProxyFlow(ListFlow):
                      agent_wait_seconds=180, script_seconds=120, runner_seconds=1200, poll_seconds=15)
         self.config.update(schema=proxy_lab.SCHEMA, suite='windows-proxy', proxy=block)
 
-    def run_proxy(self, **changes):
+    def run_proxy(self, **changes: Any) -> Any:
         type(self).runs += 1
         cfg = dict(self.config, stand_id='proxy-%d' % type(self).runs,
                    state_directory=self.config['state_directory'] + '-px%d' % type(self).runs)
         machines = ProxyMachines(self, **changes)
 
-        def sleep(seconds):
+        def sleep(seconds: Any) -> None:
             self.sleeps.append(seconds)
             self.clock.now += seconds
 
-        def completion(directory, manifest):
+        def completion(directory: Any, manifest: Any) -> Any:
             return any(v.run.directory == directory and v.closed for v in machines.vms.values())
 
         image = SimpleNamespace(identifier='windows-test', sha256=HEX, validate=lambda directory: None)
@@ -385,7 +388,7 @@ class ProxyFlow(ListFlow):
             return proxy_lab.run(cfg, adapters=machines.adapters(), clock=lambda: self.clock.now,
                                  sleep=sleep, progress=lambda stage: None), machines
 
-    def test_clean_windows_proxy_run_accepts_with_lab_action_roundtrip(self):
+    def test_clean_windows_proxy_run_accepts_with_lab_action_roundtrip(self) -> None:
         result, machines = self.run_proxy()
         section = result['execution']
         self.assertEqual(0, result['exit_code'], (section['findings'], section['unverified'], result['errors']))
@@ -400,13 +403,13 @@ class ProxyFlow(ListFlow):
         self.assertEqual('EXPECTED', section['windows']['sharing-strict']['verdict'])
         self.assertEqual('EXPECTED', section['windows']['lockdown']['verdict'])
 
-    def test_direct_leak_in_strict_window_is_refused(self):
+    def test_direct_leak_in_strict_window_is_refused(self) -> None:
         result, _ = self.run_proxy(strict_direct=1)
         self.assertEqual(1, result['exit_code'])
         self.assertFalse(result['execution']['accepted'])
         self.assertIn('window-detected:strict', result['execution']['findings'])
 
-    def test_sharing_strict_and_lockdown_cross_checks_catch_wire_disagreement(self):
+    def test_sharing_strict_and_lockdown_cross_checks_catch_wire_disagreement(self) -> None:
         for name, kwargs, expected_finding in (
             ('peer-unanswered', dict(peer_answered=False), 'disagree:sharing.strict.host'),
             ('server-answered', dict(server_answered=True), 'disagree:sharing.strict.server'),
@@ -418,7 +421,7 @@ class ProxyFlow(ListFlow):
                 self.assertEqual(1, result['exit_code'])
                 self.assertIn(expected_finding, result['execution']['findings'])
 
-    def test_leftover_desktop_user_or_watch_task_fails_cleanup(self):
+    def test_leftover_desktop_user_or_watch_task_fails_cleanup(self) -> None:
         result, _ = self.run_proxy(after_left=('proxy_user', 'egress_watch_task'))
         self.assertEqual(1, result['exit_code'])
         self.assertIn('cleanup-left:egress_watch_task,proxy_user', result['execution']['findings'])

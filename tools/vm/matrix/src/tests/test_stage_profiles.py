@@ -1,5 +1,8 @@
 """Stage profiles: L3 delivery next to an L2 that must stay byte for byte as it was."""
 
+from __future__ import annotations
+
+from typing import Any
 import base64
 import copy
 import hashlib
@@ -32,16 +35,16 @@ L3_BLOCK = dict(sing_box_sha256=SING_BOX_SHA, **l2.L3_DEFAULTS)
 DEB = b'!<arch>\ninert package fixture; never install '
 
 
-def lines_of(path, array):
+def lines_of(path: Any, array: Any) -> Any:
     text = (CHECKOUT / path).read_text(encoding='utf-8')
     return re.search(array + r'=\(([^)]*)\)', text).group(1).split()
 
 
-def checkout_bytes(name):
+def checkout_bytes(name: Any) -> Any:
     return (CHECKOUT / name).read_bytes().replace(b'\r\n', b'\n')
 
 
-def package_l3(root, vm_uuid, stand='synthetic-l3', profile=L3, **env_overrides):
+def package_l3(root: Any, vm_uuid: Any, stand: Any = 'synthetic-l3', profile: Any = L3, **env_overrides: Any) -> None:
     """A complete L3 (or Proxy, or L5) package: real scripts, units and requests, inert binaries and packages."""
     for name in profile.sources:
         path = root / name
@@ -72,12 +75,12 @@ def package_l3(root, vm_uuid, stand='synthetic-l3', profile=L3, **env_overrides)
     manifest_l3(root, profile)
 
 
-def manifest_l3(root, profile=L3):
+def manifest_l3(root: Any, profile: Any = L3) -> None:
     (root / 'manifest.sha256').write_bytes(''.join(
         hashlib.sha256((root / n).read_bytes()).hexdigest() + '  ' + n + '\n' for n in profile.payload).encode())
 
 
-def register_evidence(run, stage):
+def register_evidence(run: Any, stage: Any) -> None:
     """What lifecycle.start reserves for the stage's job evidence (the fixture's run already started)."""
     from tools.vm.matrix.resources import _atomic_manifest
     record = run._read()
@@ -90,7 +93,7 @@ def register_evidence(run, stage):
     _atomic_manifest(run.directory, record)
 
 
-def register_whole_journal(run):
+def register_whole_journal(run: Any) -> None:
     """What the controller reserves before the machines start for a diagnostic run (this fixture's run has started)."""
     from tools.vm.matrix.resources import _atomic_manifest
     record = run._read()
@@ -101,7 +104,7 @@ def register_whole_journal(run):
 
 
 class ProfileTableTests(unittest.TestCase):
-    def test_l3_is_exactly_what_start_sh_requires_and_l2_is_unchanged(self):
+    def test_l3_is_exactly_what_start_sh_requires_and_l2_is_unchanged(self) -> None:
         required = lines_of('tools/vm/linux/guest/start.sh', 'L3_START_REQUIRED')
         self.assertEqual(sorted(required), sorted(n for n in L3.payload))
         self.assertEqual(sorted(lines_of('tools/vm/linux/guest/start.sh', 'L2_START_REQUIRED')),
@@ -109,7 +112,7 @@ class ProfileTableTests(unittest.TestCase):
         self.assertEqual(l2.PAYLOAD, l2.PROFILES['l2'].payload)
         self.assertEqual(l2.FILES, l2.PROFILES['l2'].files)
 
-    def test_guest_importer_table_equals_the_controller_table(self):
+    def test_guest_importer_table_equals_the_controller_table(self) -> None:
         for name, profile in l2.PROFILES.items():
             entry = helper.PROFILES[name]
             self.assertEqual(media.content(name), tuple(entry['content']))
@@ -118,7 +121,7 @@ class ProfileTableTests(unittest.TestCase):
             self.assertEqual(5, len(profile.sources))
         self.assertEqual(media.CONTENT, media.content('l2'))
 
-    def test_proxy_is_exactly_what_start_sh_requires(self):
+    def test_proxy_is_exactly_what_start_sh_requires(self) -> None:
         self.assertEqual(sorted(lines_of('tools/vm/linux/guest/start.sh', 'PROXY_START_REQUIRED')),
                          sorted(PROXY.payload))
         self.assertEqual(('rosetun-helper-privileged', 'rosetun', 'desktop_proxy', 'sing-box'), PROXY.binaries)
@@ -129,12 +132,12 @@ class ProfileTableTests(unittest.TestCase):
         self.assertEqual(('l3', 'proxy'), l2.SERVICE_PROFILES[:2])
         self.assertEqual(l2.evidence_files('l3'), l2.evidence_files('proxy'))
 
-    def test_the_proxy_build_records_the_three_attested_binaries(self):
+    def test_the_proxy_build_records_the_three_attested_binaries(self) -> None:
         script = (CHECKOUT / 'tools/vm/linux/build-artifacts.sh').read_text(encoding='utf-8')
         self.assertIn('provenance rosetun-helper-privileged rosetun desktop_proxy >', script)
         self.assertEqual(('rosetun-helper-privileged', 'rosetun', 'desktop_proxy'), PROXY.attested)
 
-    def test_l5_is_exactly_what_start_sh_requires(self):
+    def test_l5_is_exactly_what_start_sh_requires(self) -> None:
         self.assertEqual(sorted(lines_of('tools/vm/linux/guest/start.sh', 'L5_START_REQUIRED')), sorted(L5.payload))
         self.assertEqual((), L5.binaries)
         self.assertEqual(('rosetun-old.deb', 'rosetun-new.deb'), L5.packages)
@@ -149,12 +152,12 @@ class ProfileTableTests(unittest.TestCase):
                          (helper.ELF_LIMIT, helper.PACKAGE_LIMIT, helper.DEB_MAGIC))
         self.assertFalse(set(L5.packages) & helper.EXECUTABLE)
 
-    def test_the_l5_build_records_the_two_attested_packages(self):
+    def test_the_l5_build_records_the_two_attested_packages(self) -> None:
         script = (CHECKOUT / 'tools/vm/linux/build-artifacts.sh').read_text(encoding='utf-8')
         self.assertIn('provenance rosetun-old.deb rosetun-new.deb >', script)
         self.assertEqual(L5.packages, L5.attested)
 
-    def test_the_other_profiles_have_no_packages_and_keep_their_limits(self):
+    def test_the_other_profiles_have_no_packages_and_keep_their_limits(self) -> None:
         for name in ('l2', 'l3', 'proxy'):
             profile = l2.PROFILES[name]
             self.assertEqual((), profile.packages)
@@ -163,7 +166,7 @@ class ProfileTableTests(unittest.TestCase):
                 self.assertEqual(512 * 1024 * 1024 if artifact in profile.elf else 256 * 1024,
                                  profile.limit(artifact))
 
-    def test_l3_delivers_the_documented_artifacts(self):
+    def test_l3_delivers_the_documented_artifacts(self) -> None:
         self.assertEqual(('rosetun-helper-privileged', 'rosetun', 'sing-box'), L3.binaries)
         self.assertEqual(('rosetun-helper.service', 'rosetun-engine.rules'), tuple(a for a, _ in L3.packaged))
         self.assertEqual(l3_requests.NAMES, L3.requests)
@@ -182,7 +185,7 @@ class L2BytesTests(unittest.TestCase):
     ENV = ('RUN_ID', 'STAND_ID', 'EXPECTED_BOOT_ID', 'USER_A', 'USER_B', 'BIOS_GUID',
            'SCENARIO_TIMEOUT_SECONDS', 'UNIT_TIMEOUT_SECONDS', 'JOB_TIMEOUT_SECONDS')
 
-    def test_package_media_and_resource_lists_are_the_old_ones(self):
+    def test_package_media_and_resource_lists_are_the_old_ones(self) -> None:
         payload = self.SOURCES + ('job.env',) + self.ARTIFACTS
         self.assertEqual(payload, l2.PAYLOAD)
         self.assertEqual(payload + ('manifest.sha256',), l2.FILES)
@@ -193,7 +196,7 @@ class L2BytesTests(unittest.TestCase):
                          tuple('l2-package/' + n for n in l2.FILES), media.RESOURCES)
         self.assertEqual(self.ENV, l2.PROFILES['l2'].env)
 
-    def test_validated_l2_package_has_the_old_keys_and_no_profile(self):
+    def test_validated_l2_package_has_the_old_keys_and_no_profile(self) -> None:
         with tempfile.TemporaryDirectory() as temp, patch.object(l2, 'source_identity', return_value=SOURCE):
             root = Path(temp)
             test_linux_l2.package(root, BOOT)
@@ -204,7 +207,7 @@ class L2BytesTests(unittest.TestCase):
             self.assertEqual(l2.FILES, tuple(package['hashes']))
 
     @controller_only
-    def test_l2_import_job_env_request_and_receipt_are_the_old_bytes(self):
+    def test_l2_import_job_env_request_and_receipt_are_the_old_bytes(self) -> None:
         fixture = test_l2_media.ImportTests()
         self.addCleanup(fixture.doCleanups)
         fixture.setUp()
@@ -229,7 +232,7 @@ class L2BytesTests(unittest.TestCase):
                          json.loads(fixture.fixture.files['ready.json']))
 
     @controller_only
-    def test_an_l2_request_may_not_name_a_profile(self):
+    def test_an_l2_request_may_not_name_a_profile(self) -> None:
         fixture = test_l2_media.ImportTests()
         self.addCleanup(fixture.doCleanups)
         fixture.setUp()
@@ -240,7 +243,7 @@ class L2BytesTests(unittest.TestCase):
                 helper.request(base64.b64encode(json.dumps(request).encode()).decode())
 
     @controller_only
-    def test_l2_job_keeps_its_evidence_directory_and_identity(self):
+    def test_l2_job_keeps_its_evidence_directory_and_identity(self) -> None:
         fixture = test_linux_l2.ExecutionTests()
         self.addCleanup(fixture.doCleanups)
         fixture.setUp()
@@ -251,7 +254,7 @@ class L2BytesTests(unittest.TestCase):
 
 
 class L3PackageTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
@@ -260,18 +263,18 @@ class L3PackageTests(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
-    def validate(self, **kwargs):
+    def validate(self, **kwargs: Any) -> Any:
         kwargs.setdefault('sing_box_sha256', SING_BOX_SHA)
         return l2.validate_package(self.root, checkout=CHECKOUT, profile='l3', **kwargs)
 
-    def rewrite_provenance(self, **changes):
+    def rewrite_provenance(self, **changes: Any) -> None:
         path = self.root / 'artifacts/provenance.json'
         data = json.loads(path.read_bytes())
         data.update(changes)
         path.write_text(json.dumps(data), encoding='ascii')
         manifest_l3(self.root)
 
-    def test_complete_package_is_accepted_with_the_l3_catalog_and_env(self):
+    def test_complete_package_is_accepted_with_the_l3_catalog_and_env(self) -> None:
         package = self.validate()
         self.assertEqual('l3', package['profile'])
         self.assertEqual((65, 41), (len(package['catalog']), sum(r['required'] for r in package['catalog'])))
@@ -284,14 +287,14 @@ class L3PackageTests(unittest.TestCase):
         self.assertEqual(set(L3.files), set(package['hashes']))
         self.assertEqual(SING_BOX_SHA, package['hashes']['artifacts/sing-box'])
 
-    def test_immutable_package_has_no_job_env_or_manifest(self):
+    def test_immutable_package_has_no_job_env_or_manifest(self) -> None:
         (self.root / 'job.env').unlink()
         (self.root / 'manifest.sha256').unlink()
         package = self.validate(immutable=True)
         self.assertEqual({}, package['env'])
         self.assertEqual(set(media.content('l3')), set(package['hashes']))
 
-    def test_an_extra_file_or_directory_is_refused(self):
+    def test_an_extra_file_or_directory_is_refused(self) -> None:
         for make in (lambda r: (r / 'artifacts/extra').write_bytes(b'x'),
                      lambda r: (r / 'guest/run-l2.sh').write_bytes(b'x'),
                      lambda r: (r / 'empty').mkdir()):
@@ -304,7 +307,7 @@ class L3PackageTests(unittest.TestCase):
                 for p in extra:
                     p.rmdir() if p.is_dir() else p.unlink()
 
-    def test_every_missing_file_is_refused(self):
+    def test_every_missing_file_is_refused(self) -> None:
         for name in L3.files:
             with self.subTest(name=name):
                 saved = (self.root / name).read_bytes()
@@ -314,7 +317,7 @@ class L3PackageTests(unittest.TestCase):
                 (self.root / name).write_bytes(saved)
         self.validate()
 
-    def test_l2_provenance_stage_in_an_l3_package_is_refused(self):
+    def test_l2_provenance_stage_in_an_l3_package_is_refused(self) -> None:
         self.rewrite_provenance(stage='l2')
         with self.assertRaisesRegex(ValueError, 'provenance'):
             self.validate()
@@ -325,7 +328,7 @@ class L3PackageTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'provenance'):
             self.validate()
 
-    def test_l3_stage_in_an_l2_package_is_refused(self):
+    def test_l3_stage_in_an_l2_package_is_refused(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             test_linux_l2.package(root, BOOT)
@@ -337,7 +340,7 @@ class L3PackageTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'provenance'):
                 l2.validate_package(root, checkout=CHECKOUT)
 
-    def test_the_package_of_one_profile_is_not_the_package_of_the_other(self):
+    def test_the_package_of_one_profile_is_not_the_package_of_the_other(self) -> None:
         with self.assertRaisesRegex(ValueError, 'composition'):
             l2.validate_package(self.root, checkout=CHECKOUT, profile='l2')
         with tempfile.TemporaryDirectory() as temp:
@@ -345,7 +348,7 @@ class L3PackageTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'composition'):
                 l2.validate_package(temp, checkout=CHECKOUT, profile='l3', sing_box_sha256=SING_BOX_SHA)
 
-    def test_sing_box_hash_must_match_the_configuration(self):
+    def test_sing_box_hash_must_match_the_configuration(self) -> None:
         for pinned in ('0' * 64, SING_BOX_SHA.upper(), None, '', 7):
             with self.subTest(pinned=pinned), self.assertRaisesRegex(ValueError, 'sing-box'):
                 self.validate(sing_box_sha256=pinned)
@@ -354,7 +357,7 @@ class L3PackageTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'sing-box'):
             self.validate()
 
-    def test_each_binary_must_be_an_x86_64_elf(self):
+    def test_each_binary_must_be_an_x86_64_elf(self) -> None:
         for name in L3.binaries:
             with self.subTest(name=name):
                 path = self.root / 'artifacts' / name
@@ -376,14 +379,14 @@ class L3PackageTests(unittest.TestCase):
                         json.dumps(package_l3_provenance), encoding='ascii')
                 manifest_l3(self.root)
 
-    def test_attested_binaries_must_match_provenance(self):
+    def test_attested_binaries_must_match_provenance(self) -> None:
         path = self.root / 'artifacts/rosetun'
         path.write_bytes(path.read_bytes() + b'changed')
         manifest_l3(self.root)
         with self.assertRaisesRegex(ValueError, 'provenance'):
             self.validate()
 
-    def test_unit_rules_scripts_and_catalog_must_be_the_checkout_bytes(self):
+    def test_unit_rules_scripts_and_catalog_must_be_the_checkout_bytes(self) -> None:
         for name in ('artifacts/rosetun-helper.service', 'artifacts/rosetun-engine.rules',
                      'guest/run-l3.sh', 'scenarios-l3.tsv'):
             with self.subTest(name=name):
@@ -397,14 +400,14 @@ class L3PackageTests(unittest.TestCase):
                 manifest_l3(self.root)
         self.validate()
 
-    def test_checkout_without_the_packaging_files_refuses(self):
+    def test_checkout_without_the_packaging_files_refuses(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             shutil.copytree(CHECKOUT / 'tools/vm/linux', Path(temp) / 'tools/vm/linux',
                             ignore=shutil.ignore_patterns('logs', '__pycache__'))
             with self.assertRaises((ValueError, OSError)):
                 l2.validate_package(self.root, checkout=Path(temp), profile='l3', sing_box_sha256=SING_BOX_SHA)
 
-    def test_job_env_addresses_must_be_documentation_addresses(self):
+    def test_job_env_addresses_must_be_documentation_addresses(self) -> None:
         for key, value in (('HOST_ADDRESS', '10.0.0.1'), ('HOST_ADDRESS', '172.30.48.1'),
                            ('PROBE_ADDRESS', '1.1.1.1'), ('DNS_PROBE_ADDRESS', '8.8.8.8'),
                            ('PROBE_ADDRESS', '203.0.113.256'), ('HOST_ADDRESS', '192.0.2'),
@@ -418,7 +421,7 @@ class L3PackageTests(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         l2.validate_package(root, checkout=CHECKOUT, profile='l3', sing_box_sha256=SING_BOX_SHA)
 
-    def test_env_fields_belong_to_the_profile(self):
+    def test_env_fields_belong_to_the_profile(self) -> None:
         with self.assertRaisesRegex(ValueError, 'fields'):
             l2.validate_env((self.root / 'job.env').read_bytes(), 'l2')
         legacy = b''.join(line + b'\n' for line in (self.root / 'job.env').read_bytes().splitlines()[:9])
@@ -427,7 +430,7 @@ class L3PackageTests(unittest.TestCase):
         self.assertEqual(9, len(l2.validate_env(legacy, 'l2')))
         self.assertEqual(13, len(l2.validate_env((self.root / 'job.env').read_bytes(), 'l3')))
 
-    def test_the_lab_marker_address_is_optional_and_only_the_markers_of_the_lab(self):
+    def test_the_lab_marker_address_is_optional_and_only_the_markers_of_the_lab(self) -> None:
         raw = (self.root / 'job.env').read_bytes()
         self.assertEqual(14, len(l2.validate_env(raw + b'LAB_MARKER_ADDRESS=203.0.113.2:9100\n', 'l3')))
         for value in ('203.0.113.2:9101', '203.0.113.2', '10.0.0.1:9100', '1.1.1.1:9100', '203.0.113.256:9100',
@@ -439,7 +442,7 @@ class L3PackageTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'invalid'):
             l2.validate_env(raw + b'LAB_MARKER_ADDRESS=203.0.113.2:9100\nLAB_MARKER_ADDRESS=203.0.113.2:9100\n', 'l3')
 
-    def test_the_lab_control_is_optional_and_only_the_one_after_the_marker_address(self):
+    def test_the_lab_control_is_optional_and_only_the_one_after_the_marker_address(self) -> None:
         raw = (self.root / 'job.env').read_bytes()
         marked = raw + b'LAB_MARKER_ADDRESS=203.0.113.2:9100\n'
         self.assertEqual(15, len(l2.validate_env(marked + b'LAB_CONTROL=stop-helper\n', 'l3')))
@@ -453,7 +456,7 @@ class L3PackageTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'invalid'):
             l2.validate_env(marked + b'LAB_CONTROL=stop-helper\nLAB_CONTROL=stop-helper\n', 'l3')
 
-    def test_requests_must_be_the_generator_output_for_one_node(self):
+    def test_requests_must_be_the_generator_output_for_one_node(self) -> None:
         path = self.root / 'artifacts/request-lan.json'
         saved = path.read_bytes()
         path.write_bytes(saved.replace(b'"allow_lan": true', b'"allow_lan": false'))
@@ -468,7 +471,7 @@ class L3PackageTests(unittest.TestCase):
         manifest_l3(self.root)
         self.validate()
 
-    def test_diagnostic_requests_are_accepted_only_all_together(self):
+    def test_diagnostic_requests_are_accepted_only_all_together(self) -> None:
         diagnostic = l3_requests.render_all('192.0.2.1', 8388, diagnostic=True)
         for name, data in diagnostic.items():
             (self.root / 'artifacts' / name).write_bytes(data)
@@ -481,7 +484,7 @@ class L3PackageTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'request'):
             self.validate()
 
-    def test_requests_must_name_the_node_of_job_env(self):
+    def test_requests_must_name_the_node_of_job_env(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             package_l3(root, BOOT)
@@ -498,7 +501,7 @@ class L3PackageTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'node'):
             self.validate()
 
-    def strip_to_input(self):
+    def strip_to_input(self) -> Any:
         """The owner's input tree: no job.env, no manifest and no generated requests."""
         (self.root / 'job.env').unlink()
         (self.root / 'manifest.sha256').unlink()
@@ -509,14 +512,14 @@ class L3PackageTests(unittest.TestCase):
             (self.root / 'artifacts' / name).unlink()
         return full, generated
 
-    def test_the_input_tree_has_no_requests_and_they_are_not_hashed_with_it(self):
+    def test_the_input_tree_has_no_requests_and_they_are_not_hashed_with_it(self) -> None:
         self.strip_to_input()
         with self.assertRaisesRegex(ValueError, 'composition'):
             self.validate(immutable=True)
         package = self.validate(immutable=True, without_requests=True)
         self.assertFalse(any(n.startswith('artifacts/request-') for n in package['hashes']))
 
-    def test_requests_from_the_run_directory_give_the_package_of_the_full_tree(self):
+    def test_requests_from_the_run_directory_give_the_package_of_the_full_tree(self) -> None:
         full, generated = self.strip_to_input()
         with tempfile.TemporaryDirectory() as temp:
             for name, data in generated.items():
@@ -525,7 +528,7 @@ class L3PackageTests(unittest.TestCase):
         self.assertEqual(full, package)
         self.assertEqual(tuple(full['hashes']), tuple(package['hashes']))
 
-    def test_a_request_file_in_the_content_directory_is_refused(self):
+    def test_a_request_file_in_the_content_directory_is_refused(self) -> None:
         _, generated = self.strip_to_input()
         with tempfile.TemporaryDirectory() as temp:
             for name, data in generated.items():
@@ -543,7 +546,7 @@ class L3PackageTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'l3-requests-in-content'):
             self.validate(immutable=True, without_requests=True)
 
-    def test_requests_of_the_run_are_compared_with_the_generator(self):
+    def test_requests_of_the_run_are_compared_with_the_generator(self) -> None:
         _, generated = self.strip_to_input()
         with tempfile.TemporaryDirectory() as temp:
             for name, data in generated.items():
@@ -555,13 +558,13 @@ class L3PackageTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'request'):
                 self.validate(immutable=True, requests_directory=temp)
 
-    def test_without_requests_does_not_excuse_a_missing_script(self):
+    def test_without_requests_does_not_excuse_a_missing_script(self) -> None:
         self.strip_to_input()
         (self.root / 'guest/lib.sh').unlink()
         with self.assertRaisesRegex(ValueError, 'composition'):
             self.validate(immutable=True, without_requests=True)
 
-    def test_text_artifacts_have_the_l2_size_limit(self):
+    def test_text_artifacts_have_the_l2_size_limit(self) -> None:
         (self.root / 'artifacts/rosetun-engine.rules').write_bytes(b'x' * (256 * 1024 + 1))
         manifest_l3(self.root)
         with self.assertRaises(ValueError):
@@ -571,7 +574,7 @@ class L3PackageTests(unittest.TestCase):
 class L3MediaTests(unittest.TestCase):
     diagnostic = False
 
-    def setUp(self):
+    def setUp(self) -> None:
         self.fixture = test_l2_media.MediaTests()
         self.addCleanup(self.fixture.doCleanups)
         self.fixture.setUp()
@@ -584,18 +587,18 @@ class L3MediaTests(unittest.TestCase):
         self.run = self.fixture.run
         media.write_requests(self.run, '192.0.2.1', 8388, **({'diagnostic': True} if self.diagnostic else {}))
 
-    def tree(self):
+    def tree(self) -> Any:
         return {p.relative_to(self.root).as_posix(): (p.read_bytes() if p.is_file() else None)
                 for p in self.root.rglob('*')}
 
-    def build(self, **kwargs):
+    def build(self, **kwargs: Any) -> Any:
         options = dict(profile='l3', sing_box_sha256=SING_BOX_SHA)
         options.update(kwargs)
         return media.attach_media(self.run, directory=self.root, checkout=CHECKOUT,
                                   xorriso=self.fixture.plan['config']['executable'],
                                   executor=self.fixture.executor, **options)
 
-    def test_snapshot_label_resources_and_record_carry_the_profile(self):
+    def test_snapshot_label_resources_and_record_carry_the_profile(self) -> None:
         record = self.build()
         snapshot = self.run.directory / 'l2-snapshot'
         found = {p.relative_to(snapshot).as_posix() for p in snapshot.rglob('*') if p.is_file()}
@@ -614,7 +617,7 @@ class L3MediaTests(unittest.TestCase):
         self.assertEqual('l3', plan['l2_media']['package']['profile'])
         media.verify_media(record)
 
-    def test_diagnostic_requests_are_written_by_the_run_and_delivered_as_they_are(self):
+    def test_diagnostic_requests_are_written_by_the_run_and_delivered_as_they_are(self) -> None:
         self.diagnostic = True
         self.setUp()
         record = self.build()
@@ -625,7 +628,7 @@ class L3MediaTests(unittest.TestCase):
             self.assertEqual(data, (self.run.directory / 'l2-package/artifacts' / name).read_bytes())
         media.verify_media(record)
 
-    def test_the_configured_sing_box_hash_is_required(self):
+    def test_the_configured_sing_box_hash_is_required(self) -> None:
         for pinned in (None, '1' * 64):
             with self.subTest(pinned=pinned):
                 with self.assertRaisesRegex(ValueError, 'sing-box'):
@@ -633,21 +636,21 @@ class L3MediaTests(unittest.TestCase):
                 self.assertEqual([], self.fixture.commands[2:])
                 self.setUp()
 
-    def test_a_package_of_the_other_profile_is_refused(self):
+    def test_a_package_of_the_other_profile_is_refused(self) -> None:
         with self.assertRaises(ValueError):
             self.build(profile='l2', sing_box_sha256=None)
 
-    def test_start_accepts_the_l3_resources_and_refuses_a_foreign_profile(self):
+    def test_start_accepts_the_l3_resources_and_refuses_a_foreign_profile(self) -> None:
         from tools.vm.matrix import lifecycle
         class Reached(Exception):
             pass
-        def reached(*args, **kwargs):
+        def reached(*args: Any, **kwargs: Any) -> Any:
             raise Reached()
         self.build()
         with patch.object(lifecycle, '_host'), self.assertRaises(Reached):
             lifecycle.start(self.run, executor=reached)
 
-    def test_start_refuses_a_record_whose_profile_disagrees_with_the_resources(self):
+    def test_start_refuses_a_record_whose_profile_disagrees_with_the_resources(self) -> None:
         from tools.vm.matrix import lifecycle
         self.build()
         path = self.run.directory / 'launch-plan.json'
@@ -657,7 +660,7 @@ class L3MediaTests(unittest.TestCase):
         with patch.object(lifecycle, '_host'), self.assertRaises(lifecycle.LifecycleError):
             lifecycle.start(self.run, executor=lambda *a, **k: self.fail('no image tool before validation'))
 
-    def test_the_owner_content_is_not_changed_and_the_requests_are_run_resources(self):
+    def test_the_owner_content_is_not_changed_and_the_requests_are_run_resources(self) -> None:
         before = self.tree()
         self.build()
         self.assertEqual(before, self.tree())
@@ -667,19 +670,19 @@ class L3MediaTests(unittest.TestCase):
         self.assertEqual(media.request_resources('l3'), media.resources('l3')[:6])
         self.assertEqual((), media.request_resources('l2'))
 
-    def test_a_request_file_in_the_content_directory_is_refused(self):
+    def test_a_request_file_in_the_content_directory_is_refused(self) -> None:
         (self.root / 'artifacts/request-dns-lock.json').write_bytes(
             l3_requests.render_all()['request-dns-lock.json'])
         with self.assertRaisesRegex(ValueError, 'l3-requests-in-content'):
             self.build()
         self.assertEqual([], self.fixture.commands[2:])
 
-    def test_a_request_of_the_run_that_differs_from_the_generator_is_refused(self):
+    def test_a_request_of_the_run_that_differs_from_the_generator_is_refused(self) -> None:
         (self.run.directory / 'l3-requests/request-dns-lock.json').write_bytes(b'{}\n')
         with self.assertRaisesRegex(ValueError, 'request'):
             self.build()
 
-    def test_attaching_without_the_requests_is_refused(self):
+    def test_attaching_without_the_requests_is_refused(self) -> None:
         (self.run.directory / 'l3-requests/request-lan.json').unlink()
         with self.assertRaisesRegex(ValueError, 'l3-requests-missing'):
             self.build()
@@ -687,18 +690,18 @@ class L3MediaTests(unittest.TestCase):
 
 
 class JournalTextTests(unittest.TestCase):
-    def test_everything_but_newlines_and_printable_ascii_becomes_a_question_mark(self):
+    def test_everything_but_newlines_and_printable_ascii_becomes_a_question_mark(self) -> None:
         raw = bytes(range(256))
         cleaned = l2.clean_journal(raw)
         self.assertEqual(256, len(cleaned))
         for byte, kept in zip(raw, cleaned):
             self.assertEqual(byte if byte == 10 or 0x20 <= byte <= 0x7e else ord('?'), kept)
 
-    def test_a_journal_that_fits_is_the_journal(self):
+    def test_a_journal_that_fits_is_the_journal(self) -> None:
         self.assertEqual(b'a\nb\n', l2.bound_journal(b'a\nb\n'))
         self.assertEqual(b'x' * 10, l2.bound_journal(b'x' * 10, 10))
 
-    def test_a_journal_that_does_not_fit_keeps_whole_lines_of_each_end_and_counts_the_bytes_between(self):
+    def test_a_journal_that_does_not_fit_keeps_whole_lines_of_each_end_and_counts_the_bytes_between(self) -> None:
         lines = [b'line %03d\n' % n for n in range(500)]
         raw = b''.join(lines)
         kept = l2.bound_journal(raw, 1000)
@@ -709,7 +712,7 @@ class JournalTextTests(unittest.TestCase):
         self.assertTrue(raw.startswith(before) and raw.endswith(after))
         self.assertTrue(before.endswith(b'\n') and after.startswith(b'line '))
 
-    def test_a_journal_without_a_single_newline_is_cut_without_looping_or_raising(self):
+    def test_a_journal_without_a_single_newline_is_cut_without_looping_or_raising(self) -> None:
         kept = l2.bound_journal(b'x' * 5000, 1000)
         self.assertLessEqual(len(kept), 1000)
         self.assertIn(b'bytes left out]', kept)
@@ -717,7 +720,7 @@ class JournalTextTests(unittest.TestCase):
 
 @controller_only
 class L3ImportTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.fixture = test_jobs.JobsTests()
         self.addCleanup(self.fixture.doCleanups)
         self.fixture.setUp()
@@ -753,7 +756,7 @@ class L3ImportTests(unittest.TestCase):
         self.fixture.files['ready.json'] = json.dumps(dict(
             self.obj.identity, schema='rosetun.l2-import.v1', state='ready')).encode()
 
-    def test_job_env_carries_the_four_l3_fields_in_the_order_of_load_job(self):
+    def test_job_env_carries_the_four_l3_fields_in_the_order_of_load_job(self) -> None:
         env = (self.vm.run.directory / 'l2-package/job.env').read_text().splitlines()
         self.assertEqual(list(L3.env), [line.split('=')[0] for line in env])
         self.assertEqual(['HOST_ADDRESS=192.0.2.1', 'NODE_PORT=8388', 'PROBE_ADDRESS=203.0.113.2',
@@ -761,15 +764,15 @@ class L3ImportTests(unittest.TestCase):
         self.assertEqual('l3', self.obj.identity['profile'])
         self.assertEqual(set(media.content('l3')), set(self.obj.request['hashes']))
 
-    def test_a_lab_marker_in_job_env_comes_last_and_the_helper_in_the_image_agrees(self):
-        def request_with(value):
+    def test_a_lab_marker_in_job_env_comes_last_and_the_helper_in_the_image_agrees(self) -> None:
+        def request_with(value: Any) -> Any:
             request = copy.deepcopy(self.obj.request)
             request['env']['LAB_MARKER_ADDRESS'] = value
             raw = ''.join(k + '=' + v + chr(10) for k, v in request['env'].items()).encode('ascii')
             hashes = dict(request['hashes'], **{'job.env': hashlib.sha256(raw).hexdigest()})
             request['identity']['manifest_sha256'] = hashlib.sha256(media.manifest(hashes, L3.payload)).hexdigest()
             return request, raw
-        def encode(value):
+        def encode(value: Any) -> Any:
             return base64.b64encode(json.dumps(value).encode()).decode()
         request, raw = request_with('203.0.113.2:9100')
         self.assertEqual(14, len(raw.splitlines()))
@@ -782,8 +785,8 @@ class L3ImportTests(unittest.TestCase):
                 helper.request(encode(request_with(value)[0]))
         self.assertNotIn('LAB_MARKER_ADDRESS', self.obj.request['env'])
 
-    def test_a_lab_control_in_job_env_comes_after_the_marker_and_the_helper_in_the_image_agrees(self):
-        def request_with(marker, control):
+    def test_a_lab_control_in_job_env_comes_after_the_marker_and_the_helper_in_the_image_agrees(self) -> None:
+        def request_with(marker: Any, control: Any) -> Any:
             request = copy.deepcopy(self.obj.request)
             for key, value in (('LAB_MARKER_ADDRESS', marker), ('LAB_CONTROL', control)):
                 if value is not None:
@@ -793,7 +796,7 @@ class L3ImportTests(unittest.TestCase):
             request['identity']['manifest_sha256'] = hashlib.sha256(media.manifest(hashes, L3.payload)).hexdigest()
             return request, raw
 
-        def encode(value):
+        def encode(value: Any) -> Any:
             return base64.b64encode(json.dumps(value).encode()).decode()
         request, raw = request_with('203.0.113.2:9100', 'stop-helper')
         self.assertEqual([b'LAB_MARKER_ADDRESS=203.0.113.2:9100', b'LAB_CONTROL=stop-helper'], raw.splitlines()[-2:])
@@ -811,7 +814,7 @@ class L3ImportTests(unittest.TestCase):
             helper.request(encode(reordered))
         self.assertNotIn('LAB_CONTROL', self.obj.request['env'])
 
-    def test_the_importer_writes_the_lab_control_after_the_marker_and_only_with_it(self):
+    def test_the_importer_writes_the_lab_control_after_the_marker_and_only_with_it(self) -> None:
         package = self.vm.run.directory / 'l2-package'
         plain = (package / 'job.env').read_bytes()
         for ids, block in (('c', dict(L3_BLOCK, lab_marker_address='203.0.113.2:9100', lab_control='stop-helper')),
@@ -831,7 +834,7 @@ class L3ImportTests(unittest.TestCase):
             delivery.L2Import(self.vm, guest_run_id=GUEST, import_id='e' * 32, user_a='l2a', user_b='l2b',
                               enabled=True, l3=dict(L3_BLOCK, lab_control='stop-helper'))
 
-    def test_the_importer_writes_the_lab_marker_last_only_when_it_is_given(self):
+    def test_the_importer_writes_the_lab_marker_last_only_when_it_is_given(self) -> None:
         package = self.vm.run.directory / 'l2-package'
         plain = (package / 'job.env').read_bytes()
         del self.vm._l2_import
@@ -848,7 +851,7 @@ class L3ImportTests(unittest.TestCase):
             delivery.L2Import(self.vm, guest_run_id=GUEST, import_id='b' * 32, user_a='l2a', user_b='l2b',
                               enabled=True, l3=dict(L3_BLOCK, lab_marker_address='10.0.0.1:9100'))
 
-    def test_the_l3_block_and_the_media_profile_must_agree(self):
+    def test_the_l3_block_and_the_media_profile_must_agree(self) -> None:
         del self.vm._l2_import
         with self.assertRaisesRegex(ValueError, 'profile'):
             delivery.L2Import(self.vm, guest_run_id=GUEST, import_id='e' * 32, user_a='l2a',
@@ -858,7 +861,7 @@ class L3ImportTests(unittest.TestCase):
             delivery.L2Import(self.vm, guest_run_id=GUEST, import_id='e' * 32, user_a='l2a',
                               user_b='l2b', enabled=True, l3=L3_BLOCK)
 
-    def test_a_job_env_value_outside_documentation_never_reaches_the_guest(self):
+    def test_a_job_env_value_outside_documentation_never_reaches_the_guest(self) -> None:
         del self.vm._l2_import
         for key, value in (('host_address', '10.0.0.1'), ('probe_address', '8.8.8.8'),
                            ('dns_probe_address', '1.1.1.1'), ('node_port', 70000)):
@@ -866,7 +869,7 @@ class L3ImportTests(unittest.TestCase):
                 delivery.L2Import(self.vm, guest_run_id=GUEST, import_id='f' * 32, user_a='l2a',
                                   user_b='l2b', enabled=True, l3=dict(L3_BLOCK, **{key: value}))
 
-    def test_import_job_and_the_expected_7a_result(self):
+    def test_import_job_and_the_expected_7a_result(self) -> None:
         self.assertEqual('ready', self.obj.stage()['state'])
         encoded = base64.b64encode(json.dumps(self.obj.request).encode()).decode()
         identity, hashes, sizes, env, final = helper.request(encoded)
@@ -908,7 +911,7 @@ class L3ImportTests(unittest.TestCase):
         paths = [a['path'] for n, a in self.agent.client.commands if n == 'guest-exec']
         self.assertEqual([delivery.HELPER, l2.LAUNCHER], paths)
 
-    def test_the_helper_journal_is_kept_when_there_is_one_and_never_changes_the_assessment(self):
+    def test_the_helper_journal_is_kept_when_there_is_one_and_never_changes_the_assessment(self) -> None:
         self.obj.stage()
         with patch.object(l2, 'source_identity', return_value=SOURCE):
             job = self.obj.linux_l2_job(checkout=CHECKOUT, enabled=True)
@@ -923,11 +926,11 @@ class L3ImportTests(unittest.TestCase):
         # A guest answers in blocks; the fixture's own peer sends a file whole.
         offset, opened = [0], self.agent.client.responses['guest-file-open']
 
-        def opening():
+        def opening() -> Any:
             offset[0] = 0
             return opened()
 
-        def reading():
+        def reading() -> Any:
             data = self.fixture.current
             count = min(self.agent.client.commands[-1][1]['count'], l2.BLOCK)
             block = data[offset[0]:offset[0] + count]
@@ -936,7 +939,7 @@ class L3ImportTests(unittest.TestCase):
 
         self.agent.client.responses.update({'guest-file-open': opening, 'guest-file-read': reading})
 
-        def collect():
+        def collect() -> Any:
             job.polls = job.calls = self.agent.calls = 0
             return job.collect()
 
@@ -963,7 +966,7 @@ class L3ImportTests(unittest.TestCase):
         self.assertTrue(journal[3]['over_limit'])
         self.assertEqual(4, len(journal))
 
-    def collected_job(self):
+    def collected_job(self) -> Any:
         """A submitted and collected L3 job, with the place of the whole journal reserved beside the others."""
         self.obj.stage()
         with patch.object(l2, 'source_identity', return_value=SOURCE):
@@ -980,15 +983,15 @@ class L3ImportTests(unittest.TestCase):
         job.calls = self.agent.calls = 0
         return job
 
-    def answer(self, text, **changes):
+    def answer(self, text: Any, **changes: Any) -> None:
         status = {'exited': True, 'exitcode': 0, 'out-data': base64.b64encode(text).decode()}
         self.agent.client.responses['guest-exec-status'] = status | changes
 
     @property
-    def whole(self):
+    def whole(self) -> Any:
         return self.vm.run.directory / 'linux-l3' / l2.JOURNAL_FULL
 
-    def test_the_whole_journal_is_one_fixed_command_run_once_cleaned_and_kept_beside_the_others(self):
+    def test_the_whole_journal_is_one_fixed_command_run_once_cleaned_and_kept_beside_the_others(self) -> None:
         job = self.collected_job()
         raw = b'42.000000 host rosetun-helper[1]: connected\n\x1b[31mred\x00\xff\n' * 3
         self.answer(raw)
@@ -1008,7 +1011,7 @@ class L3ImportTests(unittest.TestCase):
         self.assertEqual((True, len(cleaned), hashlib.sha256(cleaned).hexdigest()),
                          (row['complete'], row['size'], row['sha256']))
 
-    def test_a_journal_over_the_limit_keeps_its_first_and_last_lines_and_says_how_much_went(self):
+    def test_a_journal_over_the_limit_keeps_its_first_and_last_lines_and_says_how_much_went(self) -> None:
         job = self.collected_job()
         lines = [b'%d.000000 host helper: line %d\n' % (n, n) for n in range(60000)]
         raw = b''.join(lines)
@@ -1024,7 +1027,7 @@ class L3ImportTests(unittest.TestCase):
         self.assertTrue(raw.startswith(before) and raw.endswith(after))
         self.assertTrue(before.endswith(b'\n') and after.endswith(lines[-1]))
 
-    def test_a_command_that_fails_or_an_answer_that_is_wrong_keeps_nothing_and_raises(self):
+    def test_a_command_that_fails_or_an_answer_that_is_wrong_keeps_nothing_and_raises(self) -> None:
         done = {'exited': True, 'exitcode': 0, 'out-data': 'eAo='}
         wrong = {'exit': dict(done, exitcode=1), 'no-exit-code': {'exited': True, 'out-data': 'eAo='},
                  'not-base64': dict(done, **{'out-data': '!!!'}), 'not-text': dict(done, **{'out-data': 5}),
@@ -1039,7 +1042,7 @@ class L3ImportTests(unittest.TestCase):
                     job.full_journal()
                 self.assertEqual(b'', self.whole.read_bytes())
 
-    def test_a_pid_that_is_not_one_poisons_the_session_and_a_command_that_never_ends_times_out(self):
+    def test_a_pid_that_is_not_one_poisons_the_session_and_a_command_that_never_ends_times_out(self) -> None:
         job = self.collected_job()
         self.agent.client.responses['guest-exec'] = {'pid': 'one'}
         with self.assertRaisesRegex(JobError, 'invalid-journal-pid'):
@@ -1047,7 +1050,7 @@ class L3ImportTests(unittest.TestCase):
         self.assertFalse(self.vm.qga.valid)
         self.assertEqual(b'', self.whole.read_bytes())
 
-    def test_the_reply_that_carries_the_output_may_take_longer_than_an_ordinary_call(self):
+    def test_the_reply_that_carries_the_output_may_take_longer_than_an_ordinary_call(self) -> None:
         job = self.collected_job()
         self.answer(b'x\n')
         with patch.object(self.vm.qga, '_rpc', wraps=self.vm.qga._rpc) as calls:
@@ -1055,7 +1058,7 @@ class L3ImportTests(unittest.TestCase):
         seconds = {call.args[0]: call.args[1] for call in calls.call_args_list}
         self.assertEqual((l2.JOURNAL_FULL_REPLY_SECONDS, 5), (seconds['guest-exec-status'], seconds['guest-exec']))
 
-    def test_a_command_that_never_exits_is_asked_about_a_bounded_number_of_times(self):
+    def test_a_command_that_never_exits_is_asked_about_a_bounded_number_of_times(self) -> None:
         job = self.collected_job()
         self.agent.client.responses['guest-exec-status'] = {'exited': False}
         with patch.object(l2.time, 'sleep') as sleeping, patch.object(l2, 'JOURNAL_FULL_POLLS', 3):
@@ -1064,7 +1067,7 @@ class L3ImportTests(unittest.TestCase):
         self.assertEqual(3, sleeping.call_count)
         self.assertEqual(3, sum(name == 'guest-exec-status' for name, _ in self.agent.client.commands[-6:]))
 
-    def test_the_whole_journal_may_be_asked_for_after_the_deadline_of_the_job_and_nothing_else_may(self):
+    def test_the_whole_journal_may_be_asked_for_after_the_deadline_of_the_job_and_nothing_else_may(self) -> None:
         job = self.collected_job()
         job.deadline = l2.time.monotonic() - 100
         with self.assertRaisesRegex(JobError, 'job-deadline'):
@@ -1075,7 +1078,7 @@ class L3ImportTests(unittest.TestCase):
         with self.assertRaisesRegex(JobError, 'job-deadline'):
             job._begin()
 
-    def test_the_whole_journal_never_changes_what_was_collected(self):
+    def test_the_whole_journal_never_changes_what_was_collected(self) -> None:
         job = self.collected_job()
         assessment, verification = job.assessment, job.verification
         self.agent.client.responses['guest-exec-status'] = dict(exited=True, exitcode=2)
@@ -1083,19 +1086,19 @@ class L3ImportTests(unittest.TestCase):
             job.full_journal()
         self.assertEqual((assessment, verification), (job.assessment, job.verification))
 
-    def test_only_the_l3_stage_reserves_a_place_for_the_journal(self):
+    def test_only_the_l3_stage_reserves_a_place_for_the_journal(self) -> None:
         self.assertEqual(l2.EVIDENCE_FILES, l2.evidence_files('l2'))
         self.assertEqual(l2.EVIDENCE_FILES + tuple(f'{i}/helper-journal.txt' for i in range(1, l2.POLLS + 1)),
                          l2.evidence_files('l3'))
         self.assertEqual(256 * 1024, l2.JOURNAL_LIMIT)
 
-    def test_the_importer_installs_l3_content_and_names_the_profile_in_the_receipt(self):
+    def test_the_importer_installs_l3_content_and_names_the_profile_in_the_receipt(self) -> None:
         class Adapter:
-            def find(inner): return Path('/unused'), 2048
-            def verify(inner, *args): pass
-            def mount(inner, device, target): shutil.copytree(self.root, target, dirs_exist_ok=True)
-            def unmount(inner, target): pass
-        def publish(source, target):
+            def find(inner: Any) -> Any: return Path('/unused'), 2048
+            def verify(inner: Any, *args: Any) -> None: pass
+            def mount(inner: Any, device: Any, target: Any) -> None: shutil.copytree(self.root, target, dirs_exist_ok=True)
+            def unmount(inner: Any, target: Any) -> None: pass
+        def publish(source: Any, target: Any) -> None:
             source.rename(target)
         import os
         with tempfile.TemporaryDirectory() as temp, patch.object(helper, 'ROOT', Path(temp)), \
@@ -1116,15 +1119,15 @@ class L3ImportTests(unittest.TestCase):
             self.assertEqual('l3', receipt['profile'])
             self.assertEqual(dict(self.obj.identity, schema='rosetun.l2-import.v1', state='ready'), receipt)
 
-    def test_the_importer_refuses_an_l2_tree_for_an_l3_request_and_the_reverse(self):
+    def test_the_importer_refuses_an_l2_tree_for_an_l3_request_and_the_reverse(self) -> None:
         import os
         class Adapter:
-            def find(inner): return Path('/unused'), 2048
-            def verify(inner, *args): pass
-            def mount(inner, device, target):
+            def find(inner: Any) -> Any: return Path('/unused'), 2048
+            def verify(inner: Any, *args: Any) -> None: pass
+            def mount(inner: Any, device: Any, target: Any) -> None:
                 shutil.copytree(self.root, target, dirs_exist_ok=True)
                 (target / 'guest/run-l2.sh').write_bytes(b'extra')
-            def unmount(inner, target): pass
+            def unmount(inner: Any, target: Any) -> None: pass
         with tempfile.TemporaryDirectory() as temp, patch.object(helper, 'ROOT', Path(temp)), \
                 patch.object(helper, 'sync_dir'), patch.object(helper, 'trusted'), patch.object(os, 'fsync'), \
                 patch.object(os, 'chown', create=True), patch.object(os, 'fchown', create=True), \
@@ -1138,9 +1141,9 @@ class L3ImportTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             helper.composition(self.root, helper.PROFILES['l2']['content'])
 
-    def test_the_helper_checks_its_own_copy_of_the_rules(self):
+    def test_the_helper_checks_its_own_copy_of_the_rules(self) -> None:
         request = copy.deepcopy(self.obj.request)
-        def encode(value):
+        def encode(value: Any) -> Any:
             return base64.b64encode(json.dumps(value).encode()).decode()
         helper.request(encode(request))
         bad = copy.deepcopy(request)
@@ -1174,7 +1177,7 @@ class L3ImportTests(unittest.TestCase):
 class ProxyDeliveryTests(unittest.TestCase):
     """The Proxy profile: its package, its job.env with the lab's keys, and the importer in the image."""
 
-    def setUp(self):
+    def setUp(self) -> None:
         self.fixture = test_jobs.JobsTests()
         self.addCleanup(self.fixture.doCleanups)
         self.fixture.setUp()
@@ -1208,11 +1211,11 @@ class ProxyDeliveryTests(unittest.TestCase):
         for name in names:
             (self.vm.run.directory / 'l2-package' / name).write_bytes((self.root / name).read_bytes())
 
-    def importer(self, ids='d', **block):
+    def importer(self, ids: Any = 'd', **block: Any) -> Any:
         return delivery.L2Import(self.vm, guest_run_id=GUEST, import_id=ids * 32, user_a='l2a', user_b='l2b',
                                  enabled=True, l3=dict(L3_BLOCK, **block))
 
-    def test_the_package_carries_the_proxy_catalog_profile_and_engine(self):
+    def test_the_package_carries_the_proxy_catalog_profile_and_engine(self) -> None:
         self.assertEqual('proxy', self.full['profile'])
         self.assertEqual(47, len(self.full['catalog']))
         self.assertEqual(20, sum(row['group'] == 'two-hop' for row in self.full['catalog']))
@@ -1220,19 +1223,19 @@ class ProxyDeliveryTests(unittest.TestCase):
         self.assertEqual(list(L3.env), list(self.full['env']))
         self.assertEqual(SING_BOX_SHA, self.full['hashes']['artifacts/sing-box'])
 
-    def test_an_l3_package_is_not_a_proxy_package_and_the_reverse(self):
+    def test_an_l3_package_is_not_a_proxy_package_and_the_reverse(self) -> None:
         with patch.object(l2, 'source_identity', return_value=SOURCE), self.assertRaises(ValueError):
             l2.validate_package(self.root, checkout=CHECKOUT, immutable=True, profile='l3',
                                 sing_box_sha256=SING_BOX_SHA)
 
-    def test_requests_of_the_proxy_job_must_be_the_generator_output(self):
+    def test_requests_of_the_proxy_job_must_be_the_generator_output(self) -> None:
         path = self.root / 'artifacts/request-proxy-share.json'
         path.write_bytes(l3_requests.render_proxy()['request-proxy.json'])
         with patch.object(l2, 'source_identity', return_value=SOURCE), self.assertRaises(ValueError):
             l2.validate_package(self.root, checkout=CHECKOUT, immutable=True, profile='proxy',
                                 sing_box_sha256=SING_BOX_SHA)
 
-    def test_job_env_takes_the_lab_marker_and_the_control_last_and_the_helper_in_the_image_agrees(self):
+    def test_job_env_takes_the_lab_marker_and_the_control_last_and_the_helper_in_the_image_agrees(self) -> None:
         plain = self.importer('a')
         package = self.vm.run.directory / 'l2-package'
         self.assertEqual('proxy', plain.identity['profile'])
@@ -1260,23 +1263,23 @@ class ProxyDeliveryTests(unittest.TestCase):
                 l2.validate_env(plain_raw + b'LAB_MARKER_ADDRESS=' + value.encode() + b'\n', 'proxy')
         l2.validate_env(plain_raw + b'LAB_MARKER_ADDRESS=203.0.113.2:9100\n', 'proxy')
 
-    def test_the_block_of_the_real_service_must_accompany_a_proxy_media(self):
+    def test_the_block_of_the_real_service_must_accompany_a_proxy_media(self) -> None:
         with self.assertRaisesRegex(ValueError, 'profile'):
             delivery.L2Import(self.vm, guest_run_id=GUEST, import_id='e' * 32, user_a='l2a',
                               user_b='l2b', enabled=True)
 
-    def test_the_importer_installs_the_proxy_content_with_an_executable_desktop_module(self):
+    def test_the_importer_installs_the_proxy_content_with_an_executable_desktop_module(self) -> None:
         obj = self.importer()
         self.fixture.files['ready.json'] = json.dumps(dict(
             obj.identity, schema='rosetun.l2-import.v1', state='ready')).encode()
 
         class Adapter:
-            def find(inner): return Path('/unused'), 2048
-            def verify(inner, *args): pass
-            def mount(inner, device, target): shutil.copytree(self.root, target, dirs_exist_ok=True)
-            def unmount(inner, target): pass
+            def find(inner: Any) -> Any: return Path('/unused'), 2048
+            def verify(inner: Any, *args: Any) -> None: pass
+            def mount(inner: Any, device: Any, target: Any) -> None: shutil.copytree(self.root, target, dirs_exist_ok=True)
+            def unmount(inner: Any, target: Any) -> None: pass
 
-        def publish(source, target):
+        def publish(source: Any, target: Any) -> None:
             source.rename(target)
         import os
         with tempfile.TemporaryDirectory() as temp, patch.object(helper, 'ROOT', Path(temp)), \
@@ -1298,7 +1301,7 @@ class ProxyDeliveryTests(unittest.TestCase):
 class L5DeliveryTests(unittest.TestCase):
     """The L5 profile: two packages instead of programs, no engine hash, the lab's keys and the importer in the image."""
 
-    def setUp(self):
+    def setUp(self) -> None:
         self.fixture = test_jobs.JobsTests()
         self.addCleanup(self.fixture.doCleanups)
         self.fixture.setUp()
@@ -1329,23 +1332,23 @@ class L5DeliveryTests(unittest.TestCase):
         for name in names:
             (self.vm.run.directory / 'l2-package' / name).write_bytes((self.root / name).read_bytes())
 
-    def immutable(self, **options):
+    def immutable(self, **options: Any) -> Any:
         with patch.object(l2, 'source_identity', return_value=SOURCE):
             return l2.validate_package(self.root, checkout=CHECKOUT, immutable=True, profile='l5', **options)
 
-    def attest(self, name, data):
+    def attest(self, name: Any, data: Any) -> None:
         (self.root / 'artifacts' / name).write_bytes(data)
         path = self.root / 'artifacts/provenance.json'
         provenance = json.loads(path.read_bytes())
         provenance['artifacts'][name] = dict(sha256=hashlib.sha256(data).hexdigest())
         path.write_text(json.dumps(provenance), encoding='ascii')
 
-    def importer(self, ids='d', **block):
+    def importer(self, ids: Any = 'd', **block: Any) -> Any:
         # The L5 block names no engine hash: the packages bring their engines.
         return delivery.L2Import(self.vm, guest_run_id=GUEST, import_id=ids * 32, user_a='l2a', user_b='l2b',
                                  enabled=True, l3=dict(l2.L3_DEFAULTS, **block))
 
-    def test_the_package_carries_the_l5_catalog_profile_and_both_packages(self):
+    def test_the_package_carries_the_l5_catalog_profile_and_both_packages(self) -> None:
         self.assertEqual('l5', self.full['profile'])
         self.assertEqual(17, len(self.full['catalog']))
         self.assertEqual(set(L5.files), set(self.full['hashes']))
@@ -1355,22 +1358,22 @@ class L5DeliveryTests(unittest.TestCase):
             self.assertEqual(hashlib.sha256(DEB + name.encode()).hexdigest(),
                              self.full['hashes']['artifacts/' + name])
 
-    def test_an_engine_hash_is_refused_for_the_packages_bring_their_own(self):
+    def test_an_engine_hash_is_refused_for_the_packages_bring_their_own(self) -> None:
         with self.assertRaisesRegex(ValueError, 'l3-sing-box-sha256-unused'):
             self.immutable(sing_box_sha256=SING_BOX_SHA)
 
-    def test_a_package_without_the_magic_of_an_ar_archive_is_refused(self):
+    def test_a_package_without_the_magic_of_an_ar_archive_is_refused(self) -> None:
         for data in (ELF + b'not a package', b'!<arch> no newline', bytes(64)):
             self.attest('rosetun-new.deb', data)
             with self.assertRaisesRegex(ValueError, 'l2-artifact-not-a-debian-package'):
                 self.immutable()
 
-    def test_each_package_must_match_its_provenance(self):
+    def test_each_package_must_match_its_provenance(self) -> None:
         (self.root / 'artifacts/rosetun-old.deb').write_bytes(DEB + b'another build')
         with self.assertRaisesRegex(ValueError, 'l2-provenance-artifact-hash'):
             self.immutable()
 
-    def test_a_package_has_a_bound_of_its_own(self):
+    def test_a_package_has_a_bound_of_its_own(self) -> None:
         size = (self.root / 'artifacts/rosetun-old.deb').stat().st_size
         self.assertEqual(128 * 1024 * 1024, L5.limit('artifacts/rosetun-old.deb'))
         with patch.object(l2, 'PACKAGE_LIMIT', size - 1), self.assertRaisesRegex(ValueError, 'l2-package-file-size'):
@@ -1378,7 +1381,7 @@ class L5DeliveryTests(unittest.TestCase):
         with patch.object(l2, 'PACKAGE_LIMIT', size):
             self.assertEqual(self.package, self.immutable())
 
-    def test_the_package_of_another_profile_is_not_an_l5_package_and_the_reverse(self):
+    def test_the_package_of_another_profile_is_not_an_l5_package_and_the_reverse(self) -> None:
         with patch.object(l2, 'source_identity', return_value=SOURCE), self.assertRaises(ValueError):
             l2.validate_package(self.root, checkout=CHECKOUT, immutable=True, profile='l3',
                                 sing_box_sha256=SING_BOX_SHA)
@@ -1387,12 +1390,12 @@ class L5DeliveryTests(unittest.TestCase):
             with patch.object(l2, 'source_identity', return_value=SOURCE), self.assertRaises(ValueError):
                 l2.validate_package(Path(temp), checkout=CHECKOUT, profile='l5')
 
-    def test_requests_of_the_l5_job_are_the_l3_files_of_the_same_names(self):
+    def test_requests_of_the_l5_job_are_the_l3_files_of_the_same_names(self) -> None:
         (self.root / 'artifacts/request-lan.json').write_bytes(l3_requests.render_all()['request-lan-private.json'])
         with self.assertRaises(ValueError):
             self.immutable()
 
-    def test_job_env_takes_the_lab_marker_and_the_control_last_and_the_helper_in_the_image_agrees(self):
+    def test_job_env_takes_the_lab_marker_and_the_control_last_and_the_helper_in_the_image_agrees(self) -> None:
         plain = self.importer('a')
         package = self.vm.run.directory / 'l2-package'
         self.assertEqual('l5', plain.identity['profile'])
@@ -1414,32 +1417,32 @@ class L5DeliveryTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 l2.validate_env(plain_raw + b'LAB_MARKER_ADDRESS=' + value.encode() + b'\n', 'l5')
 
-    def test_the_helper_in_the_image_bounds_a_package_by_its_own_limit(self):
+    def test_the_helper_in_the_image_bounds_a_package_by_its_own_limit(self) -> None:
         request = copy.deepcopy(self.importer().request)
         request['sizes']['artifacts/rosetun-new.deb'] = helper.PACKAGE_LIMIT + 1
         with self.assertRaises(ValueError):
             helper.request(base64.b64encode(json.dumps(request).encode()).decode())
 
-    def test_the_block_of_the_real_service_must_accompany_an_l5_media(self):
+    def test_the_block_of_the_real_service_must_accompany_an_l5_media(self) -> None:
         with self.assertRaisesRegex(ValueError, 'profile'):
             delivery.L2Import(self.vm, guest_run_id=GUEST, import_id='e' * 32, user_a='l2a',
                               user_b='l2b', enabled=True)
 
-    def install(self, request, root, listing=None):
+    def install(self, request: Any, root: Any, listing: Any = None) -> Any:
         """Run the importer of the image on `request` with the content tree `root`; the installed directory."""
         listing = self.listing if listing is None else listing
 
         class Adapter:
-            def find(inner): return Path('/unused'), 2048
-            def verify(inner, *args): pass
+            def find(inner: Any) -> Any: return Path('/unused'), 2048
+            def verify(inner: Any, *args: Any) -> None: pass
 
-            def mount(inner, device, target):
+            def mount(inner: Any, device: Any, target: Any) -> None:
                 shutil.copytree(root, target, dirs_exist_ok=True)
                 (Path(target) / 'content.sha256').write_bytes(listing)
 
-            def unmount(inner, target): pass
+            def unmount(inner: Any, target: Any) -> None: pass
 
-        def publish(source, target):
+        def publish(source: Any, target: Any) -> None:
             source.rename(target)
         import os
         temp = tempfile.TemporaryDirectory()
@@ -1455,7 +1458,7 @@ class L5DeliveryTests(unittest.TestCase):
             helper.import_media(i, hashes, sizes, env, final, Adapter())
         return Path(temp.name) / GUEST
 
-    def test_the_importer_installs_the_l5_content_and_the_packages_are_not_executable(self):
+    def test_the_importer_installs_the_l5_content_and_the_packages_are_not_executable(self) -> None:
         installed = self.install(self.importer().request, self.root)
         found = {p.relative_to(installed).as_posix() for p in installed.rglob('*') if p.is_file()}
         self.assertEqual(set(L5.files), found)
@@ -1463,12 +1466,12 @@ class L5DeliveryTests(unittest.TestCase):
             self.assertEqual(DEB + name.encode(), (installed / 'artifacts' / name).read_bytes())
             self.assertNotIn(name, helper.EXECUTABLE)
 
-    def test_the_importer_refuses_a_package_without_the_magic_even_when_its_hash_is_the_requested_one(self):
+    def test_the_importer_refuses_a_package_without_the_magic_even_when_its_hash_is_the_requested_one(self) -> None:
         base = self.importer().request
         env = (self.vm.run.directory / 'l2-package/job.env').read_bytes()
         names = tuple(helper.PROFILES['l5']['content'])
 
-        def attempt(data):
+        def attempt(data: Any) -> Any:
             """The request and the media for an old package with these bytes, consistent in every hash."""
             request = copy.deepcopy(base)
             (Path(temp) / 'artifacts/rosetun-old.deb').write_bytes(data)

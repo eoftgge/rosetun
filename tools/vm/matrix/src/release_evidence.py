@@ -84,7 +84,7 @@ def _is_macos_matrix(summary: dict[str, Any]) -> bool:
             and summary.get('schema') == MACOS_MATRIX_SCHEMAS[suite])
 
 
-def _suite_case(summary):
+def _suite_case(summary: dict[str, Any]) -> str | None:
     if not _is_windows_matrix(summary):
         return None
     execution = summary.get('execution')
@@ -99,13 +99,13 @@ def _suite_case(summary):
     return case
 
 
-def _set_key(summary):
+def _set_key(summary: dict[str, Any]) -> str:
     suite = summary['suite']
     case = _suite_case(summary)
     return f'{suite}-{case}' if case is not None else suite
 
 
-def _read(directory, relative):
+def _read(directory: Path, relative: str) -> bytes:
     path = resource_path(directory, relative)
     _regular_file(path)
     if path.stat().st_size > MAX_FILE_BYTES:
@@ -113,7 +113,7 @@ def _read(directory, relative):
     return path.read_bytes()
 
 
-def _reports(directory):
+def _reports(directory: Path) -> list[str]:
     """Every report.json one or two levels below a suite directory of the run."""
     found = []
     for top in sorted(os.listdir(directory)):
@@ -128,7 +128,7 @@ def _reports(directory):
     return found
 
 
-def _lab_evidence(lab):
+def _lab_evidence(lab: Any) -> dict[str, Any]:
     if type(lab) is not dict:
         return {}
     qualification = lab.get('qualification')
@@ -138,7 +138,7 @@ def _lab_evidence(lab):
     return evidence if type(evidence) is dict else {}
 
 
-def _pcap(directory, evidence):
+def _pcap(directory: Path, evidence: dict[str, Any]) -> dict[str, Any]:
     """Size and hash of the capture as the summary recorded them, checked against the file when it is there."""
     recorded = {'bytes': evidence.get('pcap_bytes'), 'sha256': evidence.get('pcap_sha256')}
     if recorded['sha256'] is None:
@@ -158,15 +158,15 @@ def _pcap(directory, evidence):
 class _Run:
     """What one run of the pack is: its directories and the files taken from each."""
 
-    def __init__(self, token, directories):
+    def __init__(self, token: str, directories: list[str]) -> None:
         self.token = token
         self.directories = directories
-        self.files = {}
-        self.summary = None
-        self.pcap = None
+        self.files: dict[str, bytes] = {}
+        self.summary: dict[str, Any] = {}
+        self.pcap: dict[str, Any] | None = None
 
 
-def _expand(state, token, *, include_archive=False):
+def _expand(state: Path, token: str, *, include_archive: bool = False) -> tuple[Path, list[str]]:
     """A run as `runs` lists it, or the base identifier of a lab run with its -lab and -test directories."""
     _identifier(token)
     roots = [state / 'runs']
@@ -191,7 +191,7 @@ def _expand(state, token, *, include_archive=False):
     return found[0]
 
 
-def _collect(state, tokens, *, include_archive=False):
+def _collect(state: Path, tokens: Iterable[str], *, include_archive: bool = False) -> list[_Run]:
     runs_root = state / 'runs'
     _no_links(runs_root)
     runs, seen = [], set()
@@ -225,15 +225,15 @@ def _collect(state, tokens, *, include_archive=False):
     return runs
 
 
-def _primary(run):
+def _primary(run: _Run) -> str:
     return next((name for name in run.directories if name.endswith('-test')), run.directories[0])
 
 
-def _capturing(run):
+def _capturing(run: _Run) -> str:
     return next((name for name in run.directories if name.endswith('-lab')), _primary(run))
 
 
-def _summary(run):
+def _summary(run: _Run) -> dict[str, Any]:
     raws = {name: run.files['runs/' + name + '/execution-summary.json'] for name in run.directories}
     if len({_sha256(raw) for raw in raws.values()}) != 1:
         raise EvidenceRefused('summaries-differ', run.token)
@@ -243,7 +243,7 @@ def _summary(run):
     return summary
 
 
-def _gate(run):
+def _gate(run: _Run) -> None:
     summary = run.summary
     source = summary.get('preflight', {}).get('controller_source')
     if type(source) is not dict or type(source.get('source_sha')) is not str or not SHA.fullmatch(source['source_sha']):
@@ -266,7 +266,7 @@ def _gate(run):
         raise EvidenceRefused(error.reason, run.token) from None
 
 
-def _images(summary):
+def _images(summary: dict[str, Any]) -> dict[str, dict[str, Any]]:
     configuration = summary.get('configuration', {})
     preflight = summary.get('preflight', {})
     execution = summary.get('execution', {})
@@ -284,12 +284,12 @@ def _images(summary):
     return found
 
 
-def _ends(raw):
+def _ends(raw: bytes) -> tuple[Any, Any]:
     rows = [json.loads(line) for line in raw.splitlines() if line.strip()]
     return (rows[0].get('utc'), rows[-1].get('utc')) if rows else (None, None)
 
 
-def _results(summary):
+def _results(summary: dict[str, Any]) -> dict[str, str]:
     scenarios = summary.get('legacy', {}).get('scenarios')
     if scenarios:
         return {row['id']: row['result'] for row in scenarios}
@@ -305,7 +305,7 @@ def _results(summary):
     return {}
 
 
-def _outcome(summary):
+def _outcome(summary: dict[str, Any]) -> Any:
     if summary.get('outcome') is not None:
         return summary.get('outcome')
     if not _is_windows_matrix(summary):
@@ -320,7 +320,7 @@ def _outcome(summary):
     return 'unverified'
 
 
-def _window_verdicts(summary):
+def _window_verdicts(summary: dict[str, Any]) -> dict[str, Any] | None:
     if not _is_windows_matrix(summary):
         return None
     execution = summary.get('execution')
@@ -334,16 +334,18 @@ def _window_verdicts(summary):
     }
 
 
-def _windows_as_expected(summary):
+def _windows_as_expected(summary: dict[str, Any]) -> bool | None:
     if _is_macos_matrix(summary):
         return summary.get('exit_code') == 0
-    lab = summary.get('lab') if type(summary.get('lab')) is dict else {}
+    lab = summary.get('lab') if isinstance(summary.get('lab'), dict) else {}
+    assert isinstance(lab, dict)
     counts = lab.get('window_counts')
     if counts is not None:
         return all(row.get('as_expected') is True for row in counts)
     if not _is_windows_matrix(summary):
         return None
-    observer = lab.get('observer') if type(lab.get('observer')) is dict else {}
+    observer = lab.get('observer') if isinstance(lab.get('observer'), dict) else {}
+    assert isinstance(observer, dict)
     if lab.get('missing_labels') or lab.get('extra_windows') or observer.get('reasons'):
         return False
     execution = summary.get('execution')
@@ -359,14 +361,15 @@ def _windows_as_expected(summary):
     return all(row.get('verdict') in ('NONE', 'EXPECTED') for row in judged)
 
 
-def _record(run):
+def _record(run: _Run) -> dict[str, Any]:
     summary, source = run.summary, run.summary['preflight']['controller_source']
     started, finished = _ends(run.files['runs/' + _primary(run) + '/lifecycle.jsonl'])
     results = _results(summary)
     is_win = _is_windows_matrix(summary)
     group = summary.get('group', {}) if type(summary.get('group')) is dict else {}
     execution = summary.get('execution', {}) if type(summary.get('execution')) is dict else {}
-    lab = summary.get('lab') if type(summary.get('lab')) is dict else {}
+    lab = summary.get('lab') if isinstance(summary.get('lab'), dict) else {}
+    assert isinstance(lab, dict)
     windows = lab.get('windows')
     exec_windows = execution.get('windows') if is_win and type(execution.get('windows')) is dict else None
     window_count = len(exec_windows) if exec_windows is not None else (len(windows) if windows is not None else None)
@@ -395,11 +398,11 @@ def _record(run):
     return record
 
 
-def _cell(value):
+def _cell(value: Any) -> str:
     return '-' if value is None else re.sub(r'[\t\r\n]+', ' ', str(value))
 
 
-def _windows_crosscheck(summary):
+def _windows_crosscheck(summary: dict[str, Any]) -> dict[str, dict[str, Any]]:
     execution = summary.get('execution')
     findings = execution.get('findings') if type(execution) is dict else None
     if type(findings) is not list:
@@ -416,19 +419,25 @@ def _windows_crosscheck(summary):
 def parity_table(runs: Sequence[Any]) -> bytes:
     """Summary table of one suite: results, cross-checks, window verdicts per run, and drift notes."""
     count = len(runs)
-    required, order = {}, []
+    required: dict[str, str] = {}
+    order: list[str] = []
     for run in runs:
         summary = run.summary
-        execution = summary.get('execution') if type(summary.get('execution')) is dict else {}
-        assessment = execution.get('assessment') if type(execution.get('assessment')) is dict else {}
-        rows = assessment.get('rows') if type(assessment.get('rows')) is list else []
+        raw_execution = summary.get('execution')
+        execution: dict[str, Any] = raw_execution if isinstance(raw_execution, dict) else {}
+        raw_assessment = execution.get('assessment')
+        assessment: dict[str, Any] = raw_assessment if isinstance(raw_assessment, dict) else {}
+        raw_rows = assessment.get('rows')
+        rows: list[Any] = raw_rows if isinstance(raw_rows, list) else []
         if rows:
             for row in rows:
                 required.setdefault(row['id'], 'yes' if row.get('required') else 'no')
                 order.append(row['id'])
         elif _is_windows_matrix(summary):
-            preflight = summary.get('preflight') if type(summary.get('preflight')) is dict else {}
-            planned = preflight.get('checks') if type(preflight.get('checks')) is list else []
+            raw_preflight = summary.get('preflight')
+            preflight: dict[str, Any] = raw_preflight if isinstance(raw_preflight, dict) else {}
+            raw_planned = preflight.get('checks')
+            planned: list[Any] = raw_planned if isinstance(raw_planned, list) else []
             for check_id in planned:
                 if type(check_id) is str:
                     required.setdefault(check_id, 'yes')
@@ -452,7 +461,7 @@ def parity_table(runs: Sequence[Any]) -> bytes:
     for scenario in order:
         found = [result.get(scenario, '-') for result in results]
         agreement = [check.get(scenario, {}).get('agreement', '-') for check in checks]
-        labels = sorted({check.get(scenario, {}).get('window') for check in checks} - {None})
+        labels = sorted({label for check in checks if isinstance(label := check.get(scenario, {}).get('window'), str)})
         verdicts = [check.get(scenario, {}).get('window_verdict') or '-' for check in checks]
         note = []
         for what, values in (('result', found), ('crosscheck', agreement), ('window verdict', verdicts)):
@@ -491,7 +500,7 @@ def build_pack(
     if state.resolve() in (resolved, *resolved.parents):
         raise EvidenceRefused('out-inside-state')
     runs = _collect(state, run_tokens, include_archive=include_archive)
-    by_suite = {}
+    by_suite: dict[str, list[_Run]] = {}
     for run in runs:
         by_suite.setdefault(_set_key(run.summary), []).append(run)
     records = {run.token: _record(run) for run in runs}
@@ -538,7 +547,7 @@ def build_pack(
             'release_gate': False, 'security_invariants': 'UNVERIFIED', 'owner_signature': None}
 
 
-def _parity_run(record):
+def _parity_run(record: dict[str, Any]) -> dict[str, Any]:
     row = {key: record[key] for key in ('commit', 'source_dirty', 'images', 'directories', 'exit_code', 'summary_sha256',
                                         'pcap', 'started_utc', 'finished_utc', 'windows',
                                         'window_counts_all_as_expected')} | {'run_id': record['run'],
@@ -550,7 +559,7 @@ def _parity_run(record):
     return row
 
 
-def _write(out, files):
+def _write(out: Path, files: dict[str, bytes]) -> None:
     """Create `out` whole or not at all: the files go to a sibling that is renamed last."""
     staging = out.with_name(out.name + '.partial')
     staging.mkdir()

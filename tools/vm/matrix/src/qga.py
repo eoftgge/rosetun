@@ -9,15 +9,19 @@ a command writes its answer to the raw standard streams as UTF-8 bytes; and a pr
 status, with the output of each stream bounded.
 """
 
+from __future__ import annotations
+
 import asyncio
 import base64
+from collections.abc import Callable, Coroutine
+from importlib.metadata import version
 import json
 import math
 import re
 import secrets
 import time
+from typing import Any
 import uuid
-from importlib.metadata import version
 
 from . import windows_guest
 from .qmp_adapter import ByteRelay
@@ -49,7 +53,7 @@ class QgaError(ValueError):
     """An error of the session. `cause` is the class and the plain text of the exception that ended an exchange,
     in the fixed alphabet of the summaries (see `cause_of`), or None."""
 
-    def __init__(self, reason, cause=None):
+    def __init__(self, reason: str, cause: str | None = None) -> None:
         super().__init__(reason)
         self.cause = cause
 
@@ -63,7 +67,7 @@ _PLAIN_TEXT = (OSError, EOFError, asyncio.TimeoutError, asyncio.CancelledError, 
                asyncio.LimitOverrunError)
 
 
-def cause_of(error):
+def cause_of(error: BaseException) -> str:
     """The class and, where it is the system's own, the text of an exception, as one fixed-alphabet code.
 
     The record of a failed exchange keeps what ended it (a timeout, a closed stream, a refusal of the library),
@@ -85,45 +89,49 @@ def cause_of(error):
 class ExecResult:
     """What a program run through the agent returned: its exit code and the bytes of its two streams."""
 
-    def __init__(self, exitcode, stdout, stderr):
+    def __init__(self, exitcode: int, stdout: bytes, stderr: bytes) -> None:
         self.exitcode, self.stdout, self.stderr = exitcode, stdout, stderr
 
 
-def _timeout(value):
+def _timeout(value: Any) -> float:
     if type(value) not in (int, float) or not math.isfinite(value) or not 0 < value <= 60:
         raise QgaError('invalid-qga-timeout')
     return value
 
 
 class Qga:
-    def __init__(self, stream, *, client_factory=None, relay_factory=ByteRelay, sync_id=None, line_limit=LINE_LIMIT,
-                 on_call=None, guest_os='linux'):
+    def __init__(self, stream: Any, *, client_factory: Callable[..., Any] | None = None,
+                 relay_factory: Callable[..., Any] = ByteRelay, sync_id: int | None = None,
+                 line_limit: int = LINE_LIMIT, on_call: Callable[[], Any] | None = None,
+                 guest_os: str = 'linux') -> None:
         if line_limit not in (LINE_LIMIT, DIAGNOSTIC_LINE_LIMIT):
             raise QgaError('invalid-qga-line-limit')
         if guest_os not in GUEST_SYSTEMS:
             raise QgaError('invalid-qga-guest-os')
         self.guest_os = guest_os
-        self.sleep = time.sleep
+        self.sleep: Callable[[float], None] = time.sleep
         self.line_limit = line_limit
         self.stream = stream
         self.client_factory = client_factory
         self.relay_factory = relay_factory
         self.session_id = str(uuid.uuid4())
-        self.client = self.relay = self.loop = None
+        self.client: Any = None
+        self.relay: Any = None
+        self.loop: asyncio.AbstractEventLoop | None = None
         self.attempted = self.closed = self.valid = False
-        self.info = None
-        self.stderr_text = None
+        self.info: dict[str, Any] | None = None
+        self.stderr_text: str | None = None
         self.calls = 0
-        self.rpc_error = ()
+        self.rpc_error: type[BaseException] | tuple[type[BaseException], ...] = ()
         self.sync_id = sync_id
-        self.deadline = None
+        self.deadline: float | None = None
         self.jobs_enabled = False
         self.staging_enabled = False
         self._operation_limit = 128
         # Records one more call of the run before it is sent; raises when it cannot.
         self.on_call = on_call
 
-    def connect(self, timeout):
+    def connect(self, timeout: int | float) -> None:
         """Synchronize once, then hand the clean stream to the library."""
         timeout = _timeout(timeout)
         if self.attempted or self.closed:
@@ -190,9 +198,10 @@ class Qga:
                 raise
             raise QgaError('qga-connect-failed', cause_of(error)) from None
 
-    def _run(self, coroutine, timeout, *, keep=False):
+    def _run(self, coroutine: Coroutine[Any, Any, Any], timeout: int | float, *, keep: bool = False) -> Any:
         """Run one exchange. Any failure ends the session, except the one of a `keep` exchange that only ran out of
         time: the reply of a call carries its id, so a late one is dropped and the session may ask again."""
+        assert self.loop is not None
         try:
             return self.loop.run_until_complete(asyncio.wait_for(coroutine, timeout))
         except BaseException as error:
@@ -205,7 +214,8 @@ class Qga:
                 raise
             raise QgaError('qga-exchange-failed', cause_of(error)) from None
 
-    def _rpc(self, name, timeout, arguments=None, *, keep=False):
+    def _rpc(self, name: str, timeout: int | float, arguments: dict[str, Any] | None = None,
+             *, keep: bool = False) -> Any:
         timeout = _timeout(timeout)
         if not self.valid or self.closed:
             raise QgaError('qga-unavailable-explicit-recovery-required')
@@ -227,7 +237,7 @@ class Qga:
         self.calls += 1
         return self._run(self.client.execute(name, arguments), timeout, keep=keep)
 
-    def ping(self, timeout, *, repeats=1):
+    def ping(self, timeout: int | float, *, repeats: int = 1) -> int:
         """The cheap check of a session that has been idle: `guest-ping`, asked again `repeats` times when no reply came.
 
         Returns how many pings were asked. A ping that never gets its reply leaves the session as it was and is
@@ -250,8 +260,9 @@ class Qga:
                 self.invalidate()
                 raise QgaError('invalid-qga-ping')
             return asked
+        raise QgaError('qga-exchange-failed')
 
-    def probe(self, timeout):
+    def probe(self, timeout: int | float) -> dict[str, Any]:
         self.info = None
         info = self._rpc('guest-info', timeout)
         if (type(info) is not dict or type(info.get('version')) is not str
@@ -259,7 +270,7 @@ class Qga:
                 or any(ord(c) < 32 for c in info['version'])
                 or type(info.get('supported_commands')) is not list):
             raise QgaError('invalid-qga-info')
-        commands = {}
+        commands: dict[str, dict[str, Any]] = {}
         for entry in info['supported_commands']:
             if (type(entry) is not dict or type(entry.get('name')) is not str
                     or entry['name'] in commands or type(entry.get('enabled')) is not bool
@@ -281,10 +292,11 @@ class Qga:
         return dict(self.info)
 
     @property
-    def windows(self):
+    def windows(self) -> bool:
         return self.guest_os == 'windows'
 
-    def start_program(self, path, arguments, timeout, *, capture=False):
+    def start_program(self, path: str, arguments: list[str], timeout: int | float,
+                      *, capture: bool = False) -> int:
         """Start one program in the guest and return its process id, without waiting for it.
 
         `guest-exec` is CreateProcess without a shell, so `path` is a full path and `arguments` are the words of the
@@ -304,7 +316,8 @@ class Qga:
             raise QgaError('invalid-qga-exec-pid')
         return started['pid']
 
-    def run_program(self, path, arguments, timeout, *, seconds=60, output_limit=EXEC_OUTPUT_LIMIT):
+    def run_program(self, path: str, arguments: list[str], timeout: int | float, *,
+                    seconds: int | float = 60, output_limit: int = EXEC_OUTPUT_LIMIT) -> ExecResult:
         """Start one program in the guest and wait for it: its exit code and both streams, each within `output_limit`.
 
         `timeout` is for each exchange and `seconds` for the whole program, which the session's own deadline shortens.
@@ -330,7 +343,7 @@ class Qga:
         raise QgaError('qga-exec-poll-limit')
 
     @staticmethod
-    def _exec_result(status, output_limit):
+    def _exec_result(status: dict[str, Any], output_limit: int) -> ExecResult:
         exitcode = status.get('exitcode')
         # On Windows an unhandled exception is told as `signal`, not as an exit code.
         if type(exitcode) is not int or 'signal' in status:
@@ -350,7 +363,8 @@ class Qga:
             streams.append(data)
         return ExecResult(exitcode, *streams)
 
-    def powershell(self, script, timeout, *, seconds=60, limit=windows_guest.SCRIPT_LIMIT):
+    def powershell(self, script: str, timeout: int | float, *, seconds: int | float = 60,
+                   limit: int = windows_guest.SCRIPT_LIMIT) -> str:
         """Run a PowerShell 5.1 script in a Windows guest: the text it returned, decoded as UTF-8.
 
         A non-zero exit code or an answer that is not UTF-8 is an error that names no guest text; what the script
@@ -368,7 +382,7 @@ class Qga:
             raise QgaError('qga-powershell-failed')
         return text
 
-    def read_boot_id(self, timeout):
+    def read_boot_id(self, timeout: int | float) -> str:
         if self.info is None:
             raise QgaError('qga-probe-required')
         if self.windows:
@@ -424,18 +438,18 @@ class Qga:
                     self.valid = False
                     raise QgaError('invalid-qga-file-close')
 
-    def invalidate(self):
+    def invalidate(self) -> None:
         self.attempted = True
         self.valid = False
         self.info = None
 
-    def close(self):
+    def close(self) -> None:
         if self.closed:
             return
         self.invalidate()
         disconnected = True
         try:
-            if self.client is not None:
+            if self.client is not None and self.loop is not None:
                 try:
                     self.loop.run_until_complete(asyncio.wait_for(self.client.disconnect(), 1))
                 except Exception:

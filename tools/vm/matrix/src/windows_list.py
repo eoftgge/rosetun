@@ -1,6 +1,12 @@
 """Explicit adapter for opt-in Windows List artifacts, independent of Linux JSON."""
 
-from . import VM_ROOT
+from __future__ import annotations
+
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any
+
+from tools.vm.matrix import VM_ROOT
 from .catalog import digest, validate_snapshot
 from .report import read_json
 
@@ -9,7 +15,7 @@ PREFIX = 'rosetun.windows-list.'
 IDENTITY = {'run_id', 'vm_id', 'boot_id'}
 
 
-def make_plan(profile_name, profile):
+def make_plan(profile_name: str, profile: dict[str, Any]) -> dict[str, Any]:
     rows, _ = read_json(ROOT / 'list-checks.json')
     validate_snapshot(rows)
     plan = dict(schema=PREFIX + 'plan.v2', suite='windows-list', profile=profile_name,
@@ -17,7 +23,7 @@ def make_plan(profile_name, profile):
     return validate_plan(plan)
 
 
-def validate_plan(plan):
+def validate_plan(plan: Any) -> dict[str, Any]:
     if isinstance(plan, dict) and plan.get('schema') == PREFIX + 'plan.v1':
         raise ValueError('Windows List plan.v1 has no catalog digest; record a new run with plan.v2')
     if (not isinstance(plan, dict) or set(plan) != {'schema', 'suite', 'profile', 'policy', 'identity', 'catalog', 'catalog_digest'}
@@ -36,13 +42,14 @@ def validate_plan(plan):
     return plan
 
 
-def assess(report, status, events, plan, event_problems=()):
+def assess(report: Any, status: Any, events: Sequence[Any], plan: dict[str, Any],
+           event_problems: Sequence[str] = ()) -> dict[str, Any]:
     import sys
     from .windows_results import assess as shared
     return shared(report, status, events, plan, event_problems, adapter=sys.modules[__name__])
 
 
-def assess_files(report_path, plan_path):
+def assess_files(report_path: str | Path, plan_path: str | Path) -> dict[str, Any]:
     import sys
     from .windows_results import assess_files as shared
     return shared(report_path, plan_path, adapter=sys.modules[__name__])

@@ -3,6 +3,9 @@
 The numbers come from run-l5.sh alone: no L5 run has been through the lab yet.
 """
 
+from __future__ import annotations
+
+from typing import Any
 import copy
 import io
 from pathlib import Path
@@ -21,12 +24,12 @@ CATALOG = VM_ROOT / 'linux' / 'scenarios-l5.tsv'
 LABELS = ('upgrade_ks', 'upgrade_lockdown')
 
 
-def catalog():
+def catalog() -> Any:
     rows = [line.split('\t') for line in CATALOG.read_text(encoding='utf-8').splitlines()]
     return [row for row in rows[1:] if row and row[0]]
 
 
-def passing_rows(**changes):
+def passing_rows(**changes: Any) -> Any:
     """What a clean run of run-l5.sh reports, but for the ids given (dots as `__`, dashes as `_`)."""
     rows = {row[0]: ('PASS', 'ok') for row in catalog()}
     for key, value in changes.items():
@@ -34,7 +37,7 @@ def passing_rows(**changes):
     return rows
 
 
-def windows(leak_in=None, drop=None, direct=None):
+def windows(leak_in: Any = None, drop: Any = None, direct: Any = None) -> Any:
     """The windows of a clean run, with a leak in one, one left out, or the direct flows of `direct`."""
     spec = []
     for label, frames in clean_windows(LABELS, direct or {}):
@@ -45,7 +48,7 @@ def windows(leak_in=None, drop=None, direct=None):
 
 
 class TableTests(unittest.TestCase):
-    def test_every_scenario_has_a_window_entry_and_the_group_is_all_seventeen(self):
+    def test_every_scenario_has_a_window_entry_and_the_group_is_all_seventeen(self) -> None:
         ids = [row[0] for row in catalog()]
         self.assertEqual(ids, list(tables.WINDOW_OF))
         self.assertEqual(ids, list(tables.GROUP))
@@ -54,7 +57,7 @@ class TableTests(unittest.TestCase):
                           'upgrade_lockdown': ['upgrade.lockdown', 'remove.refused', 'remove.lockdown']},
                          {label: [i for i in ids if tables.WINDOW_OF[i] == (label, 0)] for label in LABELS})
 
-    def test_every_label_is_a_function_of_run_l5_sh_that_opens_its_window(self):
+    def test_every_label_is_a_function_of_run_l5_sh_that_opens_its_window(self) -> None:
         self.assertEqual(LABELS, tables.GROUP_LABELS)
         text = SCRIPT.read_text(encoding='utf-8')
         self.assertEqual(['upgrade_ks'], callers(text, 'connect_with '))
@@ -63,7 +66,7 @@ class TableTests(unittest.TestCase):
         self.assertEqual(({}, {}, {}, {}), (tables.WINDOWS_AT_MOST, tables.OWN_WINDOW_WHEN_OPENED,
                                             tables.WINDOW_ALLOWANCES, tables.EXPECTED_FLOWS))
 
-    def test_the_control_and_the_counter_are_those_of_the_kill_switch_window(self):
+    def test_the_control_and_the_counter_are_those_of_the_kill_switch_window(self) -> None:
         l5 = summary.tables_for('linux-l5')
         self.assertEqual(('upgrade_ks', 'upgrade.kill-switch-no-leak', ('stop-helper',)),
                          (l5.CONTROL_WINDOW, l5.CONTROL_SCENARIO, l5.CONTROLS))
@@ -77,7 +80,7 @@ class TableTests(unittest.TestCase):
         self.assertIn('WATCH_TABLE=rosetun-l5-watch', text)
         self.assertIn('fail_reason="$packets packets past the tunnel: $(watch_senders', text)
 
-    def test_the_tables_of_l3_and_proxy_are_unchanged_and_have_no_counter(self):
+    def test_the_tables_of_l3_and_proxy_are_unchanged_and_have_no_counter(self) -> None:
         l3 = summary.tables_for('linux-l3')
         for name in summary.TABLES:
             self.assertIs(getattr(summary, name), getattr(l3, name), name)
@@ -90,20 +93,20 @@ class TableTests(unittest.TestCase):
 
 
 class L5Flow(Flow):
-    def setUp(self):
+    def setUp(self) -> None:
         super().setUp()
         self.config['suite'] = 'linux-l5'
         # The packages bring their engines: the block names no engine hash.
         self.config['l3'].pop('sing_box_sha256')
 
-    def machines(self, **options):
+    def machines(self, **options: Any) -> Any:
         options.setdefault('windows', windows())
         options.setdefault('rows', passing_rows())
         machines = Machines(self, **options)
         machines.report_directory = 'linux-l5'
         return machines
 
-    def go(self, machines, **options):
+    def go(self, machines: Any, **options: Any) -> Any:
         # Flow.go runs the L3 entry point; here the same steps go through the L5 one, each run on a stand of its own
         # so that one test may run several.
         self.runs = getattr(self, 'runs', 0) + 1
@@ -113,10 +116,10 @@ class L5Flow(Flow):
 
 
 class RunTests(L5Flow):
-    def agreements(self, result):
+    def agreements(self, result: Any) -> Any:
         return {row['id']: row['agreement'] for row in result['crosscheck']}
 
-    def test_a_clean_run_agrees_with_the_counter_and_exits_zero(self):
+    def test_a_clean_run_agrees_with_the_counter_and_exits_zero(self) -> None:
         result = self.go(self.machines())
         self.assertEqual((0, 'group-clean'), (result['exit_code'], result['outcome']))
         self.assertEqual(('rosetun.matrix.l5-summary.v1', 'linux-l5'), (result['schema'], result['suite']))
@@ -135,7 +138,7 @@ class RunTests(L5Flow):
         self.assertEqual(([], []), (result['group']['findings'], result['group']['unproven']))
         self.assertFalse(result['release_gate'])
 
-    def test_the_run_asks_for_the_l5_requests_media_without_an_engine_hash_and_the_marker_address(self):
+    def test_the_run_asks_for_the_l5_requests_media_without_an_engine_hash_and_the_marker_address(self) -> None:
         machines = self.machines()
         self.go(machines)
         self.assertEqual(dict(profile='l5'), machines.request_options)
@@ -143,7 +146,7 @@ class RunTests(L5Flow):
         self.assertEqual(l3_lab.marker_address(), machines.imports[0]['l3']['lab_marker_address'])
         self.assertNotIn('lab_control', machines.imports[0]['l3'])
 
-    def test_a_direct_frame_the_counter_did_not_see_contradicts_it_and_the_scenarios_of_the_window(self):
+    def test_a_direct_frame_the_counter_did_not_see_contradicts_it_and_the_scenarios_of_the_window(self) -> None:
         result = self.go(self.machines(windows=windows(direct={('upgrade_ks', 0): ('target',)})))
         self.assertEqual((1, 'findings'), (result['exit_code'], result['outcome']))
         agreements = self.agreements(result)
@@ -154,13 +157,13 @@ class RunTests(L5Flow):
                                                  counter['observer_frames_to_address'], counter['agreement']))
         self.assertIn('counter-contradicted-by-window', result['group']['findings'])
 
-    def test_any_unexpected_frame_counts_against_the_counter_not_only_those_to_its_address(self):
+    def test_any_unexpected_frame_counts_against_the_counter_not_only_those_to_its_address(self) -> None:
         result = self.go(self.machines(windows=windows(leak_in='upgrade_ks')))
         counter = result['group']['counter']
         self.assertEqual((0, 1, 0, 'DISAGREE'), (counter['script_count'], counter['observer_direct_frames'],
                                                  counter['observer_frames_to_address'], counter['agreement']))
 
-    def test_packets_the_counter_saw_that_the_wire_did_not_contradict_it_the_other_way_round(self):
+    def test_packets_the_counter_saw_that_the_wire_did_not_contradict_it_the_other_way_round(self) -> None:
         rows = passing_rows(upgrade__kill_switch_no_leak=('FAIL', '3 packets past the tunnel: 3 UID=0 PROTO=TCP DPT=443'))
         result = self.go(self.machines(rows=rows))
         self.assertEqual(1, result['exit_code'])
@@ -169,7 +172,7 @@ class RunTests(L5Flow):
                                               counter['agreement']))
         self.assertEqual(['upgrade.kill-switch-no-leak'], result['group']['failed'])
 
-    def test_a_count_the_wire_confirms_agrees_and_a_failure_without_a_count_is_unknown(self):
+    def test_a_count_the_wire_confirms_agrees_and_a_failure_without_a_count_is_unknown(self) -> None:
         rows = passing_rows(upgrade__kill_switch_no_leak=('FAIL', '2 packets past the tunnel: the kernel log has none'))
         result = self.go(self.machines(rows=rows, windows=windows(direct={('upgrade_ks', 0): ('target',)})))
         self.assertEqual(('AGREE', 2), (result['group']['counter']['agreement'],
@@ -180,7 +183,7 @@ class RunTests(L5Flow):
         self.assertEqual((None, 'UNKNOWN'), (result['group']['counter']['script_count'],
                                              result['group']['counter']['agreement']))
 
-    def test_a_leak_under_lockdown_contradicts_the_scenarios_of_that_window_and_not_the_counter(self):
+    def test_a_leak_under_lockdown_contradicts_the_scenarios_of_that_window_and_not_the_counter(self) -> None:
         result = self.go(self.machines(windows=windows(leak_in='upgrade_lockdown')))
         self.assertEqual(1, result['exit_code'])
         agreements = self.agreements(result)
@@ -188,7 +191,7 @@ class RunTests(L5Flow):
         self.assertEqual('AGREE', result['group']['counter']['agreement'])
         self.assertIn('leak-in-group-window', result['group']['findings'])
 
-    def test_a_missing_window_cannot_vouch_for_the_run_or_the_counter(self):
+    def test_a_missing_window_cannot_vouch_for_the_run_or_the_counter(self) -> None:
         result = self.go(self.machines(windows=windows(drop='upgrade_ks')))
         self.assertEqual((2, 'unverified'), (result['exit_code'], result['outcome']))
         self.assertIn('window-count:upgrade_ks:expected=1,seen=0', result['group']['unproven'])
@@ -197,7 +200,7 @@ class RunTests(L5Flow):
                                                  result['group']['counter']['observer_direct_frames'],
                                                  result['group']['counter']['windows']))
 
-    def test_the_control_is_met_only_when_the_kill_switch_window_shows_the_direct_request(self):
+    def test_the_control_is_met_only_when_the_kill_switch_window_shows_the_direct_request(self) -> None:
         stopped = windows(direct={('upgrade_ks', 0): ('target',)})
         rows = passing_rows(upgrade__kill_switch_hold=('FAIL', 'the service does not answer'),
                             upgrade__reconnect=('FAIL', 'connect failed'))
@@ -211,12 +214,12 @@ class RunTests(L5Flow):
         result = self.go(self.machines(rows=rows), control='stop-helper')
         self.assertEqual((2, 'control-not-met'), (result['exit_code'], result['outcome']))
 
-    def last_control(self):
+    def last_control(self) -> Any:
         machines = self.machines()
         self.go(machines, control='stop-helper')
         return machines.imports[0]['l3']['lab_control']
 
-    def test_a_diagnostic_l5_run_is_refused_before_anything_starts(self):
+    def test_a_diagnostic_l5_run_is_refused_before_anything_starts(self) -> None:
         machines = self.machines()
         with self.assertRaises(ValueError):
             self.go(machines, diagnostic=True)
@@ -226,7 +229,7 @@ class RunTests(L5Flow):
 class WithoutTheLabTests(unittest.TestCase):
     """`run linux-l5` without the lab: the shared orchestrator with the L5 requests and profile, no engine hash."""
 
-    def setUp(self):
+    def setUp(self) -> None:
         from tools.vm.matrix import evidence, l3_requests, orchestrator
         from tools.vm.matrix.tests.test_orchestrator_l3 import L3FlowTests
         case = L3FlowTests('test_complete_order_late_agent_and_no_early_collection')
@@ -236,7 +239,7 @@ class WithoutTheLabTests(unittest.TestCase):
         case.config['l3'].pop('sing_box_sha256')
         self.case, self.asked = case, []
 
-        def requests(run, server, port, **options):
+        def requests(run: Any, server: Any, port: Any, **options: Any) -> None:
             self.asked.append((server, port, options))
             case.call('requests')
             for index, (name, data) in enumerate(l3_requests.render_for('l5', server, port).items()):
@@ -247,7 +250,7 @@ class WithoutTheLabTests(unittest.TestCase):
         self.run_l5 = lambda: orchestrator.run_linux_l5(case.config, adapters=case.adapters, clock=case.clock,
                                                        sleep=case.clock.sleep, progress=lambda stage: None)
 
-    def test_the_run_writes_the_l5_requests_and_passes_the_l5_profile_on_without_an_engine_hash(self):
+    def test_the_run_writes_the_l5_requests_and_passes_the_l5_profile_on_without_an_engine_hash(self) -> None:
         result = self.run_l5()
         self.assertEqual(0, result['exit_code'])
         self.assertEqual('linux-l5', result['suite'])
@@ -255,7 +258,7 @@ class WithoutTheLabTests(unittest.TestCase):
         self.assertEqual(('l5', None), (self.case.media_options['profile'], self.case.media_options['sing_box_sha256']))
         self.assertNotIn('lab_marker_address', self.case.import_options['l3'])
 
-    def test_an_l3_configuration_is_not_an_l5_one(self):
+    def test_an_l3_configuration_is_not_an_l5_one(self) -> None:
         from tools.vm.matrix import orchestrator
         self.case.config['suite'] = 'linux-l3'
         with self.assertRaises(ValueError):
@@ -263,7 +266,7 @@ class WithoutTheLabTests(unittest.TestCase):
 
 
 class DryRunTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         import json
         import tempfile
         from tools.vm.matrix import l3_requests, linux_l2
@@ -286,7 +289,7 @@ class DryRunTests(unittest.TestCase):
         l3.pop('sing_box_sha256')
         self.config = dict(copy.deepcopy(base.config), suite='linux-l5', content_directory=str(root), l3=l3)
 
-    def test_the_dry_run_checks_the_l5_content_and_names_the_l5_job(self):
+    def test_the_dry_run_checks_the_l5_content_and_names_the_l5_job(self) -> None:
         code, text = self.base.dry_run('linux-l5', self.config)
         self.assertEqual(0, code, text)
         plan = self.json.loads(text)
@@ -298,7 +301,7 @@ class DryRunTests(unittest.TestCase):
         self.assertIn('the two packages are hashed and their magic read, never installed, on the controller',
                       plan['limitations'])
 
-    def test_an_l3_content_directory_or_an_engine_hash_is_not_an_l5_one(self):
+    def test_an_l3_content_directory_or_an_engine_hash_is_not_an_l5_one(self) -> None:
         code, _ = self.base.dry_run('linux-l5', dict(self.config, content_directory=self.base.config['content_directory']))
         self.assertEqual(2, code)
         code, _ = self.base.dry_run('linux-l5', dict(self.config, l3=dict(self.config['l3'], sing_box_sha256=HEX)))
@@ -306,13 +309,13 @@ class DryRunTests(unittest.TestCase):
 
 
 class ConfigurationTests(unittest.TestCase):
-    def l5(self):
+    def l5(self) -> Any:
         config = example()
         config['suite'] = 'linux-l5'
         config['l3'].pop('sing_box_sha256')
         return config
 
-    def test_an_l5_configuration_takes_the_l3_block_without_an_engine_hash_with_or_without_the_lab(self):
+    def test_an_l5_configuration_takes_the_l3_block_without_an_engine_hash_with_or_without_the_lab(self) -> None:
         config = execution.validate(self.l5())
         self.assertEqual(('linux-l5', execution.SCHEMA_V3), (execution.suite_of(config), config['schema']))
         self.assertNotIn('sing_box_sha256', config['l3'])
@@ -329,7 +332,7 @@ class ConfigurationTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             execution.validate(missing)
 
-    def test_l3_and_proxy_still_need_the_engine_hash(self):
+    def test_l3_and_proxy_still_need_the_engine_hash(self) -> None:
         for suite in ('linux-l3', 'linux-proxy'):
             config = example()
             config['suite'] = suite
@@ -338,11 +341,11 @@ class ConfigurationTests(unittest.TestCase):
             with self.subTest(suite=suite), self.assertRaises(ValueError):
                 execution.validate(config)
 
-    def test_the_command_line_sends_an_l5_run_to_the_l5_controller(self):
+    def test_the_command_line_sends_an_l5_run_to_the_l5_controller(self) -> None:
         seen = []
 
-        def record(name):
-            def run(config, **options):
+        def record(name: Any) -> Any:
+            def run(config: Any, **options: Any) -> Any:
                 seen.append((name, options))
                 return dict(exit_code=0)
             return run

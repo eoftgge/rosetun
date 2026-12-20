@@ -1,5 +1,8 @@
 """Check the Windows Upgrade controller and its guest evidence contract offline."""
 
+from __future__ import annotations
+
+from typing import Any
 import contextlib
 import hashlib
 import io
@@ -31,12 +34,12 @@ INSTALLERS = ('old-setup.exe', 'new-setup.exe')
 STRICT = ('lockdown', 'kill-switch', 'broken')
 
 
-def markers_for(profile, run):
+def markers_for(profile: Any, run: Any) -> Any:
     return [(wire.window_marker(run, index, 'open', label), wire.window_marker(run, index, 'close', label))
             for index, label in enumerate(profile.labels)]
 
 
-def recorded_files(profile, cleanup='PASS'):
+def recorded_files(profile: Any, cleanup: Any = 'PASS') -> Any:
     identity = dict(run_id=RUN, vm_id=UUID, boot_id=BOOT)
     plan = dict(schema=upgrade.PREFIX + 'plan.v1', suite=SUITE, profile='exploratory',
                 policy={'mode': 'exploratory'}, identity=identity, catalog=profile.catalog,
@@ -54,7 +57,7 @@ def recorded_files(profile, cleanup='PASS'):
 
 
 class ContractTests(unittest.TestCase):
-    def test_catalog_matches_the_runner_check_order_and_fits_qga(self):
+    def test_catalog_matches_the_runner_check_order_and_fits_qga(self) -> None:
         profile = upgrade.UpgradeProfile()
         source = (WINDOWS_ROOT / 'guest' / upgrade.ENTRY).read_bytes()
         self.assertLess(len(source), 65536)
@@ -82,7 +85,7 @@ class ContractTests(unittest.TestCase):
         self.assertLess(len(answer.encode('utf-8')), qga.EXEC_OUTPUT_LIMIT)
         self.assertEqual(UUID, profile.collected(answer)['identity']['uuid'])
 
-    def test_cleanup_probe_requires_an_explicit_result_for_the_upgrade_hold(self):
+    def test_cleanup_probe_requires_an_explicit_result_for_the_upgrade_hold(self) -> None:
         profile = upgrade.UpgradeProfile()
         state = dict.fromkeys(guest.UPGRADE_AFTER_FIELDS, False)
         state['root_removed'] = True
@@ -94,7 +97,7 @@ class ContractTests(unittest.TestCase):
         with self.assertRaises(guest.RunnerAnswerError):
             profile.after(json.dumps(state))
 
-    def test_cli_plan_matches_the_catalog_and_report_requires_independent_wire_evidence(self):
+    def test_cli_plan_matches_the_catalog_and_report_requires_independent_wire_evidence(self) -> None:
         profile = upgrade.UpgradeProfile()
         out = io.StringIO()
         with patch.object(cli, 'load_profile', return_value={'mode': 'exploratory'}), contextlib.redirect_stdout(out):
@@ -117,7 +120,7 @@ class ContractTests(unittest.TestCase):
             self.assertEqual(2, code)
             self.assertFalse(json.loads(out.getvalue())['acceptance']['accepted'])
 
-    def test_setup_media_sources_are_pinned_and_both_files_are_staged(self):
+    def test_setup_media_sources_are_pinned_and_both_files_are_staged(self) -> None:
         data = tomllib.loads(EXAMPLE.read_text(encoding='utf-8'))
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -142,12 +145,12 @@ class ContractTests(unittest.TestCase):
 
 
 class ConfigTests(unittest.TestCase):
-    def example(self):
+    def example(self) -> Any:
         data = tomllib.loads(EXAMPLE.read_text(encoding='utf-8'))
         data['state_directory'] = str(EXAMPLE.parent / 'state')
         return data
 
-    def test_windows_v8_is_dispatched_and_rejects_malformed_installer_pins(self):
+    def test_windows_v8_is_dispatched_and_rejects_malformed_installer_pins(self) -> None:
         data = self.example()
         self.assertEqual((SUITE, upgrade.SCHEMA), (data['suite'], data['schema']))
         self.assertIs(data, windows_smoke.validate(data))
@@ -162,7 +165,7 @@ class ConfigTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             upgrade.validate(dict(data, list=data['upgrade']))
 
-    def test_execution_cli_dispatches_dry_run_and_rejects_other_lab_modes(self):
+    def test_execution_cli_dispatches_dry_run_and_rejects_other_lab_modes(self) -> None:
         with patch.object(windows_smoke, 'load', return_value=self.example()), \
                 patch.object(upgrade, 'preflight', return_value={'suite': SUITE}) as preflight, \
                 contextlib.redirect_stdout(io.StringIO()):
@@ -174,12 +177,12 @@ class ConfigTests(unittest.TestCase):
 
 
 class UpgradeMachines(ListMachines):
-    def __init__(self, test, *, leak=None, tunnel=True, open_flow=True, left=()):
+    def __init__(self, test: Any, *, leak: Any = None, tunnel: Any = True, open_flow: Any = True, left: Any = ()) -> None:
         super().__init__(test, left=left)
         self.profile = upgrade.UpgradeProfile()
         self.leak, self.tunnel, self.open_flow = leak, tunnel, open_flow
 
-    def status(self, state):
+    def status(self, state: Any) -> Any:
         markers = []
         for label, (opening, closing) in zip(self.profile.labels, markers_for(self.profile, self.lab_id)):
             for word, probe in (('open', opening), ('close', closing)):
@@ -193,16 +196,16 @@ class UpgradeMachines(ListMachines):
         status['markers'] = markers
         return status
 
-    def program(self, path, arguments):
+    def program(self, path: Any, arguments: Any) -> Any:
         self.test.assertEqual((guest.CMD, ['/c', 'type', upgrade.ROOT + r'\status.json']), (path, list(arguments)))
         self.polls += 1
         state = self.states[min(self.polls - 1, len(self.states) - 1)]
         return SimpleNamespace(exitcode=0, stdout=json.dumps(self.status(state)).encode(), stderr=b'')
 
-    def recorded_files(self):
+    def recorded_files(self) -> Any:
         return recorded_files(self.profile, self.cleanup)
 
-    def powershell(self, script):
+    def powershell(self, script: Any) -> Any:
         if 'medium-not-found' in script:
             return json.dumps(dict(json.loads(super().powershell(script)), task=upgrade.TASK))
         if 'engine_process' in script:
@@ -213,10 +216,10 @@ class UpgradeMachines(ListMachines):
             return json.dumps(state)
         return super().powershell(script)
 
-    def served(self):
+    def served(self) -> Any:
         return [(index, word, label) for index, label in enumerate(self.profile.labels) for word in ('open', 'close')]
 
-    def frames(self):
+    def frames(self) -> Any:
         run = self.lab_id
         plain = wire.dns_checks(run, lambda: '0' * 24)['plain']
         plain['nonce'] = self.plan['baseline']['dns_name'].split('.')[1]
@@ -238,7 +241,7 @@ class UpgradeMachines(ListMachines):
             rows += marker_rows(index, 'close', label, start + 5, run)
         return rows, plain
 
-    def artifact(self, name):
+    def artifact(self, name: Any) -> Any:
         if name == 'health.json':
             return json.dumps(health(self.served(), node=dict(alive_at_finish=True, exit_code=0))).encode()
         if name == 'dns.json':
@@ -253,7 +256,7 @@ class UpgradeMachines(ListMachines):
 
 @controller_only
 class UpgradeFlow(ListFlow):
-    def setUp(self):
+    def setUp(self) -> None:
         super().setUp()
         block = dict(self.config.pop('list'), setup_timeout_seconds=180, runner_seconds=1200)
         for role, name in zip(('old_setup', 'new_setup'), INSTALLERS):
@@ -262,13 +265,13 @@ class UpgradeFlow(ListFlow):
             block.update({role: str(path), role + '_sha256': hashlib.sha256(path.read_bytes()).hexdigest()})
         self.config.update(schema=upgrade.SCHEMA, suite=SUITE, upgrade=block)
 
-    def run_upgrade(self, **changes):
+    def run_upgrade(self, **changes: Any) -> Any:
         machines = UpgradeMachines(self, **changes)
 
-        def sleep(seconds):
+        def sleep(seconds: Any) -> None:
             self.clock.now += seconds
 
-        def completion(directory, manifest):
+        def completion(directory: Any, manifest: Any) -> Any:
             return any(vm.run.directory == directory and vm.closed for vm in machines.vms.values())
 
         image = SimpleNamespace(identifier='windows-test', sha256=HEX, validate=lambda directory: None)
@@ -284,7 +287,7 @@ class UpgradeFlow(ListFlow):
                                  sleep=sleep, progress=lambda stage: None)
         return result, machines
 
-    def test_clean_run_captures_every_window_and_records_the_setup_pins(self):
+    def test_clean_run_captures_every_window_and_records_the_setup_pins(self) -> None:
         result, machines = self.run_upgrade()
         section = result['execution']
         self.assertEqual(0, result['exit_code'], (section['findings'], section['unverified'], result['errors']))
@@ -303,27 +306,27 @@ class UpgradeFlow(ListFlow):
             record = next(row for row in section['media']['files'] if row['name'] == name)
             self.assertEqual(digest_hex, record['sha256'])
 
-    def test_direct_traffic_during_an_interrupted_upgrade_is_a_finding(self):
+    def test_direct_traffic_during_an_interrupted_upgrade_is_a_finding(self) -> None:
         result, _ = self.run_upgrade(leak='broken')
         self.assertEqual(1, result['exit_code'])
         self.assertIn('window-detected:broken', result['execution']['findings'])
 
-    def test_a_missing_open_control_cannot_be_accepted(self):
+    def test_a_missing_open_control_cannot_be_accepted(self) -> None:
         result, _ = self.run_upgrade(open_flow=False)
         self.assertEqual(1, result['exit_code'])
         self.assertIn('window-mismatch:no-kill-switch', result['execution']['findings'])
 
-    def test_the_tunnel_claim_requires_independent_wire_traffic(self):
+    def test_the_tunnel_claim_requires_independent_wire_traffic(self) -> None:
         result, _ = self.run_upgrade(tunnel=False)
         self.assertEqual(1, result['exit_code'])
         self.assertIn('disagree:kill-switch.tunnel', result['execution']['findings'])
 
-    def test_persistent_upgrade_hold_fails_the_independent_cleanup_probe(self):
+    def test_persistent_upgrade_hold_fails_the_independent_cleanup_probe(self) -> None:
         result, _ = self.run_upgrade(left=('upgrade_hold_wfp_provider',))
         self.assertEqual(1, result['exit_code'])
         self.assertIn('cleanup-left:upgrade_hold_wfp_provider', result['execution']['findings'])
 
-    def test_the_modified_installer_is_refused_before_either_vm_starts(self):
+    def test_the_modified_installer_is_refused_before_either_vm_starts(self) -> None:
         Path(self.config['upgrade']['new_setup']).write_bytes(b'changed')
         result, machines = self.run_upgrade()
         self.assertEqual(2, result['exit_code'])

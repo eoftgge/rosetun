@@ -1,8 +1,11 @@
 """Assess saved Linux JSON; never execute checks or infer new security evidence."""
 
+from __future__ import annotations
+
 import hashlib
 import json
 from pathlib import Path
+from typing import Any
 
 from .config import UPGRADE_SUITE, WIRE_SUITES, validate_plan
 
@@ -11,8 +14,8 @@ LEGACY_STATUSES = STATUSES[:4]
 ASSESSMENT_SCHEMA = "rosetun.matrix.assessment.v1"
 
 
-def _unique_object(pairs):
-    result = {}
+def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result: dict[str, Any] = {}
     for key, value in pairs:
         if key in result:
             raise ValueError("duplicate JSON object key")
@@ -20,11 +23,11 @@ def _unique_object(pairs):
     return result
 
 
-def _invalid_constant(value):
+def _invalid_constant(value: str) -> Any:
     raise ValueError("non-finite JSON number")
 
 
-def read_json(path):
+def read_json(path: str | Path) -> tuple[Any, str]:
     data = Path(path).read_bytes()
     try:
         value = json.loads(data.decode("utf-8-sig"), object_pairs_hook=_unique_object,
@@ -34,11 +37,11 @@ def read_json(path):
     return value, hashlib.sha256(data).hexdigest()
 
 
-def _object(value):
+def _object(value: Any) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
-def assess(report, status, plan):
+def assess(report: Any, status: Any, plan: dict[str, Any]) -> dict[str, Any]:
     validate_plan(plan)
     if plan["suite"] in WIRE_SUITES:
         raise ValueError(f"{plan['suite']} requires the guest journal and independent lab evidence")
@@ -67,7 +70,7 @@ def assess(report, status, plan):
     if plan["planned_reboots"] or boots is not None:
         valid_boots = (isinstance(boots, list) and bool(boots)
                        and all(isinstance(boot, str) and boot.strip() for boot in boots))
-        if (not valid_boots or boots[0] != boot_id
+        if (not valid_boots or not isinstance(boots, list) or boots[0] != boot_id
                 or len(boots) > plan["planned_reboots"] + 1
                 or len(set(boots)) != len(boots)
                 or guest.get("boot_id_at_end") != boots[-1]):
@@ -110,10 +113,12 @@ def assess(report, status, plan):
         if entry is None:
             issues.append("scenario has no result")
         else:
-            execution = entry.get("result")
-            if not isinstance(execution, str) or execution not in LEGACY_STATUSES:
+            raw_execution = entry.get("result")
+            if not isinstance(raw_execution, str) or raw_execution not in LEGACY_STATUSES:
                 execution = "ERROR"
                 issues.append("unknown execution status")
+            else:
+                execution = raw_execution
             if entry.get("evidence") != scenario["evidence"]:
                 issues.append("missing or mismatched evidence category")
             if scenario["required"] and execution == "SKIP":
@@ -173,7 +178,7 @@ def assess(report, status, plan):
     }
 
 
-def assess_files(report_path, plan_path):
+def assess_files(report_path: str | Path, plan_path: str | Path) -> dict[str, Any]:
     plan, plan_hash = read_json(plan_path)
     if isinstance(plan, dict) and plan.get("schema") == "rosetun.windows-upgrade.plan.v1":
         raise ValueError(f"{UPGRADE_SUITE} requires the guest journal and independent lab evidence")

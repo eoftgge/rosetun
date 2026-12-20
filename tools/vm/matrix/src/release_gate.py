@@ -20,7 +20,7 @@ import shutil
 import subprocess
 from typing import Any
 
-from . import REPOSITORY_ROOT
+from tools.vm.matrix import REPOSITORY_ROOT
 from .report import _invalid_constant, _unique_object
 from .resources import _no_links, _regular_file
 

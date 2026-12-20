@@ -1,10 +1,13 @@
 """One irreversible media import attempt, retained by the original live Vm."""
 
+from __future__ import annotations
+
 import base64
 import hashlib
 import json
 import re
 import time
+from typing import Any
 
 from . import linux_l2 as l2
 from .evidence import append_row
@@ -18,24 +21,37 @@ HELPER = '/usr/local/libexec/rosetun-l2/stage-l2'
 
 
 class L2Import:
+    vm: Any
+    l3: dict[str, Any]
+    _identity: tuple[tuple[str, Any], ...]
+    request: dict[str, Any]
+    calls: int
+    wire_bytes: int
+    handles: dict[str, str]
+    state: str
+    receipt_verified: bool
+    deadline: float
+    pid: int | None
     _file = SmokePackage._file
 
     @property
-    def _guest_lock(self):
+    def _guest_lock(self) -> Any:
         return self.vm._guest_lock
 
     @property
-    def identity(self):
+    def identity(self) -> dict[str, Any]:
         return dict(self._identity)
 
-    def __init__(self, vm, *, guest_run_id, import_id, user_a, user_b,
-                 scenario_timeout=30, unit_timeout=180, job_timeout=900, enabled=False, l3=None):
+    def __init__(self, vm: Any, *, guest_run_id: str, import_id: str, user_a: str, user_b: str,
+                 scenario_timeout: int = 30, unit_timeout: int = 180, job_timeout: int = 900,
+                 enabled: bool = False, l3: dict[str, Any] | None = None) -> None:
         self.vm = vm
         self._create(guest_run_id, import_id, user_a, user_b, scenario_timeout,
                      unit_timeout, job_timeout, enabled, l3)
 
     @_guest_serialized
-    def _create(self, guest, attempt, user_a, user_b, scenario, unit, job, enabled, l3):
+    def _create(self, guest: str, attempt: str, user_a: str, user_b: str, scenario: int,
+                unit: int, job: int, enabled: bool, l3: dict[str, Any] | None) -> None:
         vm = self.vm
         vm._check()
         if (enabled is not True or vm.qga is None or not getattr(vm, '_l2_media', None) or
@@ -75,11 +91,12 @@ class L2Import:
         l2.validate_env(raw_env, profile.name)
         hashes = dict(media['package']['hashes'], **{'job.env': hashlib.sha256(raw_env).hexdigest()})
         raw_manifest = manifest(hashes, profile.payload)
-        identity = dict(host_run_id=_identifier(vm.run._identity[0]), guest_run_id=guest,
-                        stand_id=env['STAND_ID'], vm_uuid=env['BIOS_GUID'], boot_id=env['EXPECTED_BOOT_ID'],
-                        import_id=attempt, media_sha256=media['sha256'], media_size=media['size'],
-                        content_sha256=media['content_sha256'],
-                        manifest_sha256=hashlib.sha256(raw_manifest).hexdigest())
+        identity: dict[str, Any] = dict(host_run_id=_identifier(vm.run._identity[0]), guest_run_id=guest,
+                                        stand_id=env['STAND_ID'], vm_uuid=env['BIOS_GUID'],
+                                        boot_id=env['EXPECTED_BOOT_ID'], import_id=attempt,
+                                        media_sha256=media['sha256'], media_size=media['size'],
+                                        content_sha256=media['content_sha256'],
+                                        manifest_sha256=hashlib.sha256(raw_manifest).hexdigest())
         if profile.name != 'l2':
             identity['profile'] = profile.name  # L2 requests and receipts keep their old bytes
         self._identity = tuple(identity.items())
@@ -103,7 +120,7 @@ class L2Import:
                 stream.flush()
                 os.fsync(stream.fileno())
 
-    def _evidence(self, operation, **extra):
+    def _evidence(self, operation: str, **extra: Any) -> None:
         try:
             row = dict(operation=operation, identity=self.identity, state=self.state,
                        calls=self.calls, handles=self.handles, **extra)
@@ -115,7 +132,7 @@ class L2Import:
             self.vm.evidence_failed = True
             raise
 
-    def _begin(self):
+    def _begin(self) -> None:
         vm = self.vm
         vm._check()
         if (vm.process.poll() is not None or not vm.qga.valid or vm.qga.closed or vm.reset_pending or
@@ -123,14 +140,14 @@ class L2Import:
             raise JobError('l2-import-channel-boot-or-deadline')
         vm.qga.deadline = self.deadline
 
-    def _rpc(self, name, arguments):
+    def _rpc(self, name: str, arguments: dict[str, Any]) -> Any:
         self._begin()
         if self.calls >= 48:
             raise JobError('l2-import-rpc-budget')
         self.calls += 1
         return self.vm.qga._rpc(name, 5, arguments)
 
-    def _fresh_boot(self):
+    def _fresh_boot(self) -> None:
         self._begin()
         if self.calls > 40:
             raise JobError('l2-import-rpc-budget')
@@ -145,7 +162,7 @@ class L2Import:
             self.calls += qga.calls - before
 
     @_guest_serialized
-    def stage(self):
+    def stage(self) -> dict[str, Any]:
         if self.state != 'built':
             raise JobError('l2-import-already-attempted-inspect-only')
         self._fresh_boot()
@@ -174,12 +191,12 @@ class L2Import:
         finally:
             self._evidence('import-return')
 
-    def _receipt(self):
+    def _receipt(self) -> dict[str, Any]:
         self.receipt_verified = False
         self.state = 'unknown'
         self._fresh_boot()
         raw = self._file('/root/rosetun-l2-stage/.import-' + self.identity['import_id'] + '/ready.json')
-        if l2._json(raw) != dict(self.identity, schema='rosetun.l2-import.v1', state='ready'):
+        if raw is None or l2._json(raw) != dict(self.identity, schema='rosetun.l2-import.v1', state='ready'):
             raise JobError('l2-import-foreign-receipt')
         path = resource_path(self.vm.run.directory, 'l2-receipt.json')
         if path.exists() and path.stat().st_size:
@@ -198,17 +215,17 @@ class L2Import:
         return l2._json(raw)
 
     @_guest_serialized
-    def check_receipt(self):
+    def check_receipt(self) -> dict[str, Any]:
         if self.state == 'built':
             raise JobError('l2-import-not-attempted')
         return self._receipt()
 
-    def require_ready(self):
+    def require_ready(self) -> None:
         self._begin()
         if not self.receipt_verified or self.state != 'ready':
             raise JobError('l2-import-not-ready')
 
-    def linux_l2_job(self, *, checkout, enabled=False):
+    def linux_l2_job(self, *, checkout: str | Any, enabled: bool = False) -> l2.LinuxL2Job:
         self.require_ready()
         profile = self.vm._l2_media['package'].get('profile', 'l2')
         # The L5 packages bring their engines, so its block names no engine hash.

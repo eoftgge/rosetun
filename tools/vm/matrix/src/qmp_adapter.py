@@ -4,15 +4,18 @@ The byte relay enforces a lifetime budget without inspecting or framing JSON.
 No library internals or legacy APIs are used. Imports remain execution-only.
 """
 
+from __future__ import annotations
+
 import asyncio
+from collections.abc import Callable, Coroutine, Sequence
+from importlib.metadata import version
 import json
 import math
-from importlib.metadata import version
-from typing import NamedTuple
 import re
 import select
 import socket
 import threading
+from typing import Any, NamedTuple
 
 
 _REASON = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,63}')
@@ -26,11 +29,11 @@ class ResetEvent(NamedTuple):
     """
 
     guest: bool
-    reason: str = None
-    at: int = None
+    reason: str | None = None
+    at: int | None = None
 
 
-def _arguments_valid(name, arguments):
+def _arguments_valid(name: str, arguments: dict[str, Any]) -> bool:
     if name == 'set_link':
         return (set(arguments) == {'name', 'up'} and type(arguments['up']) is bool
                 and arguments['name'] in ('test-wire', 'lab-wire'))
@@ -54,7 +57,8 @@ class ByteRelay:
     budget to the next one. A failed record stops the relay.
     """
 
-    def __init__(self, stream, limit=1024 * 1024, *, used=(0, 0), reserve=None):
+    def __init__(self, stream: Any, limit: int = 1024 * 1024, *, used: Sequence[int] = (0, 0),
+                 reserve: Callable[[int, int], Any] | None = None) -> None:
         self.client, self.peer = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
         self.stream = stream
         self.limit = limit
@@ -74,11 +78,11 @@ class ByteRelay:
                     pass
             raise
 
-    def _run(self):
+    def _run(self) -> None:
         sockets = [self.stream, self.peer]
         buffers = [bytearray(), bytearray()]
         counts = self.counts
-        eof = set()
+        eof: set[Any] = set()
         try:
             for stream in sockets:
                 stream.setblocking(False)
@@ -117,7 +121,7 @@ class ByteRelay:
                 except (OSError, ValueError):
                     self.failed = True
 
-    def close(self):
+    def close(self) -> None:
         self.stop.set()
         errors = False
         try:
@@ -146,26 +150,29 @@ class Qmp:
     failure. Without them the budget belongs to this object, as before.
     """
 
-    def __init__(self, stream, *, client_factory=None, relay_factory=ByteRelay, spent=None, persist=None,
-                 call_limit=128, event_limit=128):
+    def __init__(self, stream: Any, *, client_factory: Callable[..., Any] | None = None,
+                 relay_factory: Callable[..., Any] = ByteRelay,
+                 spent: dict[str, Any] | None = None,
+                 persist: Callable[[str, int], Any] | None = None,
+                 call_limit: int = 128, event_limit: int = 128) -> None:
         if client_factory is None:
             if version('qemu.qmp') != '0.0.6':
                 raise ValueError('qemu-qmp-0.0.6-required')
             from qemu.qmp import QMPClient
             client_factory = QMPClient
         self.loop = asyncio.new_event_loop()
-        self.client = client_factory(readbuflen=65536)
+        self.client: Any = client_factory(readbuflen=65536)
         # The default listener cannot be removed. Its public accept hook is
         # explicitly extensible; reject retention while counting every event.
         self.client.events.accept = self._event
         spent = spent or {}
-        self.events = spent.get('events', 0)
-        self.calls = spent.get('calls', 0)
+        self.events: int = spent.get('events', 0)
+        self.calls: int = spent.get('calls', 0)
         self.call_limit = call_limit
         self.event_limit = event_limit
         self.persist = persist
         # What each RESET event said, in order, as `ResetEvent`s.
-        self.resets = []
+        self.resets: list[ResetEvent] = []
         self.valid = True
         self.closed = False
         if persist is None:
@@ -174,7 +181,7 @@ class Qmp:
             self.relay = relay_factory(stream, used=tuple(spent.get('bytes', (0, 0))),
                                        reserve=lambda index, value: persist('qmp_bytes_' + 'oi'[index], value))
 
-    def _event(self, event):
+    def _event(self, event: Any) -> bool:
         self.events += 1
         if self.events > self.event_limit or len(bytes(event)) > 65536:
             raise ValueError('qmp-event-limit')
@@ -183,7 +190,7 @@ class Qmp:
         self._note_reset(event)
         return False
 
-    def _note_reset(self, event):
+    def _note_reset(self, event: Any) -> None:
         try:
             message = json.loads(bytes(event))
         except ValueError:
@@ -195,25 +202,28 @@ class Qmp:
             stamp = message.get('timestamp')
             stamp = stamp if type(stamp) is dict else {}
             seconds, micro = stamp.get('seconds'), stamp.get('microseconds')
-            ok = (type(seconds) is int and type(micro) is int and 0 <= seconds < 2**40 and 0 <= micro < 10**6)
+            stamp_us = (seconds * 10**6 + micro
+                        if type(seconds) is int and type(micro) is int
+                        and 0 <= seconds < 2**40 and 0 <= micro < 10**6
+                        else None)
             self.resets.append(ResetEvent(
                 data.get('guest') is True,
                 reason if type(reason) is str and _REASON.fullmatch(reason) else None,
-                seconds * 10**6 + micro if ok else None))
+                stamp_us))
 
-    def take_resets(self):
+    def take_resets(self) -> list[ResetEvent]:
         """The RESET events read since the last call, oldest first, each a `ResetEvent`."""
         taken, self.resets = self.resets, []
         return taken
 
-    def pump(self, seconds):
+    def pump(self, seconds: int | float) -> Any:
         """Let events that already arrived be read, which only happens while the loop runs; no command, no budget."""
-        async def idle():
+        async def idle() -> None:
             await asyncio.sleep(seconds)
 
         return self._run(idle(), seconds + 1)
 
-    def _run(self, coroutine, timeout):
+    def _run(self, coroutine: Coroutine[Any, Any, Any], timeout: int | float) -> Any:
         if type(timeout) not in (int, float) or not math.isfinite(timeout) or not 0 < timeout <= 60:
             coroutine.close()
             raise ValueError('invalid-qmp-timeout')
@@ -228,10 +238,11 @@ class Qmp:
                 raise
             raise ValueError('qmp-exchange-failed') from None
 
-    def handshake(self, timeout):
+    def handshake(self, timeout: int | float) -> Any:
         return self._run(self.client.connect(self.relay.client), timeout)
 
-    def command(self, name, timeout, *, event=None, arguments=None):
+    def command(self, name: str, timeout: int | float, *, event: str | None = None,
+                arguments: dict[str, Any] | None = None) -> Any:
         if name not in ('query-status', 'query-uuid', 'query-kvm', 'stop', 'cont',
                         'system_reset', 'system_powerdown', 'quit', 'set_link', 'screendump'):
             raise ValueError('unsupported-qmp-command')
@@ -252,7 +263,7 @@ class Qmp:
                 raise ValueError('qmp-budget-record-failed') from None
         self.calls += 1
 
-        async def execute():
+        async def execute() -> Any:
             if event is None:
                 value = await (self.client.execute(name) if arguments is None
                                else self.client.execute(name, dict(arguments)))
@@ -267,7 +278,7 @@ class Qmp:
 
         return self._run(execute(), timeout)
 
-    def close(self):
+    def close(self) -> None:
         if self.closed:
             return
         self.valid = False

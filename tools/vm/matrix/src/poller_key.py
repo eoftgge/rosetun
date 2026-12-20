@@ -7,10 +7,15 @@ directory: the public blob goes into `job.env` of the test machine, the private 
 machine up, and both are forgotten when the run ends.
 """
 
+from __future__ import annotations
+
 import base64
+from collections.abc import Callable
 import hashlib
 import os
 import struct
+
+Point = tuple[int, int, int, int]
 
 P = 2 ** 255 - 19
 D = -121665 * pow(121666, P - 2, P) % P
@@ -23,7 +28,7 @@ PEM_BEGIN, PEM_END = '-----BEGIN OPENSSH PRIVATE KEY-----', '-----END OPENSSH PR
 COMMENT = b'rosetun-lab-poller'
 
 
-def _recover_x(y, sign):
+def _recover_x(y: int, sign: int) -> int:
     xx = (y * y - 1) * pow(D * y * y + 1, P - 2, P) % P
     x = pow(xx, (P + 3) // 8, P)
     if (x * x - xx) % P:
@@ -34,18 +39,18 @@ def _recover_x(y, sign):
 
 
 BASE_Y = 4 * pow(5, P - 2, P) % P
-BASE = (_recover_x(BASE_Y, 0), BASE_Y, 1, _recover_x(BASE_Y, 0) * BASE_Y % P)
+BASE: Point = (_recover_x(BASE_Y, 0), BASE_Y, 1, _recover_x(BASE_Y, 0) * BASE_Y % P)
 
 
-def _add(a, b):
+def _add(a: Point, b: Point) -> Point:
     a_, b_ = (a[1] - a[0]) * (b[1] - b[0]) % P, (a[1] + a[0]) * (b[1] + b[0]) % P
     c, d = 2 * a[3] * b[3] * D % P, 2 * a[2] * b[2] % P
     e, f, g, h = b_ - a_, d - c, d + c, b_ + a_
     return e * f % P, g * h % P, f * g % P, e * h % P
 
 
-def _multiply(scalar, point):
-    result = (0, 1, 1, 0)
+def _multiply(scalar: int, point: Point) -> Point:
+    result: Point = (0, 1, 1, 0)
     while scalar:
         if scalar & 1:
             result = _add(result, point)
@@ -54,13 +59,13 @@ def _multiply(scalar, point):
     return result
 
 
-def _compress(point):
+def _compress(point: Point) -> bytes:
     zinv = pow(point[2], P - 2, P)
     x, y = point[0] * zinv % P, point[1] * zinv % P
     return int.to_bytes(y | (x & 1) << 255, 32, 'little')
 
 
-def public_key(seed):
+def public_key(seed: bytes) -> bytes:
     """The 32-byte public key of a 32-byte seed (RFC 8032, section 5.1.5)."""
     if type(seed) is not bytes or len(seed) != 32:
         raise ValueError('invalid-seed')
@@ -71,16 +76,16 @@ def public_key(seed):
     return _compress(_multiply(scalar, BASE))
 
 
-def _string(value):
+def _string(value: bytes) -> bytes:
     return struct.pack('>I', len(value)) + value
 
 
-def public_blob(public):
+def public_blob(public: bytes) -> bytes:
     """The blob of an ssh-ed25519 public key: what follows the type in an authorized_keys line."""
     return _string(KEY_TYPE) + _string(public)
 
 
-def private_text(seed, public, check=None):
+def private_text(seed: bytes, public: bytes, check: bytes | None = None) -> str:
     """The unencrypted OpenSSH private key file (openssh-key-v1) of the pair."""
     check = os.urandom(4) if check is None else check
     private = (check + check + _string(KEY_TYPE) + _string(public) + _string(seed + public) + _string(COMMENT))
@@ -91,7 +96,7 @@ def private_text(seed, public, check=None):
     return PEM_BEGIN + '\n' + '\n'.join(body[i:i + 70] for i in range(0, len(body), 70)) + '\n' + PEM_END + '\n'
 
 
-def new_pair(random=os.urandom):
+def new_pair(random: Callable[[int], bytes] = os.urandom) -> tuple[str, str]:
     """(private key file text, base64 of the public blob) of a fresh key."""
     seed = random(32)
     public = public_key(seed)

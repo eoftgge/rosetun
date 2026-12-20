@@ -1,5 +1,8 @@
 """The run state on disk: one writer, intent before done, budgets that only grow."""
 
+from __future__ import annotations
+
+from typing import Any
 import json
 import socket
 import threading
@@ -13,7 +16,7 @@ from tools.vm.matrix.tests import test_orchestrator
 from tools.vm.matrix.tests.posix_only import controller_only
 
 
-def load(directory):
+def load(directory: Any) -> Any:
     manifest = read_manifest(directory)
     document = json.loads((directory / 'run-state.json').read_text())
     run_state.validate(document, run_id=manifest['run_id'], stand_id=manifest['stand_id'],
@@ -22,12 +25,12 @@ def load(directory):
 
 
 class OrchestratorStateTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.flow = test_orchestrator.FlowTests()
         self.addCleanup(self.flow.doCleanups)
         self.flow.setUp()
 
-    def test_a_complete_run_records_every_step_as_intent_then_done_and_ends_completed(self):
+    def test_a_complete_run_records_every_step_as_intent_then_done_and_ends_completed(self) -> None:
         from pathlib import Path
         result = self.flow.execute()
         self.assertEqual(0, result['exit_code'])
@@ -47,7 +50,7 @@ class OrchestratorStateTests(unittest.TestCase):
         self.assertEqual({'path': 'run-state.json', 'kind': 'file', 'id': 'run-state'},
                          next(r for r in manifest['resources'] if r['id'] == 'run-state'))
 
-    def test_a_failed_step_is_left_as_error_and_the_run_ends_quarantined_with_its_reason(self):
+    def test_a_failed_step_is_left_as_error_and_the_run_ends_quarantined_with_its_reason(self) -> None:
         from pathlib import Path
         self.flow.failure = 'collect'
         result = self.flow.execute()
@@ -58,7 +61,7 @@ class OrchestratorStateTests(unittest.TestCase):
         self.assertEqual('completed', document['phase'])
         self.flow.vm.completed = False
 
-    def test_an_unverified_completion_ends_quarantined(self):
+    def test_an_unverified_completion_ends_quarantined(self) -> None:
         from pathlib import Path
         with patch.object(test_orchestrator.o, 'completion_verified', return_value=False):
             result = self.flow.execute()
@@ -68,7 +71,7 @@ class OrchestratorStateTests(unittest.TestCase):
 
 
 class BudgetTests(unittest.TestCase):
-    def state(self, phase='completed'):
+    def state(self, phase: Any = 'completed') -> Any:
         import tempfile
         from tools.vm.matrix.resources import StandLease, create_run
         directory = tempfile.TemporaryDirectory()
@@ -80,7 +83,7 @@ class BudgetTests(unittest.TestCase):
         state = run_state.RunState.create(run, phase=phase)
         return run_state.RunState.load(run) if state else None
 
-    def test_a_budget_only_grows_and_refuses_past_its_limit(self):
+    def test_a_budget_only_grows_and_refuses_past_its_limit(self) -> None:
         state = self.state()
         state.record('qmp_calls', 5)
         state.record('qmp_calls', 3)
@@ -93,12 +96,12 @@ class BudgetTests(unittest.TestCase):
         reread = run_state.RunState.load(state.run)
         self.assertEqual(128, reread.budget('qmp_calls'))
 
-    def test_a_final_phase_takes_no_further_transition(self):
+    def test_a_final_phase_takes_no_further_transition(self) -> None:
         state = self.state()
         with self.assertRaisesRegex(ValueError, 'final'):
             state.transition('running', 'submit', 'intent')
 
-    def test_a_secret_shaped_or_unknown_field_refuses_the_whole_file(self):
+    def test_a_secret_shaped_or_unknown_field_refuses_the_whole_file(self) -> None:
         state = self.state()
         run_id, stand_id, token = state.run._identity
         for change in (dict(extra=1), dict(owner_digest='0' * 64), dict(phase='paused'),
@@ -108,7 +111,7 @@ class BudgetTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             state.update('identities', vm_uuid=token + ' ' + token)
 
-    def test_a_leftover_scratch_file_never_blocks_the_next_write(self):
+    def test_a_leftover_scratch_file_never_blocks_the_next_write(self) -> None:
         state = self.state()
         (state.run.directory / 'run-state.0000000000000000.tmp').write_text('left by a dead controller')
         state.record('job_polls', 1)
@@ -116,29 +119,29 @@ class BudgetTests(unittest.TestCase):
 
 
 class Client:
-    def __init__(self, **kwargs):
+    def __init__(self, **kwargs: Any) -> None:
         from types import SimpleNamespace
         self.events = SimpleNamespace()
         self.sent = []
 
-    async def execute(self, name, arguments=None):
+    async def execute(self, name: Any, arguments: Any = None) -> Any:
         self.sent.append(name)
         return {}
 
-    async def disconnect(self):
+    async def disconnect(self) -> None:
         pass
 
 
 class Relay:
-    def __init__(self, stream, **kwargs):
+    def __init__(self, stream: Any, **kwargs: Any) -> None:
         self.kwargs = kwargs
 
-    def close(self):
+    def close(self) -> None:
         pass
 
 
 class AdapterBudgetTests(unittest.TestCase):
-    def test_qmp_continues_the_recorded_count_and_records_before_sending(self):
+    def test_qmp_continues_the_recorded_count_and_records_before_sending(self) -> None:
         recorded = []
         qmp = Qmp(None, client_factory=Client, relay_factory=Relay,
                   spent=dict(calls=127, events=3, bytes=(10, 20)), persist=lambda n, v: recorded.append((n, v)))
@@ -155,8 +158,8 @@ class AdapterBudgetTests(unittest.TestCase):
         self.assertEqual(['query-status', 'quit'], qmp.client.sent)
         self.assertEqual([('qmp_calls', 126), ('qmp_calls', 127)], recorded)
 
-    def test_a_failed_record_sends_nothing_and_keeps_the_channel(self):
-        def fail(name, value):
+    def test_a_failed_record_sends_nothing_and_keeps_the_channel(self) -> None:
+        def fail(name: Any, value: Any) -> Any:
             raise OSError('disk full')
         qmp = Qmp(None, client_factory=Client, relay_factory=Relay, spent={}, persist=fail)
         self.addCleanup(qmp.close)
@@ -167,7 +170,7 @@ class AdapterBudgetTests(unittest.TestCase):
         self.assertEqual(0, qmp.calls)
 
     @controller_only
-    def test_the_relay_records_a_new_ceiling_before_forwarding_past_the_old_one(self):
+    def test_the_relay_records_a_new_ceiling_before_forwarding_past_the_old_one(self) -> None:
         stream, peer = socket.socketpair()
         ceilings = []
         relay = ByteRelay(stream, limit=1024 * 1024, used=(100, 0), reserve=lambda i, v: ceilings.append((i, v)))
@@ -181,9 +184,9 @@ class AdapterBudgetTests(unittest.TestCase):
             peer.close()
 
     @controller_only
-    def test_a_failed_ceiling_record_stops_the_relay_before_forwarding(self):
+    def test_a_failed_ceiling_record_stops_the_relay_before_forwarding(self) -> None:
         stream, peer = socket.socketpair()
-        def fail(index, value):
+        def fail(index: Any, value: Any) -> Any:
             raise ValueError('disk full')
         relay = ByteRelay(stream, reserve=fail)
         try:
@@ -204,11 +207,11 @@ class BootChainTests(unittest.TestCase):
     SECOND = '22345678-1234-4234-8234-123456789abc'
     THIRD = '32345678-1234-4234-8234-123456789abc'
 
-    def checked(self, state, **change):
+    def checked(self, state: Any, **change: Any) -> Any:
         run_id, stand_id, token = state.run._identity
         return run_state.validate(dict(state.document, **change), run_id=run_id, stand_id=stand_id, token=token)
 
-    def test_the_first_boot_starts_the_chain_and_identity_follows_it(self):
+    def test_the_first_boot_starts_the_chain_and_identity_follows_it(self) -> None:
         state = self.state(phase='running')
         self.assertEqual([], state.boot_chain)
         state.update('identities', boot_id=self.FIRST)
@@ -219,7 +222,7 @@ class BootChainTests(unittest.TestCase):
         self.assertEqual(([self.FIRST, self.SECOND], self.SECOND),
                          (reread.boot_chain, reread.document['identities']['boot_id']))
 
-    def test_a_boot_joins_the_chain_only_through_extend_and_never_twice(self):
+    def test_a_boot_joins_the_chain_only_through_extend_and_never_twice(self) -> None:
         state = self.state(phase='running')
         state.update('identities', boot_id=self.FIRST)
         with self.assertRaisesRegex(ValueError, 'boot-chain'):
@@ -234,7 +237,7 @@ class BootChainTests(unittest.TestCase):
             state.extend_boot_chain('42345678-1234-4234-8234-123456789abc')
         self.assertEqual([self.FIRST, self.SECOND, self.THIRD], state.boot_chain)
 
-    def test_a_chain_that_does_not_end_in_the_identity_or_repeats_a_boot_refuses_the_file(self):
+    def test_a_chain_that_does_not_end_in_the_identity_or_repeats_a_boot_refuses_the_file(self) -> None:
         state = self.state(phase='running')
         state.update('identities', boot_id=self.FIRST)
         state.extend_boot_chain(self.SECOND)
@@ -244,7 +247,7 @@ class BootChainTests(unittest.TestCase):
             with self.subTest(change=change), self.assertRaisesRegex(ValueError, 'boot-chain|identities'):
                 self.checked(state, **change)
 
-    def test_a_file_written_before_the_chain_existed_is_read_with_its_one_boot(self):
+    def test_a_file_written_before_the_chain_existed_is_read_with_its_one_boot(self) -> None:
         state = self.state(phase='running')
         state.update('identities', boot_id=self.FIRST)
         document = dict(state.document)
@@ -252,7 +255,7 @@ class BootChainTests(unittest.TestCase):
         (state.run.directory / 'run-state.json').write_text(json.dumps(document))
         self.assertEqual([self.FIRST], run_state.RunState.load(state.run).boot_chain)
 
-    def test_a_planned_reset_earns_one_recovery_and_the_file_allows_the_most_a_run_may_plan(self):
+    def test_a_planned_reset_earns_one_recovery_and_the_file_allows_the_most_a_run_may_plan(self) -> None:
         state = self.state(phase='running')
         state.record('qga_recoveries', 4)
         with self.assertRaisesRegex(ValueError, 'exhausted'):

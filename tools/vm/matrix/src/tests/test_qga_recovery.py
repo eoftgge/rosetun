@@ -1,4 +1,7 @@
 """Explicit recovery under a live owner; all children and agents are synthetic."""
+from __future__ import annotations
+
+from typing import Any
 import json
 import socket
 import threading
@@ -17,12 +20,12 @@ OTHER_BOOT = '22345678-1234-4234-8234-123456789abc'
 
 
 class Endpoint(AgentStream):
-    def __init__(self):
+    def __init__(self) -> None:
         super().__init__(b'')
         self.copies = []
-    def dup(self):
+    def dup(self) -> Any:
         stream = AgentStream(b'')
-        def send(data):
+        def send(data: Any) -> None:
             stream.sent.append(data)
             sync = json.loads(data[1:])['arguments']['id']
             stream.data.extend(b'late reply\n{"ret\xff{"return":0}\n\xff' +
@@ -34,7 +37,7 @@ class Endpoint(AgentStream):
 
 @controller_only
 class RecoveryTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.fixture = test_lifecycle.LifecycleTests()
         self.addCleanup(self.fixture.doCleanups)
         self.fixture.setUp()
@@ -57,7 +60,7 @@ class RecoveryTests(unittest.TestCase):
         self.addCleanup(real_sockets.stop)
         self.addCleanup(self.vm.hard_off)
 
-    def test_timeout_then_recovery_same_boot_and_bounded_sessions(self):
+    def test_timeout_then_recovery_same_boot_and_bounded_sessions(self) -> None:
         vm = self.vm
         first = vm.observe_guest()
         old = vm.qga
@@ -84,7 +87,7 @@ class RecoveryTests(unittest.TestCase):
         rows = (vm.run.directory / 'qga-observations.jsonl').read_text()
         self.assertNotIn(vm.run._identity[2], rows)
 
-    def test_reset_before_first_observation_cannot_claim_changed_boot(self):
+    def test_reset_before_first_observation_cannot_claim_changed_boot(self) -> None:
         self.vm.reset()
         with self.assertRaises(lifecycle.LifecycleError):
             self.vm.observe_guest()
@@ -93,7 +96,7 @@ class RecoveryTests(unittest.TestCase):
         self.assertFalse(row['new_boot_confirmed'])
         self.assertIsNone(row['reset_boot_id'])
 
-    def test_reset_same_then_changed_boot_compares_to_pre_reset_baseline(self):
+    def test_reset_same_then_changed_boot_compares_to_pre_reset_baseline(self) -> None:
         self.vm.observe_guest()
         self.vm.reset()
         row = self.vm.recover_guest()
@@ -105,7 +108,7 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual('changed', row['boot_comparison'])
         self.assertTrue(row['new_boot_confirmed'])
 
-    def test_unconfirmed_old_relay_blocks_new_reader_and_completion(self):
+    def test_unconfirmed_old_relay_blocks_new_reader_and_completion(self) -> None:
         self.vm.observe_guest()
         old = self.vm.qga
         with patch.object(old.relay, 'close', side_effect=ValueError('uncertain')):
@@ -119,7 +122,7 @@ class RecoveryTests(unittest.TestCase):
             self.assertFalse(self.vm.completed)
         self.vm.hard_off()
 
-    def test_parallel_reader_is_rejected(self):
+    def test_parallel_reader_is_rejected(self) -> None:
         self.vm._guest_lock.acquire()
         try:
             for method in (self.vm.observe_guest, self.vm.recover_guest, self.vm.reset):
@@ -129,10 +132,10 @@ class RecoveryTests(unittest.TestCase):
             self.vm._guest_lock.release()
         self.assertEqual(1, len(self.endpoint.copies))
 
-    def test_unknown_disconnect_blocks_replacement(self):
+    def test_unknown_disconnect_blocks_replacement(self) -> None:
         self.vm.observe_guest()
         old = self.vm.qga
-        async def fail():
+        async def fail() -> Any:
             raise ValueError('unknown disconnect')
         with patch.object(old.client, 'disconnect', side_effect=fail):
             with self.assertRaisesRegex(lifecycle.LifecycleError, 'replacement-failed'):
@@ -141,7 +144,7 @@ class RecoveryTests(unittest.TestCase):
             self.assertIs(old, self.vm.qga)
             self.assertEqual(1, len(self.endpoint.copies))
 
-    def test_failed_replacements_consume_recovery_budget(self):
+    def test_failed_replacements_consume_recovery_budget(self) -> None:
         self.vm.observe_guest()
         with patch.object(self.vm.qga.relay, 'close', side_effect=ValueError('uncertain')):
             for _ in range(4):
@@ -151,17 +154,17 @@ class RecoveryTests(unittest.TestCase):
                 self.vm.recover_guest()
         self.assertEqual(1, len(self.endpoint.copies))
 
-    def test_recovery_cannot_reset_vm_observation_budget(self):
+    def test_recovery_cannot_reset_vm_observation_budget(self) -> None:
         self.vm.qga_observations = 32
         with self.assertRaisesRegex(lifecycle.LifecycleError, 'observation-limit'):
             self.vm.recover_guest()
         self.assertEqual(0, self.vm.qga_recoveries)
         self.assertEqual(1, len(self.endpoint.copies))
 
-    def test_recovery_uses_one_deadline_for_probe_and_read(self):
+    def test_recovery_uses_one_deadline_for_probe_and_read(self) -> None:
         import time
         original = Qga.probe
-        def probe(agent, timeout):
+        def probe(agent: Any, timeout: Any) -> Any:
             result = original(agent, timeout)
             agent.deadline = time.monotonic() - 1
             return result
@@ -171,7 +174,7 @@ class RecoveryTests(unittest.TestCase):
         self.assertFalse(self.vm.qga.valid)
         self.assertNotIn('guest-file-open', [name for name, _ in self.vm.qga.client.commands])
 
-    def test_lease_loss_and_foreign_vm_block_recovery_before_dup(self):
+    def test_lease_loss_and_foreign_vm_block_recovery_before_dup(self) -> None:
         vm = self.vm
         with patch.object(vm.run._lease, '_check_live', side_effect=ValueError('lost')):
             with self.assertRaises(ValueError):
@@ -191,7 +194,7 @@ class RecoveryTests(unittest.TestCase):
             vm.run = original
         self.assertEqual(1, len(self.endpoint.copies))
 
-    def test_failed_sync_keeps_qmp_and_hard_off_available(self):
+    def test_failed_sync_keeps_qmp_and_hard_off_available(self) -> None:
         with patch.object(Qga, 'connect', side_effect=QgaError('synthetic-sync-error')):
             with self.assertRaises(lifecycle.LifecycleError):
                 self.vm.recover_guest()
@@ -201,7 +204,7 @@ class RecoveryTests(unittest.TestCase):
         self.vm.hard_off()
         self.assertTrue(self.vm.completed)
 
-    def test_session_connection_close_failure_blocks_completion(self):
+    def test_session_connection_close_failure_blocks_completion(self) -> None:
         from tools.vm.matrix.resources import completion_verified
         with patch.object(self.endpoint.copies[-1], 'close', side_effect=OSError('uncertain')):
             with self.assertRaises(lifecycle.LifecycleError):
@@ -210,7 +213,7 @@ class RecoveryTests(unittest.TestCase):
             self.assertFalse(completion_verified(self.vm.run.directory, self.vm.run._read()))
         self.vm.hard_off()
 
-    def test_without_qga_recovery_is_explicitly_unavailable(self):
+    def test_without_qga_recovery_is_explicitly_unavailable(self) -> None:
         endpoint = self.vm.qga_path
         self.vm.qga_path = None
         try:
@@ -222,7 +225,7 @@ class RecoveryTests(unittest.TestCase):
 
 @unittest.skipUnless(INSTALLED, 'optional qemu.qmp 0.0.6 is not installed')
 class InstalledSequentialSessionTests(unittest.TestCase):
-    def test_timeout_late_open_reply_and_new_session_on_a_new_connection(self):
+    def test_timeout_late_open_reply_and_new_session_on_a_new_connection(self) -> None:
         import tempfile
         from pathlib import Path
         directory = tempfile.TemporaryDirectory()
@@ -236,13 +239,13 @@ class InstalledSequentialSessionTests(unittest.TestCase):
         vm.qga_path = path
         vm.process = SimpleNamespace(poll=lambda: None)
         errors, syncs, sessions, copies = [], [], [], []
-        def server():
+        def server() -> None:
             peer = None
             try:
                 listener.settimeout(5)
                 peer, _ = listener.accept()
                 peer.settimeout(5)
-                def request():
+                def request() -> Any:
                     data = bytearray()
                     while len(data) < 4096:
                         byte = peer.recv(1)
@@ -322,10 +325,10 @@ class ReadyTests(unittest.TestCase):
 
     setUp = RecoveryTests.setUp
 
-    def silent(self, session):
+    def silent(self, session: Any) -> None:
         session.client.responses['guest-ping'] = TimeoutError()
 
-    def test_a_session_that_answers_the_ping_is_kept_and_no_recovery_is_spent(self):
+    def test_a_session_that_answers_the_ping_is_kept_and_no_recovery_is_spent(self) -> None:
         self.vm.observe_guest()
         old = self.vm.qga
         result = self.vm.ready_guest()
@@ -333,11 +336,11 @@ class ReadyTests(unittest.TestCase):
         self.assertIs(old, self.vm.qga)
         self.assertEqual(0, self.vm.qga_recoveries)
 
-    def test_a_ping_that_is_answered_the_second_time_keeps_the_session_too(self):
+    def test_a_ping_that_is_answered_the_second_time_keeps_the_session_too(self) -> None:
         self.vm.observe_guest()
         replies = iter([TimeoutError(), {}])
 
-        def answer():
+        def answer() -> Any:
             reply = next(replies)
             if isinstance(reply, Exception):
                 raise reply
@@ -347,7 +350,7 @@ class ReadyTests(unittest.TestCase):
         self.assertEqual((2, False), (result['pings'], result['recovered']))
         self.assertEqual(0, self.vm.qga_recoveries)
 
-    def test_a_silent_agent_gets_a_new_session_before_anything_is_sent_and_the_recovery_is_counted(self):
+    def test_a_silent_agent_gets_a_new_session_before_anything_is_sent_and_the_recovery_is_counted(self) -> None:
         self.vm.observe_guest()
         old = self.vm.qga
         self.silent(old)
@@ -361,14 +364,14 @@ class ReadyTests(unittest.TestCase):
         self.assertEqual(1, self.vm.qga_recoveries)
         self.assertEqual('same', self.vm.guest_observation['boot_comparison'])
 
-    def test_a_session_that_is_already_spent_is_replaced_without_a_ping(self):
+    def test_a_session_that_is_already_spent_is_replaced_without_a_ping(self) -> None:
         self.vm.observe_guest()
         self.vm.qga.invalidate()
         result = self.vm.ready_guest()
         self.assertEqual(dict(pings=0, recovered=True, ended='qga-session-unusable'), result)
         self.assertEqual(1, self.vm.qga_recoveries)
 
-    def test_the_replacement_is_bounded_by_the_recoveries_of_the_run(self):
+    def test_the_replacement_is_bounded_by_the_recoveries_of_the_run(self) -> None:
         self.vm.observe_guest()
         for _ in range(4):
             self.vm.recover_guest()
@@ -376,7 +379,7 @@ class ReadyTests(unittest.TestCase):
         with self.assertRaisesRegex(lifecycle.LifecycleError, 'recovery-limit'):
             self.vm.ready_guest()
 
-    def test_the_cause_of_a_failed_exchange_reaches_the_observation_row_and_the_error(self):
+    def test_the_cause_of_a_failed_exchange_reaches_the_observation_row_and_the_error(self) -> None:
         self.vm.observe_guest()
         self.vm.qga.client.responses['guest-file-open'] = EOFError()
         with self.assertRaises(lifecycle.LifecycleError) as caught:

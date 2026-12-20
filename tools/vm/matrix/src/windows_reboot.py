@@ -16,8 +16,11 @@ so the wait for it is 180 seconds, and the evidence, whose PowerShell is slow on
 and one repeat.
 """
 
+from __future__ import annotations
+
 import json
 from types import SimpleNamespace
+from typing import Any
 
 from . import windows_guest
 from .evidence import append_row
@@ -51,7 +54,7 @@ SMOKE_SECONDS = dict(agent_wait_seconds=(1, 300), reset_wait_seconds=(1, 600), r
                      shutdown_wait_seconds=(1, 600))
 
 
-def record(vm, operation, **fields):
+def record(vm: Any, operation: str, **fields: Any) -> None:
     """One row of the run's job evidence; the owner's token is refused by the writer."""
     row = dict(schema=EVIDENCE_SCHEMA, operation=operation, run_id=vm.run._identity[0], vm_uuid=vm.vm_uuid,
                boot_id=vm.last_boot_id, boot_chain=list(vm.boot_chain), **fields)
@@ -63,7 +66,7 @@ def record(vm, operation, **fields):
         raise LifecycleError('job-evidence-write-failed', vm) from None
 
 
-def guest_evidence(vm, when):
+def guest_evidence(vm: Any, when: str) -> dict[str, Any]:
     """What the guest says of itself, through the agent, kept in the run's evidence and returned."""
     for attempt in (1, 2):
         try:
@@ -87,20 +90,20 @@ def guest_evidence(vm, when):
     return value
 
 
-def standing(value):
+def standing(value: dict[str, Any]) -> bool:
     """Whether one reading of the guest is what the image promises."""
     tpm = value['tpm']
     return (value['secure_boot'] is True and type(tpm) is dict and tpm['present'] is True and tpm['ready'] is True
             and value['utf8_ok'] is True)
 
 
-def summary(guest):
+def summary(guest: dict[str, Any]) -> dict[str, Any]:
     """The part of one reading the summary shows: not the readings that only serve to judge the boot identity."""
     keys = ('caption', 'version', 'build', 'architecture', 'secure_boot', 'tpm', 'utf8_ok', 'boot_counter', 'last_boot')
     return {key: guest[key] for key in keys}
 
 
-def drive(c):
+def drive(c: SimpleNamespace) -> None:
     """The steps between the first resume and the shutdown; `c` is the context `windows_smoke.run_windows` builds."""
     vm, smoke, measured = c.vm, c.config['smoke'], c.measured
     vm.planned_reboots = PLANNED_REBOOTS
@@ -117,7 +120,7 @@ def drive(c):
     finish(c, requested)
 
 
-def finish(c, requested):
+def finish(c: SimpleNamespace, requested: float) -> None:
     """From the registered RESET to the second boot's evidence, then the shutdown; an attached controller joins here."""
     vm, smoke, measured = c.vm, c.config['smoke'], c.measured
     c.step('new-boot', lambda: vm.await_rebooted_guest(timeout=smoke['reboot_wait_seconds'], clock=c.clock,
@@ -127,13 +130,13 @@ def finish(c, requested):
     conclude(c)
 
 
-def conclude(c):
+def conclude(c: SimpleNamespace) -> None:
     vm, measured = c.vm, c.measured
     measured['guest_after'] = summary(c.step('evidence-after', lambda: guest_evidence(vm, 'after')))
     c.step('shutdown', c.shutdown)
 
 
-def recorded(vm, when):
+def recorded(vm: Any, when: str) -> dict[str, Any] | None:
     """The reading of the guest the run's evidence holds for `when` (`before` or `after`), as a dead controller left it."""
     found = None
     try:
@@ -147,7 +150,7 @@ def recorded(vm, when):
         return None
 
 
-def attach(c):
+def attach(c: SimpleNamespace) -> None:
     """A controller that took over a run whose own died after it asked the guest to restart: carry on from there.
 
     Three places the dead controller can have left the run. Its RESET was read and the new boot is not taken yet:
@@ -178,7 +181,7 @@ def attach(c):
     finish(c, requested)
 
 
-def merged_resets(vm):
+def merged_resets(vm: Any) -> int | None:
     """How many RESETs the run merged into the reboot they belong to, from its journal (the controller forgets them
     once the boot is taken, and a controller that took the run over never knew)."""
     try:
@@ -188,7 +191,7 @@ def merged_resets(vm):
         return None
 
 
-def facts(vm):
+def facts(vm: Any) -> dict[str, Any]:
     """What the run keeps of the controller's side: the chain, the resets and the budgets spent."""
     chain = list(vm.boot_chain)
     return dict(boot_chain=chain, guest_resets=vm.guest_resets, resets_merged=merged_resets(vm),
@@ -197,7 +200,7 @@ def facts(vm):
                 chain_ok=len(chain) == 2 and chain[0] != chain[1] and vm.guest_resets == PLANNED_REBOOTS)
 
 
-def verdict(measured):
+def verdict(measured: dict[str, Any]) -> bool:
     """Whether the run saw what it was for: two distinct boots after one restart, and the guest standing both times."""
     before, after = measured.get('guest'), measured.get('guest_after')
     return (measured.get('chain_ok') is True and before is not None and after is not None
@@ -206,5 +209,5 @@ def verdict(measured):
             and before['last_boot'] != after['last_boot'] and before['boot_counter'] != after['boot_counter'])
 
 
-def context(**values):
+def context(**values: Any) -> SimpleNamespace:
     return SimpleNamespace(**values)

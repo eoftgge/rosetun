@@ -1,5 +1,8 @@
 """Offline media/import tests. No packager, mount, services or devices."""
 
+from __future__ import annotations
+
+from typing import Any
 import base64
 import hashlib
 import importlib.util
@@ -24,7 +27,7 @@ spec.loader.exec_module(helper)
 
 
 class MediaTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.fixture = test_qemu.PreparationTests()
         self.addCleanup(self.fixture.doCleanups)
         self.fixture.setUp()
@@ -46,18 +49,18 @@ class MediaTests(unittest.TestCase):
         self.addCleanup(self.patcher.stop)
         self.commands = []
 
-    def executor(self, argv, **limits):
+    def executor(self, argv: Any, **limits: Any) -> Any:
         self.commands.append((argv, limits))
         if argv[-1] == '-version':
             return CommandResult(0, b'xorriso 1.5.6\n')
         Path(argv[argv.index('-o') + 1]).write_bytes(b'inert ISO fixture')
         return CommandResult(0, b'')
 
-    def build(self, executor=None):
+    def build(self, executor: Any = None) -> Any:
         return media.attach_media(self.run, directory=self.root, checkout=CHECKOUT,
                                   xorriso=self.plan['config']['executable'], executor=executor or self.executor)
 
-    def test_snapshot_composition_argv_and_read_only_plan(self):
+    def test_snapshot_composition_argv_and_read_only_plan(self) -> None:
         record = self.build()
         self.assertNotIn('job.env', {p.name for p in (self.run.directory / 'l2-snapshot').iterdir()})
         self.assertEqual(300, self.commands[1][1]['timeout'])
@@ -75,7 +78,7 @@ class MediaTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             media.verify_media(record)
 
-    def test_start_rechecks_iso_before_any_external_operation(self):
+    def test_start_rechecks_iso_before_any_external_operation(self) -> None:
         record = self.build()
         Path(record['path']).write_bytes(b'changed after preparation')
         from tools.vm.matrix import lifecycle
@@ -84,8 +87,8 @@ class MediaTests(unittest.TestCase):
                 lifecycle.start(self.run, executor=lambda *a, **k: self.fail('unexpected image tool'))
         spawn.assert_not_called()
 
-    def test_timeout_retains_partial_and_intent(self):
-        def fail(argv, **limits):
+    def test_timeout_retains_partial_and_intent(self) -> None:
+        def fail(argv: Any, **limits: Any) -> Any:
             if argv[-1] == '-version':
                 return self.executor(argv, **limits)
             Path(argv[argv.index('-o') + 1]).write_bytes(b'partial')
@@ -99,17 +102,17 @@ class MediaTests(unittest.TestCase):
         self.assertIn('failed-retain-partials', (self.run.directory / 'l2-media.jsonl').read_text())
         self.assertIn('partial diagnostic', (self.run.directory / 'l2-media.jsonl').read_text())
 
-    def plan_bytes(self):
+    def plan_bytes(self) -> Any:
         return (self.run.directory / 'launch-plan.json').read_bytes()
 
-    def test_success_replaces_the_plan_without_a_temporary_file(self):
+    def test_success_replaces_the_plan_without_a_temporary_file(self) -> None:
         before = self.plan_bytes()
         self.build()
         self.assertNotEqual(before, self.plan_bytes())
         self.assertFalse((self.run.directory / 'launch-plan.tmp').exists())
         self.assertEqual('prepared', self.run._read()['state'])
 
-    def test_refusal_before_any_registration_leaves_the_run_prepared(self):
+    def test_refusal_before_any_registration_leaves_the_run_prepared(self) -> None:
         (self.run.directory / 'l2-media.iso').write_bytes(b'foreign')
         before = list(self.run._read()['resources'])
         with self.assertRaisesRegex(ValueError, 'l2-media-destination-exists'):
@@ -117,9 +120,9 @@ class MediaTests(unittest.TestCase):
         self.assertEqual('prepared', self.run._read()['state'])
         self.assertEqual(before, self.run._read()['resources'])
 
-    def test_xorriso_failure_quarantines_the_run_and_keeps_the_old_plan(self):
+    def test_xorriso_failure_quarantines_the_run_and_keeps_the_old_plan(self) -> None:
         before = self.plan_bytes()
-        def fail(argv, **limits):
+        def fail(argv: Any, **limits: Any) -> Any:
             if argv[-1] == '-version':
                 return self.executor(argv, **limits)
             Path(argv[argv.index('-o') + 1]).write_bytes(b'partial')
@@ -133,10 +136,10 @@ class MediaTests(unittest.TestCase):
         self.assertEqual(b'partial', (self.run.directory / 'l2-media.iso').read_bytes())
         self.assertTrue(any(r['id'].startswith('l2-media-') for r in manifest['resources']))
 
-    def test_plan_write_failure_quarantines_the_run_and_keeps_the_old_plan(self):
+    def test_plan_write_failure_quarantines_the_run_and_keeps_the_old_plan(self) -> None:
         before = self.plan_bytes()
         real = os.replace
-        def replace(source, target):
+        def replace(source: Any, target: Any) -> Any:
             if Path(target).name == 'launch-plan.json':
                 raise OSError('SECRET')
             return real(source, target)
@@ -149,16 +152,16 @@ class MediaTests(unittest.TestCase):
         self.assertTrue((self.run.directory / 'l2-media.iso').exists())
         self.assertTrue((self.run.directory / 'launch-plan.tmp').exists())
 
-    def test_changed_source_during_copy_is_rejected(self):
+    def test_changed_source_during_copy_is_rejected(self) -> None:
         real = media.copy_verified
-        def change(src, dst, sha, size):
+        def change(src: Any, dst: Any, sha: Any, size: Any) -> None:
             src.write_bytes(src.read_bytes() + b'changed')
             real(src, dst, sha, size)
         with patch.object(media, 'copy_verified', side_effect=change), self.assertRaises(ValueError):
             self.build()
         self.assertEqual(1, len(self.commands))
 
-    def test_immutable_extra_file_and_bad_binary_are_rejected(self):
+    def test_immutable_extra_file_and_bad_binary_are_rejected(self) -> None:
         (self.root / 'job.env').write_bytes(b'not on ISO')
         with self.assertRaises(ValueError):
             l2.validate_package(self.root, checkout=CHECKOUT, immutable=True)
@@ -167,23 +170,23 @@ class MediaTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             l2.validate_package(self.root, checkout=CHECKOUT, immutable=True)
 
-    def test_missing_tool_and_wrong_version_are_preflight_errors(self):
+    def test_missing_tool_and_wrong_version_are_preflight_errors(self) -> None:
         with patch.object(media, 'local_file', side_effect=ValueError('missing tool')):
             with self.assertRaises(ValueError):
                 self.build()
         self.assertEqual([], self.commands)
 
-    def test_wrong_version_fails_without_packing(self):
+    def test_wrong_version_fails_without_packing(self) -> None:
         with self.assertRaises(ValueError):
             self.build(lambda argv, **limits: CommandResult(0, b'xorriso 1.5.8'))
         self.assertFalse((self.run.directory / 'l2-media.iso').exists())
 
-    def test_output_overflow_fails_without_packing(self):
+    def test_output_overflow_fails_without_packing(self) -> None:
         with self.assertRaises(ValueError):
             self.build(lambda argv, **limits: CommandResult(0, b'x' * 65537))
         self.assertFalse((self.run.directory / 'l2-media.iso').exists())
 
-    def test_nonzero_preflight_fails_without_packing(self):
+    def test_nonzero_preflight_fails_without_packing(self) -> None:
         with self.assertRaises(ValueError):
             self.build(lambda argv, **limits: CommandResult(1, b'xorriso 1.5.6'))
         self.assertFalse((self.run.directory / 'l2-media.iso').exists())
@@ -191,7 +194,7 @@ class MediaTests(unittest.TestCase):
 
 @controller_only
 class ImportTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.fixture = test_jobs.JobsTests()
         self.addCleanup(self.fixture.doCleanups)
         self.fixture.setUp()
@@ -225,7 +228,7 @@ class ImportTests(unittest.TestCase):
         self.fixture.files['ready.json'] = json.dumps(dict(self.obj.identity,
             schema='rosetun.l2-import.v1', state='ready')).encode()
 
-    def test_success_uses_existing_job_and_final_env_manifest(self):
+    def test_success_uses_existing_job_and_final_env_manifest(self) -> None:
         value = self.obj.stage()
         self.assertEqual('ready', value['state'])
         encoded = base64.b64encode(json.dumps(self.obj.request).encode()).decode()
@@ -247,7 +250,7 @@ class ImportTests(unittest.TestCase):
         paths = [a['path'] for n, a in self.agent.client.commands if n == 'guest-exec']
         self.assertEqual([delivery.HELPER, l2.LAUNCHER], paths)
 
-    def test_lost_exec_receipt_and_foreign_receipt_never_repeat_import(self):
+    def test_lost_exec_receipt_and_foreign_receipt_never_repeat_import(self) -> None:
         self.agent.client.responses['guest-exec'] = lambda: (_ for _ in ()).throw(ValueError('lost'))
         with self.assertRaises(ValueError):
             self.obj.stage()
@@ -261,7 +264,7 @@ class ImportTests(unittest.TestCase):
                               user_a='l2a', user_b='l2b', enabled=True)
 
 
-    def test_lost_status_or_receipt_can_only_inspect_saved_receipt(self):
+    def test_lost_status_or_receipt_can_only_inspect_saved_receipt(self) -> None:
         self.agent.client.responses['guest-exec-status'] = lambda: (_ for _ in ()).throw(ValueError('lost status'))
         with self.assertRaises(ValueError):
             self.obj.stage()
@@ -279,7 +282,7 @@ class ImportTests(unittest.TestCase):
         self.assertFalse(any(n == 'guest-exec' for n, _ in replacement.client.commands))
         self.assertEqual(1, sum(n == 'guest-exec' for n, _ in self.agent.client.commands))
 
-    def test_boot_is_required_before_env_creation_and_bad_manifest_is_rejected(self):
+    def test_boot_is_required_before_env_creation_and_bad_manifest_is_rejected(self) -> None:
         self.vm.guest_observation = None
         del self.vm._l2_import
         with self.assertRaises(ValueError):
@@ -290,7 +293,7 @@ class ImportTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             helper.request(base64.b64encode(json.dumps(request).encode()).decode())
 
-    def test_foreign_receipt_and_boot_change_block_submit(self):
+    def test_foreign_receipt_and_boot_change_block_submit(self) -> None:
         self.fixture.files['ready.json'] = b'{}'
         with self.assertRaises(ValueError):
             self.obj.stage()
@@ -300,9 +303,9 @@ class ImportTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.obj.check_receipt()
 
-    def test_lost_receipt_requires_explicit_recovery_without_new_exec(self):
+    def test_lost_receipt_requires_explicit_recovery_without_new_exec(self) -> None:
         opened = self.agent.client.responses['guest-file-open']
-        def lose_receipt():
+        def lose_receipt() -> Any:
             path = self.agent.client.commands[-1][1]['path']
             if path.endswith('/ready.json'):
                 raise TimeoutError('lost receipt')
@@ -321,7 +324,7 @@ class ImportTests(unittest.TestCase):
         self.obj.check_receipt()
         self.assertFalse(any(n == 'guest-exec' for n, _ in replacement.client.commands))
 
-    def test_changed_boot_blocks_existing_job_submit(self):
+    def test_changed_boot_blocks_existing_job_submit(self) -> None:
         self.obj.stage()
         with patch.object(l2, 'source_identity', return_value=SOURCE):
             job = self.obj.linux_l2_job(checkout=CHECKOUT, enabled=True)
@@ -329,7 +332,7 @@ class ImportTests(unittest.TestCase):
         with self.assertRaises(ValueError): job.submit()
         self.assertEqual(1, sum(n == 'guest-exec' for n, _ in self.agent.client.commands))
 
-    def test_import_poll_budget_does_not_repeat_exec(self):
+    def test_import_poll_budget_does_not_repeat_exec(self) -> None:
         self.agent.client.responses['guest-exec-status'] = {'exited': False}
         with patch.object(delivery.time, 'sleep') as sleep, self.assertRaises(ValueError):
             self.obj.stage()
@@ -338,15 +341,15 @@ class ImportTests(unittest.TestCase):
         self.assertEqual(24, sum(n == 'guest-exec-status' for n, _ in self.agent.client.commands))
         self.assertEqual(1, sum(n == 'guest-exec' for n, _ in self.agent.client.commands))
 
-    def test_guest_copy_and_no_replace_unmount_failure(self):
+    def test_guest_copy_and_no_replace_unmount_failure(self) -> None:
         class Adapter:
-            def find(inner): return Path('/unused'), 2048
-            def verify(inner, *args): pass
-            def mount(inner, device, target):
+            def find(inner: Any) -> Any: return Path('/unused'), 2048
+            def verify(inner: Any, *args: Any) -> None: pass
+            def mount(inner: Any, device: Any, target: Any) -> None:
                 import shutil
                 shutil.copytree(self.root, target, dirs_exist_ok=True)
-            def unmount(inner, target): pass
-        def publish(source, target):
+            def unmount(inner: Any, target: Any) -> None: pass
+        def publish(source: Any, target: Any) -> None:
             if os.path.lexists(target):
                 raise ValueError('destination exists')
             source.rename(target)
@@ -365,27 +368,27 @@ class ImportTests(unittest.TestCase):
             self.assertEqual(before, (Path(temp) / GUEST / 'job.env').read_bytes())
             i = dict(i, guest_run_id='20261111T010203Z-ffffffff', import_id='f' * 32)
             class Broken(Adapter):
-                def unmount(inner, target): raise ValueError('unmount unknown')
+                def unmount(inner: Any, target: Any) -> Any: raise ValueError('unmount unknown')
             with self.assertRaises(ValueError):
                 helper.import_media(i, hashes, sizes, env, final, Broken())
             self.assertFalse((Path(temp) / ('.import-' + i['import_id']) / 'ready.json').exists())
 
 
 class GuestValidationTests(unittest.TestCase):
-    def test_device_missing_ambiguous_writable_and_partition_are_rejected(self):
+    def test_device_missing_ambiguous_writable_and_partition_are_rejected(self) -> None:
         from types import SimpleNamespace
         import stat
         class Node:
-            def __init__(self, path=''):
+            def __init__(self, path: Any = '') -> None:
                 self.path = path
                 self.name = path.rsplit('/', 1)[-1]
-            def __truediv__(self, n): return Node(self.path + '/' + n)
-            def iterdir(self): return [Node('vda') for _ in range(count)]
-            def exists(self): return partition if self.name == 'partition' else True
-            def read_text(self):
+            def __truediv__(self, n: Any) -> Any: return Node(self.path + '/' + n)
+            def iterdir(self) -> Any: return [Node('vda') for _ in range(count)]
+            def exists(self) -> Any: return partition if self.name == 'partition' else True
+            def read_text(self) -> Any:
                 return {'serial': helper.SERIAL, 'ro': readonly, 'dev': '0:0', 'size': '4'}[self.name]
-            def resolve(self): return SimpleNamespace(name='virtio_blk')
-            def lstat(self): return SimpleNamespace(st_mode=stat.S_IFBLK, st_rdev=0)
+            def resolve(self) -> Any: return SimpleNamespace(name='virtio_blk')
+            def lstat(self) -> Any: return SimpleNamespace(st_mode=stat.S_IFBLK, st_rdev=0)
         readonly, partition = '1', False
         with patch.object(helper, 'Path', side_effect=Node), \
                 patch.object(os, 'major', return_value=0, create=True), \
@@ -400,7 +403,7 @@ class GuestValidationTests(unittest.TestCase):
             partition = False
             self.assertEqual(2048, helper.LinuxDevice().find()[1])
 
-    def test_guest_tree_hashes_links_and_trusted_permissions(self):
+    def test_guest_tree_hashes_links_and_trusted_permissions(self) -> None:
         import stat
         from types import SimpleNamespace
         with tempfile.TemporaryDirectory() as temp:
@@ -415,7 +418,7 @@ class GuestValidationTests(unittest.TestCase):
             with self.assertRaises(ValueError): helper.composition(root)
             (root / 'unexpected').rmdir()
             real = Path.lstat
-            def link(p):
+            def link(p: Any) -> Any:
                 return SimpleNamespace(st_mode=stat.S_IFLNK) if p.name == 'launch.sh' else real(p)
             with patch.object(Path, 'lstat', link), self.assertRaises(ValueError):
                 helper.composition(root)

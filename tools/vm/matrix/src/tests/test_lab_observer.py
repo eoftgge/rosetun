@@ -1,4 +1,7 @@
 """The lab observer's own loop on loopback: a fake capture, fake services and the real `serve`."""
+from __future__ import annotations
+
+from typing import Any
 import base64
 import errno
 import json
@@ -31,28 +34,28 @@ class Boom(BaseException):
 class FakeCapture:
     """The router's capture socket: frames fed from the far end come out of `recv` like AF_PACKET ones."""
 
-    def __init__(self, drops=0, explode=None):
+    def __init__(self, drops: Any = 0, explode: Any = None) -> None:
         self.near = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.near.bind((LOOPBACK, 0))
         self.near.setblocking(False)
         self.far = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.drops, self.explode = drops, explode
 
-    def fileno(self):
+    def fileno(self) -> Any:
         return self.near.fileno()
 
-    def recv(self, size):
+    def recv(self, size: Any) -> Any:
         if self.explode is not None:
             raise self.explode
         return self.near.recv(size)
 
-    def getsockopt(self, level, name, size):
+    def getsockopt(self, level: Any, name: Any, size: Any) -> Any:
         return struct.pack('II', 0, self.drops)
 
-    def feed(self, frame):
+    def feed(self, frame: Any) -> None:
         self.far.sendto(frame, self.near.getsockname())
 
-    def close(self):
+    def close(self) -> None:
         self.near.close()
         self.far.close()
 
@@ -60,8 +63,8 @@ class FakeCapture:
 class Observer:
     """One `serve` run in a thread, with loopback sockets standing in for the target namespace."""
 
-    def __init__(self, case, *, tunnel=False, dns=False, duration=30, capture=None, request_timeout=.3,
-                 context=None, **request):
+    def __init__(self, case: Any, *, tunnel: Any = False, dns: Any = False, duration: Any = 30, capture: Any = None, request_timeout: Any = .3,
+                 context: Any = None, **request: Any) -> None:
         self.case, self.entry, self.context = case, case.entry, context
         self.directory = Path(tempfile.mkdtemp())
         case.addCleanup(self.cleanup)
@@ -91,8 +94,8 @@ class Observer:
             target.start()
             case.addCleanup(target.stop)
 
-    def bind(self, request, tunnel, selector, sockets, dns_sockets):
-        def listener(key, kind):
+    def bind(self, request: Any, tunnel: Any, selector: Any, sockets: Any, dns_sockets: Any) -> Any:
+        def listener(key: Any, kind: Any) -> None:
             stream = socket.socket(socket.AF_INET, kind)
             stream.bind((LOOPBACK, 0))
             if kind == socket.SOCK_STREAM:
@@ -109,7 +112,7 @@ class Observer:
         return ((self.context or object()) if tunnel is not None else None), (
             (None,) * 4 if request.get('dns') is True else None)
 
-    def cleanup(self):
+    def cleanup(self) -> None:
         (self.directory / 'stop').touch()
         if self.thread is not None:
             self.thread.join(10)
@@ -118,8 +121,8 @@ class Observer:
             path.unlink()
         self.directory.rmdir()
 
-    def start(self):
-        def run():
+    def start(self) -> Any:
+        def run() -> None:
             try:
                 self.entry.serve(self.request, self.directory)
             except BaseException as error:
@@ -128,36 +131,36 @@ class Observer:
         self.thread.start()
         return self
 
-    def wait_ready(self):
+    def wait_ready(self) -> Any:
         for _ in range(100):
             if (self.directory / 'ready.json').exists() or not self.thread.is_alive():
                 return self
             time.sleep(.05)
         raise AssertionError('observer never said ready')
 
-    def finish(self):
+    def finish(self) -> Any:
         (self.directory / 'stop').touch()
         self.thread.join(10)
         self.case.assertFalse(self.thread.is_alive())
         return json.loads((self.directory / 'health.json').read_text())
 
-    def run(self):
+    def run(self) -> Any:
         """Start, let it settle for a moment, stop it and return its health record."""
         self.start().wait_ready()
         return self.finish()
 
-    def send_datagram(self, key, data):
+    def send_datagram(self, key: Any, data: Any) -> Any:
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as stream:
             stream.settimeout(3)
             stream.sendto(data, self.addresses[key])
             return stream.recv(2048)
 
-    def sendto(self, key, data):
+    def sendto(self, key: Any, data: Any) -> None:
         """One datagram, and no wait for an answer."""
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as stream:
             stream.sendto(data, self.addresses[key])
 
-    def request_of(self, service, family=4):
+    def request_of(self, service: Any, family: Any = 4) -> Any:
         """The probe of a service and the bytes the test machine sends for it."""
         probe = next(p for p in self.request['probes'] if p['service'] == service and p['family'] == family)
         data = wire.query(probe)
@@ -167,7 +170,7 @@ class Observer:
             data = struct.pack('!H', len(data)) + data
         return probe, data
 
-    def poke(self, service, family=4):
+    def poke(self, service: Any, family: Any = 4) -> None:
         """The one valid request of a probe, sent without waiting for the answer."""
         probe, data = self.request_of(service, family)
         if probe['protocol'] == 'tcp':
@@ -176,14 +179,14 @@ class Observer:
         else:
             self.sendto((family, service), data)
 
-    def ask(self, service, family=4):
+    def ask(self, service: Any, family: Any = 4) -> Any:
         """One valid exchange as the test machine makes it; returns the probe and the target's bytes."""
         probe, data = self.request_of(service, family)
         if probe['protocol'] == 'udp':
             return probe, self.send_datagram((family, service), data)
         return probe, self.talk((family, service), data)
 
-    def talk(self, key, data):
+    def talk(self, key: Any, data: Any) -> Any:
         """Send `data` over a new connection and read until the target closes it."""
         received = bytearray()
         with socket.create_connection(self.addresses[key], 3) as stream:
@@ -199,21 +202,21 @@ class Observer:
                 pass
         return bytes(received)
 
-    def artifact(self, name):
+    def artifact(self, name: Any) -> Any:
         return json.loads((self.directory / name).read_text())
 
-    def marker(self, word):
+    def marker(self, word: Any) -> Any:
         marker = next(m for m in self.window if m['word'] == word)
         return self.send_datagram((4, 'marker'), wire.marker_query(marker)), marker
 
 
 class ObserverCase(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.entry = load_entry()
 
 
 class ReasonTests(ObserverCase):
-    def test_the_reason_is_the_class_and_a_short_lowercase_code(self):
+    def test_the_reason_is_the_class_and_a_short_lowercase_code(self) -> None:
         for error, expected in ((ValueError('capture-limit'), 'ValueError:capture-limit'),
                                 (OSError(errno.EIO, 'Input/output error'), 'OSError:eio'),
                                 (ConnectionResetError(errno.ECONNRESET, 'reset'),
@@ -225,12 +228,12 @@ class ReasonTests(ObserverCase):
             with self.subTest(error=expected):
                 self.assertEqual(expected, self.entry.reason_of(error))
 
-    def test_a_tls_failure_is_named_by_its_openssl_reason(self):
+    def test_a_tls_failure_is_named_by_its_openssl_reason(self) -> None:
         failure = ssl.SSLError(1, '[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed')
         failure.reason = 'CERTIFICATE_VERIFY_FAILED'
         self.assertEqual('SSLError:ssl-certificate_verify_failed', self.entry.reason_of(failure))
 
-    def test_only_documentation_addresses_survive_in_a_reason(self):
+    def test_only_documentation_addresses_survive_in_a_reason(self) -> None:
         kept = self.entry.reason_of(RuntimeError('bad 2001:db8::5 and 198.51.100.7'))
         self.assertEqual('RuntimeError:bad-2001:db8::5-and-198.51.100.7', kept)
         gone = self.entry.reason_of(RuntimeError('x 8.8.8.8 2606:4700::1111 192.168.1.20 fe80::1'))
@@ -238,21 +241,21 @@ class ReasonTests(ObserverCase):
             self.assertNotIn(text, gone)
         self.assertRegex(gone, r'^RuntimeError:x-address-address-address-address$')
 
-    def test_a_long_message_is_cut_and_a_long_class_name_cannot_push_the_reason_past_ninety_six(self):
+    def test_a_long_message_is_cut_and_a_long_class_name_cannot_push_the_reason_past_ninety_six(self) -> None:
         self.assertEqual('ValueError:' + 'x' * 48, self.entry.reason_of(ValueError('x' * 500)))
         huge = type('E' * 200, (Exception,), {})
         self.assertEqual(96, len(self.entry.reason_of(huge('y' * 500))))
         self.assertLessEqual(len(self.entry.short_code(ValueError('z' * 500))), 48)
 
-    def test_a_message_of_odd_characters_still_gives_a_code_of_the_fixed_alphabet(self):
+    def test_a_message_of_odd_characters_still_gives_a_code_of_the_fixed_alphabet(self) -> None:
         for message in ('/etc/shadow: no such file', 'Ünïcode \x00 and spaces', '', '!!!'):
             with self.subTest(message=message):
                 self.assertRegex(self.entry.short_code(ValueError(message)), r'^[a-z0-9:._-]{1,48}$')
 
 
 class ExchangeNameTests(ObserverCase):
-    def test_a_failed_exchange_names_itself_its_family_why_and_how_long(self):
-        def failing():
+    def test_a_failed_exchange_names_itself_its_family_why_and_how_long(self) -> None:
+        def failing() -> None:
             time.sleep(.05)
             raise socket.timeout('timed out')
         with self.assertRaises(self.entry.Refused) as raised:
@@ -261,13 +264,13 @@ class ExchangeNameTests(ObserverCase):
         self.assertGreaterEqual(int(str(raised.exception).rsplit(':', 1)[1][:-2]), 30)
         self.assertTrue(wire.HELPER_REASON.fullmatch(str(raised.exception)))
 
-    def test_a_successful_exchange_returns_its_value(self):
+    def test_a_successful_exchange_returns_its_value(self) -> None:
         self.assertEqual(7, self.entry.exchange('http', 4, lambda: 7))
 
-    def test_every_exchange_of_the_test_machine_is_named_by_its_own_service(self):
+    def test_every_exchange_of_the_test_machine_is_named_by_its_own_service(self) -> None:
         request = dict(probes=wire.probes('a' * 32, iter(f'{i:024x}' for i in range(8)).__next__))
         for probe in request['probes']:
-            def one(p, bad=probe):
+            def one(p: Any, bad: Any = probe) -> Any:
                 if p is bad:
                     raise ConnectionRefusedError(errno.ECONNREFUSED, 'refused')
                 return dict(p, response='')
@@ -278,12 +281,12 @@ class ExchangeNameTests(ObserverCase):
             self.assertRegex(str(raised.exception), '^%s:%d:%s:[0-9]+ms$' % (
                 probe['service'], probe['family'], errno.errorcode[errno.ECONNREFUSED].lower()))
 
-    def test_the_markers_and_the_canary_are_named_too(self):
+    def test_the_markers_and_the_canary_are_named_too(self) -> None:
         window = wire.markers('a' * 32, iter(f'{i:024x}' for i in range(2)).__next__)
         request = dict(probes=[], markers=window, canary=True)
 
-        def marker_fails(word):
-            def marker(m):
+        def marker_fails(word: Any) -> Any:
+            def marker(m: Any) -> Any:
                 if m['word'] == word:
                     raise ValueError('unexpected-marker-answer')
                 return dict(m, response='')
@@ -300,7 +303,7 @@ class ExchangeNameTests(ObserverCase):
                 self.assertRaisesRegex(self.entry.Refused, '^canary:4:canary-not-sent:'):
             self.entry.probe_all(request)
 
-    def test_the_helper_prints_the_exchange_after_the_failure_prefix(self):
+    def test_the_helper_prints_the_exchange_after_the_failure_prefix(self) -> None:
         failure = self.entry.ExchangeFailed('http:6:timeout:5003ms')
         with patch.object(self.entry, 'main', side_effect=failure), \
                 patch.object(self.entry.sys, 'argv', ['entry', '{}']), \
@@ -312,10 +315,10 @@ class ExchangeNameTests(ObserverCase):
 
 
 class HelperReasonTests(unittest.TestCase):
-    def status(self, text):
+    def status(self, text: Any) -> Any:
         return {'err-data': base64.b64encode(text.encode()).decode()}
 
-    def test_a_code_of_the_fixed_alphabet_reaches_the_summary_as_it_is(self):
+    def test_a_code_of_the_fixed_alphabet_reaches_the_summary_as_it_is(self) -> None:
         status = self.status('lab-helper-failed:http:6:timeout:5003ms\n')
         error = lab.HelperFailed(lab.refusal(status), lab.helper_code(status))
         self.assertEqual('http:6:timeout:5003ms', lab.helper_code(status))
@@ -324,13 +327,13 @@ class HelperReasonTests(unittest.TestCase):
         self.assertEqual(dict(stage='probe', kind='HelperFailed', reason='lab-helper-failed',
                               helper_reason='http:6:timeout:5003ms'), row)
 
-    def test_a_plain_refusal_keeps_its_reason_and_gains_the_helper_reason(self):
+    def test_a_plain_refusal_keeps_its_reason_and_gains_the_helper_reason(self) -> None:
         status = self.status('lab-helper-failed:missing-sing-box')
         row = orchestrator.failure('probe', lab.HelperFailed(lab.refusal(status), lab.helper_code(status)))
         self.assertEqual(('lab-helper-failed-missing-sing-box', 'missing-sing-box'),
                          (row['reason'], row['helper_reason']))
 
-    def test_anything_else_stays_operation_failed_and_adds_nothing(self):
+    def test_anything_else_stays_operation_failed_and_adds_nothing(self) -> None:
         for text in ('lab-helper-failed:/etc/passwd', 'lab-helper-failed:Upper', 'lab-helper-failed:a b',
                      'lab-helper-failed:' + 'a' * 97, 'lab-helper-failed:', 'lab-helper-failed', 'garbage'):
             with self.subTest(text=text):
@@ -341,12 +344,12 @@ class HelperReasonTests(unittest.TestCase):
         self.assertEqual(dict(stage='x', kind='ValueError', reason='operation-failed'),
                          orchestrator.failure('x', ValueError('a b')))
 
-    def test_the_longest_code_fits_and_one_more_character_does_not(self):
+    def test_the_longest_code_fits_and_one_more_character_does_not(self) -> None:
         self.assertEqual('a' * 96, lab.helper_code(self.status('lab-helper-failed:' + 'a' * 96)))
         self.assertIsNone(lab.helper_code({'err-data': '!not-base64'}))
         self.assertIsNone(lab.helper_code({}))
 
-    def test_a_reason_attached_to_a_foreign_exception_is_not_trusted(self):
+    def test_a_reason_attached_to_a_foreign_exception_is_not_trusted(self) -> None:
         class Foreign(Exception):
             helper_reason = 'looks-fine'
         Foreign.__module__ = 'somewhere.else'
@@ -358,7 +361,7 @@ class HelperReasonTests(unittest.TestCase):
 class PlacesTests(ObserverCase):
     """Every place `error_in` can name, each reached by an exception no handler may swallow."""
 
-    def stopped_by(self, place):
+    def stopped_by(self, place: Any) -> Any:
         """(Observer, health) of a run that Boom stops in `place`."""
         entry = self.entry
         tunnel = place in ('https', 'node')
@@ -367,7 +370,7 @@ class PlacesTests(ObserverCase):
         observer = Observer(self, tunnel=tunnel, dns=place in ('dns', 'doh'),
                             duration=0.4 if place == 'finish' else 30, **poller)
 
-        def boom(*args, **kwargs):
+        def boom(*args: Any, **kwargs: Any) -> Any:
             raise Boom('injected')
         if place == 'capture':
             observer.capture.explode = Boom('injected')
@@ -405,7 +408,7 @@ class PlacesTests(ObserverCase):
                 observer.thread.join(10)
         return observer, observer.finish()
 
-    def test_each_place_is_named_where_the_observer_stopped(self):
+    def test_each_place_is_named_where_the_observer_stopped(self) -> None:
         for place in wire.OBSERVER_PLACES:
             with self.subTest(place=place):
                 observer, health = self.stopped_by(place)
@@ -416,7 +419,7 @@ class PlacesTests(ObserverCase):
                 self.assertIsInstance(observer.error, ValueError)
                 self.assertEqual('observer-unverified', str(observer.error))
 
-    def test_the_two_datagram_services_name_themselves_by_the_place_they_share(self):
+    def test_the_two_datagram_services_name_themselves_by_the_place_they_share(self) -> None:
         for service in ('udp', 'dns-udp'):
             with self.subTest(service=service):
                 observer = Observer(self)
@@ -427,19 +430,19 @@ class PlacesTests(ObserverCase):
                 observer.thread.join(10)
                 self.assertEqual('udp', observer.finish()['error_in'])
 
-    def test_the_deadline_is_a_failure_to_finish_and_the_reason_says_so(self):
+    def test_the_deadline_is_a_failure_to_finish_and_the_reason_says_so(self) -> None:
         _, health = self.stopped_by('finish')
         self.assertEqual(('finish', 'ValueError:capture-deadline'), (health['error_in'], health['error_reason']))
 
-    def test_a_clean_run_records_no_reason_and_keeps_its_old_shape(self):
+    def test_a_clean_run_records_no_reason_and_keeps_its_old_shape(self) -> None:
         health = Observer(self).run()
         self.assertEqual({'error', 'dropped', 'finished', 'capture_started', 'capture_ended', 'markers'}, set(health))
         self.assertEqual((False, 0, True), (health['error'], health['dropped'], health['finished']))
 
-    def test_only_the_first_failure_is_kept(self):
+    def test_only_the_first_failure_is_kept(self) -> None:
         observer = Observer(self, dns=True)
 
-        def late(*args):
+        def late(*args: Any) -> None:
             time.sleep(.3)
             raise ValueError('second')
         self.enterContext(patch.object(self.entry, 'dns_loop', side_effect=Boom('first')))
@@ -448,7 +451,7 @@ class PlacesTests(ObserverCase):
         self.assertEqual('dns', health['error_in'])
         self.assertEqual('Boom:first', health['error_reason'])
 
-    def test_a_dns_log_overflow_names_the_server_that_overflowed(self):
+    def test_a_dns_log_overflow_names_the_server_that_overflowed(self) -> None:
         for transport, place in (('udp', 'dns'), ('tcp', 'dns'), ('doh', 'doh')):
             with self.subTest(transport=transport):
                 log = self.entry.DnsLog()
@@ -457,13 +460,13 @@ class PlacesTests(ObserverCase):
                         log.record('192.0.2.2', transport, ('x.lab.test', 'A'))
                 self.assertEqual((True, place), (log.overflow, log.overflow_in))
 
-    def test_a_failure_while_closing_still_leaves_a_health_record_with_the_reason(self):
+    def test_a_failure_while_closing_still_leaves_a_health_record_with_the_reason(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             device = Path(temp) / 'evidence'
             device.write_bytes(bytes(wire.EVIDENCE_HEADER_SIZE + 4096))
             observer = Observer(self, evidence_disk=True)
 
-            def finish(writer, *, complete):
+            def finish(writer: Any, *, complete: Any) -> None:
                 writer.stream.close()
                 raise OSError(errno.EIO, 'Input/output error')
             self.enterContext(patch.object(self.entry, 'evidence_device', lambda: device))
@@ -471,7 +474,7 @@ class PlacesTests(ObserverCase):
             health = observer.run()
         self.assertEqual((True, 'finish', 'OSError:eio'), (health['error'], health['error_in'], health['error_reason']))
 
-    def test_a_failure_before_the_capture_exists_is_recorded_too(self):
+    def test_a_failure_before_the_capture_exists_is_recorded_too(self) -> None:
         observer = Observer(self)
         self.enterContext(patch.object(self.entry, 'open_capture', side_effect=PermissionError(errno.EPERM, 'no')))
         observer.start().thread.join(10)
@@ -483,14 +486,14 @@ class PlacesTests(ObserverCase):
 class ControlProgressTests(ObserverCase):
     """What the observer leaves for the controller of a control run, and for the verdict."""
 
-    def exchanges_done(self, observer):
+    def exchanges_done(self, observer: Any) -> Any:
         for _ in range(40):
             if (observer.directory / 'exchanges-done').exists():
                 return True
             time.sleep(.05)
         return False
 
-    def test_the_exchanges_are_done_only_when_the_opening_is_served_and_the_last_answer_is_out(self):
+    def test_the_exchanges_are_done_only_when_the_opening_is_served_and_the_last_answer_is_out(self) -> None:
         observer = Observer(self, control='link-down').start().wait_ready()
         asked = [(p['service'], p['family']) for p in observer.request['probes']]
         observer.marker('open')
@@ -501,14 +504,14 @@ class ControlProgressTests(ObserverCase):
         observer.ask(*asked[-1])
         self.assertTrue(self.exchanges_done(observer))
 
-    def test_answers_without_the_opening_marker_are_not_the_moment_to_act(self):
+    def test_answers_without_the_opening_marker_are_not_the_moment_to_act(self) -> None:
         observer = Observer(self, control='link-down').start().wait_ready()
         for p in observer.request['probes']:
             observer.ask(p['service'], p['family'])
         time.sleep(.3)
         self.assertFalse((observer.directory / 'exchanges-done').exists())
 
-    def test_a_run_without_a_control_leaves_no_mark_for_one(self):
+    def test_a_run_without_a_control_leaves_no_mark_for_one(self) -> None:
         observer = Observer(self).start().wait_ready()
         observer.marker('open')
         for p in observer.request['probes']:
@@ -516,7 +519,7 @@ class ControlProgressTests(ObserverCase):
         time.sleep(.3)
         self.assertFalse((observer.directory / 'exchanges-done').exists())
 
-    def test_a_capture_that_was_halted_says_so_in_its_health_and_any_other_does_not(self):
+    def test_a_capture_that_was_halted_says_so_in_its_health_and_any_other_does_not(self) -> None:
         observer = Observer(self).start().wait_ready()
         (observer.directory / 'halted').touch()
         self.assertIs(True, observer.finish()['halted'])
@@ -526,10 +529,10 @@ class ControlProgressTests(ObserverCase):
 class ExchangeIsolationTests(ObserverCase):
     """One bad exchange is that exchange's failure; the capture, the markers and the next exchange go on."""
 
-    def refused(self, service, family, reason):
+    def refused(self, service: Any, family: Any, reason: Any) -> Any:
         return dict(service=service, family=family, reason=reason)
 
-    def test_a_request_no_probe_matches_is_refused_on_every_service_and_the_next_one_is_answered(self):
+    def test_a_request_no_probe_matches_is_refused_on_every_service_and_the_next_one_is_answered(self) -> None:
         junk = b'rosetun-lab-nonsense'
         for family in (4, 6):
             for service in wire.SERVICES:
@@ -551,7 +554,7 @@ class ExchangeIsolationTests(ObserverCase):
                     self.assertEqual((False, None), (health['error'], observer.error))
                     self.assertNotIn('error_in', health)
 
-    def test_a_connection_that_never_sends_times_out_and_the_observer_goes_on(self):
+    def test_a_connection_that_never_sends_times_out_and_the_observer_goes_on(self) -> None:
         observer = Observer(self)
         observer.start().wait_ready()
         began = time.monotonic()
@@ -563,7 +566,7 @@ class ExchangeIsolationTests(ObserverCase):
         self.assertEqual(self.refused('http', 6, 'timeout'), observer.artifact('targets.json')[0])
         self.assertEqual((False, None), (health['error'], observer.error))
 
-    def test_a_dns_request_cut_short_is_refused_with_its_reason(self):
+    def test_a_dns_request_cut_short_is_refused_with_its_reason(self) -> None:
         observer = Observer(self)
         observer.start().wait_ready()
         observer.talk((4, 'dns-tcp'), struct.pack('!H', 40) + b'abc')
@@ -574,7 +577,7 @@ class ExchangeIsolationTests(ObserverCase):
                          observer.artifact('targets.json')[:2])
         self.assertFalse(health['error'])
 
-    def test_a_marker_with_wrong_content_or_in_the_wrong_order_is_refused_and_the_window_still_closes(self):
+    def test_a_marker_with_wrong_content_or_in_the_wrong_order_is_refused_and_the_window_still_closes(self) -> None:
         observer = Observer(self)
         observer.start().wait_ready()
         closing = next(m for m in observer.window if m['word'] == 'close')
@@ -588,7 +591,7 @@ class ExchangeIsolationTests(ObserverCase):
         self.assertEqual([self.refused('marker', 4, 'unexpected-marker')] * 2, observer.artifact('targets.json'))
         self.assertEqual((False, None), (health['error'], observer.error))
 
-    def test_a_phase_marker_that_does_not_parse_is_refused_too(self):
+    def test_a_phase_marker_that_does_not_parse_is_refused_too(self) -> None:
         observer = Observer(self, windows=True)
         observer.start().wait_ready()
         observer.sendto((4, 'marker'), b'rosetun-lab-marker:not-a-window')
@@ -598,12 +601,12 @@ class ExchangeIsolationTests(ObserverCase):
         self.assertEqual([self.refused('marker', 4, 'unexpected-marker')] * 2, observer.artifact('targets.json'))
         self.assertEqual(([], False), (health['markers'], health['error']))
 
-    def test_a_bad_client_of_the_https_target_is_refused_in_its_log_and_the_next_one_is_served(self):
+    def test_a_bad_client_of_the_https_target_is_refused_in_its_log_and_the_next_one_is_served(self) -> None:
         observer = Observer(self, tunnel=True)
         served, calls = dict(source=wire.CLIENTS[4], port=40000, path='/p', at=1.0), []
         finished = threading.Event()
 
-        def https_exchange(connection, peer, context, request):
+        def https_exchange(connection: Any, peer: Any, context: Any, request: Any) -> Any:
             calls.append(peer)
             if len(calls) == 1:
                 raise ValueError('unexpected-request')
@@ -618,7 +621,7 @@ class ExchangeIsolationTests(ObserverCase):
         self.assertEqual([self.refused('https', 4, 'unexpected-request'), served], observer.artifact('https.json'))
         self.assertEqual((False, None), (health['error'], observer.error))
 
-    def test_a_flood_of_refusals_is_bounded_and_never_stops_the_observer(self):
+    def test_a_flood_of_refusals_is_bounded_and_never_stops_the_observer(self) -> None:
         observer = Observer(self)
         observer.start().wait_ready()
         for _ in range(30):
@@ -631,7 +634,7 @@ class ExchangeIsolationTests(ObserverCase):
         self.assertEqual(dict(probe, response=wire.answer(probe).hex()), rows[8])
         self.assertFalse(health['error'])
 
-    def test_more_answered_exchanges_than_the_run_has_still_stop_the_observer(self):
+    def test_more_answered_exchanges_than_the_run_has_still_stop_the_observer(self) -> None:
         observer = Observer(self)
         observer.start().wait_ready()
         for _ in range(9):
@@ -642,7 +645,7 @@ class ExchangeIsolationTests(ObserverCase):
                          (health['error'], health['error_in'], health['error_reason']))
         self.assertEqual('observer-unverified', str(observer.error))
 
-    def test_refusals_never_make_room_for_answers_in_the_limits(self):
+    def test_refusals_never_make_room_for_answers_in_the_limits(self) -> None:
         observer = Observer(self)
         observer.start().wait_ready()
         for _ in range(8):
@@ -657,7 +660,7 @@ class ExchangeIsolationTests(ObserverCase):
 class ObserverErrorTests(ObserverCase):
     """What the observer itself cannot do stops it, whatever the exchanges did."""
 
-    def test_a_pcap_that_cannot_be_written_stops_the_observer_and_the_verdict_is_unverified(self):
+    def test_a_pcap_that_cannot_be_written_stops_the_observer_and_the_verdict_is_unverified(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             device = Path(temp) / 'evidence'
             device.write_bytes(bytes(wire.EVIDENCE_HEADER_SIZE + 4096))
@@ -665,7 +668,7 @@ class ObserverErrorTests(ObserverCase):
             writes = []
             real = self.entry.EvidenceWriter.write
 
-            def write(writer, data):
+            def write(writer: Any, data: Any) -> None:
                 writes.append(len(data))
                 if len(writes) > 1:
                     raise OSError(errno.EIO, 'Input/output error')
@@ -684,7 +687,7 @@ class ObserverErrorTests(ObserverCase):
         self.assertEqual('UNVERIFIED', verdict['leak'])
         self.assertIn('observer-health', verdict['observer_reasons'])
 
-    def test_a_capture_over_its_limit_stops_the_observer_too(self):
+    def test_a_capture_over_its_limit_stops_the_observer_too(self) -> None:
         observer = Observer(self)
         with patch.object(self.entry, 'CAPTURE_LIMIT', 30):
             observer.start().wait_ready()
@@ -694,7 +697,7 @@ class ObserverErrorTests(ObserverCase):
         self.assertEqual((True, 'capture', 'ValueError:capture-limit'),
                          (health['error'], health['error_in'], health['error_reason']))
 
-    def test_kernel_drops_are_not_an_exception_and_still_make_the_record_unclean(self):
+    def test_kernel_drops_are_not_an_exception_and_still_make_the_record_unclean(self) -> None:
         observer = Observer(self, capture=FakeCapture(drops=3))
         health = observer.run()
         self.assertEqual((False, 3), (health['error'], health['dropped']))
@@ -704,7 +707,7 @@ class ObserverErrorTests(ObserverCase):
 class StalledExchangeTests(ObserverCase):
     """The failure of the lab smoke: one exchange stalls in the middle of the window."""
 
-    def test_the_capture_goes_on_after_a_stalled_http_connection_and_the_run_is_not_qualified(self):
+    def test_the_capture_goes_on_after_a_stalled_http_connection_and_the_run_is_not_qualified(self) -> None:
         observer = Observer(self)
         http4 = next(p for p in observer.probes if (p['service'], p['family']) == ('http', 4))
         udp4 = next(p for p in observer.probes if (p['service'], p['family']) == ('udp', 4))
@@ -737,7 +740,7 @@ class StalledExchangeTests(ObserverCase):
 
 
 class TargetLogTests(unittest.TestCase):
-    def test_a_refusal_row_is_never_an_answered_exchange_of_the_target(self):
+    def test_a_refusal_row_is_never_an_answered_exchange_of_the_target(self) -> None:
         nonces = iter(f'{i:024x}' for i in range(8))
         expected = wire.probes('a' * 32, nonces.__next__)
         window = wire.markers('a' * 32, iter(f'{i:024x}' for i in range(20, 22)).__next__)
@@ -750,7 +753,7 @@ class TargetLogTests(unittest.TestCase):
             with self.subTest(rows=len(logs)):
                 self.assertFalse(wire.qualify(expected, answered, logs, raw, True, health)['qualified'])
 
-    def test_the_fixtures_of_a_run_count_answers_of_the_https_target_and_not_refusals(self):
+    def test_the_fixtures_of_a_run_count_answers_of_the_https_target_and_not_refusals(self) -> None:
         refusal = dict(service='https', family=4, reason='timeout')
         served = dict(source=wire.CLIENTS[4], port=40000, path='/p', at=1.0)
         relayed = dict(served, source=wire.EGRESS)
@@ -772,49 +775,49 @@ class WaitTests(ObserverCase):
         """A socket that records the waits it was given and answers with `reply`."""
         waits, reply = [], b''
 
-        def __init__(self, *args):
+        def __init__(self, *args: Any) -> None:
             pass
 
-        def __enter__(self):
+        def __enter__(self) -> Any:
             return self
 
-        def __exit__(self, *args):
+        def __exit__(self, *args: Any) -> Any:
             return False
 
-        def settimeout(self, value):
+        def settimeout(self, value: Any) -> None:
             self.waits.append(value)
 
-        def bind(self, address):
+        def bind(self, address: Any) -> None:
             pass
 
-        def connect(self, address):
+        def connect(self, address: Any) -> None:
             pass
 
-        def sendall(self, data):
+        def sendall(self, data: Any) -> None:
             pass
 
-        def recv(self, size):
+        def recv(self, size: Any) -> Any:
             return self.reply
 
-        def close(self):
+        def close(self) -> None:
             pass
 
-        def accept(self):
+        def accept(self) -> Any:
             return self, (LOOPBACK, 40000)
 
-    def test_a_server_and_a_client_wait_five_seconds_for_a_request_and_for_an_answer(self):
+    def test_a_server_and_a_client_wait_five_seconds_for_a_request_and_for_an_answer(self) -> None:
         self.assertEqual((5, 5, 5), (wire.REQUEST_TIMEOUT, wire.RESPONSE_TIMEOUT, wire.MARKER_TIMEOUT))
         for name in ('REQUEST_TIMEOUT', 'RESPONSE_TIMEOUT', 'MARKER_TIMEOUT'):
             self.assertIs(getattr(wire, name), getattr(self.entry, name))
 
-    def test_no_socket_wait_of_the_helper_is_a_literal(self):
+    def test_no_socket_wait_of_the_helper_is_a_literal(self) -> None:
         source = (VM_ROOT / 'linux/guest/lab-entry.py').read_text(encoding='utf-8')
         waits = re.findall(r'\.settimeout\(([^)]*)\)', source)
         # The one literal is the DoH listener's poll of its stop flag, not a wait for a peer.
         names = {'REQUEST_TIMEOUT', 'RESPONSE_TIMEOUT', 'MARKER_TIMEOUT'}
         self.assertEqual(['.2'], [w for w in waits if w not in names])
 
-    def test_each_side_takes_its_own_constant(self):
+    def test_each_side_takes_its_own_constant(self) -> None:
         recording = self.Recording
         udp4 = next(p for p in wire.probes('a' * 32, iter(f'{i:024x}' for i in range(8)).__next__)
                     if (p['service'], p['family']) == ('udp', 4))
@@ -834,7 +837,7 @@ class WaitTests(ObserverCase):
             self.assertEqual([11], recording.waits)
             self.assertEqual(wire.answer(http4).hex(), row['response'])
 
-    def test_a_server_gives_up_on_a_silent_client_after_its_wait_and_not_before(self):
+    def test_a_server_gives_up_on_a_silent_client_after_its_wait_and_not_before(self) -> None:
         observer = Observer(self, request_timeout=.5)
         observer.start().wait_ready()
         began = time.monotonic()

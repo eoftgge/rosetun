@@ -1,5 +1,11 @@
 """Exercise four Inno Setup upgrade scenarios on the isolated Windows lab."""
 
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+from typing import Any
+
 from . import lab_protocol, l3_requests, windows_list_guest as guest, windows_list_lab as lab, windows_results
 from .catalog import digest
 from .config import UPGRADE_SUITE, upgrade_catalog
@@ -18,7 +24,7 @@ LABELS = ('baseline', 'lockdown', 'kill-switch', 'no-kill-switch', 'broken', 're
 COLLECT_LIMITS = dict(plan=32000, events=32000, report=36000, status=2000, helper_tail=3000)
 
 
-def validate(config):
+def validate(config: Any) -> dict[str, Any]:
     if type(config) is not dict or config.get('schema') != SCHEMA or config.get('suite') != UPGRADE_SUITE:
         raise ValueError('unsupported Windows Upgrade configuration')
     if not isinstance(config.get('upgrade'), dict) or 'list' in config:
@@ -28,7 +34,8 @@ def validate(config):
     timeout = block.pop('setup_timeout_seconds', None)
     if type(timeout) is not int or not 30 <= timeout <= 300:
         raise ValueError('invalid setup_timeout_seconds')
-    paths, hashes = [], []
+    paths: list[str] = []
+    hashes: list[str] = []
     for build in ('old', 'new'):
         path = block.pop(build + '_setup', None)
         pin = block.pop(build + '_setup_sha256', None)
@@ -56,7 +63,7 @@ class UpgradeProfile:
     listed_labels = (LABELS[0], LABELS[-1])
     validate = staticmethod(validate)
 
-    def __init__(self, setup_timeout_seconds=180):
+    def __init__(self, setup_timeout_seconds: int = 180) -> None:
         self.setup_timeout_seconds = setup_timeout_seconds
         self.catalog = upgrade_catalog()
         self.checks = tuple(row['id'] for row in self.catalog)
@@ -65,7 +72,7 @@ class UpgradeProfile:
             for label in self.labels
         }
 
-    def preflight(self, config, *, dry_run=False):
+    def preflight(self, config: dict[str, Any], *, dry_run: bool = False) -> dict[str, Any]:
         plan = lab.preflight(config, dry_run=dry_run, profile=self)
         plan['setup_timeout_seconds'] = self.setup_timeout_seconds
         plan['catalog_digest'] = digest(self.catalog)
@@ -78,8 +85,9 @@ class UpgradeProfile:
         ]
         return plan
 
-    def plan_document(self, lab_id, windows, plain, port, files):
-        plan = guest.plan_document(lab_id, windows, plain, port, files, labels=self.labels, binaries=BINARIES)
+    def plan_document(self, lab_id: str, windows: Sequence[tuple[Mapping[str, Any], Mapping[str, Any]]], plain: Mapping[str, Any], port: int,
+                      files: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+        plan = guest.plan_document(lab_id, windows, plain, port, [dict(f) for f in files], labels=self.labels, binaries=BINARIES)
         plan.pop('config')
         request = l3_requests.template()
         request['node'].update(server=lab_protocol.GATEWAYS[4], port=port)
@@ -88,7 +96,7 @@ class UpgradeProfile:
                     catalog=self.catalog, request=request)
         return plan
 
-    def validate_plan(self, plan):
+    def validate_plan(self, plan: Any) -> dict[str, Any]:
         keys = {'schema', 'suite', 'identity', 'profile', 'policy', 'catalog', 'catalog_digest'}
         if (type(plan) is not dict or set(plan) != keys or plan['schema'] != PREFIX + 'plan.v1'
                 or plan['suite'] != UPGRADE_SUITE or plan['profile'] != 'exploratory'
@@ -101,51 +109,53 @@ class UpgradeProfile:
             raise ValueError('invalid Upgrade identity')
         return plan
 
-    def assess(self, report, status, events, plan, problems=()):
+    def assess(self, report: Any, status: Any, events: Any, plan: Any,
+               problems: Sequence[str] = ()) -> dict[str, Any]:
         return windows_results.assess(report, status, events, plan, problems, adapter=self)
 
-    def assess_files(self, report_path, plan_path):
+    def assess_files(self, report_path: str | Path, plan_path: str | Path) -> dict[str, Any]:
         return windows_results.assess_files(report_path, plan_path, adapter=self)
 
     @staticmethod
-    def start_script(files):
+    def start_script(files: Sequence[Mapping[str, Any]]) -> str:
         return guest.start_script(files, scripts=SCRIPTS, root=ROOT, task=TASK, entry=ENTRY)
 
     @staticmethod
-    def started(text):
+    def started(text: str) -> dict[str, Any]:
         return guest.started(text, scripts=SCRIPTS, task=TASK)
 
     @staticmethod
-    def read_arguments():
+    def read_arguments() -> tuple[str, list[str]]:
         return guest.read_arguments(ROOT + r'\status.json')
 
-    def runner_status(self, text, run):
+    def runner_status(self, text: str, run: str) -> dict[str, Any]:
         return guest.runner_status(text, run, labels=self.labels, max_checks=len(self.checks),
                                    max_notes=64, max_markers=2 * len(self.labels), answer_limit=64 * 1024)
 
-    def markers_of(self, status, windows):
+    def markers_of(self, status: Mapping[str, Any],
+                   windows: Sequence[tuple[Mapping[str, Any], Mapping[str, Any]]]) -> dict[str, dict[str, dict[str, Any]]]:
         return guest.markers_of(status, windows, labels=self.labels)
 
     @staticmethod
-    def collect_script():
+    def collect_script() -> str:
         return guest.collect_script(ROOT, limits=COLLECT_LIMITS)
 
     @staticmethod
-    def collected(text):
+    def collected(text: str) -> dict[str, Any]:
         return guest.collected(text, limit=128 * 1024)
 
     @staticmethod
-    def after_script():
+    def after_script() -> str:
         return guest.after_script(ROOT, TASK, upgrade=True)
 
     @staticmethod
-    def after(text):
+    def after(text: str) -> dict[str, Any]:
         return guest.after(text, upgrade=True)
 
-    def judge(self, config, lab_id, seen, plain):
+    def judge(self, config: Mapping[str, Any], lab_id: str, seen: dict[str, Any], plain: Mapping[str, Any]) -> None:
         lab.judge(config, lab_id, seen, plain, labels=self.labels)
 
-    def window_verdicts(self, verdict):
+    def window_verdicts(self, verdict: Mapping[str, Any] | None) -> dict[str, dict[str, Any]]:
         windows = {row['label']: row for row in (verdict or {}).get('windows', []) if row['label'] in self.labels}
         for label in self.judged_labels:
             if label in windows:
@@ -153,12 +163,13 @@ class UpgradeProfile:
         return windows
 
     @staticmethod
-    def control_name(plain, phase):
+    def control_name(plain: Mapping[str, Any], phase: str) -> str:
         name = lab_protocol.dns_name(plain)
         return name if phase == 'baseline' else 'after.' + name
 
-    def cross_check(self, checks, windows, seen, measured):
-        findings = []
+    def cross_check(self, checks: Mapping[str, Any], windows: Mapping[str, Any], seen: Mapping[str, Any],
+                    measured: Mapping[str, Any]) -> list[str]:
+        findings: list[str] = []
         for phase in self.listed_labels:
             window = windows.get(phase)
             if window is None or window['observer_reasons']:
@@ -179,7 +190,7 @@ class UpgradeProfile:
             findings.append('disagree:no-kill-switch.direct-open')
         return findings
 
-    def execution_section(self, *args):
+    def execution_section(self, *args: Any) -> dict[str, Any]:
         section = lab.execution_section(*args, profile=self)
         # A failed calibration cannot establish that the strict windows could see egress.
         section['unverified'].extend(item for item in section['findings'] if item.startswith('control-'))
@@ -188,11 +199,11 @@ class UpgradeProfile:
         return section
 
 
-def preflight(config, *, dry_run=False):
+def preflight(config: Any, *, dry_run: bool = False) -> dict[str, Any]:
     validate(config)
     return UpgradeProfile(config['upgrade']['setup_timeout_seconds']).preflight(config, dry_run=dry_run)
 
 
-def run(config, **options):
+def run(config: Any, **options: Any) -> dict[str, Any]:
     validate(config)
     return lab.run_guest_suite(config, profile=UpgradeProfile(config['upgrade']['setup_timeout_seconds']), **options)

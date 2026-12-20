@@ -10,6 +10,9 @@ starts, so that the bytes the guest was given are the bytes the run's record nam
 Nothing here starts a machine. The ISO is made by `xorriso`, which the host has for the Linux media too.
 """
 
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping, Sequence
 import hashlib
 import json
 import os
@@ -18,6 +21,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+from typing import Any
 
 from .evidence import write_file
 from .images import local_file
@@ -38,7 +42,7 @@ class MediaError(ValueError):
     """A refusal with a code of the controller's own: what is wrong with the files of the disc."""
 
 
-def _digest(path, limit=None):
+def _digest(path: str | Path, limit: int | None = None) -> tuple[str, int]:
     """(SHA-256, size) of a regular file read whole, within `limit` bytes (`FILE_LIMIT` when left out)."""
     limit = FILE_LIMIT if limit is None else limit
     path = local_file(path)
@@ -54,7 +58,8 @@ def _digest(path, limit=None):
     return digest.hexdigest(), size
 
 
-def stage(directory, sources, texts):
+def stage(directory: str | Path, sources: Sequence[tuple[str, str | Path, str | None]],
+          texts: Mapping[str, bytes]) -> list[dict[str, Any]]:
     """Copy the files of the disc into `directory`, hashing each while it moves; return a row for each.
 
     `sources` is a list of (name, path, pin): the pin is the SHA-256 the file must have (None for a file of the
@@ -94,13 +99,15 @@ def stage(directory, sources, texts):
     return rows
 
 
-def command(xorriso, directory, image):
+def command(xorriso: str | Path, directory: str | Path, image: str | Path) -> list[str]:
     """The command line that makes the disc: ISO 9660 level 3 with long Joliet names, which Windows reads."""
-    return [xorriso, '-as', 'mkisofs', '-quiet', '-iso-level', '3', '-J', '-joliet-long', '-V', LABEL,
+    return [str(xorriso), '-as', 'mkisofs', '-quiet', '-iso-level', '3', '-J', '-joliet-long', '-V', LABEL,
             '-o', str(image), str(directory)]
 
 
-def build(run, xorriso, sources, texts, *, runner=subprocess.run, scratch=None):
+def build(run: Any, xorriso: str | Path, sources: Sequence[tuple[str, str | Path, str | None]],
+          texts: Mapping[str, bytes], *, runner: Callable[..., Any] = subprocess.run,
+          scratch: str | Path | None = None) -> dict[str, Any]:
     """Make the disc into the run's own file and write its record; return the record.
 
     The files are staged in a directory of their own that is removed afterwards. The record names each file with
@@ -128,7 +135,7 @@ def build(run, xorriso, sources, texts, *, runner=subprocess.run, scratch=None):
     return record
 
 
-def verify(run, record):
+def verify(run: Any, record: dict[str, Any]) -> bool:
     """Before the guest starts the disc is the one the record names: the same bytes, the same size."""
     digest, size = _digest(resource_path(run.directory, ISO_NAME), TOTAL_LIMIT + 64 * 1024 * 1024)
     if (digest, size) != (record['iso']['sha256'], record['iso']['size']):
@@ -136,6 +143,6 @@ def verify(run, record):
     return True
 
 
-def files_of(record):
+def files_of(record: dict[str, Any]) -> dict[str, dict[str, Any]]:
     """name -> row of the files the record lists."""
     return {row['name']: row for row in record['files']}

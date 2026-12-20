@@ -1,5 +1,8 @@
 """The L3 image keeps the lab default without bypassing the tunnel for the probe, and its sshd listens only for the peer."""
 
+from __future__ import annotations
+
+from typing import Any
 import contextlib
 import hashlib
 import io
@@ -32,14 +35,14 @@ REQUIRED = ['openssh-server_1%3a10.0p1-7_amd64.deb', 'openssh-client_1%3a10.0p1-
 
 
 class PreparationTests(unittest.TestCase):
-    def test_only_the_legacy_route_is_removed(self):
+    def test_only_the_legacy_route_is_removed(self) -> None:
         head = '[Match]\nMACAddress=00:00:5e:00:53:61\n[Network]\nAddress=192.0.2.2/24\n'
         self.assertEqual(head + IPV6 + DEFAULT, prepare(head + LEGACY + IPV6 + DEFAULT))
 
-    def test_an_already_prepared_network_is_unchanged(self):
+    def test_an_already_prepared_network_is_unchanged(self) -> None:
         self.assertEqual(IPV6 + DEFAULT, prepare(IPV6 + DEFAULT))
 
-    def test_a_missing_default_or_foreign_probe_route_is_refused(self):
+    def test_a_missing_default_or_foreign_probe_route_is_refused(self) -> None:
         for text in (LEGACY, DEFAULT + LEGACY.replace('192.0.2.1', '192.0.2.9')):
             with self.subTest(text=text), self.assertRaises(ValueError):
                 prepare(text)
@@ -52,11 +55,11 @@ NETWORK_V6 = ('[Match]\nMACAddress=00:00:5e:00:53:61\n\n[Network]\nAddress=192.0
 class Ipv6RouterTests(unittest.TestCase):
     """Contract v6b: the lab's link-local address is the IPv6 default router, nothing else changes."""
 
-    def test_the_router_is_the_link_local_address_of_the_lab_on_the_wire(self):
+    def test_the_router_is_the_link_local_address_of_the_lab_on_the_wire(self) -> None:
         from tools.vm.matrix import lab_protocol
         self.assertEqual(lab_protocol.LINK_LOCALS['lab'], tool['IPV6_ROUTER'])
 
-    def test_the_settings_and_the_route_are_added_and_everything_else_is_kept(self):
+    def test_the_settings_and_the_route_are_added_and_everything_else_is_kept(self) -> None:
         updated = tool['with_ipv6_router'](NETWORK_V6)
         self.assertEqual('[Match]\nMACAddress=00:00:5e:00:53:61\n\n[Network]\nAddress=192.0.2.2/24\n'
                          'Address=2001:db8:6a:1::2/64\nLinkLocalAddressing=ipv6\n'
@@ -69,13 +72,13 @@ class Ipv6RouterTests(unittest.TestCase):
         # The IPv4 default stays the one the L3 preparation needs.
         self.assertEqual(updated, prepare(updated))
 
-    def test_a_setting_the_file_already_has_with_the_same_value_is_not_repeated(self):
+    def test_a_setting_the_file_already_has_with_the_same_value_is_not_repeated(self) -> None:
         source = NETWORK_V6.replace('Address=192.0.2.2/24\n', 'Address=192.0.2.2/24\nIPv6AcceptRA=no\n')
         updated = tool['with_ipv6_router'](source)
         self.assertEqual(1, updated.count('IPv6AcceptRA='))
         tool['check_ipv6_router'](source, updated)
 
-    def test_a_conflicting_setting_an_ipv6_gateway_or_a_second_network_section_is_refused(self):
+    def test_a_conflicting_setting_an_ipv6_gateway_or_a_second_network_section_is_refused(self) -> None:
         for change in (('Address=192.0.2.2/24\n', 'Address=192.0.2.2/24\nIPv6AcceptRA=yes\n'),
                        ('Address=192.0.2.2/24\n', 'Address=192.0.2.2/24\nLinkLocalAddressing=yes\n'),
                        ('Address=192.0.2.2/24\n', 'Address=192.0.2.2/24\nLinkLocalAddressing=ipv4\n'),
@@ -93,7 +96,7 @@ class Ipv6RouterTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             tool['with_ipv6_router'](tool['with_ipv6_router'](NETWORK_V6))
 
-    def test_a_file_read_back_with_anything_else_is_refused(self):
+    def test_a_file_read_back_with_anything_else_is_refused(self) -> None:
         updated = tool['with_ipv6_router'](NETWORK_V6)
         for change in (('Gateway=fe80::200:5eff:fe00:5362', 'Gateway=fe80::200:5eff:fe00:5363'),
                        ('IPv6AcceptRA=no\n', 'IPv6AcceptRA=no\nIPv6AcceptRA=no\n'),
@@ -105,7 +108,7 @@ class Ipv6RouterTests(unittest.TestCase):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 tool['check_ipv6_router'](NETWORK_V6, updated.replace(*change, 1))
 
-    def test_the_descriptor_records_the_router(self):
+    def test_the_descriptor_records_the_router(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             image = Path(temp) / 'test-l3-v6b.qcow2'
             image.write_bytes(b'image')
@@ -128,16 +131,16 @@ NETWORK_V6B = ('[Network]\nDHCP=no\nIPv6AcceptRA=no\nLinkLocalAddressing=ipv6\nA
 class RealImageIpv6RouterTests(unittest.TestCase):
     """The file of the real v6a image, which turns link-local addressing off, becomes v6b."""
 
-    def test_the_v6a_file_is_unchanged_by_the_l3_preparation(self):
+    def test_the_v6a_file_is_unchanged_by_the_l3_preparation(self) -> None:
         self.assertEqual(NETWORK_V6A, prepare(NETWORK_V6A))
 
-    def test_the_link_local_off_of_v6a_is_replaced_in_place_and_the_rest_is_added(self):
+    def test_the_link_local_off_of_v6a_is_replaced_in_place_and_the_rest_is_added(self) -> None:
         updated = tool['with_ipv6_router'](NETWORK_V6A)
         self.assertEqual(NETWORK_V6B, updated)
         self.assertEqual(1, updated.count('LinkLocalAddressing='))
         self.assertNotIn('LinkLocalAddressing=no', updated)
 
-    def test_the_readback_is_checked_and_records_what_was_replaced(self):
+    def test_the_readback_is_checked_and_records_what_was_replaced(self) -> None:
         updated = tool['with_ipv6_router'](NETWORK_V6A)
         self.assertEqual(dict(gateway='fe80::200:5eff:fe00:5362',
                               network=dict(LinkLocalAddressing='ipv6', IPv6LinkLocalAddressGenerationMode='eui64',
@@ -145,17 +148,17 @@ class RealImageIpv6RouterTests(unittest.TestCase):
                               replaced=dict(LinkLocalAddressing=dict(before='no', after='ipv6'))),
                          tool['check_ipv6_router'](NETWORK_V6A, updated))
 
-    def test_a_file_that_already_allows_link_local_replaces_nothing(self):
+    def test_a_file_that_already_allows_link_local_replaces_nothing(self) -> None:
         source = NETWORK_V6A.replace('LinkLocalAddressing=no', 'LinkLocalAddressing=ipv6')
         updated = tool['with_ipv6_router'](source)
         self.assertEqual({}, tool['check_ipv6_router'](source, updated)['replaced'])
         self.assertEqual(NETWORK_V6B, updated)
 
-    def test_the_result_is_not_prepared_again(self):
+    def test_the_result_is_not_prepared_again(self) -> None:
         with self.assertRaises(ValueError):
             tool['with_ipv6_router'](NETWORK_V6B)
 
-    def test_a_readback_that_keeps_the_off_value_or_changes_anything_else_is_refused(self):
+    def test_a_readback_that_keeps_the_off_value_or_changes_anything_else_is_refused(self) -> None:
         updated = tool['with_ipv6_router'](NETWORK_V6A)
         for change in (('LinkLocalAddressing=ipv6', 'LinkLocalAddressing=no'),
                        ('LinkLocalAddressing=ipv6', 'LinkLocalAddressing=ipv4'),
@@ -169,19 +172,19 @@ class RealImageIpv6RouterTests(unittest.TestCase):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 tool['check_ipv6_router'](NETWORK_V6A, updated.replace(*change, 1))
 
-    def test_a_value_other_than_no_or_ipv6_is_still_refused(self):
+    def test_a_value_other_than_no_or_ipv6_is_still_refused(self) -> None:
         for value in ('yes', 'ipv4', 'true', 'false', 'dhcp'):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 tool['with_ipv6_router'](NETWORK_V6A.replace('LinkLocalAddressing=no', f'LinkLocalAddressing={value}'))
 
-    def test_the_spacing_and_the_line_ending_of_the_replaced_line_are_kept_apart_from_the_value(self):
+    def test_the_spacing_and_the_line_ending_of_the_replaced_line_are_kept_apart_from_the_value(self) -> None:
         source = NETWORK_V6A.replace('LinkLocalAddressing=no\n', 'LinkLocalAddressing = no\r\n')
         updated = tool['with_ipv6_router'](source)
         self.assertIn('\nLinkLocalAddressing=ipv6\r\nAddress=192.0.2.2/24\n', updated)
         self.assertEqual(dict(LinkLocalAddressing=dict(before='no', after='ipv6')),
                          tool['check_ipv6_router'](source, updated)['replaced'])
 
-    def test_a_commented_off_value_is_not_the_setting(self):
+    def test_a_commented_off_value_is_not_the_setting(self) -> None:
         source = NETWORK_V6A.replace('LinkLocalAddressing=no\n', '# LinkLocalAddressing=no\nLinkLocalAddressing=no\n')
         updated = tool['with_ipv6_router'](source)
         self.assertIn('# LinkLocalAddressing=no\nLinkLocalAddressing=ipv6\n', updated)
@@ -190,46 +193,46 @@ class RealImageIpv6RouterTests(unittest.TestCase):
 class ArgumentTests(unittest.TestCase):
     BASE = ['/srv/old.qcow2', '/srv/new.qcow2', '--source-sha256', '0' * 64, '--descriptor', '/srv/new.json']
 
-    def parse(self, *extra):
+    def parse(self, *extra: Any) -> Any:
         self.errors = io.StringIO()
         with contextlib.redirect_stderr(self.errors):
             return tool['arguments'](self.BASE + list(extra))
 
-    def test_the_sshd_mode_without_its_packages_is_refused(self):
+    def test_the_sshd_mode_without_its_packages_is_refused(self) -> None:
         with self.assertRaises(SystemExit) as raised:
             self.parse('--sshd')
         self.assertEqual(2, raised.exception.code)
         self.assertIn('--sshd needs --sshd-debs DIR', self.errors.getvalue())
 
-    def test_packages_without_the_sshd_mode_are_refused(self):
+    def test_packages_without_the_sshd_mode_are_refused(self) -> None:
         with self.assertRaises(SystemExit):
             self.parse('--sshd-debs', '/srv/debs')
         self.assertIn('--sshd-debs is only for --sshd', self.errors.getvalue())
 
-    def test_the_sshd_mode_with_its_packages_and_the_old_mode_are_accepted(self):
+    def test_the_sshd_mode_with_its_packages_and_the_old_mode_are_accepted(self) -> None:
         args = self.parse('--sshd', '--sshd-debs', '/srv/debs')
         self.assertEqual((True, Path('/srv/debs')), (args.sshd, args.sshd_debs))
         args = self.parse()
         self.assertEqual((False, None, False), (args.sshd, args.sshd_debs, args.ipv6_router))
 
-    def test_the_ipv6_router_goes_alone_or_with_sshd(self):
+    def test_the_ipv6_router_goes_alone_or_with_sshd(self) -> None:
         self.assertTrue(self.parse('--ipv6-router').ipv6_router)
         args = self.parse('--sshd', '--sshd-debs', '/srv/debs', '--ipv6-router')
         self.assertEqual((True, True), (args.sshd, args.ipv6_router))
 
 
 class PackageTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.directory = Path(temp.name) / 'debs'
         self.directory.mkdir()
 
-    def write(self, names):
+    def write(self, names: Any) -> None:
         for name in names:
             (self.directory / name).write_bytes(name.encode())
 
-    def test_every_package_is_listed_with_its_hash_and_size(self):
+    def test_every_package_is_listed_with_its_hash_and_size(self) -> None:
         self.write(REQUIRED)
         debs = tool['sshd_debs'](self.directory)
         self.assertEqual(sorted(REQUIRED), [deb['name'] for deb in debs])
@@ -237,7 +240,7 @@ class PackageTests(unittest.TestCase):
             self.assertEqual((hashlib.sha256(deb['name'].encode()).hexdigest(), len(deb['name'].encode())),
                              (deb['sha256'], deb['size_bytes']))
 
-    def test_a_directory_without_openssh_server_or_with_anything_else_is_refused(self):
+    def test_a_directory_without_openssh_server_or_with_anything_else_is_refused(self) -> None:
         self.write(REQUIRED[1:])
         with self.assertRaisesRegex(ValueError, 'no openssh-server'):
             tool['sshd_debs'](self.directory)
@@ -245,13 +248,13 @@ class PackageTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'unexpected entry'):
             tool['sshd_debs'](self.directory)
 
-    def test_a_linked_package_is_refused(self):
+    def test_a_linked_package_is_refused(self) -> None:
         self.write(REQUIRED[1:])
         os.symlink(self.directory / REQUIRED[1], self.directory / REQUIRED[0])
         with self.assertRaisesRegex(ValueError, 'unexpected entry'):
             tool['sshd_debs'](self.directory)
 
-    def test_the_descriptor_carries_the_hashes_of_the_packages(self):
+    def test_the_descriptor_carries_the_hashes_of_the_packages(self) -> None:
         self.write(REQUIRED)
         debs = tool['sshd_debs'](self.directory)
         image = self.directory.parent / 'test-l3-v6.qcow2'
@@ -267,7 +270,7 @@ class PackageTests(unittest.TestCase):
 class SshdCheckTests(unittest.TestCase):
     """What the read-only look at the prepared image accepts: a copy of its unit directories."""
 
-    def setUp(self):
+    def setUp(self) -> None:
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
@@ -282,28 +285,28 @@ class SshdCheckTests(unittest.TestCase):
         for name in ('ssh.socket', 'ssh.service', 'sshd.service'):
             os.symlink('/dev/null', self.etc / name)
 
-    def check(self, ssh_files=('ssh_host_ed25519_key', 'ssh_host_ed25519_key.pub', 'sshd_config'),
-              leftovers=(False, False)):
+    def check(self, ssh_files: Any = ('ssh_host_ed25519_key', 'ssh_host_ed25519_key.pub', 'sshd_config'),
+              leftovers: Any = (False, False)) -> Any:
         return tool['check_sshd'](self.root, list(ssh_files), list(leftovers))
 
-    def dropin(self, text, name='zz-local.conf', unit='l3-lab-sshd.socket'):
+    def dropin(self, text: Any, name: Any = 'zz-local.conf', unit: Any = 'l3-lab-sshd.socket') -> None:
         folder = self.etc / (unit + '.d')
         folder.mkdir(exist_ok=True)
         (folder / name).write_text(text, encoding='utf-8')
 
-    def test_the_installed_socket_listens_only_on_the_peer_address_and_accepts_each_connection(self):
+    def test_the_installed_socket_listens_only_on_the_peer_address_and_accepts_each_connection(self) -> None:
         settings = self.check()
         self.assertEqual((['198.51.100.1:22'], [], 'yes', 'yes'),
                          (settings['listen'], settings['other_listen'], settings['free_bind'], settings['accept']))
 
-    def test_the_template_keeps_the_service_lines_of_the_packaged_one(self):
+    def test_the_template_keeps_the_service_lines_of_the_packaged_one(self) -> None:
         service = lambda text: text.split('[Service]\n', 1)[1]
         self.assertEqual(service(PACKAGED_TEMPLATE), service(tool['SERVICE_TEXT']))
         self.assertEqual(('l3-lab-sshd.socket', 'l3-lab-sshd@.service'), (tool['SOCKET_UNIT'], tool['SERVICE_UNIT']))
         # preflight.no-foreign-service refuses every unit named rosetun*.
         self.assertFalse(tool['SOCKET_UNIT'].startswith('rosetun'))
 
-    def test_a_further_listen_stream_is_refused(self):
+    def test_a_further_listen_stream_is_refused(self) -> None:
         for text in ('[Socket]\nListenStream=192.0.2.2:22\n', '[Socket]\nListenStream=0.0.0.0:2222\n',
                      '[Socket]\nListenStream=\nListenStream=22\n', '[Socket]\nListenDatagram=198.51.100.1:22\n'):
             with self.subTest(text=text):
@@ -316,12 +319,12 @@ class SshdCheckTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'listens on'):
             self.check()
 
-    def test_a_socket_drop_in_for_every_unit_counts_too(self):
+    def test_a_socket_drop_in_for_every_unit_counts_too(self) -> None:
         self.dropin('[Socket]\nListenStream=192.0.2.2:22\n', unit='socket')
         with self.assertRaisesRegex(ValueError, 'listens on'):
             self.check()
 
-    def test_a_packaged_unit_that_is_not_masked_is_refused(self):
+    def test_a_packaged_unit_that_is_not_masked_is_refused(self) -> None:
         for name in ('ssh.socket', 'ssh.service', 'sshd.service'):
             with self.subTest(name=name):
                 (self.etc / name).unlink()
@@ -333,7 +336,7 @@ class SshdCheckTests(unittest.TestCase):
                 (self.etc / name).unlink()
                 os.symlink('/dev/null', self.etc / name)
 
-    def test_a_packaged_unit_still_linked_from_a_target_is_refused(self):
+    def test_a_packaged_unit_still_linked_from_a_target_is_refused(self) -> None:
         wants = self.etc / 'multi-user.target.wants'
         wants.mkdir()
         os.symlink('/usr/lib/systemd/system/ssh.service', wants / 'ssh.service')
@@ -344,7 +347,7 @@ class SshdCheckTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'ssh.socket is still linked'):
             self.check()
 
-    def test_a_socket_that_is_not_enabled_or_missing_is_refused(self):
+    def test_a_socket_that_is_not_enabled_or_missing_is_refused(self) -> None:
         (self.etc / 'sockets.target.wants' / 'l3-lab-sshd.socket').unlink()
         with self.assertRaisesRegex(ValueError, 'not enabled'):
             self.check()
@@ -353,17 +356,17 @@ class SshdCheckTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'no l3-lab-sshd.socket'):
             self.check()
 
-    def test_a_socket_that_hands_the_listening_to_sshd_is_refused(self):
+    def test_a_socket_that_hands_the_listening_to_sshd_is_refused(self) -> None:
         self.dropin('[Socket]\nAccept=no\n')
         with self.assertRaisesRegex(ValueError, 'Accept=yes'):
             self.check()
 
-    def test_a_socket_without_free_bind_is_refused(self):
+    def test_a_socket_without_free_bind_is_refused(self) -> None:
         self.dropin('[Socket]\nFreeBind=no\n')
         with self.assertRaisesRegex(ValueError, 'FreeBind'):
             self.check()
 
-    def test_a_missing_changed_or_extended_template_is_refused(self):
+    def test_a_missing_changed_or_extended_template_is_refused(self) -> None:
         (self.etc / 'l3-lab-sshd@.service').write_text(tool['SERVICE_TEXT'].replace(' -i', ' -D'), encoding='utf-8')
         with self.assertRaisesRegex(ValueError, 'is not the one'):
             self.check()
@@ -376,14 +379,14 @@ class SshdCheckTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'no l3-lab-sshd@.service'):
             self.check()
 
-    def test_no_host_key_or_a_leftover_of_the_installation_is_refused(self):
+    def test_no_host_key_or_a_leftover_of_the_installation_is_refused(self) -> None:
         with self.assertRaisesRegex(ValueError, 'host key'):
             self.check(ssh_files=('sshd_config',))
         for leftovers in ((True, False), (False, True)):
             with self.subTest(leftovers=leftovers), self.assertRaisesRegex(ValueError, 'left'):
                 self.check(leftovers=leftovers)
 
-    def test_the_install_script_starts_nothing_masks_the_packaged_units_and_enables_only_its_socket(self):
+    def test_the_install_script_starts_nothing_masks_the_packaged_units_and_enables_only_its_socket(self) -> None:
         script = tool['INSTALL_SCRIPT']
         self.assertIn('systemctl disable ssh.socket ssh.service', script)
         self.assertIn('systemctl mask ssh.socket ssh.service sshd.service', script)
@@ -396,11 +399,11 @@ class SshdCheckTests(unittest.TestCase):
         self.assertEqual('ListenAddress 198.51.100.1:22\n', tool['SSHD_CONFIG_TEXT'])
 
 
-def deb(control, compression='xz'):
+def deb(control: Any, compression: Any = 'xz') -> Any:
     """A .deb with this control text and an empty data member, built with the standard library only."""
     import tarfile
 
-    def tar(files):
+    def tar(files: Any) -> Any:
         buffer = io.BytesIO()
         with tarfile.open(fileobj=buffer, mode='w:' + compression) as archive:
             for name, data in files.items():
@@ -423,7 +426,7 @@ CONTROL = ('Package: rosetun\nVersion: 0.5.1\nArchitecture: amd64\nDepends: nfta
            'Recommends: desktop-file-utils\nDescription: VPN client\n Two lines.\n')
 
 
-def status(**packages):
+def status(**packages: Any) -> Any:
     """A dpkg database with these installed packages: name -> version, or (version, provides)."""
     rows = []
     for name, value in packages.items():
@@ -439,7 +442,7 @@ INSTALLED = {name: '9.0' for name in tool['L5_DEPENDS']}
 class L5DependencyTests(unittest.TestCase):
     """The L5 image (stage 8b): what the package needs, read from the build script, installed and checked by reading."""
 
-    def test_the_list_is_what_the_package_build_names_and_the_desktop_database(self):
+    def test_the_list_is_what_the_package_build_names_and_the_desktop_database(self) -> None:
         script = (REPOSITORY_ROOT / 'installer/linux/build-deb.sh').read_text(encoding='utf-8')
         gui = re.search(r"^GUI_LIBRARIES='([^']*)'", script, re.MULTILINE).group(1)
         depends = re.search(r'^Depends: (.*)$', script, re.MULTILINE).group(1)
@@ -451,7 +454,7 @@ class L5DependencyTests(unittest.TestCase):
         run_l5 = (VM_ROOT / 'linux/guest/run-l5.sh').read_text(encoding='utf-8')
         self.assertIn('desktop-file-validate', run_l5)
 
-    def test_versions_compare_as_dpkg_compares_them(self):
+    def test_versions_compare_as_dpkg_compares_them(self) -> None:
         compare = tool['compare_versions']
         for low, high in (('1.0~rc1', '1.0'), ('1.65.2', '1.68'), ('2:1.8.4', '2:1.8.10'), ('9.9', '1:0.1'),
                           ('1.0', '1.0-1'), ('1.0', '1.0a'), ('1.0', '1.0.0'), ('0.0.1~stand', '0.0.1'),
@@ -462,14 +465,14 @@ class L5DependencyTests(unittest.TestCase):
         for same in (('1.0', '1.0'), ('0:1.0', '1.0'), ('1.01', '1.1')):
             self.assertEqual(0, compare(*same))
 
-    def test_relations_are_read_with_alternatives_versions_and_architecture_qualifiers(self):
+    def test_relations_are_read_with_alternatives_versions_and_architecture_qualifiers(self) -> None:
         self.assertEqual([[('aa', None, None)], [('bb', '>=', '1.2'), ('cc', None, None)], [('dd', '<<', '2')]],
                          tool['relations']('aa, bb:any (>= 1.2) | cc, dd (<< 2)'))
         for text in ('aa (>= )', 'a', 'aa, '):
             with self.subTest(text=text), self.assertRaisesRegex(ValueError, 'cannot read'):
                 tool['relations'](text)
 
-    def test_an_image_without_a_dependency_or_with_rosetun_is_refused(self):
+    def test_an_image_without_a_dependency_or_with_rosetun_is_refused(self) -> None:
         check = tool['check_dependencies']
         result = check(status(**INSTALLED))
         self.assertEqual(INSTALLED, result['installed'])
@@ -484,7 +487,7 @@ class L5DependencyTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'not installed: libgl1'):
             check(half)
 
-    def test_every_depends_of_the_built_package_must_be_met_at_its_version(self):
+    def test_every_depends_of_the_built_package_must_be_met_at_its_version(self) -> None:
         check, control = tool['check_dependencies'], tool['stanzas'](CONTROL)[0]
         met = dict(INSTALLED, libc6='2.41-12', **{'libgcc-s1': '14.2.0-19'})
         result = check(status(**met), [('rosetun-new.deb', control)])
@@ -502,7 +505,7 @@ class L5DependencyTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'libgcc-s1'):
             check(status(**unversioned), [('rosetun-new.deb', control)])
 
-    def test_the_control_file_is_read_from_the_package_without_unpacking_it(self):
+    def test_the_control_file_is_read_from_the_package_without_unpacking_it(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             for compression in ('xz', 'gz'):
                 path = Path(temp) / f'rosetun_0.5.1_amd64.{compression}.deb'
@@ -515,10 +518,10 @@ class L5DependencyTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'not a Debian package'):
                 tool['package_control'](path)
 
-    def links(self, *rows):
+    def links(self, *rows: Any) -> Any:
         return {tuple(row) for row in rows}
 
-    def test_a_unit_the_dependencies_enable_is_refused_unless_it_is_allowed(self):
+    def test_a_unit_the_dependencies_enable_is_refused_unless_it_is_allowed(self) -> None:
         check = tool['check_quiet']
         before = self.links(('etc', '.', 'systemd-timesyncd.service', '/dev/null'),
                             ('etc', 'multi-user.target.wants', 'systemd-networkd.service', '/x'))
@@ -531,7 +534,7 @@ class L5DependencyTests(unittest.TestCase):
         self.assertEqual(['etc/timers.target.wants/refresh.timer'], check(before, after, ('refresh.timer',))['enabled'])
         self.assertEqual((), tool['L5_ALLOWED_UNITS'])
 
-    def test_an_alias_or_a_new_mask_is_listed_and_a_lost_mask_is_refused(self):
+    def test_an_alias_or_a_new_mask_is_listed_and_a_lost_mask_is_refused(self) -> None:
         check = tool['check_quiet']
         before = self.links(('etc', '.', 'systemd-timesyncd.service', '/dev/null'))
         after = before | self.links(('etc', '.', 'apt-daily.timer', '/dev/null'),
@@ -541,7 +544,7 @@ class L5DependencyTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'mask is gone: systemd-timesyncd.service'):
             check(before, set())
 
-    def test_the_links_are_read_from_a_copy_of_the_unit_directories(self):
+    def test_the_links_are_read_from_a_copy_of_the_unit_directories(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             for directory in ('etc', 'lib'):
@@ -553,7 +556,7 @@ class L5DependencyTests(unittest.TestCase):
                               ('lib', 'timers.target.wants', 'x.timer', '/usr/lib/systemd/system/x.timer')},
                              tool['unit_links'](root))
 
-    def test_the_packages_are_regular_debs_none_of_them_rosetun(self):
+    def test_the_packages_are_regular_debs_none_of_them_rosetun(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             directory = Path(temp)
             with self.assertRaisesRegex(ValueError, 'no package'):
@@ -570,7 +573,7 @@ class L5DependencyTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'unexpected entry'):
                 tool['deps_debs'](directory)
 
-    def test_the_install_script_starts_nothing_downloads_nothing_and_leaves_nothing_half_installed(self):
+    def test_the_install_script_starts_nothing_downloads_nothing_and_leaves_nothing_half_installed(self) -> None:
         script = tool['DEPS_INSTALL_SCRIPT']
         self.assertIn("printf '#!/bin/sh\\nexit 101\\n' >/usr/sbin/policy-rc.d", script)
         self.assertIn("trap 'rm -f /usr/sbin/policy-rc.d' EXIT", script)
@@ -579,7 +582,7 @@ class L5DependencyTests(unittest.TestCase):
         for word in ('start', 'apt', 'systemctl', 'rosetun_', 'curl', 'wget'):
             self.assertNotIn(word, script)
 
-    def test_the_l5_image_goes_alone_and_its_check_needs_it(self):
+    def test_the_l5_image_goes_alone_and_its_check_needs_it(self) -> None:
         parse = ArgumentTests.parse
         case = ArgumentTests()
         args = parse(case, '--deps-debs', '/srv/debs', '--check-package', '/srv/a.deb', '--check-package', '/srv/b.deb')
@@ -594,7 +597,7 @@ class L5DependencyTests(unittest.TestCase):
         self.assertIn('--check-package is only for --deps-debs', case.errors.getvalue())
         self.assertEqual(([], None), (parse(case).check_package, parse(case).deps_debs))
 
-    def test_the_descriptor_records_the_dependencies_and_nothing_else_changes(self):
+    def test_the_descriptor_records_the_dependencies_and_nothing_else_changes(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             image = Path(temp) / 'test-l5-v1.qcow2'
             image.write_bytes(b'image')

@@ -5,6 +5,8 @@ code and the variable template are beside them, and the descriptor is the one `i
 what the controller accepts is what the image tool produces. Nothing here is a Windows installation.
 """
 
+from __future__ import annotations
+
 from dataclasses import replace
 import hashlib
 import json
@@ -12,6 +14,7 @@ import os
 from pathlib import Path
 import sys
 import tomllib
+from typing import Any
 
 from tools.vm.matrix import VM_ROOT
 from tools.vm.matrix.images import WindowsImageDescriptor
@@ -31,18 +34,18 @@ CODE = b'the firmware code of the image'
 TEMPLATE = b'the variable template'
 
 
-def sha256(data):
+def sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
 class WindowsFixture(test_qemu.PreparationTests):
     """The preparation fixture of the offline tests with a Windows image and its launch configuration."""
 
-    def __init__(self, state=None):
+    def __init__(self, state: str | Path | None = None) -> None:
         super().__init__()
         self.state_directory = state
 
-    def build(self, root):
+    def build(self, root: str | Path) -> None:
         self.root = Path(root)
         self.directory = self.root / 'win-image'
         self.firmware = self.root / 'firmware'
@@ -60,10 +63,10 @@ class WindowsFixture(test_qemu.PreparationTests):
         for name, data in TPM.items():
             (self.directory / 'tpm' / name).write_bytes(data)
         with (TOOL / 'example.toml').open('rb') as stream:
-            data = tomllib.load(stream)
-        data['firmware'].update(ovmf_code=str(self.code), ovmf_vars_template=str(template))
-        data['build']['output_directory'] = str(self.directory)
-        self.build_config = replace(image_config.parse(data), smm=False)
+            parsed = tomllib.load(stream)
+        parsed['firmware'].update(ovmf_code=str(self.code), ovmf_vars_template=str(template))
+        parsed['build']['output_directory'] = str(self.directory)
+        self.build_config = replace(image_config.parse(parsed), smm=False)
         layout = image_plan.Layout(self.directory)
         self.record = image_plan.descriptor(
             self.build_config, layout, uuid='36b93578-50fa-43a8-ad1f-8ba0dbd6fb42', windows_iso_sha256='0' * 64,
@@ -77,10 +80,10 @@ class WindowsFixture(test_qemu.PreparationTests):
         # The tool that would run qemu-img is the base file itself, as in the Linux fixture: nothing is executed.
         self.config = WindowsQemuConfig('rosetun.matrix.qemu.v1', executable, str(self.base), str(self.code), 'q35',
                                         memory_mib=4096, vcpus=4, qga=True, swtpm=executable)
-        self.calls = []
+        self.calls: list[Any] = []
         self.hook = None
 
-    def setUp(self):
+    def setUp(self) -> None:
         import tempfile
         temp = tempfile.TemporaryDirectory(prefix='windows 9b ')
         self.addCleanup(temp.cleanup)

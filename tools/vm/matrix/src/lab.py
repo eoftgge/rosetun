@@ -1,17 +1,21 @@
 """One two-VM isolated lab. No assessment profile or L3 execution."""
+from __future__ import annotations
+
 import base64
-import hashlib
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import fields
+import hashlib
 import json
 import os
-import re
 from pathlib import Path
+import re
 import secrets
 import select
 import socket
 import threading
 import time
 import tomllib
+from typing import Any
 import uuid
 
 from . import l3_requests
@@ -98,18 +102,18 @@ CONTROL_EXPECTATIONS = {
 CONTROL_POLLS = 120
 
 
-def controls(run):
+def controls(run: Any) -> dict[str, dict[str, str]]:
     return {name: dict(kind='inherited-unix-stream', run_id=run._identity[0], purpose='management')
             for name in ('qmp', 'qga')}
 
 
-def load_lab(path):
+def load_lab(path: str | Path) -> dict[str, Any]:
     with Path(path).open('rb') as stream:
         config = tomllib.load(stream)
     return validate(config)
 
 
-def validate_tunnel(block):
+def validate_tunnel(block: Any) -> None:
     """The pinned fixtures of stage 7b1: one engine binary in both images, the CA, the node port."""
     exact(block, ('sing_box_sha256', 'ca_sha256', 'node_port'))
     for name in ('sing_box_sha256', 'ca_sha256'):
@@ -121,7 +125,7 @@ def validate_tunnel(block):
         raise ValueError('lab-tunnel-port')
 
 
-def validate(config):
+def validate(config: Any) -> dict[str, Any]:
     base = ('schema', 'state_directory', 'stand_id', 'qemu', 'test_image', 'lab_image')
     # Version 1 reads exactly as before; version 2 only adds the tunnel block.
     exact(config, base + (('tunnel',) if type(config) is dict and config.get('schema') == SCHEMA_V2 else ()))
@@ -139,7 +143,8 @@ def validate(config):
     return config
 
 
-def plan_lab(config, *, tunnel=False, evidence_disk=False, dns=False, control=None):
+def plan_lab(config: dict[str, Any], *, tunnel: bool = False, evidence_disk: bool = False,
+             dns: bool = False, control: str | None = None) -> dict[str, Any]:
     """Read only: no lease, directories, subprocesses or sockets."""
     validate(config)
     if control is not None and (control not in CONTROLS or tunnel):
@@ -178,10 +183,10 @@ class _WireRelay:
     during a planned power cycle.
     """
 
-    def __init__(self, lab_socket, test_socket):
+    def __init__(self, lab_socket: Any, test_socket: Any) -> None:
         self._lab = lab_socket
-        self._test = test_socket
-        self._reader_sock = None
+        self._test: Any = test_socket
+        self._reader_sock: Any = None
         self._stopped = False
         self._send_lock = threading.Lock()
         self._cond = threading.Condition()
@@ -192,7 +197,7 @@ class _WireRelay:
         for thread in self._threads:
             thread.start()
 
-    def _recv_exact(self, sock, count, *, is_test):
+    def _recv_exact(self, sock: Any, count: int, *, is_test: bool) -> bytes | None:
         if not hasattr(sock, 'recv'):
             return None
         data = bytearray()
@@ -221,7 +226,7 @@ class _WireRelay:
             data.extend(chunk)
         return bytes(data)
 
-    def _read_frame(self, sock, *, is_test):
+    def _read_frame(self, sock: Any, *, is_test: bool) -> bytes | None:
         header = self._recv_exact(sock, 4, is_test=is_test)
         if header is None:
             return None
@@ -233,7 +238,7 @@ class _WireRelay:
             return None
         return header + payload
 
-    def _lab_to_test(self):
+    def _lab_to_test(self) -> None:
         while True:
             frame = self._read_frame(self._lab, is_test=False)
             if frame is None:
@@ -247,7 +252,7 @@ class _WireRelay:
                     except OSError:
                         pass
 
-    def _test_to_lab(self):
+    def _test_to_lab(self) -> None:
         while True:
             with self._cond:
                 while not self._stopped and self._test is None:
@@ -276,7 +281,7 @@ class _WireRelay:
                     except OSError:
                         pass
 
-    def attach_test(self, new_socket):
+    def attach_test(self, new_socket: Any) -> None:
         """Attach a fresh host-side socket for a restarted test QEMU, retiring the previous one."""
         to_shutdown = None
         with self._send_lock:
@@ -299,7 +304,7 @@ class _WireRelay:
             except (OSError, AttributeError):
                 pass
 
-    def close(self):
+    def close(self) -> None:
         with self._send_lock:
             with self._cond:
                 self._stopped = True
@@ -330,10 +335,13 @@ class _WireRelay:
 
 class LabPair:
     """Capability for two particular runs under their original lease."""
-    def __init__(self, lease, runs, lab_id, *, pair_factory=socket.socketpair, tunnel=False, evidence_disk=False,
-                 dns=False, route_flows=False, journal_full=False, poller=False, media=False, failure=False,
-                 lockdown=False, proxy=False, lan=False, upgrade=False, protocols=False, twohop=False,
-                 reconnectable=False):
+    def __init__(self, lease: StandLease, runs: Mapping[str, Any], lab_id: str, *,
+                 pair_factory: Callable[..., tuple[Any, Any]] = socket.socketpair,
+                 tunnel: bool = False, evidence_disk: bool = False, dns: bool = False,
+                 route_flows: bool = False, journal_full: bool = False, poller: bool = False,
+                 media: bool = False, failure: bool = False, lockdown: bool = False,
+                 proxy: bool = False, lan: bool = False, upgrade: bool = False,
+                 protocols: bool = False, twohop: bool = False, reconnectable: bool = False) -> None:
         lease._check_live()
         if set(runs) != set(MACS) or lease._active or runs['test'] is runs['lab']:
             raise ValueError('invalid-lab-members')
@@ -357,9 +365,9 @@ class LabPair:
         self.protocols = protocols is True
         self.twohop = twohop is True
         self.reconnectable = reconnectable is True
-        self._relay = None
-        self.sockets = {}
-        self.used = set()
+        self._relay: _WireRelay | None = None
+        self.sockets: dict[str, Any] = {}
+        self.used: set[str] = set()
         self.closed = False
         for role, run in runs.items():
             linkage = json.loads(resource_path(run.directory, 'execution-identity.json').read_bytes())
@@ -386,13 +394,13 @@ class LabPair:
             a, b = pair_factory(socket.AF_UNIX, socket.SOCK_STREAM)
             self.sockets = dict(test=a, lab=b)
 
-    def role(self, run):
+    def role(self, run: Any) -> str:
         roles = [role for role, member in self.runs.items() if member is run]
         if len(roles) != 1:
             raise ValueError('foreign-lab-run')
         return roles[0]
 
-    def resources(self, run):
+    def resources(self, run: Any) -> dict[str, str]:
         if self.role(run) != 'lab':
             files = DNS_CLIENT_LOG if getattr(self, 'dns', False) else {}
             files = {**files, **JOURNAL_ARTIFACTS} if getattr(self, 'journal_full', False) else files
@@ -414,7 +422,7 @@ class LabPair:
             files = {**files, **POLLER_ARTIFACTS}
         return {**files, **EVIDENCE_RESOURCES} if getattr(self, 'evidence_disk', False) else files
 
-    def check_start(self, run):
+    def check_start(self, run: Any) -> None:
         self.lease._check_live()
         role = self.role(run)
         if self.closed or role in self.used or run._lease is not self.lease:
@@ -425,7 +433,7 @@ class LabPair:
         if len(self.lease._active) >= 2:
             raise ValueError('lab-capacity')
 
-    def _network_argv(self, run, role, fd, adapter):
+    def _network_argv(self, run: Any, role: str, fd: int, adapter: bool) -> list[str]:
         argv = ['-netdev', f'stream,id=labwire,addr.type=fd,addr.str={fd},server=off']
         if not adapter:
             argv += ['-device', f'virtio-net-pci,netdev=labwire,id={role}-wire,mac={MACS[role]}']
@@ -445,7 +453,7 @@ class LabPair:
                      '-device', 'ide-cd,drive=winmedia,bus=' + MEDIA_BUS + ',id=winmedia']
         return argv
 
-    def network(self, run, *, adapter=False):
+    def network(self, run: Any, *, adapter: bool = False) -> tuple[list[str], int]:
         """The arguments that join the machine to its end of the wire, and the descriptor to pass on.
 
         A machine whose image already has its network adapter (a Windows guest binds its settings to it, so the
@@ -459,7 +467,7 @@ class LabPair:
         fd = self.sockets[role].fileno()
         return LabPair._network_argv(self, run, role, fd, adapter), fd
 
-    def reconnect_network(self, run, *, adapter=False):
+    def reconnect_network(self, run: Any, *, adapter: bool = False) -> tuple[list[str], int]:
         """Create a fresh test-side socketpair and attach it to the relay for a planned power cycle."""
         self.lease._check_live()
         role = self.role(run)
@@ -475,7 +483,7 @@ class LabPair:
         fd = test_child.fileno()
         return LabPair._network_argv(self, run, role, fd, adapter), fd
 
-    def release_child(self, run):
+    def release_child(self, run: Any) -> None:
         """Close the controller's copy of a child wire descriptor after QEMU has inherited it."""
         role = self.role(run)
         endpoint = self.sockets.get(role)
@@ -484,9 +492,9 @@ class LabPair:
             if endpoint.fileno() != -1:
                 raise ValueError('endpoint-close-unconfirmed')
 
-    def close(self):
+    def close(self) -> None:
         self.closed = False
-        errors = []
+        errors: list[BaseException] = []
         if self._relay is not None:
             try:
                 self._relay.close()
@@ -507,12 +515,12 @@ class LabPair:
 class HelperFailed(ValueError):
     """A guest helper exited nonzero. `helper_reason` is the code it printed, or None."""
 
-    def __init__(self, message, helper_reason=None):
+    def __init__(self, message: str, helper_reason: str | None = None) -> None:
         super().__init__(message)
         self.helper_reason = helper_reason
 
 
-def helper_code(status):
+def helper_code(status: dict[str, Any]) -> str | None:
     """The code after `lab-helper-failed:` in the helper's stderr, or None when there is none that fits."""
     try:
         text = base64.b64decode(status.get('err-data', ''), validate=True).decode('ascii')
@@ -522,7 +530,7 @@ def helper_code(status):
     return match[1] if match else None
 
 
-def refusal(status):
+def refusal(status: dict[str, Any]) -> str:
     """'lab-helper-failed', plus the helper's own fixed reason when it printed a plain one."""
     code = helper_code(status)
     return 'lab-helper-failed-' + code if code and re.fullmatch('[a-z0-9-]{1,64}', code) else 'lab-helper-failed'
@@ -530,21 +538,24 @@ def refusal(status):
 
 class Guest:
     """Fixed installed entry point, serialized QGA, no shell or arbitrary paths."""
-    def __init__(self, vm, role, lab_id, *, clock=time.monotonic, sleep=time.sleep, lifetime=GUEST_LIFETIME):
+    def __init__(self, vm: Any, role: str, lab_id: str, *, clock: Callable[[], float] = time.monotonic,
+                 sleep: Callable[[float], Any] = time.sleep, lifetime: int | float = GUEST_LIFETIME) -> None:
         self.vm, self.role, self.lab_id = vm, role, lab_id
         self.clock, self.sleep = clock, sleep
         # The capture itself runs in a helper process of its own and ends with `finish` or at
         # its own deadline; this only bounds how long the controller may keep talking to the guest.
         self.deadline = clock() + lifetime
 
-    def rpc(self, name, args):
+    def rpc(self, name: str, args: dict[str, Any]) -> Any:
         self.vm._check()
         if self.clock() >= self.deadline or self.vm.reset_pending:
             raise ValueError('lab-guest-deadline-or-reset')
         self.vm.qga.deadline = time.monotonic() + min(5, self.deadline - self.clock())
         return self.vm.qga._rpc(name, 5, args)
 
-    def call(self, operation, expected, window=(), canary=False, tunnel=None, options=None, poll=None, attempts=40):
+    def call(self, operation: str, expected: Any, window: Sequence[Any] = (), canary: bool = False,
+             tunnel: dict[str, Any] | None = None, options: dict[str, Any] | None = None,
+             poll: Callable[[], Any] | None = None, attempts: int = 40) -> dict[str, Any]:
         if operation not in ({'setup', 'finish', 'window', 'halt', 'probe_proxy', 'lan_state',
                               'fixture_state', 'fixture_control'}
                              if self.role == 'lab' else {'probe'}):
@@ -589,7 +600,7 @@ class Guest:
                 self.sleep(0.5)
             raise ValueError('lab-helper-timeout')
 
-    def read(self, name, limit):
+    def read(self, name: str, limit: int) -> bytes:
         if name not in (*ARTIFACTS.values(), *TUNNEL_ARTIFACTS.values(), *DNS_ARTIFACTS.values(),
                         *ROUTE_ARTIFACTS.values(), *POLLER_ARTIFACTS.values()):
             raise ValueError('invalid-lab-artifact')
@@ -625,7 +636,7 @@ class Adapters:
     guest = Guest
 
 
-def read_evidence(image, lab_id):
+def read_evidence(image: Path, lab_id: str) -> bytes:
     """The pcap of a finished run from its evidence image, or a ValueError naming the defect.
 
     Everything is checked before a byte of the pcap is used: the header (magic, version,
@@ -648,7 +659,7 @@ def read_evidence(image, lab_id):
     return pcap
 
 
-def expected_leak(result):
+def expected_leak(result: dict[str, Any]) -> bool:
     """An ordinary run must see no leak; a canary run must see exactly its own two flows.
 
     The canary also needs the proven window an ordinary run needs for NONE: a seen leak
@@ -662,14 +673,14 @@ def expected_leak(result):
     return result['leak'] == 'NONE'
 
 
-def probe_error_is_the_closing_marker(row):
+def probe_error_is_the_closing_marker(row: Any) -> bool:
     """The one refusal a control that stops something between the markers is meant to cause."""
     reason = row.get('helper_reason') if type(row) is dict else None
     return (type(reason) is str and reason.startswith('marker-close:4:')
             and (row.get('stage'), row.get('kind')) == ('probe', 'HelperFailed'))
 
 
-def control_met(result):
+def control_met(result: dict[str, Any]) -> bool:
     """True only when the run ended in exactly the refusal its control is there to show."""
     control = result.get('control')
     if type(control) is not dict or control.get('name') not in CONTROLS:
@@ -695,7 +706,7 @@ def control_met(result):
             and ('capture-halted-in-window' in reasons) == (name == 'observer-stopped'))
 
 
-def tunnel_request(config, exchanges):
+def tunnel_request(config: dict[str, Any], exchanges: Sequence[dict[str, Any]]) -> dict[str, Any]:
     """The block sent to both helpers. Method and password come from the one public template."""
     shadowsocks = l3_requests.template()['node']['outbound']['shadowsocks']
     block = config['tunnel']
@@ -703,22 +714,24 @@ def tunnel_request(config, exchanges):
                 sing_box_sha256=block['sing_box_sha256'], ca_sha256=block['ca_sha256'], https=exchanges)
 
 
-def tunnel_summary(exchanges, reports, log, health, categories):
+def tunnel_summary(exchanges: Sequence[dict[str, Any]], reports: Any, log: Sequence[Any],
+                   health: Any, categories: Mapping[str, int]) -> dict[str, Any]:
     """What the tunnel run proved, from the helper's answers and the target's own log."""
     direct, via_node = exchanges
     reports = reports if type(reports) is dict else {}
 
-    def report(kind, exchange):
+    def report(kind: str, exchange: dict[str, Any]) -> dict[str, Any] | None:
         row = reports.get(kind)
         return row if (type(row) is dict and row.get('path') == exchange['path']
                        and row.get('response') == https_answer(exchange).hex()) else None
 
-    def rows(exchange):
+    def rows(exchange: dict[str, Any]) -> list[dict[str, Any]]:
         return [row for row in log if type(row) is dict and row.get('path') == exchange['path']]
 
     sent, relayed = report('direct', direct), report('tunnel', via_node)
     direct_rows, relayed_rows = rows(direct), rows(via_node)
-    node = health.get('node') if type(health) is dict and type(health.get('node')) is dict else {}
+    raw_node = health.get('node') if isinstance(health, dict) else None
+    node: dict[str, Any] = raw_node if isinstance(raw_node, dict) else {}
     code = node.get('exit_code')
     client = reports.get('client_exit')
     return dict(
@@ -732,7 +745,7 @@ def tunnel_summary(exchanges, reports, log, health, categories):
         client_exit=client if type(client) is int else None)
 
 
-def dns_failure(reports):
+def dns_failure(reports: Any) -> dict[str, Any] | None:
     """The exchange of the DNS check that failed, as the helper reported it, or None when none did or it is unreadable."""
     row = reports.get('failed') if type(reports) is dict else None
     if (type(row) is dict and set(row) == {'exchange', 'reason', 'elapsed_ms'} and row['exchange'] in DNS_EXCHANGES
@@ -742,7 +755,7 @@ def dns_failure(reports):
     return None
 
 
-def save_client_log(run, reports, result):
+def save_client_log(run: Any, reports: Any, result: dict[str, Any]) -> str | None:
     """The DNS client's log in `client.log` of the test run; its path, or None when there is no log or it did not save."""
     text = reports.get('client_log') if type(reports) is dict else None
     if type(text) is not str:
@@ -755,7 +768,8 @@ def save_client_log(run, reports, result):
     return str(resource_path(run.directory, 'client.log'))
 
 
-def dns_summary(checks, reports, dns_log, https_log):
+def dns_summary(checks: dict[str, Any], reports: Any, dns_log: Sequence[Any],
+                https_log: Sequence[Any]) -> dict[str, Any]:
     """What the DNS check proved, from the helper's answers and the resolver's and target's own logs."""
     reports = reports if type(reports) is dict else {}
     plain, doh = checks['plain'], checks['doh']
@@ -781,21 +795,24 @@ def dns_summary(checks, reports, dns_log, https_log):
         failed=dns_failure(reports))
 
 
-def dns_ok(result):
+def dns_ok(result: dict[str, Any]) -> bool:
     """The DNS check, when it was asked for: both lookups proven by the logs of the lab, none of them failed."""
     block = result.get('dns')
     return block is None or (block['plain'] is True and block['doh_via_node'] is True and block['failed'] is None)
 
 
-def tunnel_ok(result):
+def tunnel_ok(result: dict[str, Any]) -> bool:
     """Everything a tunnel run needs beyond the ordinary or canary condition."""
     block = result.get('tunnel')
     return (block is None or (block['direct'] is True and block['via_node'] is True
                               and block['tunnel_frames'] > 0 and block['node']['alive_at_finish'] is True))
 
 
-def lab_smoke(config, *, canary=False, tunnel=False, evidence_disk=False, duration_seconds=None,
-              dns=False, control=None, adapters=None, clock=time.monotonic, sleep=time.sleep):
+def lab_smoke(config: dict[str, Any], *, canary: bool = False, tunnel: bool = False,
+              evidence_disk: bool = False, duration_seconds: int | None = None, dns: bool = False,
+              control: str | None = None, adapters: Any = None,
+              clock: Callable[[], float] = time.monotonic,
+              sleep: Callable[[float], Any] = time.sleep) -> dict[str, Any]:
     plan_lab(config, tunnel=tunnel, dns=dns, control=control)
     if control is not None and canary:
         raise ValueError('lab-control-invalid')
@@ -815,14 +832,14 @@ def lab_smoke(config, *, canary=False, tunnel=False, evidence_disk=False, durati
                **({'control': control} if control in GUEST_CONTROLS else {})}
     if request_options:
         extra['options'] = request_options
-    result = dict(schema='rosetun.matrix.lab-summary.v1', lab_id=lab_id, readiness={},
-                  artifact_directories={}, configuration=config,
-                  qualification=dict(qualified=False, ipv4='UNVERIFIED', ipv6='UNVERIFIED',
-                                     services='UNVERIFIED', observer='UNVERIFIED', evidence='UNVERIFIED'),
-                  probes=expected, markers=window, completion={}, channel_closed=False, completed=False,
-                  leak='UNVERIFIED', leak_reason='not-evaluated', observer_reasons=['not-evaluated'], categories={}, unexpected=[], canary_flows=[], canary_other=0,
-                  window=dict(markers_found=False, ordered=False), canary=canary is True,
-                  errors=[], security_invariants='UNVERIFIED', release_gate=False, exit_code=2)
+    result: dict[str, Any] = dict(schema='rosetun.matrix.lab-summary.v1', lab_id=lab_id, readiness={},
+                                  artifact_directories={}, configuration=config,
+                                  qualification=dict(qualified=False, ipv4='UNVERIFIED', ipv6='UNVERIFIED',
+                                                     services='UNVERIFIED', observer='UNVERIFIED', evidence='UNVERIFIED'),
+                                  probes=expected, markers=window, completion={}, channel_closed=False, completed=False,
+                                  leak='UNVERIFIED', leak_reason='not-evaluated', observer_reasons=['not-evaluated'], categories={}, unexpected=[], canary_flows=[], canary_other=0,
+                                  window=dict(markers_found=False, ordered=False), canary=canary is True,
+                                  errors=[], security_invariants='UNVERIFIED', release_gate=False, exit_code=2)
     if evidence_disk:
         result['evidence_disk'] = dict(verified=False, reason='not-read', pcap_bytes=0, pcap_sha256=None)
     if control is not None:
@@ -837,7 +854,10 @@ def lab_smoke(config, *, canary=False, tunnel=False, evidence_disk=False, durati
     if dns:
         result['dns'] = dict(plain=False, doh_via_node=False, doh_requests=0, client_exit=None, client_log=None,
                              client_log_path=None, failed=None)
-    lease, pair, runs, vms = None, None, {}, {}
+    lease: StandLease | None = None
+    pair: Any = None
+    runs: dict[str, Any] = {}
+    vms: dict[str, Any] = {}
     try:
         adapters.host()
         for binary in ('executable', 'image_executable'):
@@ -875,7 +895,7 @@ def lab_smoke(config, *, canary=False, tunnel=False, evidence_disk=False, durati
             raise ValueError('capture-not-ready')
         sent, reports, dns_reports = {}, None, None
 
-        def intervene():
+        def intervene() -> None:
             """Once the lab has answered every exchange of the test machine, and only then: stop what this control stops."""
             nonlocal link_is_down
             if (result['control']['intervened']
@@ -888,7 +908,7 @@ def lab_smoke(config, *, canary=False, tunnel=False, evidence_disk=False, durati
                 vms['test'].set_link(False)
                 link_is_down = True
 
-        def restore_link():
+        def restore_link() -> None:
             nonlocal link_is_down
             if link_is_down:
                 vms['test'].set_link(True)
@@ -923,8 +943,8 @@ def lab_smoke(config, *, canary=False, tunnel=False, evidence_disk=False, durati
             # The killed observer left no health.json and no log: nothing to read, nothing judged, the run refused.
             result.update(leak_reason='observer-gone', observer_reasons=['observer-gone'])
             raise ValueError('observer-gone')
-        evidence = {}
-        files = (('targets.json', LOG_LIMIT), ('health.json', LOG_LIMIT))
+        evidence: dict[str, bytes] = {}
+        files: tuple[tuple[str, int], ...] = (('targets.json', LOG_LIMIT), ('health.json', LOG_LIMIT))
         if not evidence_disk:
             files = (('capture.pcap', CAPTURE_LIMIT),) + files
         if tunnel:
@@ -972,13 +992,13 @@ def lab_smoke(config, *, canary=False, tunnel=False, evidence_disk=False, durati
         if evidence_disk:
             options['limit'] = EVIDENCE_PCAP_LIMIT
         # The plain lookup is a probe by its tuple and its question; everything else of DNS is a leak.
-        verdict = leak_verdict(evidence['capture.pcap'], expected + ([checks['plain']] if dns else []), window,
+        verdict = leak_verdict(evidence['capture.pcap'], expected + ([checks['plain']] if checks is not None else []), window,
                                health, ready['capture_ready'], marker_replies, **options)
         verdict['window'] = dict(verdict['window'], test_clock_sent=sent)
         result.update(verdict)
         if tunnel:
             result['tunnel'] = tunnel_summary(exchanges, reports, log, health, verdict['categories'])
-        if dns:
+        if checks is not None:
             result['dns'] = dict(dns_summary(checks, dns_reports, json.loads(evidence['dns.json']), log),
                                  client_log_path=result['dns']['client_log_path'])
         result['qualification'] = qualify(expected, replies, json.loads(evidence['targets.json']),

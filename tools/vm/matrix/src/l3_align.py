@@ -8,9 +8,13 @@ before those that ran after it, which leaves it a stretch as long as the window'
 approximate and says so; nothing here changes a verdict or an exit code.
 """
 
+from __future__ import annotations
+
+from collections.abc import Sequence
 from datetime import datetime, timezone
 import json
 import statistics
+from typing import Any
 
 from .l3_summary import GROUP, WINDOW_OF, window_of
 
@@ -24,11 +28,11 @@ NOTE = ('approximate: the report has no start time of a scenario; its place is b
         'in milliseconds after the opening marker of the window by the clock of the lab machine')
 
 
-def _iso(seconds):
+def _iso(seconds: float) -> str:
     return datetime.fromtimestamp(seconds, timezone.utc).strftime('%Y-%m-%dT%H:%M:%S.%f')[:-3] + 'Z'
 
 
-def report_clock(raw):
+def report_clock(raw: bytes | str) -> dict[str, Any]:
     """When the script says it finished (seconds since the epoch, the test machine's clock) and how long its cleanup took.
 
     Either is None when the report does not say, or says something that is not a time: a diagnostic reads
@@ -44,7 +48,7 @@ def report_clock(raw):
     return dict(finished=finished, cleanup_ms=cleanup if type(cleanup) is int and cleanup >= 0 else None)
 
 
-def report_times(rows, clock):
+def report_times(rows: Sequence[dict[str, Any]], clock: dict[str, Any]) -> dict[str, tuple[float, float]]:
     """(begin, end) of each scenario by the test machine's clock, counted back from the end of the report.
 
     The scenarios are taken to follow one another with no pause, which they do not: the pauses between them
@@ -60,7 +64,7 @@ def report_times(rows, clock):
     return times
 
 
-def _window_of(label, windows, number=0):
+def _window_of(label: str, windows: Sequence[dict[str, Any]], number: int = 0) -> tuple[dict[str, Any] | None, int]:
     """The first window with this label, from its number on, that has both of its marker times, and how many
     windows have the label."""
     found = [w for w in windows if w.get('label') == label]
@@ -71,18 +75,18 @@ def _window_of(label, windows, number=0):
     return None, len(found)
 
 
-def _overlaps(first, last, begin, end):
+def _overlaps(first: int | float | None, last: int | float | None, begin: int | float, end: int | float) -> bool:
     return first is None or last is None or (first <= end and last >= begin)
 
 
-def _pick(rows, begin, end):
+def _pick(rows: Sequence[dict[str, Any]], begin: int | float, end: int | float) -> tuple[list[dict[str, Any]], int]:
     """The rows whose time overlaps [begin, end] (a row with no time is kept, and says so), capped, with the count left out."""
     kept = [dict(row, **({'time_unknown': True} if row['first_ms'] is None or row['last_ms'] is None else {}))
             for row in rows if _overlaps(row['first_ms'], row['last_ms'], begin, end)]
     return kept[:FLOWS_PER_SCENARIO], max(0, len(kept) - FLOWS_PER_SCENARIO)
 
 
-def align(rows, raw_report, lab):
+def align(rows: Sequence[dict[str, Any]], raw_report: bytes | str | None, lab: dict[str, Any]) -> dict[str, Any]:
     """For each scenario of the group: when it ran, and the flows of the wire and of the route link that overlap that.
 
     `rows` are the scenarios of the report in the order they ran, `raw_report` its bytes (or None) and `lab`
@@ -95,10 +99,10 @@ def align(rows, raw_report, lab):
     route = (lab.get('route_flows') or {}).get('flows', [])
     table, offsets = [], []
 
-    def place_of(identifier):
+    def place_of(identifier: str) -> tuple[str, int] | None:
         return window_of(identifier, windows) if identifier in WINDOW_OF else None
 
-    for pair in dict.fromkeys(place_of(identifier) for identifier in GROUP if place_of(identifier)):
+    for pair in dict.fromkeys(p for identifier in GROUP if (p := place_of(identifier)) is not None):
         label = pair[0]
         window, count = _window_of(label, windows, pair[1])
         peers = [row for row in rows if place_of(row['id']) == pair]
@@ -114,21 +118,21 @@ def align(rows, raw_report, lab):
                  last_end=_iso(max(end for _, end in times.values())) if times else None)
     for identifier in GROUP:
         row = by_id.get(identifier)
-        pair = place_of(identifier)
-        label = pair and pair[0]
-        entry = dict(id=identifier, approximate=True, result=row.get('result') if row else 'MISSING',
-                     label=label, window=None,
-                     windows_with_label=0, duration_ms=row.get('duration_ms') if row else None,
-                     report_begin=_iso(times[identifier][0]) if identifier in times else None,
-                     report_end=_iso(times[identifier][1]) if identifier in times else None,
-                     interval_ms=None, wire_flows=[], wire_omitted=0, route_flows=[], route_omitted=0)
+        pair_opt = place_of(identifier)
+        label_opt = pair_opt and pair_opt[0]
+        entry: dict[str, Any] = dict(id=identifier, approximate=True, result=row.get('result') if row else 'MISSING',
+                                     label=label_opt, window=None,
+                                     windows_with_label=0, duration_ms=row.get('duration_ms') if row else None,
+                                     report_begin=_iso(times[identifier][0]) if identifier in times else None,
+                                     report_end=_iso(times[identifier][1]) if identifier in times else None,
+                                     interval_ms=None, wire_flows=[], wire_omitted=0, route_flows=[], route_omitted=0)
         table.append(entry)
-        if row is None or label is None:
+        if row is None or pair_opt is None or label_opt is None:
             continue
-        window, entry['windows_with_label'] = _window_of(label, windows, pair[1])
+        window, entry['windows_with_label'] = _window_of(label_opt, windows, pair_opt[1])
         if window is None:
             continue
-        peers = [peer for peer in rows if place_of(peer['id']) == pair]
+        peers = [peer for peer in rows if place_of(peer['id']) == pair_opt]
         durations = [peer['duration_ms'] if type(peer.get('duration_ms')) is int else 0 for peer in peers]
         place = [peer['id'] for peer in peers].index(identifier)
         before, after = sum(durations[:place]), sum(durations[place + 1:])

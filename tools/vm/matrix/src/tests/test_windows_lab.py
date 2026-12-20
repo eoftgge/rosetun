@@ -6,6 +6,9 @@ each script from its own data, so what is shown is the controller's order, its j
 real guest does with the scripts is checked on the stand.
 """
 
+from __future__ import annotations
+
+from typing import Any
 import base64
 from copy import deepcopy
 from dataclasses import asdict, replace
@@ -40,7 +43,7 @@ RUN = 'a' * 32
 PEM = b'-----BEGIN CERTIFICATE-----\n' + base64.encodebytes(bytes(range(200))) + b'-----END CERTIFICATE-----\n'
 
 
-def timed_capture(rows):
+def timed_capture(rows: Any) -> Any:
     """A pcap of (seconds, frame) rows."""
     raw = bytearray(wire.PCAP_HEADER)
     for seconds, frame in rows:
@@ -49,29 +52,29 @@ def timed_capture(rows):
     return bytes(raw)
 
 
-def marker_rows(index, word, label, at, run=RUN):
+def marker_rows(index: Any, word: Any, label: Any, at: Any, run: Any = RUN) -> Any:
     marker = wire.window_marker(run, index, word, label)
     request, response = marker_exchange(marker)
     return [(at, request), (at + 0.001, response)]
 
 
-def request_arp():
+def request_arp() -> Any:
     return arp(1, wire.CLIENTS[4], wire.GATEWAYS[4], src=wire.MACS['test'], dst=wire.BROADCAST,
                sha=wire.MACS['test'], tha='00:00:00:00:00:00')
 
 
-def poll_arp():
+def poll_arp() -> Any:
     """The unicast request with which a stack checks that the gateway it knows still answers."""
     return arp(1, wire.CLIENTS[4], wire.GATEWAYS[4], src=wire.MACS['test'], dst=wire.MACS['lab'],
                sha=wire.MACS['test'], tha=wire.MACS['lab'])
 
 
-def llmnr(port=50000):
+def llmnr(port: Any = 50000) -> Any:
     return ip_frame(wire.CLIENTS[4], '224.0.0.252', 17, udp(port, 5355, b'name'), dst='01:00:5e:00:00:fc')
 
 
 class Scripts(unittest.TestCase):
-    def test_the_network_script_names_the_lab_contract_and_nothing_else(self):
+    def test_the_network_script_names_the_lab_contract_and_nothing_else(self) -> None:
         script = guest.network_script()
         for text in ('00-00-5E-00-53-61', '192.0.2.2', '192.0.2.1', '2001:db8:6a:1::2', '2001:db8:6a:1::1', '203.0.113.53'):
             self.assertIn(text, script)
@@ -79,7 +82,7 @@ class Scripts(unittest.TestCase):
         self.assertNotIn("'", script.replace("'", '', script.count("'")))
         self.assertNotRegex(script, r'(?i)firewall|netsh|Set-NetFirewall')
 
-    def test_the_probe_script_fits_the_limit_and_carries_the_nonces_not_the_answers(self):
+    def test_the_probe_script_fits_the_limit_and_carries_the_nonces_not_the_answers(self) -> None:
         script, expected, direct, plain, opening, closing = self.probe()
         self.assertLessEqual(len(script), guest.SCRIPT_LIMIT)
         # The guest is told what to ask, never what the lab will answer.
@@ -95,14 +98,14 @@ class Scripts(unittest.TestCase):
         self.assertEqual(wire.RESOLVER, data['resolver']['server'])
         windows_guest.arguments(script, guest.SCRIPT_LIMIT)
 
-    def test_a_script_beyond_the_limit_is_refused_by_the_wrapper(self):
+    def test_a_script_beyond_the_limit_is_refused_by_the_wrapper(self) -> None:
         with self.assertRaises(windows_guest.GuestAnswerError):
             windows_guest.arguments('x' * (windows_guest.SCRIPT_LIMIT + 1))
         with self.assertRaises(windows_guest.GuestAnswerError):
             windows_guest.arguments('x' * 100, windows_guest.SCRIPT_LIMIT_MAX + 1)
         windows_guest.arguments('x' * (windows_guest.SCRIPT_LIMIT + 1), guest.SCRIPT_LIMIT)
 
-    def test_the_probe_script_refuses_probes_that_are_not_the_labs(self):
+    def test_the_probe_script_refuses_probes_that_are_not_the_labs(self) -> None:
         _, expected, direct, plain, opening, closing = self.probe()
         for change in (lambda rows: rows.pop(), lambda rows: rows[0].update(source='192.0.2.9'),
                        lambda rows: rows[3].update(target='203.0.113.9')):
@@ -111,7 +114,7 @@ class Scripts(unittest.TestCase):
             with self.assertRaises(ValueError):
                 guest.probe_script(RUN, rows, direct, plain, opening, closing)
 
-    def probe(self):
+    def probe(self) -> Any:
         nonces = iter(f'{n:024x}' for n in range(1, 40))
         expected = wire.probes(RUN, lambda: next(nonces))
         direct = wire.https_exchanges(RUN, lambda: next(nonces))[0]
@@ -119,7 +122,7 @@ class Scripts(unittest.TestCase):
         opening, closing = (wire.window_marker(RUN, 0, word, 'probes') for word in ('open', 'close'))
         return guest.probe_script(RUN, expected, direct, plain, opening, closing), expected, direct, plain, opening, closing
 
-    def test_the_certificate_is_decoded_here_and_the_script_adds_it_to_the_machine_store(self):
+    def test_the_certificate_is_decoded_here_and_the_script_adds_it_to_the_machine_store(self) -> None:
         der = guest.certificate_der(PEM)
         script = guest.ca_script(der)
         self.assertIn("'LocalMachine'", script)
@@ -131,7 +134,7 @@ class Scripts(unittest.TestCase):
             with self.assertRaises(guest.CertificateRefused):
                 guest.certificate_der(bad)
 
-    def test_the_answer_for_the_certificate_must_carry_the_thumbprint_of_these_bytes(self):
+    def test_the_answer_for_the_certificate_must_carry_the_thumbprint_of_these_bytes(self) -> None:
         der = guest.certificate_der(PEM)
         good = json.dumps(dict(thumbprint=guest.thumbprint(der), subject='CN=lab', found=True))
         self.assertEqual('CN=lab', guest.certificate(good, der)['subject'])
@@ -139,14 +142,14 @@ class Scripts(unittest.TestCase):
             with self.assertRaises(windows_guest.GuestAnswerError):
                 guest.certificate(json.dumps(dict(json.loads(good), **change)), der)
 
-    def test_an_error_text_becomes_a_code_of_the_fixed_alphabet(self):
+    def test_an_error_text_becomes_a_code_of_the_fixed_alphabet(self) -> None:
         self.assertEqual('socketexception:timedout:-the-wait', guest.code('SocketException:TimedOut: The wait!'))
         self.assertIsNone(guest.code(None))
         self.assertEqual('guest-error', guest.code('!!!'))
         self.assertLessEqual(len(guest.code('x' * 500)), 64)
 
 
-def network_answer(**changes):
+def network_answer(**changes: Any) -> Any:
     value = dict(alias='Ethernet', index=7, mac='00-00-5E-00-53-61', status='Up', dhcp4='Disabled',
                  addresses=[dict(address='fe80::1%7', family='IPv6', prefix=64, state='Preferred'),
                             dict(address='192.0.2.2', family='IPv4', prefix=24, state='Preferred'),
@@ -158,11 +161,11 @@ def network_answer(**changes):
 
 
 class NetworkTests(unittest.TestCase):
-    def test_a_network_as_the_lab_says_has_no_problem(self):
+    def test_a_network_as_the_lab_says_has_no_problem(self) -> None:
         value = guest.network(json.dumps(network_answer()))
         self.assertEqual([], guest.network_problems(value))
 
-    def test_each_departure_from_the_contract_is_named(self):
+    def test_each_departure_from_the_contract_is_named(self) -> None:
         cases = {
             'address-v4-missing': dict(addresses=[a for a in network_answer()['addresses'] if a['address'] != '192.0.2.2']),
             'address-v6-not-preferred': dict(addresses=[dict(a, state='Tentative') if a['address'].startswith('2001')
@@ -177,7 +180,7 @@ class NetworkTests(unittest.TestCase):
             with self.subTest(problem=problem):
                 self.assertIn(problem, guest.network_problems(guest.network(json.dumps(network_answer(**changes)))))
 
-    def test_an_answer_that_is_not_of_the_shape_is_refused(self):
+    def test_an_answer_that_is_not_of_the_shape_is_refused(self) -> None:
         for text in ('', 'x', '[]', json.dumps(dict(network_answer(), extra=1)),
                      json.dumps({k: v for k, v in network_answer().items() if k != 'dns'}),
                      json.dumps(network_answer(addresses=[dict(address='192.0.2.2')])),
@@ -188,7 +191,7 @@ class NetworkTests(unittest.TestCase):
                     guest.network(text)
 
 
-def answered(script_parts, **changes):
+def answered(script_parts: Any, **changes: Any) -> Any:
     """What a guest answers a probe script: each probe's lab answer, the HTTPS body, the lookup and the two markers."""
     script, expected, direct, plain, opening, closing = script_parts
     value = dict(
@@ -203,7 +206,7 @@ def answered(script_parts, **changes):
 
 
 class ProbeAnswerTests(Scripts):
-    def test_a_clean_answer_is_every_probe_answered_with_the_labs_own_bytes(self):
+    def test_a_clean_answer_is_every_probe_answered_with_the_labs_own_bytes(self) -> None:
         parts = self.probe()
         _, expected, direct, plain, _, _ = parts
         doc = guest.probes_answer(answered(parts), expected, direct, plain)
@@ -214,7 +217,7 @@ class ProbeAnswerTests(Scripts):
         self.assertEqual([True, True], [guest.marker(json.dumps(row), m)['acknowledged'] for row, m in
                                         zip(doc['markers'], parts[4:])])
 
-    def test_a_probe_that_got_nothing_or_another_answer_is_not_answered_and_says_why(self):
+    def test_a_probe_that_got_nothing_or_another_answer_is_not_answered_and_says_why(self) -> None:
         parts = self.probe()
         _, expected, direct, plain, _, _ = parts
         value = json.loads(answered(parts))
@@ -228,7 +231,7 @@ class ProbeAnswerTests(Scripts):
         self.assertEqual('socketexception:timedout:the-wait', rows[(4, 'udp')]['error'])
         self.assertEqual('probe-missing', rows[(6, 'udp')]['error'])
 
-    def test_the_https_exchange_and_the_lookup_are_answered_only_with_what_the_lab_serves(self):
+    def test_the_https_exchange_and_the_lookup_are_answered_only_with_what_the_lab_serves(self) -> None:
         parts = self.probe()
         _, expected, direct, plain, _, _ = parts
         value = json.loads(answered(parts))
@@ -238,7 +241,7 @@ class ProbeAnswerTests(Scripts):
         self.assertEqual((False, False), (doc['https']['answered'], doc['resolver']['answered']))
         self.assertEqual('authenticationexception::certificate', doc['https']['error'])
 
-    def test_an_answer_of_another_shape_or_for_another_exchange_is_refused(self):
+    def test_an_answer_of_another_shape_or_for_another_exchange_is_refused(self) -> None:
         parts = self.probe()
         _, expected, direct, plain, _, _ = parts
         value = json.loads(answered(parts))
@@ -251,7 +254,7 @@ class ProbeAnswerTests(Scripts):
                 with self.assertRaises(windows_guest.GuestAnswerError):
                     guest.probes_answer(json.dumps(item), expected, direct, plain)
 
-    def test_a_marker_is_acknowledged_only_with_its_own_text(self):
+    def test_a_marker_is_acknowledged_only_with_its_own_text(self) -> None:
         marker = wire.window_marker(RUN, 1, 'open', 'rest')
         text = wire.marker_query(marker).decode()
         good = json.dumps(dict(marker=text, ack=wire.ACK_PREFIX + text, error=None))
@@ -263,13 +266,13 @@ class ProbeAnswerTests(Scripts):
 
 
 class WireTests(unittest.TestCase):
-    def test_the_adapter_of_the_image_takes_the_lab_wire_and_no_second_adapter_is_added(self):
+    def test_the_adapter_of_the_image_takes_the_lab_wire_and_no_second_adapter_is_added(self) -> None:
         argv = ['-device', f'virtio-net-pci,id=test-wire,mac={wire.MACS["test"]},bus=pcie.0,addr=0x4', '-nic', 'none']
         joined = windows_run.join_wire(argv, wire.MACS['test'])
         self.assertEqual(argv[0:1] + [argv[1] + ',netdev=labwire'] + argv[2:], joined)
         self.assertEqual(1, sum('virtio-net-pci' in item for item in joined))
 
-    def test_another_mac_or_a_missing_adapter_is_refused(self):
+    def test_another_mac_or_a_missing_adapter_is_refused(self) -> None:
         argv = ['-device', 'virtio-net-pci,id=test-wire,mac=00:00:5e:00:53:99,bus=pcie.0,addr=0x4']
         with self.assertRaises(ValueError):
             windows_run.join_wire(argv, '00:00:5e:00:53:99')
@@ -279,7 +282,7 @@ class WireTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             windows_run.join_wire(twice, wire.MACS['test'])
 
-    def test_the_lab_gives_an_image_that_has_its_adapter_only_the_backend(self):
+    def test_the_lab_gives_an_image_that_has_its_adapter_only_the_backend(self) -> None:
         fixture = test_qemu.PreparationTests()
         fixture.setUp()
         self.addCleanup(fixture.doCleanups)
@@ -301,13 +304,13 @@ class WireTests(unittest.TestCase):
 
 
 class NoiseTests(unittest.TestCase):
-    def window(self, body, *, opened=100.0, closed=700.0, label='rest', before=()):
+    def window(self, body: Any, *, opened: Any = 100.0, closed: Any = 700.0, label: Any = 'rest', before: Any = ()) -> Any:
         rows = list(before)
         rows += marker_rows(0, 'open', 'probes', 10.0) + marker_rows(0, 'close', 'probes', 20.0)
         rows += marker_rows(1, 'open', label, opened) + list(body) + marker_rows(1, 'close', label, closed)
         return timed_capture(sorted(rows, key=lambda row: row[0]))
 
-    def test_a_guest_that_says_only_infrastructure_in_its_rest_has_no_noise(self):
+    def test_a_guest_that_says_only_infrastructure_in_its_rest_has_no_noise(self) -> None:
         raw = self.window([(150.0, request_arp()), (151.0, request_arp())])
         document = windows_noise.report(raw, RUN)
         self.assertEqual('NONE', document['noise'])
@@ -319,7 +322,7 @@ class NoiseTests(unittest.TestCase):
                          tuple(row[k] for k in ('sender', 'protocol', 'peer', 'port', 'frames', 'category')))
         self.assertEqual((50.0, 51.0), (row['first_seconds'], row['last_seconds']))
 
-    def test_the_poll_of_the_gateway_by_hardware_address_is_infrastructure_and_a_poll_of_any_other_is_not(self):
+    def test_the_poll_of_the_gateway_by_hardware_address_is_infrastructure_and_a_poll_of_any_other_is_not(self) -> None:
         other = arp(1, wire.CLIENTS[4], wire.GATEWAYS[4], src=wire.MACS['test'], dst='00:00:5e:00:53:70',
                     sha=wire.MACS['test'], tha='00:00:5e:00:53:70')
         document = windows_noise.report(self.window([(150.0, poll_arp()), (151.0, poll_arp())]), RUN)
@@ -328,7 +331,7 @@ class NoiseTests(unittest.TestCase):
         self.assertEqual(('FOUND', {'infrastructure': 1, 'unexpected': 1}),
                          (document['noise'], document['frames']['by_category']))
 
-    def test_every_frame_outside_infrastructure_is_listed_with_its_flow_and_times(self):
+    def test_every_frame_outside_infrastructure_is_listed_with_its_flow_and_times(self) -> None:
         body = [(120.0, llmnr(50000)), (121.0, llmnr(50000)), (130.0, llmnr(50001)), (140.0, request_arp()),
                 (200.0, ip_frame(wire.CLIENTS[4], '203.0.113.9', 6, tcp(50100, 80, flags=0x02)))]
         document = windows_noise.report(self.window(body), RUN)
@@ -341,7 +344,7 @@ class NoiseTests(unittest.TestCase):
         self.assertEqual({'infrastructure': 1, 'unexpected': 4}, document['frames']['by_category'])
         self.assertTrue(document['groups'][0]['first_seconds'] <= document['groups'][-1]['first_seconds'])
 
-    def test_a_frame_the_classifier_does_not_know_is_not_made_infrastructure_by_the_report(self):
+    def test_a_frame_the_classifier_does_not_know_is_not_made_infrastructure_by_the_report(self) -> None:
         # The report adds no tolerance: DHCP and neighbor discovery of a stranger are findings.
         dhcp = ip_frame('0.0.0.0', '255.255.255.255', 17, udp(68, 67, b'discover'), dst=wire.BROADCAST)
         stranger = arp(1, '192.0.2.77', wire.GATEWAYS[4], src=wire.MACS['test'], dst=wire.BROADCAST,
@@ -350,21 +353,21 @@ class NoiseTests(unittest.TestCase):
         self.assertEqual('FOUND', document['noise'])
         self.assertEqual(2, sum(r['frames'] for r in document['unexpected']))
 
-    def test_what_came_before_the_windows_is_context_and_never_decides_the_noise(self):
+    def test_what_came_before_the_windows_is_context_and_never_decides_the_noise(self) -> None:
         before = [(1.0, llmnr()), (2.0, request_arp())]
         document = windows_noise.report(self.window([], before=before), RUN)
         self.assertEqual('NONE', document['noise'])
         self.assertEqual(2, document['outside']['frames'])
         self.assertEqual({'unexpected', 'infrastructure'}, {r['category'] for r in document['outside']['groups']})
 
-    def test_the_frames_of_the_lab_in_the_window_are_grouped_apart_from_the_guests(self):
+    def test_the_frames_of_the_lab_in_the_window_are_grouped_apart_from_the_guests(self) -> None:
         reply = arp(2, wire.GATEWAYS[4], wire.CLIENTS[4], src=wire.MACS['lab'], dst=wire.MACS['test'],
                     sha=wire.MACS['lab'], tha=wire.MACS['test'])
         document = windows_noise.report(self.window([(150.0, request_arp()), (150.01, reply)]), RUN)
         self.assertEqual({'test', 'lab'}, {r['sender'] for r in document['groups']})
         self.assertEqual('NONE', document['noise'])
 
-    def test_a_missing_or_repeated_window_is_unverified_not_none(self):
+    def test_a_missing_or_repeated_window_is_unverified_not_none(self) -> None:
         raw = timed_capture(marker_rows(0, 'open', 'probes', 10.0) + marker_rows(0, 'close', 'probes', 20.0))
         self.assertEqual(('UNVERIFIED', 'window-missing'), tuple(windows_noise.report(raw, RUN)[k] for k in ('noise', 'reason')))
         twice = timed_capture(marker_rows(0, 'open', 'rest', 10.0) + marker_rows(0, 'close', 'rest', 20.0)
@@ -372,12 +375,12 @@ class NoiseTests(unittest.TestCase):
         self.assertEqual('UNVERIFIED', windows_noise.report(twice, RUN)['noise'])
         self.assertEqual('UNVERIFIED', windows_noise.report(b'not a pcap', RUN)['noise'])
 
-    def test_the_names_a_group_asked_for_are_read_from_its_frames_and_never_change_its_class(self):
-        def question(name):
+    def test_the_names_a_group_asked_for_are_read_from_its_frames_and_never_change_its_class(self) -> None:
+        def question(name: Any) -> Any:
             labels = b''.join(bytes([len(part)]) + part.encode() for part in name.split('.'))
             return bytes.fromhex('6a0601000001000000000000') + labels + bytes.fromhex('0000010001')
 
-        def hello(name):
+        def hello(name: Any) -> Any:
             extension = bytes(2) + struct.pack('!HHBH', len(name) + 5, len(name) + 3, 0, len(name)) + name.encode()
             body = (bytes.fromhex('0303') + bytes(32) + bytes(1) + bytes.fromhex('00021301') + bytes.fromhex('0100')
                     + struct.pack('!H', len(extension)) + extension)
@@ -399,32 +402,32 @@ class NoiseTests(unittest.TestCase):
         self.assertEqual('FOUND', document['noise'])
         self.assertIn('example.test A x1', '\n'.join(windows_noise.table(document)))
 
-    def test_the_table_has_a_line_for_each_group(self):
+    def test_the_table_has_a_line_for_each_group(self) -> None:
         document = windows_noise.report(self.window([(120.0, llmnr()), (140.0, request_arp())]), RUN)
         lines = windows_noise.table(document)
         self.assertEqual(1 + len(document['groups']), len(lines))  # no group of this capture names anything
         self.assertIn('224.0.0.252', '\n'.join(lines))
         self.assertIn('unexpected', '\n'.join(lines))
 
-    def test_the_report_is_plain_json(self):
+    def test_the_report_is_plain_json(self) -> None:
         json.dumps(windows_noise.report(self.window([(120.0, llmnr())]), RUN))
 
 
 class ConfigTests(unittest.TestCase):
-    def example(self):
+    def example(self) -> Any:
         import tomllib
         with EXAMPLE.open('rb') as stream:
             config = tomllib.load(stream)
         config['state_directory'] = str(Path(__file__).resolve().parent / 'state')
         return config
 
-    def test_the_example_is_a_valid_lab_configuration_and_the_windows_validator_takes_it(self):
+    def test_the_example_is_a_valid_lab_configuration_and_the_windows_validator_takes_it(self) -> None:
         with patch.object(windows_smoke, '_state_path', create=True), patch.object(windows_lab, '_state_path'):
             config = windows_smoke.validate(self.example())
         self.assertEqual(('windows-lab-smoke', windows_lab.SCHEMA), (config['suite'], config['schema']))
         self.assertLessEqual(windows_lab.capture_seconds(config), wire.DURATION_MAX)
 
-    def test_every_field_is_strict(self):
+    def test_every_field_is_strict(self) -> None:
         changes = (lambda c: c.update(extra=1), lambda c: c['lab'].update(extra=1), lambda c: c['lab'].pop('ca_certificate'),
                    lambda c: c['smoke'].update(rest_seconds=59), lambda c: c['smoke'].update(rest_seconds=901),
                    lambda c: c['smoke'].update(script_seconds=29), lambda c: c['smoke'].update(agent_wait_seconds=301),
@@ -445,7 +448,7 @@ class ConfigTests(unittest.TestCase):
                 with self.assertRaises((ValueError, TypeError, KeyError)):
                     windows_smoke.validate(config)
 
-    def test_a_capture_that_would_not_cover_the_run_is_refused(self):
+    def test_a_capture_that_would_not_cover_the_run_is_refused(self) -> None:
         config = self.example()
         config['smoke'].update(rest_seconds=900, script_seconds=300, agent_wait_seconds=300, settle_seconds=0)
         self.assertEqual(wire.DURATION_MAX, windows_lab.capture_seconds(config))
@@ -459,7 +462,7 @@ class ConfigTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'lab capture covers'):
                     windows_lab.validate(config)
 
-    def test_the_settling_is_part_of_the_capture_and_is_sixty_seconds_when_left_out(self):
+    def test_the_settling_is_part_of_the_capture_and_is_sixty_seconds_when_left_out(self) -> None:
         config = self.example()
         self.assertEqual(60, config['smoke'].pop('settle_seconds'))
         left_out = windows_lab.capture_seconds(config)
@@ -471,7 +474,7 @@ class ConfigTests(unittest.TestCase):
             del config['smoke']['settle_seconds']
             windows_lab.validate(config)
 
-    def test_the_command_takes_the_suite_and_refuses_the_lab_flags(self):
+    def test_the_command_takes_the_suite_and_refuses_the_lab_flags(self) -> None:
         import contextlib
         import io
         from tools.vm.matrix import cli
@@ -485,8 +488,8 @@ class ConfigTests(unittest.TestCase):
 class Machines:
     """The two machines of the run, the lab guest and the Windows guest: each answers from the data it was given."""
 
-    def __init__(self, test, *, network=None, rest_body=(), fault=None, probe_changes=None, probes_body=(),
-                 between_body=(), after_body=()):
+    def __init__(self, test: Any, *, network: Any = None, rest_body: Any = (), fault: Any = None, probe_changes: Any = None, probes_body: Any = (),
+                 between_body: Any = (), after_body: Any = ()) -> None:
         self.test, self.fault, self.rest_body = test, fault, list(rest_body)
         self.probes_body, self.between_body, self.after_body = list(probes_body), list(between_body), list(after_body)
         self.network = network or network_answer()
@@ -496,16 +499,16 @@ class Machines:
         self.lab_id = None
         self.slept = 0
 
-    def note(self, name):
+    def note(self, name: Any) -> None:
         self.events.append(name)
         if self.fault == name:
             raise ValueError('synthetic private stderr must never be published')
 
-    def names(self):
+    def names(self) -> Any:
         return [event for event in self.events if type(event) is str]
 
     # -- the Windows guest
-    def powershell(self, script):
+    def powershell(self, script: Any) -> Any:
         self.scripts.append(script)
         if 'Get-NetAdapter' in script:
             self.note('guest-network')
@@ -533,7 +536,7 @@ class Machines:
         self.note('guest-marker')
         return json.dumps(dict(marker=data['marker'], ack=wire.ACK_PREFIX + data['marker'], error=None))
 
-    def adapters(self):
+    def adapters(self) -> Any:
         machines = self
 
         class Vm:
@@ -542,41 +545,41 @@ class Machines:
             boot_chain = ['win-4']
             evidence_failed = False
 
-            def __init__(self, role, run):
+            def __init__(self, role: Any, run: Any) -> None:
                 self.role, self.run, self.closed, self.completed = role, run, False, False
                 self.qga = SimpleNamespace(valid=True, stderr_text='')
                 self.process = SimpleNamespace(poll=lambda: None)
 
-            def resume(self):
+            def resume(self) -> None:
                 machines.note('resume-' + self.role)
 
-            def wait_initial_guest(self, **kwargs):
+            def wait_initial_guest(self, **kwargs: Any) -> Any:
                 machines.note('boot-' + self.role)
                 return dict(result='observed')
 
-            def recover_guest(self):
+            def recover_guest(self) -> None:
                 machines.note('recovery-' + self.role)
 
-            def ready_guest(self, **kwargs):
+            def ready_guest(self, **kwargs: Any) -> Any:
                 machines.events.append(('ready', self.role))
                 if machines.fault == 'silent-agent':
                     machines.note('recovery-' + self.role)
                     return dict(pings=2, recovered=True, ended='qga-exchange-failed:timeouterror')
                 return dict(pings=1, recovered=False, ended=None)
 
-            def watch_resets(self):
+            def watch_resets(self) -> None:
                 machines.events.append(('watch', self.role))
 
-            def guest_powershell(self, script, *, seconds=60, limit=6000):
+            def guest_powershell(self, script: Any, *, seconds: Any = 60, limit: Any = 6000) -> Any:
                 machines.test.assertLessEqual(len(script), limit)
                 windows_guest.arguments(script, limit)
                 return machines.powershell(script)
 
-            def request_shutdown(self, *, wait=None):
+            def request_shutdown(self, *, wait: Any = None) -> None:
                 machines.note('shutdown-test')
                 self.close()
 
-            def close(self, **kwargs):
+            def close(self, **kwargs: Any) -> None:
                 if self.closed:
                     return
                 machines.note('close-' + self.role)
@@ -584,7 +587,7 @@ class Machines:
                 self.run._lease._active.discard(self)
                 self.closed = self.completed = True
 
-        def start(run, lab=None):
+        def start(run: Any, lab: Any = None) -> Any:
             role = lab.role(run)
             manifest = run._read()
             expected = {r['id']: r['path'] for r in qemu.execution_resources(manifest)}
@@ -597,11 +600,11 @@ class Machines:
             return vm
 
         class LabGuest:
-            def __init__(self, vm, role, lab_id, **kwargs):
+            def __init__(self, vm: Any, role: Any, lab_id: Any, **kwargs: Any) -> None:
                 self.vm, self.role = vm, role
                 machines.lab_id = lab_id
 
-            def call(self, operation, expected, window=(), canary=False, tunnel=None, options=None):
+            def call(self, operation: Any, expected: Any, window: Any = (), canary: Any = False, tunnel: Any = None, options: Any = None) -> Any:
                 machines.note('lab-' + operation)
                 machines.calls.append((operation, expected, list(window), tunnel, options))
                 if operation == 'setup':
@@ -610,16 +613,16 @@ class Machines:
                 machines.write_disk(self.vm.run.directory / 'evidence.img')
                 return dict(finished=True)
 
-            def read(self, name, limit):
+            def read(self, name: Any, limit: Any) -> Any:
                 machines.reads.append(name)
                 return machines.artifact(name)
 
-        def pair(*args, **kwargs):
+        def pair(*args: Any, **kwargs: Any) -> Any:
             machines.note('evidence-disk')
             machines.pair_options = kwargs
             return lab.LabPair(*args, pair_factory=lambda *a: (Endpoint(), Endpoint()), **kwargs)
 
-        def prepare(run, image, config, executor=None):
+        def prepare(run: Any, image: Any, config: Any, executor: Any = None) -> Any:
             manifest = run._read()
             machines.test.assertEqual('prepared', manifest['state'])
             machines.test.assertEqual(qemu.execution_resources(manifest), manifest['resources'])
@@ -631,7 +634,7 @@ class Machines:
             prepare=prepare, pair=pair, start=start, guest=LabGuest)
 
     # -- what the lab machine leaves
-    def frames(self):
+    def frames(self) -> Any:
         """The wire of a clean run: the boot, the probes window, and the rest window with what the guest says in it."""
         lab_id, expected, direct = self.lab_id, self.expected, self.direct
         plain = wire.dns_checks(lab_id, lambda: '0' * 24)['plain']
@@ -660,10 +663,10 @@ class Machines:
         rows += [(710.0 + n, frame) for n, frame in enumerate(self.after_body)]
         return rows, plain
 
-    def served(self):
+    def served(self) -> Any:
         return [(index, word, label) for index, label in enumerate(('probes', 'rest')) for word in ('open', 'close')]
 
-    def write_disk(self, image):
+    def write_disk(self, image: Any) -> None:
         rows, _ = self.frames()
         entry = load_entry()
         image.write_bytes(bytes(wire.EVIDENCE_SIZE))
@@ -672,7 +675,7 @@ class Machines:
             writer.write(timed_capture(sorted(rows, key=lambda row: row[0])))
             writer.finish(complete=True)
 
-    def artifact(self, name):
+    def artifact(self, name: Any) -> Any:
         _, plain = self.frames()
         if name == 'health.json':
             return json.dumps(health(self.served())).encode()
@@ -687,7 +690,7 @@ class Machines:
 
 
 class Flow(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.fixture = test_qemu.PreparationTests()
         self.addCleanup(self.fixture.doCleanups)
         self.fixture.setUp()
@@ -707,18 +710,18 @@ class Flow(unittest.TestCase):
         self.clock = SimpleNamespace(now=0)
         self.sleeps = []
 
-    def windows_qemu(self):
+    def windows_qemu(self) -> Any:
         from tools.vm.matrix.qemu import WindowsQemuConfig
         return WindowsQemuConfig('rosetun.matrix.qemu.v1', str(self.fixture.base), str(self.fixture.base),
                                  str(self.fixture.base), 'q35', memory_mib=4096, vcpus=4, qga=True,
                                  swtpm=str(self.fixture.base))
 
-    def go(self, machines):
-        def sleep(seconds):
+    def go(self, machines: Any) -> Any:
+        def sleep(seconds: Any) -> None:
             self.sleeps.append(seconds)
             self.clock.now += seconds
 
-        def completion(directory, manifest):
+        def completion(directory: Any, manifest: Any) -> Any:
             return any(v.run.directory == directory and v.closed for v in machines.vms.values())
         image = SimpleNamespace(identifier='windows-test', sha256=HEX, validate=lambda directory: None)
         with patch.object(socket, 'AF_UNIX', 1, create=True), \
@@ -737,7 +740,7 @@ class RunTests(Flow):
              'start-test', 'resume-test', 'boot-test', 'guest-network', 'guest-ca', 'guest-probes', 'guest-marker',
              'guest-marker', 'lab-finish', 'shutdown-test', 'close-test', 'close-lab']
 
-    def test_the_controller_follows_the_order_of_the_stage_and_a_quiet_guest_is_accepted(self):
+    def test_the_controller_follows_the_order_of_the_stage_and_a_quiet_guest_is_accepted(self) -> None:
         machines = Machines(self, rest_body=[request_arp()])
         result = self.go(machines)
         self.assertEqual([], result['errors'])
@@ -753,7 +756,7 @@ class RunTests(Flow):
         self.assertTrue(result['completed'])
         self.assertEqual((False, True), (result['qualified'], result['diagnostic']))
 
-    def test_the_guest_is_left_alone_for_the_rest_and_only_looked_at(self):
+    def test_the_guest_is_left_alone_for_the_rest_and_only_looked_at(self) -> None:
         machines = Machines(self)
         result = self.go(machines)
         self.assertGreaterEqual(sum(self.sleeps), self.config['smoke']['rest_seconds'])
@@ -765,7 +768,7 @@ class RunTests(Flow):
         self.assertTrue(any(type(e) is tuple and e[0] == 'watch' for e in between))
         self.assertEqual(['guest-marker', 'guest-marker'], [e for e in between if e == 'guest-marker'])
 
-    def test_the_lab_is_asked_for_windows_the_resolver_and_a_capture_that_covers_the_run(self):
+    def test_the_lab_is_asked_for_windows_the_resolver_and_a_capture_that_covers_the_run(self) -> None:
         machines = Machines(self)
         self.go(machines)
         (_, expected, window, tunnel, options), finish = machines.calls
@@ -777,7 +780,7 @@ class RunTests(Flow):
         self.assertEqual(dict(tunnel=True, evidence_disk=True, dns=True), machines.pair_options)
         self.assertEqual(options, finish[4])
 
-    def test_the_guest_scripts_are_the_network_then_the_certificate_then_the_probes(self):
+    def test_the_guest_scripts_are_the_network_then_the_certificate_then_the_probes(self) -> None:
         machines = Machines(self)
         self.go(machines)
         kinds = ['network' if 'Get-NetAdapter' in s else 'ca' if 'FromBase64' in s else 'probes' if '$d.probes' in s
@@ -786,7 +789,7 @@ class RunTests(Flow):
         self.assertEqual(['guest-network', 'guest-ca', 'guest-settle-session', 'guest-probes'],
                          [op for op, _ in machines.recorded][:4])
 
-    def test_noise_in_the_rest_window_is_listed_and_the_run_is_judged_without_it(self):
+    def test_noise_in_the_rest_window_is_listed_and_the_run_is_judged_without_it(self) -> None:
         machines = Machines(self, rest_body=[request_arp(), poll_arp(), llmnr(50000), llmnr(50000)])
         result = self.go(machines)
         self.assertEqual([], result['errors'])
@@ -801,7 +804,7 @@ class RunTests(Flow):
         self.assertTrue(execution['accepted'])
         self.assertTrue(result['completed'])
 
-    def test_a_frame_in_the_window_of_the_probes_still_makes_the_run_negative(self):
+    def test_a_frame_in_the_window_of_the_probes_still_makes_the_run_negative(self) -> None:
         machines = Machines(self, probes_body=[llmnr(50000)])
         result = self.go(machines)
         self.assertEqual([], result['errors'])
@@ -811,7 +814,7 @@ class RunTests(Flow):
                                                         execution['windows']['rest']['leak'], execution['noise']))
         self.assertFalse(execution['accepted'])
 
-    def test_a_rest_that_was_not_observed_is_still_an_error_whatever_the_noise(self):
+    def test_a_rest_that_was_not_observed_is_still_an_error_whatever_the_noise(self) -> None:
         machines = Machines(self, rest_body=[llmnr()])
         unobserved = dict(windows_noise.report(b'', 'a' * 32), noise='UNVERIFIED', reason='window-missing')
         with patch.object(windows_lab.windows_noise, 'report', return_value=unobserved):
@@ -822,11 +825,11 @@ class RunTests(Flow):
         self.assertIn('noise-unverified', result['execution']['unverified'])
         self.assertEqual([], result['execution']['findings'])
 
-    def test_a_window_of_the_rest_with_reasons_of_the_observer_is_unverified_and_ends_with_2(self):
+    def test_a_window_of_the_rest_with_reasons_of_the_observer_is_unverified_and_ends_with_2(self) -> None:
         machines = Machines(self)
         verdict = windows_lab.classify_windows
 
-        def unclean(*args, **kwargs):
+        def unclean(*args: Any, **kwargs: Any) -> Any:
             value = verdict(*args, **kwargs)
             for row in value['windows']:
                 if row['label'] == 'rest':
@@ -838,7 +841,7 @@ class RunTests(Flow):
         self.assertIn('window-unverified:rest', result['execution']['unverified'])
         self.assertIn('window-not-observed:rest', result['execution']['unverified'])
 
-    def test_the_lab_qualification_that_failed_is_unverified_and_ends_with_2_not_with_a_finding(self):
+    def test_the_lab_qualification_that_failed_is_unverified_and_ends_with_2_not_with_a_finding(self) -> None:
         machines = Machines(self)
         failed = dict(ipv4='UNVERIFIED', ipv6='UNVERIFIED', services='UNVERIFIED', observer='UNVERIFIED',
                       evidence='UNVERIFIED', qualified=False, reason='qualify-failed:x')
@@ -848,11 +851,11 @@ class RunTests(Flow):
         self.assertEqual(['lab-qualify-failed'], result['execution']['unverified'])
         self.assertEqual([], result['execution']['findings'])
 
-    def test_a_probe_that_failed_is_a_finding_even_when_something_else_cannot_be_vouched_for(self):
+    def test_a_probe_that_failed_is_a_finding_even_when_something_else_cannot_be_vouched_for(self) -> None:
         machines = Machines(self)
         original = machines.powershell
 
-        def failing(script):
+        def failing(script: Any) -> Any:
             text = original(script)
             if '$d.probes' not in script:
                 return text
@@ -867,7 +870,7 @@ class RunTests(Flow):
         self.assertEqual(['probe-failed:4:http', 'probe-failed:https'], result['execution']['findings'][:2])
         self.assertIn('lab-qualify-failed', result['execution']['unverified'])
 
-    def test_a_frame_in_the_window_of_the_probes_stands_as_a_finding_next_to_an_unverified_rest(self):
+    def test_a_frame_in_the_window_of_the_probes_stands_as_a_finding_next_to_an_unverified_rest(self) -> None:
         machines = Machines(self, probes_body=[llmnr()], rest_body=[llmnr()])
         unobserved = dict(windows_noise.report(b'', 'a' * 32), noise='UNVERIFIED', reason='window-missing')
         with patch.object(windows_lab.windows_noise, 'report', return_value=unobserved):
@@ -876,7 +879,7 @@ class RunTests(Flow):
         self.assertEqual(['window-detected:probes'], result['execution']['findings'])
         self.assertIn('noise-unverified', result['execution']['unverified'])
 
-    def test_the_first_exchange_after_each_long_wait_is_guarded_and_a_silent_agent_is_recorded(self):
+    def test_the_first_exchange_after_each_long_wait_is_guarded_and_a_silent_agent_is_recorded(self) -> None:
         machines = Machines(self, fault='silent-agent')
         result = self.go(machines)
         guarded = [(op, fields) for op, fields in machines.recorded if op.endswith('-session')]
@@ -890,7 +893,7 @@ class RunTests(Flow):
                           ('ready', 'test'), 'recovery-test', 'guest-marker'], names)
         self.assertEqual(0, result['exit_code'])
 
-    def test_the_frames_around_the_windows_are_in_the_report_and_every_frame_is_in_one_section(self):
+    def test_the_frames_around_the_windows_are_in_the_report_and_every_frame_is_in_one_section(self) -> None:
         machines = Machines(self, rest_body=[llmnr()], between_body=[llmnr(50001), request_arp()],
                             after_body=[llmnr(50002), llmnr(50003), poll_arp()])
         result = self.go(machines)
@@ -904,7 +907,7 @@ class RunTests(Flow):
         self.assertEqual(sections['sum'], sections['capture_records'])
         self.assertEqual((8, 1, 1, 2, 3), tuple(sections[name] for name in ('markers', 'before', 'rest', 'between', 'after')))
 
-    def test_the_guest_is_left_alone_after_its_set_up_and_before_the_probes(self):
+    def test_the_guest_is_left_alone_after_its_set_up_and_before_the_probes(self) -> None:
         machines = Machines(self)
         result = self.go(machines)
         settle = self.config['smoke'].get('settle_seconds', windows_lab.SETTLE_DEFAULT)
@@ -917,7 +920,7 @@ class RunTests(Flow):
         self.assertTrue(any(type(e) is tuple and e[0] == 'watch' for e in waiting))
         self.assertEqual(['guest-ca'], [e for e in waiting if type(e) is str])
 
-    def settled(self, seconds):
+    def settled(self, seconds: Any) -> None:
         self.config['smoke']['settle_seconds'] = seconds
         result = self.go(Machines(self))
         self.assertEqual(0, result['exit_code'])
@@ -925,17 +928,17 @@ class RunTests(Flow):
         self.assertAlmostEqual(seconds, result['execution']['settle']['waited_seconds'], delta=5)
         self.assertGreaterEqual(sum(self.sleeps), seconds + self.config['smoke']['rest_seconds'])
 
-    def test_a_settling_of_another_length_is_taken(self):
+    def test_a_settling_of_another_length_is_taken(self) -> None:
         self.settled(130)
 
-    def test_a_settling_of_zero_seconds_waits_for_nothing(self):
+    def test_a_settling_of_zero_seconds_waits_for_nothing(self) -> None:
         self.settled(0)
 
-    def test_a_probe_that_failed_makes_the_run_negative_and_the_rest_is_still_observed(self):
+    def test_a_probe_that_failed_makes_the_run_negative_and_the_rest_is_still_observed(self) -> None:
         machines = Machines(self)
         original = machines.powershell
 
-        def failing(script):
+        def failing(script: Any) -> Any:
             text = original(script)
             if '$d.probes' not in script:
                 return text
@@ -949,7 +952,7 @@ class RunTests(Flow):
         self.assertEqual('NONE', result['execution']['noise'])
         self.assertIsNotNone(result['execution']['rest'])
 
-    def test_a_network_that_is_not_the_labs_stops_the_run_before_anything_is_sent(self):
+    def test_a_network_that_is_not_the_labs_stops_the_run_before_anything_is_sent(self) -> None:
         machines = Machines(self, network=network_answer(addresses=[]))
         result = self.go(machines)
         self.assertEqual(2, result['exit_code'])
@@ -963,14 +966,14 @@ class RunTests(Flow):
                          [p for p in result['execution']['network']['problems'] if p.startswith('address')])
         self.assertFalse(result['execution']['accepted'])
 
-    def test_a_guest_that_cannot_run_the_network_script_stops_the_run(self):
+    def test_a_guest_that_cannot_run_the_network_script_stops_the_run(self) -> None:
         machines = Machines(self)
         machines.powershell = lambda script: (_ for _ in ()).throw(LifecycleError('qga-powershell-failed'))
         result = self.go(machines)
         self.assertEqual(2, result['exit_code'])
         self.assertEqual([('network', 'qga-powershell-failed')], [(e['stage'], e['reason']) for e in result['errors']])
 
-    def test_a_ca_that_is_not_the_one_the_lab_pins_is_refused_before_the_guest_sees_it(self):
+    def test_a_ca_that_is_not_the_one_the_lab_pins_is_refused_before_the_guest_sees_it(self) -> None:
         self.pem.write_bytes(PEM + b'\n')
         machines = Machines(self)
         result = self.go(machines)
@@ -979,7 +982,7 @@ class RunTests(Flow):
                          [(e['stage'], e['reason']) for e in result['errors']])
         self.assertFalse(any('FromBase64String' in s for s in machines.scripts))
 
-    def test_a_failed_probe_script_is_an_error_but_the_rest_is_still_observed(self):
+    def test_a_failed_probe_script_is_an_error_but_the_rest_is_still_observed(self) -> None:
         machines = Machines(self, fault='guest-probes-failed')
         result = self.go(machines)
         self.assertEqual(2, result['exit_code'])
@@ -987,12 +990,12 @@ class RunTests(Flow):
         self.assertIsNotNone(result['execution']['rest'])
         self.assertIsNone(result['execution']['probes'])
 
-    def test_a_machine_that_leaves_during_the_rest_ends_the_run_without_a_verdict(self):
+    def test_a_machine_that_leaves_during_the_rest_ends_the_run_without_a_verdict(self) -> None:
         machines = Machines(self)
         adapters = machines.adapters()
         start = adapters.start
 
-        def leaving(run, lab=None):
+        def leaving(run: Any, lab: Any = None) -> Any:
             vm = start(run, lab=lab)
             if vm.role == 'lab':
                 vm.process = SimpleNamespace(poll=lambda: 0 if machines.scripts and
@@ -1004,7 +1007,7 @@ class RunTests(Flow):
         self.assertEqual('vm-child-has-exited', result['errors'][0]['reason'])
         self.assertNotIn('lab-finish', machines.names())
 
-    def test_the_summary_keeps_no_token_and_both_runs_hold_it(self):
+    def test_the_summary_keeps_no_token_and_both_runs_hold_it(self) -> None:
         machines = Machines(self, rest_body=[llmnr()])
         result = self.go(machines)
         for role, directory in result['artifact_directories'].items():
@@ -1018,19 +1021,19 @@ class RunTests(Flow):
 class WirePair(lab.LabPair):
     """What `lifecycle.start` asks of the lab's pair, for one machine, with a real descriptor to pass on."""
 
-    def __init__(self, role, descriptor):
+    def __init__(self, role: Any, descriptor: Any) -> None:
         self.wire_role, self.descriptor, self.adapter = role, descriptor, None
 
-    def check_start(self, run):
+    def check_start(self, run: Any) -> None:
         pass
 
-    def resources(self, run):
+    def resources(self, run: Any) -> Any:
         return {}
 
-    def role(self, run):
+    def role(self, run: Any) -> Any:
         return self.wire_role
 
-    def network(self, run, *, adapter=False):
+    def network(self, run: Any, *, adapter: Any = False) -> Any:
         self.adapter = adapter
         return ['-netdev', f'stream,id=labwire,addr.type=fd,addr.str={self.descriptor},server=off'], self.descriptor
 
@@ -1039,7 +1042,7 @@ class WirePair(lab.LabPair):
 class JoinTests(WindowsBase):
     """A real `lifecycle.start` of the Windows run on the stand-in QEMU and swtpm, with the lab's wire."""
 
-    def setUp(self):
+    def setUp(self) -> None:
         super().setUp()
         for item in fake_controller.patches():
             item.start()
@@ -1051,7 +1054,7 @@ class JoinTests(WindowsBase):
         for end in self.ends:
             self.addCleanup(end.close)
 
-    def stop_leftovers(self):
+    def stop_leftovers(self) -> None:
         try:
             resources = read_manifest(self.run_directory)['resources']
         except (OSError, ValueError):
@@ -1060,12 +1063,12 @@ class JoinTests(WindowsBase):
             if resource['kind'] == 'process' and _process_status(resource) == 'alive':
                 os.kill(resource['pid'], signal.SIGKILL)
 
-    def start(self, pair):
-        def info(argv, *, timeout, output_limit):
+    def start(self, pair: Any) -> Any:
+        def info(argv: Any, *, timeout: Any, output_limit: Any) -> Any:
             return self.fixture.fake(argv, timeout=30, output_limit=output_limit)
         return lifecycle.start(self.fixture.run, timeout=5, executor=info, lab=pair)
 
-    def test_the_adapter_of_the_image_is_the_one_on_the_wire_and_there_is_no_second_one(self):
+    def test_the_adapter_of_the_image_is_the_one_on_the_wire_and_there_is_no_second_one(self) -> None:
         pair = WirePair('test', self.ends[0].fileno())
         vm = self.start(pair)
         self.addCleanup(vm.hard_off)
@@ -1080,7 +1083,7 @@ class JoinTests(WindowsBase):
         self.assertEqual(1, sum(item.startswith('stream,id=labwire') for item in argv))
         self.assertEqual('test-wire', vm.wire)
 
-    def test_the_lab_machine_is_never_a_windows_guest(self):
+    def test_the_lab_machine_is_never_a_windows_guest(self) -> None:
         with patch.object(lifecycle.subprocess, 'Popen', side_effect=AssertionError('no process')):
             with self.assertRaisesRegex(lifecycle.LifecycleError, 'prelaunch-validation-failed'):
                 self.start(WirePair('lab', self.ends[0].fileno()))

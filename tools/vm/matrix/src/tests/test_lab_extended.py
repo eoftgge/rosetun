@@ -1,5 +1,8 @@
 """Offline unit tests for Stage 10f extended lab fixtures, observer endpoints, and DHCPv4 allowance."""
 
+from __future__ import annotations
+
+from typing import Any
 import base64
 import hashlib
 import importlib.util
@@ -20,7 +23,7 @@ _REPO = REPOSITORY_ROOT
 _LAB_ENTRY_PATH = _REPO / 'tools' / 'vm' / 'linux' / 'guest' / 'lab-entry.py'
 
 
-def _load_lab_entry():
+def _load_lab_entry() -> Any:
     spec = importlib.util.spec_from_file_location('rosetun_lab_entry_stage10f', _LAB_ENTRY_PATH)
     module = importlib.util.module_from_spec(spec)
     with patch.dict(sys.modules, {'lab_protocol': lp}):
@@ -28,47 +31,47 @@ def _load_lab_entry():
     return module
 
 
-def _eth(src_mac, dst_mac, ethertype, payload):
+def _eth(src_mac: Any, dst_mac: Any, ethertype: Any, payload: Any) -> Any:
     return (bytes.fromhex(dst_mac.replace(':', '')) + bytes.fromhex(src_mac.replace(':', ''))
             + struct.pack('!H', ethertype) + payload)
 
 
-def _ipv4(proto, src, dst, payload):
+def _ipv4(proto: Any, src: Any, dst: Any, payload: Any) -> Any:
     total = 20 + len(payload)
     header = struct.pack('!BBHHHBBH4s4s', 0x45, 0, total, 1, 0, 64, proto, 0,
                          socket.inet_aton(src), socket.inet_aton(dst))
     return header + payload
 
 
-def _udp(src_mac, dst_mac, src, dst, sport, dport, payload=b'x'):
+def _udp(src_mac: Any, dst_mac: Any, src: Any, dst: Any, sport: Any, dport: Any, payload: Any = b'x') -> Any:
     udp = struct.pack('!HHHH', sport, dport, 8 + len(payload), 0) + payload
     return _eth(src_mac, dst_mac, 0x0800, _ipv4(17, src, dst, udp))
 
 
-def _tcp(src_mac, dst_mac, src, dst, sport, dport, flags=0x02, payload=b''):
+def _tcp(src_mac: Any, dst_mac: Any, src: Any, dst: Any, sport: Any, dport: Any, flags: Any = 0x02, payload: Any = b'') -> Any:
     tcp = struct.pack('!HHIIBBHHH', sport, dport, 1, 0, 0x50, flags, 65535, 0, 0) + payload
     return _eth(src_mac, dst_mac, 0x0800, _ipv4(6, src, dst, tcp))
 
 
-def _pcap(frames):
+def _pcap(frames: Any) -> Any:
     out = bytearray(struct.pack('<IHHIIII', 0xa1b2c3d4, 2, 4, 0, 0, 2048, 1))
     for index, frame in enumerate(frames, 1):
         out += struct.pack('<IIII', 1700000000 + index, 0, len(frame), len(frame)) + frame
     return bytes(out)
 
 
-def _marker_frame(marker):
+def _marker_frame(marker: Any) -> Any:
     payload = lp.marker_query(marker)
     return _udp(lp.MACS['test'], lp.MACS['lab'], lp.CLIENTS[4], lp.TARGETS[4], 40000, lp.PORTS['marker'], payload)
 
 
-def _marker_ack_frame(marker):
+def _marker_ack_frame(marker: Any) -> Any:
     payload = lp.ACK_PREFIX.encode('ascii') + lp.marker_query(marker)
     return _udp(lp.MACS['lab'], lp.MACS['test'], lp.TARGETS[4], lp.CLIENTS[4], lp.PORTS['marker'], 40000, payload)
 
 
-def _dhcp_packet(msg_type, *, mac=lp.MACS['test'], ciaddr='0.0.0.0', flags=0, requested_ip=None, server_id=None,
-                 xid=b'\x11\x22\x33\x44'):
+def _dhcp_packet(msg_type: Any, *, mac: Any = lp.MACS['test'], ciaddr: Any = '0.0.0.0', flags: Any = 0, requested_ip: Any = None, server_id: Any = None,
+                 xid: Any = b'\x11\x22\x33\x44') -> Any:
     chaddr = bytes.fromhex(mac.replace(':', '')) + bytes(10)
     header = (struct.pack('!BBBB4sHH', 1, 1, 6, 0, xid, 0, flags)
               + socket.inet_aton(ciaddr) + bytes(12) + chaddr + bytes(192) + b'\x63\x82\x53\x63')
@@ -83,7 +86,7 @@ def _dhcp_packet(msg_type, *, mac=lp.MACS['test'], ciaddr='0.0.0.0', flags=0, re
 
 class LabProtocolStage10fTests(unittest.TestCase):
 
-    def _window_pcap(self, lab_id, label, body_frames):
+    def _window_pcap(self, lab_id: Any, label: Any, body_frames: Any) -> Any:
         opening = lp.window_marker(lab_id, 0, 'open', label)
         closing = lp.window_marker(lab_id, 0, 'close', label)
         frames = [_marker_frame(opening), _marker_ack_frame(opening), *body_frames,
@@ -94,7 +97,7 @@ class LabProtocolStage10fTests(unittest.TestCase):
                       node=dict(alive_at_finish=True, exit_code=0))
         return _pcap(frames), health
 
-    def test_dhcpv4_allowance_is_narrow(self):
+    def test_dhcpv4_allowance_is_narrow(self) -> None:
         lab_id = 'a' * 32
         discover = _udp(lp.MACS['test'], 'ff:ff:ff:ff:ff:ff', '0.0.0.0', '255.255.255.255', 68, 67, b'disc')
         offer = _udp(lp.MACS['lab'], 'ff:ff:ff:ff:ff:ff', lp.GATEWAYS[4], '255.255.255.255', 67, 68, b'off')
@@ -120,7 +123,7 @@ class LabProtocolStage10fTests(unittest.TestCase):
                                   window_allowances={'dhcp': ('dhcpv4',)})
         self.assertEqual(bad['windows'][0]['leak'], 'DETECTED')
 
-    def test_multi_protocol_and_per_window_tunnel_endpoints(self):
+    def test_multi_protocol_and_per_window_tunnel_endpoints(self) -> None:
         lab_id = 'b' * 32
         hy2_out = _udp(lp.MACS['test'], lp.MACS['lab'], lp.CLIENTS[4], lp.GATEWAYS[4], 50001, lp.HYSTERIA2_PORT)
         hy2_in = _udp(lp.MACS['lab'], lp.MACS['test'], lp.GATEWAYS[4], lp.CLIENTS[4], lp.HYSTERIA2_PORT, 50001)
@@ -185,10 +188,10 @@ class LabProtocolStage10fTests(unittest.TestCase):
 class LabEntryStage10fTests(unittest.TestCase):
 
     @classmethod
-    def setUpClass(cls):
+    def setUpClass(cls) -> None:
         cls.mod = _load_lab_entry()
 
-    def test_extended_fixtures_validation(self):
+    def test_extended_fixtures_validation(self) -> None:
         base = dict(windows=True, tunnel={'port': 8388})
         self.assertIsNone(self.mod.extended_fixtures_of(base))
         good = {**base, 'extended_fixtures': {'protocols': True, 'xray': True, 'xray_sha256': 'a' * 64}}
@@ -208,7 +211,7 @@ class LabEntryStage10fTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.mod.extended_fixtures_of({'tunnel': {'port': 8388}, 'extended_fixtures': {'dhcp': True}})
 
-    def test_configs_and_x25519_parser(self):
+    def test_configs_and_x25519_parser(self) -> None:
         tunnel = dict(port=8388, method='aes-128-gcm', password='rosetun-lab-test-password')
         cfg = self.mod.node_config(tunnel, protocols=True)
         tags = {ib['tag']: ib for ib in cfg['inbounds']}
@@ -237,7 +240,7 @@ class LabEntryStage10fTests(unittest.TestCase):
         with self.assertRaises(self.mod.Refused):
             self.mod.parse_x25519_output('unrelated output')
 
-    def test_dhcp_reply_state_machine(self):
+    def test_dhcp_reply_state_machine(self) -> None:
         reply, event, broadcast = self.mod.dhcp_reply(_dhcp_packet(1))
         self.assertIsNotNone(reply)
         self.assertGreaterEqual(len(reply), 300)
@@ -267,7 +270,7 @@ class LabEntryStage10fTests(unittest.TestCase):
         self.assertIsNone(reply)
         self.assertEqual(event['kind'], 'release')
 
-    def test_twohop_proxy_http_socks5_auth_and_toggle(self):
+    def test_twohop_proxy_http_socks5_auth_and_toggle(self) -> None:
         # Local echo target on loopback
         echo_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         echo_sock.bind(('127.0.0.1', 0))
@@ -275,7 +278,7 @@ class LabEntryStage10fTests(unittest.TestCase):
         echo_port = echo_sock.getsockname()[1]
         echo_stop = threading.Event()
 
-        def serve_echo():
+        def serve_echo() -> None:
             echo_sock.settimeout(0.2)
             while not echo_stop.is_set():
                 try:
@@ -378,7 +381,7 @@ class LabEntryStage10fTests(unittest.TestCase):
                 echo_sock.close()
                 echo_thread.join(2)
 
-    def test_https_log_live_state_and_action_allowlists(self):
+    def test_https_log_live_state_and_action_allowlists(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             t = Path(tmp)
             log = self.mod.HttpsLog(state_path=t / 'https-state.json')
@@ -393,7 +396,7 @@ class LabEntryStage10fTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.mod.fixture_control(t, {'service': 'bad', 'state': 'stop'})
 
-    def test_dns_log_aggregate_collapses_repeated_queries_without_overflow(self):
+    def test_dns_log_aggregate_collapses_repeated_queries_without_overflow(self) -> None:
         log = self.mod.DnsLog(aggregate=True)
         for _ in range(400):
             log.record(lp.EGRESS, 'doh', ('listed.lab.test', 'A'))

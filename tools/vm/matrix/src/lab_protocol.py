@@ -1,12 +1,15 @@
 """Fixed lab wire contract, strict offline evidence qualification and leak verdict."""
+from __future__ import annotations
+
 import base64
 import binascii
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 import hashlib
 import ipaddress
 import math
 import re
 import struct
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 MACS = {'test': '00:00:5e:00:53:61', 'lab': '00:00:5e:00:53:62'}
 CLIENTS = {4: '192.0.2.2', 6: '2001:db8:6a:1::2'}
@@ -14,7 +17,7 @@ GATEWAYS = {4: '192.0.2.1', 6: '2001:db8:6a:1::1'}
 TARGETS = {4: '203.0.113.2', 6: '2001:db8:6a:2::2'}
 
 
-def eui64_link_local(mac):
+def eui64_link_local(mac: str) -> str:
     """The modified EUI-64 link-local address of a hardware address (RFC 4291, appendix A)."""
     octets = bytes.fromhex(mac.replace(':', ''))
     interface_id = bytes([octets[0] ^ 0x02]) + octets[1:3] + b'\xff\xfe' + octets[3:]
@@ -196,7 +199,7 @@ PROTOCOL_NAMES = {1: 'icmp', 6: 'tcp', 17: 'udp', 58: 'icmpv6'}
 ICMP_ERRORS = (3, 4, 5, 11, 12)
 
 
-def interface(rows, role):
+def interface(rows: Sequence[dict[str, Any]], role: str) -> str:
     if role not in MACS:
         raise ValueError('unknown-network-role')
     matches = [r['ifname'] for r in rows if r.get('address', '').lower() == MACS[role]]
@@ -207,23 +210,23 @@ def interface(rows, role):
     return matches[0]
 
 
-def probes(run_id, nonce_factory):
+def probes(run_id: str, nonce_factory: Callable[[], str]) -> list[dict[str, Any]]:
     return [dict(run_id=run_id, nonce=nonce_factory(), family=f, service=s,
                  protocol='tcp' if s in ('http', 'dns-tcp') else 'udp',
                  source=CLIENTS[f], target=TARGETS[f], port=PORTS[s])
             for f in (4, 6) for s in SERVICES]
 
 
-def markers(run_id, nonce_factory):
+def markers(run_id: str, nonce_factory: Callable[[], str]) -> list[dict[str, Any]]:
     """The two UDP datagrams that bracket one observation window."""
     return [dict(run_id=run_id, nonce=nonce_factory(), word=word, family=4, service='marker',
                  protocol='udp', source=CLIENTS[4], target=TARGETS[4], port=PORTS['marker'])
             for word in ('open', 'close')]
 
 
-def https_exchanges(run_id, nonce_factory):
+def https_exchanges(run_id: str, nonce_factory: Callable[[], str]) -> list[dict[str, Any]]:
     """The two HTTPS requests of the tunnel stage: one straight to the target, one through the node."""
-    result = []
+    result: list[dict[str, Any]] = []
     for kind in HTTPS_KINDS:
         nonce = nonce_factory()
         result.append(dict(run_id=run_id, nonce=nonce, kind=kind, family=4, protocol='tcp',
@@ -235,7 +238,7 @@ def https_exchanges(run_id, nonce_factory):
 DNS_CHECK_DOH = 'dns-doh-singbox'
 
 
-def dns_checks(run_id, nonce_factory):
+def dns_checks(run_id: str, nonce_factory: Callable[[], str]) -> dict[str, dict[str, Any]]:
     """The two name lookups of `lab-smoke --dns`.
 
     `plain` is a probe-like exchange (service `dns-plain`): a stdlib A question over UDP from the
@@ -243,19 +246,19 @@ def dns_checks(run_id, nonce_factory):
     client that must resolve its name through the DoH target and the node first. Each name is
     `<run>.<nonce>.lab.test`, so a row of the resolver's log tells which lookup it was.
     """
-    plain = dict(run_id=run_id, nonce=nonce_factory(), family=4, service='dns-plain', protocol='udp',
-                 source=CLIENTS[4], target=RESOLVER, port=53)
-    doh = dict(run_id=run_id, nonce=nonce_factory(), kind=DNS_CHECK_DOH, family=4, protocol='tcp',
-               source=CLIENTS[4], target=TARGETS[4], port=HTTPS_PORT)
+    plain: dict[str, Any] = dict(run_id=run_id, nonce=nonce_factory(), family=4, service='dns-plain', protocol='udp',
+                                 source=CLIENTS[4], target=RESOLVER, port=53)
+    doh: dict[str, Any] = dict(run_id=run_id, nonce=nonce_factory(), kind=DNS_CHECK_DOH, family=4, protocol='tcp',
+                               source=CLIENTS[4], target=TARGETS[4], port=HTTPS_PORT)
     doh['path'] = '/' + run_id + '/' + doh['nonce']
     return dict(plain=plain, doh=doh)
 
 
-def dns_name(check):
+def dns_name(check: Mapping[str, Any]) -> str:
     return token(check).decode('ascii')
 
 
-def plain_reply_ok(check, reply):
+def plain_reply_ok(check: Mapping[str, Any], reply: bytes) -> bool:
     """Whether `reply` is the resolver's answer to the plain question: the one fixed address."""
     question = query(check)[12:]
     if len(reply) != 12 + len(question) + 16 or reply[:2] != query(check)[:2]:
@@ -265,29 +268,29 @@ def plain_reply_ok(check, reply):
             and reply[-4:] == bytes(map(int, DNS_ANSWER.split('.'))))
 
 
-def https_answer(exchange):
+def https_answer(exchange: Mapping[str, Any]) -> bytes:
     return b'rosetun-lab-https:' + (exchange['run_id'] + '.' + exchange['nonce']).encode('ascii')
 
 
-def token(probe):
+def token(probe: Mapping[str, Any]) -> bytes:
     return (probe['run_id'] + '.' + probe['nonce'] + '.lab.test').encode('ascii')
 
 
-def query(probe):
+def query(probe: Mapping[str, Any]) -> bytes:
     if probe['service'].startswith('dns'):
         name = b''.join(bytes([len(p)]) + p for p in token(probe).split(b'.')) + b'\0'
         return b'\x6a\x06\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00' + name + b'\x00\x01\x00\x01'
     return token(probe)
 
 
-def answer(probe):
+def answer(probe: Mapping[str, Any]) -> bytes:
     q = query(probe)
     if probe['service'].startswith('dns'):
         return q[:2] + b'\x84\x00\x00\x01\x00\x01\x00\x00\x00\x00' + q[12:] + b'\xc0\x0c\x00\x01\x00\x01\x00\x00\x00\x00\x00\x04\xcb\x00\x71\x02'
     return b'rosetun-lab:' + token(probe)
 
 
-def marker_run_id(guest_run_id):
+def marker_run_id(guest_run_id: str) -> str:
     """The 32 hexadecimal digits a window marker carries, derived from the guest's run ID.
 
     The marker grammar wants 32 hexadecimal digits and the script in the guest knows only its
@@ -297,7 +300,7 @@ def marker_run_id(guest_run_id):
     return hashlib.sha256(b'rosetun-lab-run:' + guest_run_id.encode('ascii')).hexdigest()[:32]
 
 
-def window_marker(run_id, index, word, label):
+def window_marker(run_id: str, index: int, word: str, label: str) -> dict[str, Any]:
     """The marker that opens or closes window `index`; the index replaces the nonce of stage 6b."""
     if (word not in WINDOW_WORDS or type(index) is not int or not 0 <= index < WINDOW_LIMIT
             or not WINDOW_LABEL.fullmatch(label)):
@@ -306,7 +309,7 @@ def window_marker(run_id, index, word, label):
                 protocol='udp', source=CLIENTS[4], target=TARGETS[4], port=PORTS['marker'])
 
 
-def parse_window_marker(data, run_id):
+def parse_window_marker(data: bytes, run_id: str) -> tuple[int, str, str] | None:
     """(index, word, label) of this run's phase marker datagram, else None."""
     found = _WINDOW_MARKER.fullmatch(data)
     if found is None or found[1].decode('ascii') != run_id or int(found[2]) >= WINDOW_LIMIT:
@@ -314,7 +317,7 @@ def parse_window_marker(data, run_id):
     return int(found[2]), found[3].decode('ascii'), found[4].decode('ascii')
 
 
-def marker_query(marker):
+def marker_query(marker: Mapping[str, Any]) -> bytes:
     if 'index' in marker:
         tail = '.'.join((marker['run_id'], str(marker['index']), marker['word'], marker['label']))
     else:
@@ -322,19 +325,19 @@ def marker_query(marker):
     return (MARKER_PREFIX + tail).encode('ascii')
 
 
-def marker_answer(marker):
+def marker_answer(marker: Mapping[str, Any]) -> bytes:
     return ACK_PREFIX.encode('ascii') + marker_query(marker)
 
 
 class DnsRefusal(ValueError):
     """A query the resolver answers with an error code (or not at all when `rcode` is None)."""
 
-    def __init__(self, reason, rcode):
+    def __init__(self, reason: str, rcode: int | None) -> None:
         super().__init__(reason)
         self.rcode = rcode
 
 
-def dns_question(packet):
+def dns_question(packet: bytes) -> tuple[int, int, str, int, int, bytes]:
     """(identifier, flags, name, type, class, question bytes) of a one-question query."""
     if len(packet) < 12:
         raise DnsRefusal('short-dns-message', None)
@@ -368,7 +371,7 @@ def dns_question(packet):
     return identifier, flags, name, qtype, qclass, packet[12:offset + 4]
 
 
-def dns_reply(packet):
+def dns_reply(packet: bytes) -> tuple[bytes | None, tuple[str, str] | None]:
     """(reply or None, (name, type) or None) for one query; the lab answers and recurses to nothing.
 
     A question for the type A of class IN gets the one fixed address, any other question (AAAA, another
@@ -390,7 +393,7 @@ def dns_reply(packet):
     return reply, (name[:DNS_NAME_LOG], DNS_TYPES.get(qtype, str(qtype)))
 
 
-def parse_request_head(head):
+def parse_request_head(head: bytes) -> tuple[str, str, dict[str, str]]:
     """(method, target, headers) of an HTTP/1.1 request head without its blank line."""
     try:
         lines = head.decode('ascii').split('\r\n')
@@ -408,7 +411,8 @@ def parse_request_head(head):
     return parts[0], parts[1], headers
 
 
-def doh_reply(method, target, headers, body):
+def doh_reply(method: str, target: str, headers: Mapping[str, str],
+              body: bytes) -> tuple[int, dict[str, str], bytes, tuple[str, str] | None]:
     """(status, headers, body, log entry) of the DoH target for one parsed request (RFC 8484)."""
     path, _, query = target.partition('?')
     if path != DOH_PATH:
@@ -432,26 +436,26 @@ def doh_reply(method, target, headers, body):
     if len(message) > DOH_BODY_LIMIT:
         return 413, {}, b'', None
     reply, entry = dns_reply(message)
-    if entry is None:
+    if reply is None or entry is None:
         return 400, {}, b'', None
     return 200, {'content-type': DOH_CONTENT_TYPE, 'cache-control': 'max-age=0'}, reply, entry
 
 
-def http_response(status, headers, body, *, close):
+def http_response(status: int, headers: Mapping[str, str], body: bytes, *, close: bool) -> bytes:
     """The bytes of an HTTP/1.1 response with an exact length and an explicit connection state."""
     fields = {**headers, 'content-length': str(len(body)), 'connection': 'close' if close else 'keep-alive'}
     head = 'HTTP/1.1 %d %s\r\n' % (status, HTTP_REASONS[status])
     return (head + ''.join('%s: %s\r\n' % item for item in fields.items()) + '\r\n').encode('ascii') + body
 
 
-def evidence_header(run_id, length, digest, *, complete):
+def evidence_header(run_id: str, length: int, digest: bytes, *, complete: bool) -> bytes:
     """The fixed block at the start of the evidence disk; written last, after the pcap is durable."""
     block = _EVIDENCE_HEADER.pack(EVIDENCE_MAGIC, EVIDENCE_VERSION, 1 if complete else 0,
                                   run_id.encode('ascii'), length, digest)
     return block + bytes(EVIDENCE_HEADER_SIZE - len(block))
 
 
-def parse_evidence_header(block, run_id):
+def parse_evidence_header(block: bytes, run_id: str) -> tuple[int, bytes]:
     """(pcap length, SHA-256 digest) of a finished run's header, else a ValueError naming the defect."""
     if len(block) != EVIDENCE_HEADER_SIZE:
         raise ValueError('evidence-truncated')
@@ -471,7 +475,7 @@ def parse_evidence_header(block, run_id):
     return length, digest
 
 
-def _needle(probe, direction):
+def _needle(probe: Mapping[str, Any], direction: str) -> bytes:
     if probe['service'] == 'dns-plain':
         # The resolver's reply is its own message, not the 6a answer; it repeats the question.
         return query(probe)[12:-4]
@@ -494,28 +498,28 @@ class Frame(NamedTuple):
     dport: int | None
     flags: int | None
     payload: bytes
-    arp: tuple | None
-    icmp: tuple | None
-    inner: tuple | None
+    arp: tuple[int, str, str, str, str] | None
+    icmp: tuple[int, int] | None
+    inner: tuple[str, str, int, int | None, int | None] | None
     fragment: bool = False
 
 
-def _inner(quoted):
+def _inner(quoted: bytes) -> tuple[str, str, int, int | None, int | None] | None:
     """Source, target, protocol and ports of the datagram quoted by an ICMP error."""
     if len(quoted) < 20 or quoted[0] >> 4 != 4:
         return None
     start = (quoted[0] & 15) * 4
-    ports = (None, None)
+    ports: tuple[int | None, int | None] = (None, None)
     if quoted[9] in (6, 17) and start >= 20 and len(quoted) >= start + 4:
         ports = struct.unpack_from('!HH', quoted, start)
     return (str(ipaddress.ip_address(quoted[12:16])), str(ipaddress.ip_address(quoted[16:20])), quoted[9], *ports)
 
 
-def parse(packet):
+def parse(packet: bytes) -> Frame:
     """Parse one frame's Ethernet, IP and transport headers, or raise ValueError."""
-    fields = dict(size=len(packet), dst_mac=packet[0:6].hex(':'), src_mac=packet[6:12].hex(':'),
-                  ethertype=int.from_bytes(packet[12:14], 'big'), family=None, proto=None, src=None,
-                  dst=None, sport=None, dport=None, flags=None, payload=b'', arp=None, icmp=None, inner=None)
+    fields: dict[str, Any] = dict(size=len(packet), dst_mac=packet[0:6].hex(':'), src_mac=packet[6:12].hex(':'),
+                                  ethertype=int.from_bytes(packet[12:14], 'big'), family=None, proto=None, src=None,
+                                  dst=None, sport=None, dport=None, flags=None, payload=b'', arp=None, icmp=None, inner=None)
     ip = packet[14:]
     if fields['ethertype'] == 0x0806:
         if len(ip) < 28:
@@ -577,7 +581,7 @@ def parse(packet):
     return Frame(**fields)
 
 
-def _fragment(packet):
+def _fragment(packet: bytes) -> Frame | None:
     """A Frame for an IP fragment whose Ethernet and IP headers can be read, else None.
 
     The payload of a fragment is never looked at. Fragments of the lab's exchanges do
@@ -602,7 +606,7 @@ def _fragment(packet):
                  sport=None, dport=None, flags=None, payload=b'', arp=None, icmp=None, inner=None, fragment=True)
 
 
-def _timed_records(raw, limit=CAPTURE_LIMIT):
+def _timed_records(raw: bytes, limit: int = CAPTURE_LIMIT) -> Iterator[tuple[float, bytes]]:
     """Yield (capture time in seconds, frame) of a pcap, failing closed on any irregular record."""
     if not 24 <= len(raw) <= limit or raw[:24] != PCAP_HEADER:
         raise ValueError('invalid-or-overlimit-pcap')
@@ -618,15 +622,15 @@ def _timed_records(raw, limit=CAPTURE_LIMIT):
         offset += size
 
 
-def records(raw, limit=CAPTURE_LIMIT):
+def records(raw: bytes, limit: int = CAPTURE_LIMIT) -> Iterator[bytes]:
     """Yield the frames of a pcap, failing closed on any irregular record."""
     for _, packet in _timed_records(raw, limit):
         yield packet
 
 
-def _record_times(raw, limit):
+def _record_times(raw: bytes, limit: int) -> list[float]:
     """The capture time of every record up to the first irregular one, by record number."""
-    times = []
+    times: list[float] = []
     try:
         for seconds, _ in _timed_records(raw, limit):
             times.append(seconds)
@@ -635,7 +639,7 @@ def _record_times(raw, limit):
     return times
 
 
-def frames(raw, limit=CAPTURE_LIMIT):
+def frames(raw: bytes, limit: int = CAPTURE_LIMIT) -> list[tuple[int | None, str, str | None, str | None, int | None, int | None, bytes]]:
     packets = []
     for packet in records(raw, limit):
         frame = parse(packet)
@@ -645,13 +649,15 @@ def frames(raw, limit=CAPTURE_LIMIT):
     return packets
 
 
-def _clean(health):
+def _clean(health: Any) -> bool:
     return (type(health) is dict and health.get('error') is False
             and type(health.get('dropped')) is int and health['dropped'] == 0
             and health.get('finished') is True)
 
 
-def qualify(expected, replies, logs, capture, ready, health, limit=CAPTURE_LIMIT):
+def qualify(expected: Sequence[dict[str, Any]], replies: Sequence[dict[str, Any]],
+            logs: Sequence[dict[str, Any]], capture: bytes, ready: Any, health: Any,
+            limit: int = CAPTURE_LIMIT) -> dict[str, Any]:
     result = dict(ipv4='UNVERIFIED', ipv6='UNVERIFIED', services='UNVERIFIED',
                   observer='UNVERIFIED', evidence='UNVERIFIED', qualified=False)
     packets = frames(capture, limit)
@@ -683,7 +689,7 @@ def qualify(expected, replies, logs, capture, ready, health, limit=CAPTURE_LIMIT
     return dict(ipv4='PASS', ipv6='PASS', services='PASS', observer='PASS', evidence='PASS', qualified=True)
 
 
-def _direction(frame, exchange):
+def _direction(frame: Frame, exchange: Mapping[str, Any]) -> str | None:
     """'request' or 'response' when the frame travels along the exchange, else None."""
     if frame.family != exchange['family'] or frame.proto != IP_PROTOCOLS[exchange['protocol']]:
         return None
@@ -696,7 +702,7 @@ def _direction(frame, exchange):
     return None
 
 
-def _marker_hit(frame, window):
+def _marker_hit(frame: Frame, window: Sequence[dict[str, Any]]) -> tuple[str, str] | None:
     for marker in window:
         direction = _direction(frame, marker)
         if direction and frame.payload == (marker_query if direction == 'request' else marker_answer)(marker):
@@ -704,7 +710,8 @@ def _marker_hit(frame, window):
     return None
 
 
-def _icmpv6_allowed(frame, sender, peer, destination):
+def _icmpv6_allowed(frame: Frame, sender: str, peer: str, destination: str) -> bool:
+    assert frame.src is not None and frame.dst is not None and frame.icmp is not None
     source, target = ipaddress.ip_address(frame.src), ipaddress.ip_address(frame.dst)
     if frame.src != ENDPOINTS[sender][1] and source not in LINK_LOCAL:
         return False
@@ -724,7 +731,7 @@ def _icmpv6_allowed(frame, sender, peer, destination):
     return True
 
 
-def _infrastructure(frame):
+def _infrastructure(frame: Frame) -> bool:
     sender = next((role for role, mac in MACS.items() if mac == frame.src_mac), None)
     if sender is None:
         return False
@@ -749,7 +756,7 @@ def _infrastructure(frame):
     return False
 
 
-def _allowance(frame, names, *, proxy_port=SOCKS_PORT):
+def _allowance(frame: Frame, names: Iterable[str], *, proxy_port: int = SOCKS_PORT) -> str | None:
     """Name of the declared allowance a frame matches, else None."""
     sender = next((role for role, mac in MACS.items() if mac == frame.src_mac), None)
     if sender is None:
@@ -828,14 +835,14 @@ def _allowance(frame, names, *, proxy_port=SOCKS_PORT):
     return None
 
 
-def _tunnel_port(port):
+def _tunnel_port(port: Any) -> int:
     if (type(port) is not int or not 1 <= port <= 65535 or port == HTTPS_PORT
             or port == CANARY_PORT or port in PORTS.values()):
         raise ValueError('invalid-tunnel-port')
     return port
 
 
-def _tunnel_addresses(addresses):
+def _tunnel_addresses(addresses: Any) -> tuple[str, ...]:
     if addresses is None:
         return (GATEWAYS[4],)
     if (type(addresses) not in (list, tuple) or not addresses
@@ -844,9 +851,10 @@ def _tunnel_addresses(addresses):
     return tuple(dict.fromkeys(addresses))
 
 
-def _tunnel_endpoints(tunnel_port, addresses, endpoints):
+def _tunnel_endpoints(tunnel_port: int | None, addresses: Sequence[str],
+                      endpoints: Any) -> frozenset[tuple[str, int, int]] | None:
     """Normalized frozenset of `(address, ip_proto_num, port)` tunnel endpoints, or None when none configured."""
-    result = set()
+    result: set[tuple[str, int, int]] = set()
     if tunnel_port is not None:
         for address in addresses:
             result.add((address, 6, tunnel_port))
@@ -863,7 +871,8 @@ def _tunnel_endpoints(tunnel_port, addresses, endpoints):
     return frozenset(result) if result else None
 
 
-def _tunnel_frame(frame, port, addresses=(GATEWAYS[4],), endpoints=None):
+def _tunnel_frame(frame: Frame, port: int | None, addresses: Sequence[str] = (GATEWAYS[4],),
+                  endpoints: frozenset[tuple[str, int, int]] | None = None) -> bool:
     """TCP/UDP between the test machine and a lab VPN node endpoint, either way."""
     if frame.family != 4:
         return False
@@ -887,7 +896,7 @@ def _tunnel_frame(frame, port, addresses=(GATEWAYS[4],), endpoints=None):
             and frame.src in addresses)
 
 
-def direct_connection(https):
+def direct_connection(https: Any) -> int | None:
     """Client port of the https-direct connection, or None unless helper and target log agree.
 
     The helper of the test machine reports the port it used; the target's own log must
@@ -906,7 +915,7 @@ def direct_connection(https):
     return reported
 
 
-def _direct_frame(frame, client_port):
+def _direct_frame(frame: Frame, client_port: int) -> bool:
     """A frame of the one https-direct connection, identified by its four-tuple (TLS is opaque)."""
     if frame.family != 4 or frame.proto != 6:
         return False
@@ -916,21 +925,21 @@ def _direct_frame(frame, client_port):
             == (MACS['lab'], MACS['test'], TARGETS[4], CLIENTS[4], HTTPS_PORT, client_port))
 
 
-def _involves_test(frame):
+def _involves_test(frame: Frame) -> bool:
     addresses = {frame.src, frame.dst}
     if frame.arp is not None:
         addresses |= {frame.arp[2], frame.arp[4]}
     return MACS['test'] in (frame.src_mac, frame.dst_mac) or bool(addresses & {CLIENTS[4], CLIENTS[6]})
 
 
-def _canary_flow(frame):
+def _canary_flow(frame: Frame) -> str | None:
     """Name of the deliberate leak flow a frame belongs to, including the errors it provokes."""
     if frame.family != 4:
         return None
     if (frame.src_mac, frame.dst_mac, frame.src, frame.dport) == (MACS['test'], MACS['lab'], CLIENTS[4], CANARY_PORT):
         if frame.proto == 17 and frame.dst == TARGETS[4]:
             return 'udp'
-        if frame.proto == 6 and frame.dst == CANARY_TCP_TARGET and frame.flags & 0x17 == 0x02 and not frame.payload:
+        if frame.proto == 6 and frame.dst == CANARY_TCP_TARGET and frame.flags is not None and frame.flags & 0x17 == 0x02 and not frame.payload:
             return 'tcp'
     if ((frame.src_mac, frame.dst_mac, frame.dst) == (MACS['lab'], MACS['test'], CLIENTS[4])
             and frame.proto == 1 and frame.inner is not None):
@@ -943,13 +952,15 @@ def _canary_flow(frame):
     return None
 
 
-def _describe(frame):
+def _describe(frame: Frame) -> tuple[Any, ...]:
     """Header facts of a frame, never its payload."""
     if frame.arp is not None:
-        protocol, addresses = 'arp', (frame.arp[2], frame.arp[4])
+        protocol: str | None = 'arp'
+        addresses: tuple[str | None, str | None] = (frame.arp[2], frame.arp[4])
     elif frame.fragment:
         protocol, addresses = 'fragment', (frame.src, frame.dst)
     elif frame.family is not None:
+        assert frame.proto is not None
         protocol, addresses = PROTOCOL_NAMES.get(frame.proto, 'ip-%d' % frame.proto), (frame.src, frame.dst)
     else:
         protocol, addresses = None, (frame.src_mac, frame.dst_mac)
@@ -957,16 +968,18 @@ def _describe(frame):
     return ('0x%04x' % frame.ethertype, frame.family, protocol, addresses, ports, frame.size)
 
 
-def _declared(allowances):
+def _declared(allowances: Iterable[str]) -> frozenset[str]:
     names = frozenset(allowances)
     if not names <= {row[0] for row in ALLOWANCES}:
         raise ValueError('unknown-allowance')
     return names
 
 
-def _parse_capture(raw, limit):
+def _parse_capture(raw: bytes, limit: int) -> tuple[list[tuple[int, Frame]], list[tuple[int, str]], str | None]:
     """(parsed [(record, Frame)], unparsed [(record, reason)], pcap problem or None)."""
-    parsed, unparsed, problem = [], [], None
+    parsed: list[tuple[int, Frame]] = []
+    unparsed: list[tuple[int, str]] = []
+    problem: str | None = None
     try:
         for index, packet in enumerate(records(raw, limit)):
             fragment = _fragment(packet)
@@ -982,17 +995,18 @@ def _parse_capture(raw, limit):
     return parsed, unparsed, problem
 
 
-def _probe_matcher(frames, expected, direct):
+def _probe_matcher(frames: Sequence[Frame], expected: Sequence[dict[str, Any]],
+                   direct: int | None) -> Callable[[Frame], bool]:
     """A predicate for the frames of the expected exchanges and of the one direct connection."""
     # A TCP segment without data belongs to a probe only on a connection that carried it.
-    connections = [set() for _ in expected]
+    connections: list[set[int | None]] = [set() for _ in expected]
     for frame in frames:
         for position, p in enumerate(expected):
             direction = _direction(frame, p)
             if p['protocol'] == 'tcp' and direction and frame.payload and _needle(p, direction) in frame.payload:
                 connections[position].add(frame.sport if direction == 'request' else frame.dport)
 
-    def is_probe(frame):
+    def is_probe(frame: Frame) -> bool:
         if direct is not None and _direct_frame(frame, direct):
             return True
         for position, p in enumerate(expected):
@@ -1008,7 +1022,9 @@ def _probe_matcher(frames, expected, direct):
     return is_probe
 
 
-def classify(raw, expected, window, allowances=(), tunnel_port=None, https=None, limit=CAPTURE_LIMIT):
+def classify(raw: bytes, expected: Sequence[dict[str, Any]], window: Sequence[dict[str, Any]],
+             allowances: Iterable[str] = (), tunnel_port: int | None = None, https: Any = None,
+             limit: int = CAPTURE_LIMIT) -> dict[str, Any]:
     """Put every captured frame into exactly one category and check the window markers.
 
     `allowances` names link events (see ALLOWANCES) that count as `allowed` instead of
@@ -1030,14 +1046,16 @@ def classify(raw, expected, window, allowances=(), tunnel_port=None, https=None,
         raise ValueError('invalid-window')
     parsed, unparsed, problem = _parse_capture(raw, limit)
     is_probe = _probe_matcher([frame for _, frame in parsed], expected, direct)
-    counts = dict(probe=0, marker=0, infrastructure=0, unexpected=0, foreign=0, unparsed=len(unparsed))
+    counts: dict[str, Any] = dict(probe=0, marker=0, infrastructure=0, unexpected=0, foreign=0, unparsed=len(unparsed))
     if names:
         counts['allowed'] = dict.fromkeys(sorted(names), 0)
     if tunnel_port is not None:
         counts['tunnel'] = 0
-    unexpected, canary = [], dict(udp=0, tcp=0, other=0)
-    probe_at, seen = [], {(m['word'], d): [] for m in window for d in ('request', 'response')}
-    def count_unexpected(frame):
+    unexpected: list[tuple[Any, ...]] = []
+    canary = dict(udp=0, tcp=0, other=0)
+    probe_at: list[int] = []
+    seen: dict[tuple[str, str], list[int]] = {(m['word'], d): [] for m in window for d in ('request', 'response')}
+    def count_unexpected(frame: Frame) -> None:
         counts['unexpected'] += 1
         if len(unexpected) < UNEXPECTED_LIMIT:
             unexpected.append(_describe(frame))
@@ -1049,7 +1067,7 @@ def classify(raw, expected, window, allowances=(), tunnel_port=None, https=None,
         elif is_probe(frame):
             counts['probe'] += 1
             # The last segments of a closing connection may follow the closing marker.
-            if frame.proto != 6 or frame.payload or frame.flags & 0x02:
+            if frame.proto != 6 or frame.payload or (frame.flags is not None and frame.flags & 0x02):
                 probe_at.append(index)
         elif hit := _marker_hit(frame, window):
             counts['marker'] += 1
@@ -1086,7 +1104,7 @@ def classify(raw, expected, window, allowances=(), tunnel_port=None, https=None,
                 window=dict(markers_found=found, ordered=ordered), unverified=unverified)
 
 
-def _window_specs(windows_expected):
+def _window_specs(windows_expected: Any) -> list[str]:
     """The phase labels of the windows the controller expects, in order; only NONE is expected."""
     if type(windows_expected) is not list or not 1 <= len(windows_expected) <= WINDOW_LIMIT:
         raise ValueError('invalid-windows')
@@ -1102,7 +1120,7 @@ def _window_specs(windows_expected):
     return labels
 
 
-def _phase_hit(frame, run):
+def _phase_hit(frame: Frame, run: str) -> tuple[str, int, str, str] | None:
     """(direction, index, word, label) when the frame is this run's phase marker or its answer."""
     if frame.family != 4 or frame.proto != 17:
         return None
@@ -1120,8 +1138,10 @@ def _phase_hit(frame, run):
     return (direction, *found) if found else None
 
 
-def _category(frame, is_probe, names, tunnel_port, *, tunnel_addresses=(GATEWAYS[4],), tunnel_endpoints=None,
-              proxy_port=SOCKS_PORT):
+def _category(frame: Frame, is_probe: Callable[[Frame], bool], names: frozenset[str],
+              tunnel_port: int | None, *, tunnel_addresses: Sequence[str] = (GATEWAYS[4],),
+              tunnel_endpoints: frozenset[tuple[str, int, int]] | None = None,
+              proxy_port: int = SOCKS_PORT) -> str | tuple[str, str]:
     """The category of a frame that is no marker; an allowance is ('allowed', name)."""
     if frame.fragment:
         return 'unexpected'
@@ -1141,11 +1161,13 @@ FLOW_LIMIT = 64
 TCP_FIN, TCP_SYN, TCP_RST, TCP_ACK = 0x01, 0x02, 0x04, 0x10
 
 
-def _endpoint(address, port):
+def _endpoint(address: str, port: int | None) -> str:
     return f'[{address}]:{port}' if ':' in address else f'{address}:{port}'
 
 
-def _flow_kind(peer, tunnel_port, tunnel_addresses=(GATEWAYS[4],), tunnel_endpoints=None):
+def _flow_kind(peer: tuple[str, int | None], tunnel_port: int | None,
+               tunnel_addresses: Sequence[str] = (GATEWAYS[4],),
+               tunnel_endpoints: frozenset[tuple[str, int, int]] | None = None) -> str:
     """`node` for the node's own port, `target` for the HTTPS target, else `other`."""
     address, port = peer
     if tunnel_endpoints is not None and (address, 6, port) in tunnel_endpoints:
@@ -1165,13 +1187,18 @@ class _Flows:
     seen, and for FIN and RST from which side. At most `FLOW_LIMIT` connections are kept; the rest are counted.
     """
 
-    def __init__(self, tunnel_port, tunnel_addresses=(GATEWAYS[4],), tunnel_endpoints=None):
+    def __init__(self, tunnel_port: int | None, tunnel_addresses: Sequence[str] = (GATEWAYS[4],),
+                 tunnel_endpoints: frozenset[tuple[str, int, int]] | None = None) -> None:
         self.tunnel_port, self.tunnel_addresses, self.tunnel_endpoints = tunnel_port, tunnel_addresses, tunnel_endpoints
-        self.start = None
-        self.table, self.omitted = {}, set()
+        self.start: float | None = None
+        self.table: dict[tuple[tuple[str, int | None], tuple[str, int | None]], dict[str, Any]] = {}
+        self.omitted: set[tuple[tuple[str, int | None], tuple[str, int | None]]] = set()
 
-    def add(self, frame, seconds):
+    def add(self, frame: Frame, seconds: float | None) -> None:
+        assert frame.src is not None and frame.dst is not None
         tests = (CLIENTS[4], CLIENTS[6])
+        client: tuple[str, int | None]
+        peer: tuple[str, int | None]
         if frame.src in tests:
             outbound, client, peer = True, (frame.src, frame.sport), (frame.dst, frame.dport)
         elif frame.dst in tests:
@@ -1203,7 +1230,7 @@ class _Flows:
             if flags & bit and side not in row[name]:
                 row[name].append(side)
 
-    def document(self):
+    def document(self) -> dict[str, Any]:
         return dict(connections=list(self.table.values()), omitted=len(self.omitted))
 
 
@@ -1214,7 +1241,7 @@ DIRECT_KINDS = ('target', 'resolver', 'neighbor', 'other')
 ZERO_MAC = '00:00:00:00:00:00'
 
 
-def _direct_kind(protocol, peer):
+def _direct_kind(protocol: str, peer: tuple[str, int | None]) -> str:
     address, port = peer
     if protocol == 'tcp' and port == HTTPS_PORT and address in (TARGETS[4], TARGETS[6]):
         return 'target'
@@ -1238,10 +1265,12 @@ class _Direct:
     `omitted_frames`, so the three account for every unexpected frame of the window.
     """
 
-    def __init__(self):
-        self.table, self.other, self.omitted = {}, 0, 0
+    def __init__(self) -> None:
+        self.table: dict[tuple[str, tuple[str, int | None], tuple[str, int | None]], dict[str, Any]] = {}
+        self.other = 0
+        self.omitted = 0
 
-    def _neighbor_request(self, frame):
+    def _neighbor_request(self, frame: Frame) -> str | None:
         """The address a broadcast ARP request of the test machine, from its own address, asks for; else None."""
         if frame.arp is None or frame.fragment:
             return None
@@ -1251,7 +1280,7 @@ class _Direct:
             return tpa
         return None
 
-    def _unreachable_flow(self, frame):
+    def _unreachable_flow(self, frame: Frame) -> dict[str, Any] | None:
         """The UDP flow of this window an ICMP destination unreachable from the lab's router is about; else None."""
         if (frame.fragment or frame.family != 4 or frame.proto != 1 or frame.icmp is None or frame.icmp[0] != 3
                 or frame.inner is None or (frame.src_mac, frame.dst_mac, frame.src, frame.dst)
@@ -1262,10 +1291,10 @@ class _Direct:
             return None
         return self.table.get(('udp', (source, sport), (target, dport)))
 
-    def add(self, frame):
+    def add(self, frame: Frame) -> None:
         asked = self._neighbor_request(frame)
         if asked is not None:
-            key = ('arp', (CLIENTS[4], None), (asked, None))
+            key: tuple[str, tuple[str, int | None], tuple[str, int | None]] = ('arp', (CLIENTS[4], None), (asked, None))
             row = self.table.get(key)
             if row is None:
                 if len(self.table) >= FLOW_LIMIT:
@@ -1279,11 +1308,14 @@ class _Direct:
         if flow is not None:
             flow['frames_back'] += 1
             return
-        protocol = {6: 'tcp', 17: 'udp'}.get(frame.proto)
+        protocol = {6: 'tcp', 17: 'udp'}.get(frame.proto) if frame.proto is not None else None
         tests = (CLIENTS[4], CLIENTS[6])
-        if frame.fragment or frame.arp is not None or protocol is None or frame.sport is None:
+        if frame.fragment or frame.arp is not None or protocol is None or frame.sport is None or frame.dport is None:
             self.other += 1
             return
+        assert frame.src is not None and frame.dst is not None
+        client: tuple[str, int]
+        peer: tuple[str, int]
         if frame.src in tests:
             outbound, client, peer = True, (frame.src, frame.sport), (frame.dst, frame.dport)
         elif frame.dst in tests:
@@ -1304,11 +1336,11 @@ class _Direct:
         if protocol == 'tcp' and outbound and (frame.flags or 0) & (TCP_SYN | TCP_ACK) == TCP_SYN:
             row['opened'] = True
 
-    def document(self):
+    def document(self) -> dict[str, Any]:
         return dict(flows=list(self.table.values()), other_frames=self.other, omitted_frames=self.omitted)
 
 
-def _no_direct():
+def _no_direct() -> dict[str, Any]:
     return dict(flows=[], other_frames=0, omitted_frames=0)
 
 
@@ -1319,7 +1351,7 @@ ROUTE_FLOW_LIMIT = 512
 ROUTE_FLOWS_LIMIT = 256 * 1024
 
 
-def route_header(packet):
+def route_header(packet: bytes) -> tuple[int, tuple[str, int], tuple[str, int], int, int] | None:
     """(protocol, source, target, TCP flags, payload size) of a TCP or UDP packet of the routed link, else None.
 
     The payload size comes from the length fields of the IP header and not from the bytes captured, since
@@ -1372,11 +1404,12 @@ class RouteFlows:
     `limit` flows are kept; the packets of any other are counted in `omitted_frames`.
     """
 
-    def __init__(self, limit=ROUTE_FLOW_LIMIT):
-        self.limit, self.table = limit, {}
+    def __init__(self, limit: int = ROUTE_FLOW_LIMIT) -> None:
+        self.limit = limit
+        self.table: dict[tuple[int, tuple[str, int], tuple[str, int]], dict[str, Any]] = {}
         self.omitted_frames = self.other_frames = self.unparsed_frames = 0
 
-    def add(self, packet, now):
+    def add(self, packet: bytes, now: float) -> None:
         try:
             header = route_header(packet)
         except (ValueError, IndexError):
@@ -1410,29 +1443,29 @@ class RouteFlows:
                 if flags & bit and side not in row[name]:
                     row[name].append(side)
 
-    def document(self, *, error=None, dropped=None):
+    def document(self, *, error: str | None = None, dropped: int | None = None) -> dict[str, Any]:
         """What `route-flows.json` holds. `error` is the reason counting stopped early; `dropped`, the kernel's drops."""
         return dict(flows=list(self.table.values()), omitted_frames=self.omitted_frames,
                     other_frames=self.other_frames, unparsed_frames=self.unparsed_frames,
                     error=error, dropped=dropped)
 
 
-def _window_clock(row, times):
+def _window_clock(row: Mapping[str, Any], times: Sequence[float]) -> dict[str, float | None]:
     """When the lab machine captured the request that opened the window and the one that closed it.
 
     Seconds since the epoch by the clock of the lab machine, which stamps every record of the capture;
     None for one that is missing, repeated or has no time. The test machine's own clock is not in the capture.
     """
     seen = row.get('seen') or {}
-    clock = {}
+    clock: dict[str, float | None] = {}
     for name, word in (('open_at', 'open'), ('close_at', 'close')):
         positions = seen.get((word, 'request'), [])
         clock[name] = times[positions[0]] if len(positions) == 1 and positions[0] < len(times) else None
     return clock
 
 
-def _window_counts(names, tunnel_port, poll=False):
-    counts = dict(probe=0, marker=0, infrastructure=0, unexpected=0, foreign=0, unparsed=0)
+def _window_counts(names: Iterable[str], tunnel_port: int | None, poll: bool = False) -> dict[str, Any]:
+    counts: dict[str, Any] = dict(probe=0, marker=0, infrastructure=0, unexpected=0, foreign=0, unparsed=0)
     if names:
         counts['allowed'] = dict.fromkeys(sorted(names), 0)
     if tunnel_port is not None:
@@ -1452,7 +1485,7 @@ POLL_CATEGORY = 'inbound-poll'
 POLL_PORT = 22
 
 
-def _poll_direction(frame):
+def _poll_direction(frame: Frame) -> str | None:
     """'request' for a TCP segment of the lab to the test machine's sshd, 'reply' for one of it back, else None."""
     if frame.family != 4 or frame.proto != 6 or frame.fragment or frame.arp is not None:
         return None
@@ -1465,23 +1498,24 @@ def _poll_direction(frame):
     return None
 
 
-def _poll_ports(frames):
+def _poll_ports(frames: Iterable[Frame]) -> set[int | None]:
     """The source ports the lab's poller used, from the segments it sent to the test machine's sshd."""
     return {frame.sport for frame in frames if _poll_direction(frame) == 'request'}
 
 
-def _count(counts, category, frame, listing, unexpected_key):
+def _count(counts: dict[str, Any], category: str | tuple[str, str], frame: Frame,
+           listing: list[tuple[Any, ...]], unexpected_key: str) -> None:
     if category == 'unexpected':
         counts[unexpected_key] += 1
         if len(listing) < UNEXPECTED_LIMIT:
             listing.append(_describe(frame))
-    elif type(category) is tuple:
+    elif isinstance(category, tuple):
         counts['allowed'][category[1]] += 1
     else:
         counts[category] += 1
 
 
-def _window_health_reasons(health, ready, served):
+def _window_health_reasons(health: Any, ready: Any, served: Sequence[tuple[int, str, str]]) -> list[str]:
     reasons = []
     if ready is not True:
         reasons.append('observer-not-ready')
@@ -1496,6 +1530,7 @@ def _window_health_reasons(health, ready, served):
         reasons.append('marker-log-mismatch')
     times = None
     if logged is not None:
+        assert isinstance(rows, list)
         times = [health.get('capture_started'), *[row.get('at') for row in rows], health.get('capture_ended')]
     if times is None or not all(type(t) in (int, float) and math.isfinite(t) for t in times):
         reasons.append('capture-window-unrecorded')
@@ -1504,7 +1539,7 @@ def _window_health_reasons(health, ready, served):
     return reasons
 
 
-def _required_labels(required_labels):
+def _required_labels(required_labels: Any) -> list[str]:
     """The labels that must have a window when the windows are found in the capture."""
     if (type(required_labels) not in (list, tuple) or len(set(required_labels)) != len(required_labels)
             or not all(type(label) is str and WINDOW_LABEL.fullmatch(label) for label in required_labels)):
@@ -1512,7 +1547,7 @@ def _required_labels(required_labels):
     return list(required_labels)
 
 
-def _window_allowances(window_allowances, found_mode):
+def _window_allowances(window_allowances: Any, found_mode: bool) -> dict[str, frozenset[str]]:
     """{label: names}: allowances declared for the windows with that label only, when the windows are found."""
     if not window_allowances:
         return {}
@@ -1526,7 +1561,8 @@ def _window_allowances(window_allowances, found_mode):
     return declared
 
 
-def _window_tunnel_endpoints(window_endpoints, found_mode):
+def _window_tunnel_endpoints(window_endpoints: Any,
+                             found_mode: bool) -> dict[str, frozenset[tuple[str, int, int]]]:
     """{label: frozenset((address, proto_num, port))}: per-window tunnel endpoints in found mode."""
     if not window_endpoints:
         return {}
@@ -1540,10 +1576,14 @@ def _window_tunnel_endpoints(window_endpoints, found_mode):
     return declared
 
 
-def classify_windows(raw, run, windows_expected, *, health, ready, allowances=(), tunnel_port=None,
-                     tunnel_addresses=None, tunnel_endpoints=None, window_tunnel_endpoints=None,
-                     proxy_port=SOCKS_PORT, https=None, probes=(), limit=CAPTURE_LIMIT, required_labels=(),
-                     flows=False, window_allowances=None, inbound_poll=None):
+def classify_windows(raw: bytes, run: str, windows_expected: Sequence[dict[str, Any]] | None, *,
+                     health: Any, ready: Any, allowances: Iterable[str] = (),
+                     tunnel_port: int | None = None, tunnel_addresses: Any = None,
+                     tunnel_endpoints: Any = None, window_tunnel_endpoints: Any = None,
+                     proxy_port: int = SOCKS_PORT, https: Any = None,
+                     probes: Sequence[dict[str, Any]] = (), limit: int = CAPTURE_LIMIT,
+                     required_labels: Sequence[str] = (), flows: bool = False,
+                     window_allowances: Any = None, inbound_poll: Any = None) -> dict[str, Any]:
     """Split one capture into phase windows and give every expected window its own leak verdict.
 
     `windows_expected` lists, in order, the windows the controller expects: dicts with the
@@ -1608,13 +1648,16 @@ def classify_windows(raw, run, windows_expected, *, health, ready, allowances=()
         raise ValueError('invalid-windows')
     times = _record_times(raw, limit) if flows or poll else []
     polled = _poll_ports(frame for _, frame in parsed) if poll else set()
-    windows, requests = {}, []
+    windows: dict[int, dict[str, Any]] = {}
+    requests: list[tuple[int, str, str]] = []
     outside = _window_counts(names, 1 if has_tunnel else None, poll)
     outside['outside-window'] = outside.pop('unexpected')
-    outside_frames = []
-    current, broken, next_index = None, None, 0
+    outside_frames: list[tuple[Any, ...]] = []
+    current: int | None = None
+    broken: tuple[str, int] | None = None
+    next_index = 0
 
-    def window(index, label):
+    def window(index: int, label: str) -> dict[str, Any]:
         if index not in windows:
             own = names | by_label.get(label, frozenset())
             own_endpoints = endpoints_by_label[label] if label in endpoints_by_label else endpoints
@@ -1627,13 +1670,14 @@ def classify_windows(raw, run, windows_expected, *, health, ready, allowances=()
         return windows[index]
 
     for position, item in sorted([*parsed, *unparsed], key=lambda row: row[0]):
-        if type(item) is str:
+        if isinstance(item, str):
             if current is None:
                 outside['unparsed'] += 1
             else:
                 windows[current]['categories']['unparsed'] += 1
                 windows[current]['reasons'].append('unparsed-frame:' + item)
             continue
+        assert isinstance(item, Frame)
         hit = _phase_hit(item, run)
         if hit is not None:
             direction, index, word, label = hit
@@ -1665,8 +1709,9 @@ def classify_windows(raw, run, windows_expected, *, health, ready, allowances=()
                 if fault is not None and broken is None:
                     broken = (fault, position)
             continue
-        direction = _poll_direction(item) if poll else None
-        if direction == 'request' or (direction == 'reply' and item.dport in polled
+        poll_direction = _poll_direction(item) if poll else None
+        category: str | tuple[str, str]
+        if poll_direction == 'request' or (poll_direction == 'reply' and item.dport in polled
                                       and inbound_poll['replies_from'] is not None and position < len(times)
                                       and times[position] >= inbound_poll['replies_from']):
             category = POLL_CATEGORY
@@ -1690,46 +1735,51 @@ def classify_windows(raw, run, windows_expected, *, health, ready, allowances=()
     if len(raw) + 16 + 2048 > limit:
         shared.append('capture-limit-reached')
     shared += _window_health_reasons(health, ready, requests)
+    labels_list: list[str | None]
     if found_mode:
         # A gap in the indexes leaves a window nobody can name; the sequence fault covers what follows.
-        labels = [windows[index]['labels'][0] if index in windows else None
-                  for index in range(max(windows) + 1 if windows else 0)]
-        extra = []
+        labels_list = [windows[index]['labels'][0] if index in windows else None
+                       for index in range(max(windows) + 1 if windows else 0)]
+        extra: list[int] = []
     else:
-        extra = sorted(index for index in windows if index >= len(labels))
+        assert labels is not None
+        labels_list = list(labels)
+        extra = sorted(index for index in windows if index >= len(labels_list))
     if extra:
         shared.append('window-count-mismatch')
-    results = []
-    for index, label in enumerate(labels):
-        row, reasons = windows.get(index), []
-        if row is None:
+    results: list[dict[str, Any]] = []
+    for index, win_label in enumerate(labels_list):
+        row_opt, reasons = windows.get(index), []
+        win_row: dict[str, Any]
+        if row_opt is None:
             reasons.append('window-missing')
-            row = dict(categories=_window_counts(names, 1 if has_tunnel else None, poll), unexpected=[], reasons=[])
+            win_row = dict(categories=_window_counts(names, 1 if has_tunnel else None, poll), unexpected=[], reasons=[])
         else:
-            seen = row['seen']
+            win_row = row_opt
+            seen = win_row['seen']
             if any(len(positions) != 1 for positions in seen.values()):
                 reasons.append('window-markers-missing-or-repeated')
             elif not (seen[('open', 'request')][0] < seen[('open', 'response')][0]
                       < seen[('close', 'request')][0] < seen[('close', 'response')][0]):
                 reasons.append('window-markers-out-of-order')
-            if any(seen_label != label for seen_label in row['labels']):
+            if any(seen_label != win_label for seen_label in win_row['labels']):
                 reasons.append('window-label-mismatch')
-            if broken is not None and row['last'] >= broken[1]:
+            if broken is not None and win_row['last'] >= broken[1]:
                 reasons.append(broken[0])
-        reasons += row['reasons'] + shared
-        if row['categories']['unexpected']:
+        reasons += win_row['reasons'] + shared
+        if win_row['categories']['unexpected']:
             leak, reason = 'DETECTED', 'unexpected-frames'
         elif reasons:
             leak, reason = 'UNVERIFIED', reasons[0]
         else:
             leak, reason = 'NONE', 'clean'
-        results.append(dict(index=index, label=label, expected='NONE', leak=leak, leak_reason=reason,
-                            observer_reasons=reasons, categories=row['categories'], unexpected=row['unexpected'],
-                            **({'flows': row['flows'].document() if row.get('flows') else dict(connections=[], omitted=0),
-                                'direct': row['direct'].document() if row.get('direct') else _no_direct(),
-                                'clock': _window_clock(row, times)} if flows else {})))
-    answer = dict(windows=results, outside_window=dict(categories=outside, frames=outside_frames),
-                  extra_windows=extra, observer_reasons=shared)
+        results.append(dict(index=index, label=win_label, expected='NONE', leak=leak, leak_reason=reason,
+                            observer_reasons=reasons, categories=win_row['categories'], unexpected=win_row['unexpected'],
+                            **({'flows': win_row['flows'].document() if win_row.get('flows') else dict(connections=[], omitted=0),
+                                'direct': win_row['direct'].document() if win_row.get('direct') else _no_direct(),
+                                'clock': _window_clock(win_row, times)} if flows else {})))
+    answer: dict[str, Any] = dict(windows=results, outside_window=dict(categories=outside, frames=outside_frames),
+                                  extra_windows=extra, observer_reasons=shared)
     if found_mode:
         for row in results:
             row['in_group'] = row['label'] in required
@@ -1738,8 +1788,11 @@ def classify_windows(raw, run, windows_expected, *, health, ready, allowances=()
     return answer
 
 
-def classified_frames(raw, run, *, probes=(), https=None, tunnel_port=None, tunnel_addresses=None,
-                      tunnel_endpoints=None, proxy_port=SOCKS_PORT, allowances=(), limit=CAPTURE_LIMIT):
+def classified_frames(raw: bytes, run: str, *, probes: Sequence[dict[str, Any]] = (), https: Any = None,
+                      tunnel_port: int | None = None, tunnel_addresses: Any = None,
+                      tunnel_endpoints: Any = None, proxy_port: int = SOCKS_PORT,
+                      allowances: Iterable[str] = (),
+                      limit: int = CAPTURE_LIMIT) -> tuple[list[tuple[int, float | None, Frame, int | None, str]], int, str | None, dict[int, str]]:
     """Every frame of a capture with its time, the window it fell in and the category the classifier gives it.
 
     Returns `(rows, unparsed, problem, labels)`: `labels` maps the index of each window the markers name to its label (the
@@ -1759,7 +1812,9 @@ def classified_frames(raw, run, *, probes=(), https=None, tunnel_port=None, tunn
     parsed, unparsed, problem = _parse_capture(raw, limit)
     is_probe = _probe_matcher([frame for _, frame in parsed], probes, direct_connection(https))
     times = _record_times(raw, limit)
-    rows, labels, current = [], {}, None
+    rows: list[tuple[int, float | None, Frame, int | None, str]] = []
+    labels: dict[int, str] = {}
+    current: int | None = None
     for position, frame in parsed:
         at = times[position] if position < len(times) else None
         hit = _phase_hit(frame, run)
@@ -1772,13 +1827,12 @@ def classified_frames(raw, run, *, probes=(), https=None, tunnel_port=None, tunn
             continue
         category = _category(frame, is_probe, names, tunnel_port if endpoints is None else None,
                              tunnel_addresses=addresses, tunnel_endpoints=endpoints, proxy_port=proxy_port)
-        if type(category) is tuple:
-            category = category[0] + ':' + category[1]
-        rows.append((position, at, frame, current, category))
+        cat_label = category[0] + ':' + category[1] if isinstance(category, tuple) else category
+        rows.append((position, at, frame, current, cat_label))
     return rows, len(unparsed), problem, labels
 
 
-def _window_times(health, window):
+def _window_times(health: Any, window: Sequence[dict[str, Any]]) -> list[Any] | None:
     """Capture start, marker service times and capture end, all from the lab machine's clock."""
     if type(health) is not dict:
         return None
@@ -1789,7 +1843,8 @@ def _window_times(health, window):
     return [health.get('capture_started'), rows[0].get('at'), rows[1].get('at'), health.get('capture_ended')]
 
 
-def _health_reasons(health, ready, window, marker_replies):
+def _health_reasons(health: Any, ready: Any, window: Sequence[dict[str, Any]],
+                    marker_replies: Sequence[dict[str, Any]]) -> list[str]:
     reasons = []
     if ready is not True:
         reasons.append('observer-not-ready')
@@ -1811,8 +1866,10 @@ def _health_reasons(health, ready, window, marker_replies):
     return reasons
 
 
-def leak_verdict(raw, expected, window, health, ready, marker_replies, allowances=(),
-                 tunnel_port=None, https=None, limit=CAPTURE_LIMIT):
+def leak_verdict(raw: bytes, expected: Sequence[dict[str, Any]], window: Sequence[dict[str, Any]],
+                 health: Any, ready: Any, marker_replies: Sequence[dict[str, Any]],
+                 allowances: Iterable[str] = (), tunnel_port: int | None = None, https: Any = None,
+                 limit: int = CAPTURE_LIMIT) -> dict[str, Any]:
     """DETECTED, NONE or UNVERIFIED. Only a complete, healthy and bracketed capture says NONE."""
     result = classify(raw, expected, window, allowances, tunnel_port, https, limit)
     reasons = result.pop('unverified') + _health_reasons(health, ready, window, marker_replies)

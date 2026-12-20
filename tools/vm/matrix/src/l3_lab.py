@@ -7,6 +7,9 @@ target and captures the wire to its evidence disk. The script marks every protec
 controller finds those windows in the capture and sets the observer's verdict beside the script's own results.
 """
 
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -14,6 +17,7 @@ import re
 import secrets
 import sys
 import time
+from typing import Any
 import uuid
 
 from . import lab as labmod, poller_key
@@ -46,7 +50,7 @@ ROUTE_FILE = ('route-flows.json', ROUTE_FLOWS_LIMIT)
 class Adapters:
     """Lazy execution imports; the tests replace operations, not the controller."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         from .orchestrator import Adapters as Linux
         linux, lab = Linux(), labmod.Adapters()
         self.prepare, self.execute, self.config, self.image = linux.prepare, linux.execute, linux.config, linux.image
@@ -54,17 +58,17 @@ class Adapters:
         self.host, self.pair, self.guest = lab.host, lab.pair, lab.guest
 
 
-def marker_address():
+def marker_address() -> str:
     """Where the job sends its window markers: the target of the lab, on the port of the observer."""
     return TARGETS[4] + ':' + str(PORTS['marker'])
 
 
-def capture_seconds(config):
+def capture_seconds(config: dict[str, Any]) -> int:
     """The span of the job (every phase and every planned reboot) and the room for the boots around it."""
-    return job_span(config.get('suite'), config['timeouts']['job']) + CAPTURE_SLACK
+    return job_span(config['suite'], config['timeouts']['job']) + CAPTURE_SLACK
 
 
-def saved_report(run, job, profile='l3'):
+def saved_report(run: Any, job: Any, profile: str = 'l3') -> bytes | None:
     """The bytes of the report the job collected last, exactly as the guest wrote them, else None."""
     polls = getattr(job, 'polls', 0)
     if not isinstance(polls, int) or polls < 1:
@@ -75,9 +79,9 @@ def saved_report(run, job, profile='l3'):
         return None
 
 
-def legacy_block(raw, assessment):
+def legacy_block(raw: bytes | None, assessment: dict[str, Any] | None) -> dict[str, Any]:
     """`run-l3.sh` as it reported: the bytes' SHA-256, its summary and every row, unchanged."""
-    block = dict(report_sha256=None, summary=None, cleanup=None, scenarios=[], assessment=None)
+    block: dict[str, Any] = dict(report_sha256=None, summary=None, cleanup=None, scenarios=[], assessment=None)
     if assessment is not None:
         block['assessment'] = dict(validation=assessment.get('validation'), execution=assessment.get('execution'),
                                    acceptance=assessment.get('acceptance'))
@@ -95,7 +99,7 @@ def legacy_block(raw, assessment):
     return block
 
 
-def https_fixture(log):
+def https_fixture(log: Sequence[Any]) -> dict[str, Any]:
     """The HTTPS target worked when it answered the test machine directly and answered the node's exit.
 
     The counters of an L3 run (the `counts` element of `https.json`) say who was answered, however many
@@ -108,7 +112,7 @@ def https_fixture(log):
                    if type(row) is dict and type(row.get('count')) is int and row['count'] > 0]
     else:
         entries = [(row.get('source'), 1) for row in log if type(row) is dict and 'reason' not in row]
-    sources = {}
+    sources: dict[str, int] = {}
     for source, count in entries:
         if type(source) is str:
             sources[source] = sources.get(source, 0) + count
@@ -121,13 +125,13 @@ REFUSAL_ROWS = 8
 _SERVICE = re.compile(r'[a-z0-9-]{1,16}')
 
 
-def https_refusals(log):
+def https_refusals(log: Any) -> list[dict[str, Any]]:
     """The rows in which the HTTPS target turned a connection away: service, family and the reason.
 
     A row of the log is a refusal when it has a `reason`. Only the three fields are passed on, and only
     in the shape the helper writes them, so that nothing else of the lab machine reaches the summary.
     """
-    rows = []
+    rows: list[dict[str, Any]] = []
     for row in log if type(log) is list else []:
         if type(row) is not dict or 'reason' not in row or len(rows) >= REFUSAL_ROWS:
             continue
@@ -143,15 +147,15 @@ _ENDPOINT = re.compile(r'[0-9A-Za-z.:\[\]]{1,64}')
 _COUNTERS = ('frames_out', 'frames_back', 'bytes_out', 'bytes_back')
 
 
-def _count(value):
+def _count(value: Any) -> bool:
     return type(value) is int and 0 <= value < 2**40
 
 
-def _seconds(value):
+def _seconds(value: Any) -> bool:
     return type(value) in (int, float) and 0 <= value < 2**32
 
 
-def route_flows_block(document):
+def route_flows_block(document: Any) -> dict[str, Any] | None:
     """The flows behind the node as the helper counted them, in the shape it writes and no other.
 
     The document is the lab machine's: a row that is not of that shape is left out and counted in
@@ -159,7 +163,8 @@ def route_flows_block(document):
     """
     if type(document) is not dict or type(document.get('flows')) is not list:
         return None
-    rows, rejected = [], 0
+    rows: list[dict[str, Any]] = []
+    rejected = 0
     for row in document['flows']:
         try:
             ok = (type(row) is dict and row['proto'] in ('tcp', 'udp')
@@ -184,12 +189,13 @@ def route_flows_block(document):
                 dropped=dropped if _count(dropped) else None)
 
 
-def fixtures_block(health, logs):
+def fixtures_block(health: Any, logs: Mapping[str, Any]) -> dict[str, Any]:
     """What the lab's fixtures were seen to do: from the observer's own files, never from the guest."""
-    def rows(name):
+    def rows(name: str) -> list[Any]:
         value = logs.get(name)
         return value if type(value) is list else []
-    node = health.get('node') if type(health) is dict and type(health.get('node')) is dict else {}
+    raw_node = health.get('node') if isinstance(health, dict) else None
+    node: dict[str, Any] = raw_node if isinstance(raw_node, dict) else {}
     dns = [row for row in rows('dns.json') if type(row) is dict]
     return dict(node=dict(alive_at_finish=node.get('alive_at_finish') is True,
                           exit_code=node.get('exit_code') if type(node.get('exit_code')) is int else None),
@@ -200,7 +206,9 @@ def fixtures_block(health, logs):
                          requests=sum(row.get('transport') == 'doh' for row in dns)))
 
 
-def lab_block(lab_id, evidence_disk, verdict, fixtures, hashes, refusals=(), route_flows=False, poller=None):
+def lab_block(lab_id: str | None, evidence_disk: dict[str, Any], verdict: dict[str, Any] | None,
+              fixtures: dict[str, Any], hashes: Mapping[str, str], refusals: Sequence[dict[str, Any]] = (),
+              route_flows: Any = False, poller: dict[str, Any] | None = None) -> dict[str, Any]:
     """The observer's side: the fixtures, the evidence disk and every window the markers named.
 
     `https_refusals` are the connections the HTTPS target turned away, and each window has its `flows`:
@@ -221,7 +229,7 @@ def lab_block(lab_id, evidence_disk, verdict, fixtures, hashes, refusals=(), rou
     return block
 
 
-def run_linux_l3_lab(config, **options):
+def run_linux_l3_lab(config: dict[str, Any], **options: Any) -> dict[str, Any]:
     """One L3 run in the lab. A diagnostic run asks the engine to name destinations and is never a qualification.
 
     A run with `control` is the positive control of the observer, not a qualification: the script stops the
@@ -230,23 +238,24 @@ def run_linux_l3_lab(config, **options):
     return run_linux_lab(config, suite='linux-l3', **options)
 
 
-def run_linux_proxy_lab(config, **options):
+def run_linux_proxy_lab(config: dict[str, Any], **options: Any) -> dict[str, Any]:
     """One Linux Proxy run in the lab (stage 8a), with the same steps and the tables of `proxy_tables`."""
     return run_linux_lab(config, suite='linux-proxy', **options)
 
 
-def run_linux_l5_lab(config, **options):
+def run_linux_l5_lab(config: dict[str, Any], **options: Any) -> dict[str, Any]:
     """One Linux L5 run in the lab (stage 8b), with the same steps and the tables of `l5_tables`."""
     return run_linux_lab(config, suite='linux-l5', **options)
 
 
-def run_linux_l4_lab(config, **options):
+def run_linux_l4_lab(config: dict[str, Any], **options: Any) -> dict[str, Any]:
     """One Linux L4 run in the lab (stage 8d): one window, the SSH poller and three boots of the test machine."""
     return run_linux_lab(config, suite='linux-l4', **options)
 
 
-def run_linux_lab(config, *, suite, diagnostic=False, control=None, adapters=None, clock=time.monotonic,
-                  sleep=time.sleep, progress=None):
+def run_linux_lab(config: dict[str, Any], *, suite: str, diagnostic: bool = False, control: str | None = None,
+                  adapters: Any = None, clock: Callable[[], float] = time.monotonic,
+                  sleep: Callable[[float], Any] = time.sleep, progress: Callable[[str], Any] | None = None) -> dict[str, Any]:
     """One run of a suite of the real service in the lab; see `run_linux_l3_lab`."""
     if suite not in LAB_SUITES or config.get('suite') != suite or lab_of(config) is None:
         raise ValueError('configuration is not for the lab')
@@ -262,24 +271,31 @@ def run_linux_lab(config, *, suite, diagnostic=False, control=None, adapters=Non
     private_key, public_key = poller_key.new_pair() if tables.INBOUND_POLL else (None, None)
     progress = progress or (lambda stage: print(stage, file=sys.stderr, flush=True))
     l3, lab_config = config['l3'], config['lab']
-    result = dict(schema=SCHEMAS[suite], suite=suite, mode='lab', identities={}, configuration=config, stages=[],
-                  evidence=[], legacy=None, lab=None, crosscheck=[], out_of_scope=[], delivery=None,
-                  execution=None, completion=dict.fromkeys(ROLES, False), completed=False,
-                  manual_recovery_required=False, errors=[], security_invariants='UNVERIFIED',
-                  release_gate=False, exit_code=2)
+    result: dict[str, Any] = dict(schema=SCHEMAS[suite], suite=suite, mode='lab', identities={}, configuration=config, stages=[],
+                                  evidence=[], legacy=None, lab=None, crosscheck=[], out_of_scope=[], delivery=None,
+                                  execution=None, completion=dict.fromkeys(ROLES, False), completed=False,
+                                  manual_recovery_required=False, errors=[], security_invariants='UNVERIFIED',
+                                  release_gate=False, exit_code=2)
     if diagnostic:
         result['diagnostic'] = True
     if control is not None:
         result['control'] = control
-    lease = pair = job = attempt = lab_id = None
-    runs, vms, closed, states = {}, {}, set(), {}
+    lease: StandLease | None = None
+    pair: Any = None
+    job: Any = None
+    attempt: Any = None
+    lab_id: str | None = None
+    runs: dict[str, Any] = {}
+    vms: dict[str, Any] = {}
+    closed: set[str] = set()
+    states: dict[str, Any] = {}
     stage = 'preflight'
     interrupted = False
     # What the finally block summarizes: kept as it arrives, so that a late failure loses nothing.
-    seen = dict(raw_report=None, logs={}, hashes={}, health=None, verdict=None, evidence_disk=dict(
+    seen: dict[str, Any] = dict(raw_report=None, logs={}, hashes={}, health=None, verdict=None, evidence_disk=dict(
         verified=False, reason='not-read', pcap_bytes=0, pcap_sha256=None), secrets=[private_key], suite=suite)
 
-    def step(name, operation):
+    def step(name: str, operation: Callable[[], Any]) -> Any:
         nonlocal stage
         stage = name
         progress(name)
@@ -297,8 +313,8 @@ def run_linux_lab(config, *, suite, diagnostic=False, control=None, adapters=Non
         mark_step(current, name, 'done')
         return value
 
-    def bounded_executor(deadline):
-        def execute(argv, *, timeout, output_limit):
+    def bounded_executor(deadline: float) -> Callable[..., Any]:
+        def execute(argv: Sequence[str], *, timeout: int | float, output_limit: int) -> Any:
             remaining = deadline - clock()
             if remaining <= 0:
                 raise TimeoutError('preparation deadline')
@@ -308,7 +324,7 @@ def run_linux_lab(config, *, suite, diagnostic=False, control=None, adapters=Non
             return value
         return execute
 
-    def close_machine(role, hard):
+    def close_machine(role: str, hard: bool) -> None:
         if role in vms and role not in closed:
             closed.add(role)
             vms[role].close(hard=hard)
@@ -377,7 +393,7 @@ def run_linux_lab(config, *, suite, diagnostic=False, control=None, adapters=Non
                        **({'route_flows': True} if diagnostic else {}),
                        **({'poller': dict(private_key=private_key)} if private_key else {}))
 
-        def lab_call(operation):
+        def lab_call(operation: str) -> tuple[Any, Any]:
             # A new facade each time: the capture's own deadline, not the facade's, bounds the run.
             guest = adapters.guest(vms['lab'], 'lab', lab_id, clock=clock, sleep=sleep)
             return guest, guest.call(operation, expected, (), tunnel=tunnel, options=options)
@@ -399,7 +415,7 @@ def run_linux_lab(config, *, suite, diagnostic=False, control=None, adapters=Non
         step('wire-close', pair.close)
         identities.update(boot_id=vm.last_boot_id, vm_uuid=vm.vm_uuid)
 
-        def recovery():
+        def recovery() -> Any:
             return vm.recover_guest()
 
         attempt = step('import-create', lambda: adapters.importer(vm, enabled=True,
@@ -496,7 +512,7 @@ def run_linux_lab(config, *, suite, diagnostic=False, control=None, adapters=Non
     return result
 
 
-def read_disk(lab_run, lab_id, seen):
+def read_disk(lab_run: Any, lab_id: str, seen: dict[str, Any]) -> None:
     """The capture from the lab's evidence image, checked in full before a byte of it is used."""
     disk = seen['evidence_disk']
     try:
@@ -513,7 +529,7 @@ def read_disk(lab_run, lab_id, seen):
     disk.update(verified=True, reason=None, pcap_bytes=len(raw), pcap_sha256=seen['hashes']['capture.pcap'])
 
 
-def judge(lab_id, config, seen, suite='linux-l3'):
+def judge(lab_id: str, config: dict[str, Any], seen: dict[str, Any], suite: str = 'linux-l3') -> None:
     """Split the capture into the windows its markers name; the labels of the group must each have one."""
     tables = tables_for(suite)
     seen['health'] = json.loads(seen['logs']['health.json'])
@@ -537,8 +553,10 @@ def judge(lab_id, config, seen, suite='linux-l3'):
 LAN_ON = re.compile(r'(?:^|; )lan-on-ms=([0-9]{13})(?:;|$)')
 
 
-def lan_on_seconds(raw, slack):
+def lan_on_seconds(raw: bytes | str | None, slack: int | float) -> float | None:
     """When the test machine's local network went on, as seconds on the clock of the machines less `slack`, or None."""
+    if raw is None:
+        return None
     try:
         actions = json.loads(raw)['cleanup']['actions']
     except (TypeError, ValueError, KeyError):
@@ -547,7 +565,7 @@ def lan_on_seconds(raw, slack):
     return int(match[1]) / 1000 - slack if match else None
 
 
-def poller_block(rows):
+def poller_block(rows: Any) -> dict[str, Any]:
     """What the poller's log says, counted: its attempts by result and when the first login was accepted."""
     rows = [row for row in rows if type(row) is dict] if type(rows) is list else []
     results = [row.get('result') for row in rows]
@@ -558,12 +576,14 @@ def poller_block(rows):
                 last_attempt_at=rows[-1].get('at') if rows else None)
 
 
-def finish(result, lease, pair, runs, vms, closed, job, attempt, seen, interrupted, lab_id, states=None):
+def finish(result: dict[str, Any], lease: StandLease | None, pair: Any, runs: dict[str, Any],
+           vms: dict[str, Any], closed: set[str], job: Any, attempt: Any, seen: dict[str, Any],
+           interrupted: bool, lab_id: str | None, states: Mapping[str, Any] | None = None) -> None:
     """Close what is still open, then write the summary into both runs; never raises."""
     if job is not None:
         result['execution'] = job.snapshot()
         if seen['raw_report'] is None:
-            seen['raw_report'] = saved_report(runs['test'], job, PROFILES.get(result.get('suite'), 'l3'))
+            seen['raw_report'] = saved_report(runs['test'], job, PROFILES.get(str(result.get('suite')), 'l3'))
     if attempt is not None:
         result['delivery'] = dict(state=attempt.state, receipt_verified=attempt.receipt_verified)
     for role in ROLES:
@@ -657,7 +677,7 @@ def finish(result, lease, pair, runs, vms, closed, job, attempt, seen, interrupt
             result['exit_code'] = 130 if interrupted else 2
 
 
-def _json_or_none(raw):
+def _json_or_none(raw: bytes | str) -> Any:
     try:
         return json.loads(raw)
     except (ValueError, TypeError):

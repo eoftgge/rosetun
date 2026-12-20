@@ -11,7 +11,11 @@ The frames outside the window are in `outside` (before the first marker), `betwe
 rest) and `after`, and `accounting` counts every frame of the capture once.
 """
 
+from __future__ import annotations
+
+from collections.abc import Sequence
 from datetime import datetime, timezone
+from typing import Any
 
 from . import lab_protocol as wire
 
@@ -22,7 +26,7 @@ REST_LABEL = 'rest'
 OUTSIDE_LIMIT = 200
 
 
-def _sender(frame):
+def _sender(frame: wire.Frame) -> str:
     if frame.src_mac == wire.MACS['test']:
         return 'test'
     if frame.src_mac == wire.MACS['lab']:
@@ -30,7 +34,7 @@ def _sender(frame):
     return 'other'
 
 
-def _kind(frame):
+def _kind(frame: wire.Frame) -> tuple[str, str | None, str | int | None]:
     """(protocol, peer, port or message) of a frame, from its headers only.
 
     The peer is the other end of the guest's flow: where a frame of the guest goes, and where a frame to the guest came
@@ -43,6 +47,7 @@ def _kind(frame):
         return 'ip-fragment', frame.dst, None
     if frame.family is None:
         return 'ethertype-0x%04x' % frame.ethertype, frame.dst_mac, None
+    assert frame.proto is not None
     name = wire.PROTOCOL_NAMES.get(frame.proto, 'ip-%s' % frame.proto)
     if frame.proto in (6, 17):
         return (name, frame.dst, frame.dport) if _sender(frame) != 'lab' else (name, frame.src, frame.sport)
@@ -51,12 +56,12 @@ def _kind(frame):
     return name, frame.dst, None
 
 
-def _guest_port(frame):
+def _guest_port(frame: wire.Frame) -> int | None:
     """The port the guest uses in a frame of a TCP or UDP flow, whichever way it goes."""
     return frame.dport if _sender(frame) == 'lab' else frame.sport
 
 
-def _server_name(payload):
+def _server_name(payload: bytes) -> str | None:
     """The server name a TLS ClientHello asks for (the SNI extension), or None; only headers of the hello are read."""
     try:
         if len(payload) < 48 or payload[0] != 0x16 or payload[5] != 1:
@@ -80,7 +85,7 @@ def _server_name(payload):
     return None
 
 
-def _asked(frame):
+def _asked(frame: wire.Frame) -> tuple[str, str] | None:
     """What a frame of the guest asks for by name: a DNS question to port 53 over UDP or the SNI of a TLS hello."""
     if frame.sport is None or _sender(frame) != 'test':
         return None
@@ -91,18 +96,19 @@ def _asked(frame):
             return None
         return 'dns_questions', '%s %s' % (name[:96], wire.DNS_TYPES.get(qtype, qtype))
     if frame.proto == 6 and frame.dport == 443 and frame.payload:
-        name = _server_name(frame.payload)
-        return None if name is None else ('tls_server_names', name)
+        sni = _server_name(frame.payload)
+        return None if sni is None else ('tls_server_names', sni)
     return None
 
 
-def _utc(seconds):
+def _utc(seconds: float | None) -> str | None:
     return None if seconds is None else datetime.fromtimestamp(seconds, timezone.utc).isoformat(timespec='milliseconds')
 
 
-def _groups(rows, origin):
+def _groups(rows: Sequence[tuple[int, float | None, wire.Frame, int | None, str]],
+            origin: float | None) -> list[dict[str, Any]]:
     """The frames grouped by sender, kind and category, in the order their first frame came."""
-    table = {}
+    table: dict[tuple[Any, ...], dict[str, Any]] = {}
     for _, at, frame, _, category in rows:
         protocol, peer, port = _kind(frame)
         key = (_sender(frame), protocol, peer, port, category)
@@ -138,7 +144,8 @@ def _groups(rows, origin):
     return result
 
 
-def report(raw, lab_id, *, probes=(), https=None, label=REST_LABEL, limit=wire.CAPTURE_LIMIT):
+def report(raw: bytes, lab_id: str, *, probes: Sequence[dict[str, Any]] = (), https: Any = None,
+           label: str = REST_LABEL, limit: int = wire.CAPTURE_LIMIT) -> dict[str, Any]:
     """The report of the window labelled `label`, and of what came before the first window, from the lab's capture."""
     try:
         rows, unparsed, problem, labels = wire.classified_frames(raw, lab_id, probes=probes, https=https, limit=limit)
@@ -146,18 +153,19 @@ def report(raw, lab_id, *, probes=(), https=None, label=REST_LABEL, limit=wire.C
         return dict(schema=SCHEMA, noise='UNVERIFIED', reason='classification-failed:' + str(error)[:48], window=None,
                     groups=[], unexpected=[], other=[], outside=None, between=None, after=None,
                     accounting=None, frames=None)
-    marks = {}
+    marks: dict[int | None, list[float | None]] = {}
     for position, at, frame, index, category in rows:
         if category == 'marker':
             marks.setdefault(index, []).append(at)
     found = [index for index, name in sorted(labels.items()) if name == label]
-    base = dict(schema=SCHEMA, unparsed_frames=unparsed, capture_problem=problem)
+    base: dict[str, Any] = dict(schema=SCHEMA, unparsed_frames=unparsed, capture_problem=problem)
     if len(found) != 1 or any(at is None for at in marks.get(found[0], [None])):
         return dict(base, noise='UNVERIFIED', reason='window-missing' if not found else 'window-repeated-or-untimed',
                     window=None, groups=[], unexpected=[], other=[], outside=None, between=None, after=None,
                     accounting=None, frames=None)
     index = found[0]
-    opened, closed = min(marks[index]), max(marks[index])
+    timed_marks = [at for at in marks[index] if at is not None]
+    opened, closed = min(timed_marks), max(timed_marks)
     inside = [row for row in rows if row[3] == index and row[4] != 'marker']
     first_marker = min(row[0] for row in rows if row[4] == 'marker')
     closing = max(row[0] for row in rows if row[4] == 'marker' and row[3] == index)
@@ -176,11 +184,11 @@ def report(raw, lab_id, *, probes=(), https=None, label=REST_LABEL, limit=wire.C
                       capture_records=len(rows) + unparsed)
     accounting['complete'] = accounting['sum'] == accounting['parsed']
     groups = _groups(inside, opened)
-    counts = {}
+    counts: dict[str, int] = {}
     for row in inside:
         counts[row[4]] = counts.get(row[4], 0) + 1
     start = next((row[1] for row in rows if row[1] is not None), None)
-    def section(selected):
+    def section(selected: Sequence[tuple[int, float | None, wire.Frame, int | None, str]]) -> dict[str, Any]:
         listed = _groups(selected, start)
         return dict(frames=len(selected), seconds_from='capture-start', groups=listed[:OUTSIDE_LIMIT],
                     groups_omitted=max(0, len(listed) - OUTSIDE_LIMIT))
@@ -196,7 +204,7 @@ def report(raw, lab_id, *, probes=(), https=None, label=REST_LABEL, limit=wire.C
                 outside=section(before), between=section(between), after=section(after), accounting=accounting)
 
 
-def table(document):
+def table(document: dict[str, Any]) -> list[str]:
     """The groups of a report as short lines of text, for a summary: sender, protocol, peer, port, frames, class, times.
 
     A group that asked for names (DNS questions, TLS server names) is followed by an indented line with them.

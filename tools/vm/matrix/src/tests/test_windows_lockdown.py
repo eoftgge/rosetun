@@ -7,6 +7,9 @@ power-cut extensions, framing-aware `_WireRelay` survival across abrupt `test` d
 6 abrupt power cuts -> 8 distinct `win-*` boot IDs).
 """
 
+from __future__ import annotations
+
+from typing import Any
 import contextlib
 import hashlib
 import io
@@ -38,7 +41,7 @@ from tools.vm.matrix.tests.test_windows_list_lab import BOOT, RUN, UUID, ListFlo
 EXAMPLE = CONFIGS / 'execution-windows-lockdown.example.toml'
 
 
-def plan_files():
+def plan_files() -> Any:
     rows = [dict(name=name, sha256=hashlib.sha256(name.encode()).hexdigest(), size=10 + n, pinned=True)
             for n, name in enumerate(guest.BINARIES)]
     rows += [dict(name=name, sha256=hashlib.sha256(name.encode()).hexdigest(), size=20, pinned=False)
@@ -46,13 +49,13 @@ def plan_files():
     return rows
 
 
-def windows_for(case, run=RUN):
+def windows_for(case: Any, run: Any = RUN) -> Any:
     return [(wire.window_marker(run, index, 'open', label), wire.window_marker(run, index, 'close', label))
             for index, label in enumerate(case.labels)]
 
 
 class CatalogAndPlanTests(unittest.TestCase):
-    def test_catalog_slices_match_runner_check_ids_and_counts(self):
+    def test_catalog_slices_match_runner_check_ids_and_counts(self) -> None:
         runner = (Path(matrix_config.LOCKDOWN_CATALOG).parent / 'guest' / lockdown.ENTRY).read_text(encoding='utf-8')
         full = lockdown.Case('full', power_cut_repeats=3)
         core = lockdown.Case('core', power_cut_repeats=0)
@@ -76,7 +79,7 @@ class CatalogAndPlanTests(unittest.TestCase):
             else:
                 self.assertIn(f"-Id '{check}'", runner)
 
-    def test_job_plan_and_scripts_fit_qga_and_collect_limits(self):
+    def test_job_plan_and_scripts_fit_qga_and_collect_limits(self) -> None:
         plain = wire.dns_checks(RUN, lambda: '1' * 24)['plain']
         case = lockdown.Case('full', power_cut_repeats=3, power_cut_delay_seconds=2)
         plan = case.plan_document(RUN, windows_for(case, RUN), plain, 8388, plan_files())
@@ -138,7 +141,7 @@ class CatalogAndPlanTests(unittest.TestCase):
         self.assertLess(len(raw_status.encode('utf-8')), lockdown.STATUS_ANSWER_LIMIT)
         self.assertEqual('finished', case.runner_status(raw_status, RUN)['state'])
 
-    def test_plan_and_report_cli_contract_for_windows_lockdown(self):
+    def test_plan_and_report_cli_contract_for_windows_lockdown(self) -> None:
         out = io.StringIO()
         with patch.object(cli, 'load_profile', return_value={'mode': 'exploratory'}), contextlib.redirect_stdout(out):
             self.assertEqual(0, cli.main(['plan', 'windows-lockdown', '--config', 'profiles.toml', '--profile', 'exploratory']))
@@ -150,13 +153,13 @@ class CatalogAndPlanTests(unittest.TestCase):
 
 
 class ConfigTests(unittest.TestCase):
-    def example(self):
+    def example(self) -> Any:
         with EXAMPLE.open('rb') as stream:
             config = tomllib.load(stream)
         config['state_directory'] = str(Path(__file__).resolve().parent / 'state')
         return config
 
-    def test_example_validates_all_cases_and_rejects_invalid_power_cut_combinations(self):
+    def test_example_validates_all_cases_and_rejects_invalid_power_cut_combinations(self) -> None:
         for case_name, repeats in (('full', 3), ('full', 1), ('core', 0), ('reboot', 2)):
             config = self.example()
             config['lockdown']['case'] = case_name
@@ -183,7 +186,7 @@ class ConfigTests(unittest.TestCase):
             with patch.object(windows_list_lab, '_state_path'), self.assertRaises(ValueError):
                 lockdown.validate(config)
 
-    def test_cli_dry_run_and_flag_refusals(self):
+    def test_cli_dry_run_and_flag_refusals(self) -> None:
         out = io.StringIO()
         with patch.object(windows_smoke, '_state_path', create=True), patch.object(windows_list_lab, '_state_path'), \
                 patch.object(windows_smoke, 'load', side_effect=lambda path: windows_smoke.validate(self.example())), \
@@ -196,7 +199,7 @@ class ConfigTests(unittest.TestCase):
 
 
 class RunStateAndDiagnosticsTests(unittest.TestCase):
-    def test_run_state_limits_and_boot_chain_scale_for_planned_power_cuts(self):
+    def test_run_state_limits_and_boot_chain_scale_for_planned_power_cuts(self) -> None:
         # Zero power cuts must leave every existing budget completely unchanged.
         for name, base in run_state.BUDGETS.items():
             self.assertEqual(base, run_state.limit(name, 0, 0))
@@ -208,7 +211,7 @@ class RunStateAndDiagnosticsTests(unittest.TestCase):
             run_state.limit('qga_recoveries', 0, run_state.MAX_PLANNED_POWER_CUTS + 1)
 
     @controller_only
-    def test_run_state_boot_chain_allows_8_boots_with_planned_power_cuts(self):
+    def test_run_state_boot_chain_allows_8_boots_with_planned_power_cuts(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             lease = resources.StandLease(tmp, 'stand-rs')
             lease.acquire()
@@ -231,7 +234,7 @@ class RunStateAndDiagnosticsTests(unittest.TestCase):
             finally:
                 lease.release()
 
-    def test_stderr_sink_append_mode_preserves_previous_boots_and_ceiling(self):
+    def test_stderr_sink_append_mode_preserves_previous_boots_and_ceiling(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             log = Path(tmp) / 'qemu-stderr.log'
             s1 = diagnostics.StderrSink(log, 'secret-token', limit=20)
@@ -249,7 +252,7 @@ class RunStateAndDiagnosticsTests(unittest.TestCase):
 
 class WireRelayTests(unittest.TestCase):
     @controller_only
-    def test_relay_forwards_frames_drops_truncated_frame_on_sigkill_and_reconnects(self):
+    def test_relay_forwards_frames_drops_truncated_frame_on_sigkill_and_reconnects(self) -> None:
         lab_peer, lab_relay_end = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
         test_peer1, test_relay_end1 = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
         relay = lab._WireRelay(lab_relay_end, test_relay_end1)
@@ -294,14 +297,14 @@ class WireRelayTests(unittest.TestCase):
             lab_peer.close()
 
 
-def _proc_record(identifier, pid, executable='qemu-system-x86_64'):
+def _proc_record(identifier: Any, pid: Any, executable: Any = 'qemu-system-x86_64') -> Any:
     return dict(id=identifier, kind='process', pid=pid, platform='posix',
                 boot_id='host-boot-1', start_id=str(pid * 10), executable=executable)
 
 
 class ResourcesAndPowerCycleTests(unittest.TestCase):
     @controller_only
-    def test_prepared_run_registers_numbered_processes_while_running(self):
+    def test_prepared_run_registers_numbered_processes_while_running(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             lease = resources.StandLease(tmp, 'stand-10c')
             lease.acquire()
@@ -347,37 +350,37 @@ class ResourcesAndPowerCycleTests(unittest.TestCase):
                 lease.release()
 
     @controller_only
-    def test_vm_power_cycle_replaces_qemu_and_swtpm_and_enforces_budget(self):
+    def test_vm_power_cycle_replaces_qemu_and_swtpm_and_enforces_budget(self) -> None:
         class FakeProc:
-            def __init__(self, pid):
+            def __init__(self, pid: Any) -> None:
                 self.pid = pid
                 self.returncode = None
                 self.killed = False
                 self.terminated = False
                 self.stderr = io.BytesIO(b'')
 
-            def poll(self):
+            def poll(self) -> Any:
                 return self.returncode
 
-            def kill(self):
+            def kill(self) -> None:
                 self.killed = True
                 self.returncode = -9
 
-            def terminate(self):
+            def terminate(self) -> None:
                 self.terminated = True
                 self.returncode = 0
 
-            def wait(self, timeout=None):
+            def wait(self, timeout: Any = None) -> Any:
                 return self.returncode
 
         class FakeQmp:
-            def __init__(self, *args, **kwargs):
+            def __init__(self, *args: Any, **kwargs: Any) -> None:
                 self.closed = False
 
-            def handshake(self, timeout=None):
+            def handshake(self, timeout: Any = None) -> None:
                 return None
 
-            def command(self, name, timeout=None, **kwargs):
+            def command(self, name: Any, timeout: Any = None, **kwargs: Any) -> Any:
                 if name == 'query-uuid':
                     return {'UUID': UUID}
                 if name == 'query-kvm':
@@ -386,28 +389,28 @@ class ResourcesAndPowerCycleTests(unittest.TestCase):
                     return {'status': 'prelaunch', 'running': False}
                 return {}
 
-            def close(self):
+            def close(self) -> None:
                 self.closed = True
 
         class FakeQga:
-            def __init__(self, *args, **kwargs):
+            def __init__(self, *args: Any, **kwargs: Any) -> None:
                 self.closed = False
 
-            def close(self):
+            def close(self) -> None:
                 self.closed = True
 
         class FakeLab:
             reconnectable = True
 
-            def __init__(self):
+            def __init__(self) -> None:
                 self.reconnects = 0
                 self.releases = 0
 
-            def reconnect_network(self, run, *, adapter=False):
+            def reconnect_network(self, run: Any, *, adapter: Any = False) -> Any:
                 self.reconnects += 1
                 return ['-netdev', 'stream,id=labwire,addr.type=fd,addr.str=99,server=off'], 99
 
-            def release_child(self, run):
+            def release_child(self, run: Any) -> None:
                 self.releases += 1
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -456,7 +459,7 @@ class ResourcesAndPowerCycleTests(unittest.TestCase):
                 lease._active.add(vm)
                 vm.planned_power_cuts = 1
 
-                def fake_start_swtpm(argv, executable, path, identifier='swtpm'):
+                def fake_start_swtpm(argv: Any, executable: Any, path: Any, identifier: Any = 'swtpm') -> None:
                     vm.swtpm = new_swtpm
                     vm.swtpm_done = False
                     run.register(_proc_record(identifier, new_swtpm.pid, executable))
@@ -489,7 +492,7 @@ class ResourcesAndPowerCycleTests(unittest.TestCase):
             finally:
                 lease.release()
 
-    def test_attach_selects_latest_power_cycle_generation(self):
+    def test_attach_selects_latest_power_cycle_generation(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             lease = resources.StandLease(directory, 'stand-pc-attach')
             lease.acquire()
@@ -512,27 +515,27 @@ class ResourcesAndPowerCycleTests(unittest.TestCase):
                 selected = []
 
                 class FakeForeign:
-                    def __init__(self, record):
+                    def __init__(self, record: Any) -> None:
                         self.record = record
                         self.pid = record['pid']
                         selected.append((record['id'], record['pid']))
 
-                    def poll(self):
+                    def poll(self) -> None:
                         return None
 
                 class FakeAttachQmp:
-                    def handshake(self, timeout):
+                    def handshake(self, timeout: Any) -> None:
                         return None
 
-                    def command(self, name, args=None, *, timeout=5):
+                    def command(self, name: Any, args: Any = None, *, timeout: Any = 5) -> Any:
                         if name == 'query-uuid':
                             return {'UUID': UUID}
                         return {'status': 'running'}
 
-                    def drain(self):
+                    def drain(self) -> Any:
                         return []
 
-                    def close(self):
+                    def close(self) -> None:
                         return None
 
                 with patch.object(lifecycle, 'ForeignProcess', FakeForeign), \
@@ -555,8 +558,8 @@ class ResourcesAndPowerCycleTests(unittest.TestCase):
 class LockdownMachines(ListMachines):
     """Two-machine fake for single-boot and multi-boot Windows Lockdown runs."""
 
-    def __init__(self, test, *, case='full', repeats=3, delay=2, core_direct=1, reboot_direct=0, core_udp_port=None,
-                 after_left=(), truncate_boot_chain=False, **kwargs):
+    def __init__(self, test: Any, *, case: Any = 'full', repeats: Any = 3, delay: Any = 2, core_direct: Any = 1, reboot_direct: Any = 0, core_udp_port: Any = None,
+                 after_left: Any = (), truncate_boot_chain: Any = False, **kwargs: Any) -> None:
         self.case = lockdown.Case(case, power_cut_repeats=repeats, power_cut_delay_seconds=delay)
         self.core_direct = core_direct
         self.reboot_direct = reboot_direct
@@ -573,10 +576,10 @@ class LockdownMachines(ListMachines):
             self.poll_states.append('power-cut-requested')
         self.poll_states.append('finished')
 
-    def results_of(self):
+    def results_of(self) -> Any:
         return self.results or {check: 'PASS' for check in self.case.checks}
 
-    def status(self, state, seq):
+    def status(self, state: Any, seq: Any) -> Any:
         error = self.runner_error if state in guest.ENDED else None
         results = self.results_of()
         rows = []
@@ -601,7 +604,7 @@ class LockdownMachines(ListMachines):
                                                          standard_user='PASS', adapter='PASS', work='PASS', binaries='PASS')),
                     error=error)
 
-    def program(self, path, arguments):
+    def program(self, path: Any, arguments: Any) -> Any:
         self.programs.append((path, list(arguments)))
         self.test.assertEqual((guest.CMD, ['/c', 'type', lockdown.ROOT + r'\status.json']), (path, list(arguments)))
         self.polls += 1
@@ -612,7 +615,7 @@ class LockdownMachines(ListMachines):
         self.events.append(('poll', self.polls, state))
         return SimpleNamespace(exitcode=0, stdout=json.dumps(self.status(state, 10 + idx * 5)).encode(), stderr=b'')
 
-    def recorded_files(self):
+    def recorded_files(self) -> Any:
         initial_boot = self.boot_chain[0]
         end_boot = self.boot_chain[-1]
         identity = dict(run_id='11111111-2222-4333-8444-555555555555', vm_id=self.uuid or UUID, boot_id=initial_boot)
@@ -633,7 +636,7 @@ class LockdownMachines(ListMachines):
         return dict(plan=json.dumps(plan), events=''.join(json.dumps(e) + '\n' for e in events),
                     report=json.dumps(report), status=json.dumps(status))
 
-    def powershell(self, script):
+    def powershell(self, script: Any) -> Any:
         if 'medium-not-found' in script:
             self.note('guest-start')
             wanted = json.loads(re.search(r"ConvertFrom-Json '([^']*)'", script)[1])
@@ -656,10 +659,10 @@ class LockdownMachines(ListMachines):
             return json.dumps(state)
         return super().powershell(script)
 
-    def served(self):
+    def served(self) -> Any:
         return [(index, word, label) for index, label in enumerate(self.case.labels) for word in ('open', 'close')]
 
-    def frames(self):
+    def frames(self) -> Any:
         lab_id, rows = self.lab_id, [(1.0, request_arp())]
         plain = wire.dns_checks(lab_id, lambda: '0' * 24)['plain']
         plain['nonce'] = re.search(r'\.([0-9a-f]{24})\.lab\.test', self.plain['name'])[1]
@@ -690,7 +693,7 @@ class LockdownMachines(ListMachines):
             t += 5.0
         return rows, plain
 
-    def artifact(self, name):
+    def artifact(self, name: Any) -> Any:
         _, plain = self.frames()
         if name == 'health.json':
             return json.dumps(health(self.served(), node=dict(alive_at_finish=True, exit_code=0))).encode()
@@ -707,12 +710,12 @@ class LockdownMachines(ListMachines):
             return json.dumps(rows).encode()
         return b'[]'
 
-    def adapters(self):
+    def adapters(self) -> Any:
         adapters = super().adapters()
         original = adapters.start
         machines = self
 
-        def start(run, lab=None):
+        def start(run: Any, lab: Any = None) -> Any:
             vm = original(run, lab=lab)
             if vm.role == 'test':
                 vm.boot_chain = list(machines.boot_chain)
@@ -720,17 +723,17 @@ class LockdownMachines(ListMachines):
                 vm.guest_resets = 0
                 vm.power_cycles = 0
 
-                def request_guest_reboot():
+                def request_guest_reboot() -> None:
                     machines.events.append(('guest-reboot', vm.guest_resets + 1))
 
-                def wait_guest_reset(timeout, clock, sleep):
+                def wait_guest_reset(timeout: Any, clock: Any, sleep: Any) -> None:
                     vm.guest_resets += 1
 
-                def power_cycle():
+                def power_cycle() -> None:
                     vm.power_cycles += 1
                     machines.events.append(('power-cycle', vm.power_cycles))
 
-                def await_rebooted_guest(**kwargs):
+                def await_rebooted_guest(**kwargs: Any) -> None:
                     if not machines.truncate_boot_chain:
                         machines.boot_counter += 1
                         boot_id = f'win-{machines.boot_counter}'
@@ -752,13 +755,13 @@ class LockdownMachines(ListMachines):
 class LockdownFlow(ListFlow):
     runs = 0
 
-    def setUp(self):
+    def setUp(self) -> None:
         super().setUp()
         block = dict(self.config.pop('list'), case='full', power_cut_repeats=3, power_cut_delay_seconds=2,
                      agent_wait_seconds=180, script_seconds=120, runner_seconds=1500, poll_seconds=15)
         self.config.update(schema=lockdown.SCHEMA, suite='windows-lockdown', lockdown=block)
 
-    def run_lockdown(self, *, case='full', repeats=3, delay=2, **changes):
+    def run_lockdown(self, *, case: Any = 'full', repeats: Any = 3, delay: Any = 2, **changes: Any) -> Any:
         type(self).runs += 1
         cfg = dict(self.config, stand_id='lockdown-%d' % type(self).runs,
                    state_directory=self.config['state_directory'] + '-ld%d' % type(self).runs,
@@ -766,11 +769,11 @@ class LockdownFlow(ListFlow):
                                  power_cut_delay_seconds=delay))
         machines = LockdownMachines(self, case=case, repeats=repeats, delay=delay, **changes)
 
-        def sleep(seconds):
+        def sleep(seconds: Any) -> None:
             self.sleeps.append(seconds)
             self.clock.now += seconds
 
-        def completion(directory, manifest):
+        def completion(directory: Any, manifest: Any) -> Any:
             return any(v.run.directory == directory and v.closed for v in machines.vms.values())
 
         image = SimpleNamespace(identifier='windows-test', sha256=HEX, validate=lambda directory: None)
@@ -786,7 +789,7 @@ class LockdownFlow(ListFlow):
             return lockdown.run(cfg, adapters=machines.adapters(), clock=lambda: self.clock.now,
                                 sleep=sleep, progress=lambda stage: None), machines
 
-    def test_full_multi_boot_lockdown_run_accepts_with_8_distinct_boots(self):
+    def test_full_multi_boot_lockdown_run_accepts_with_8_distinct_boots(self) -> None:
         result, _ = self.run_lockdown(case='full', repeats=3, delay=2)
         section = result['execution']
         self.assertEqual(0, result['exit_code'], (section['findings'], section['unverified'], result['errors']))
@@ -800,7 +803,7 @@ class LockdownFlow(ListFlow):
         self.assertEqual('EXPECTED', section['windows']['reboot-lockdown']['verdict'])
         self.assertEqual('UNVERIFIED', section['full_matrix'])
 
-    def test_core_single_boot_lockdown_run_accepts(self):
+    def test_core_single_boot_lockdown_run_accepts(self) -> None:
         result, _ = self.run_lockdown(case='core', repeats=0, delay=0)
         section = result['execution']
         self.assertEqual(0, result['exit_code'], (section['findings'], section['unverified'], result['errors']))
@@ -808,20 +811,20 @@ class LockdownFlow(ListFlow):
         self.assertEqual(1, len(section['boot_chain']))
         self.assertEqual((0, 0), (section['guest_resets'], section['power_cycles']))
 
-    def test_leak_in_reboot_lockdown_window_fails_with_exit_1(self):
+    def test_leak_in_reboot_lockdown_window_fails_with_exit_1(self) -> None:
         result, _ = self.run_lockdown(case='reboot', repeats=1, delay=1, reboot_direct=1)
         section = result['execution']
         self.assertEqual(1, result['exit_code'])
         self.assertIn('window-detected:reboot-lockdown', section['findings'])
 
-    def test_only_udp_to_the_configured_node_port_is_tunnel_traffic(self):
+    def test_only_udp_to_the_configured_node_port_is_tunnel_traffic(self) -> None:
         for port, code in ((8388, 0), (8389, 1)):
             with self.subTest(port=port):
                 result, _ = self.run_lockdown(case='core', repeats=0, delay=0, core_udp_port=port)
                 self.assertEqual(code, result['exit_code'], result['execution']['findings'])
                 self.assertEqual(code == 1, 'window-detected:lockdown-core' in result['execution']['findings'])
 
-    def test_lockdown_leftovers_fail_cleanup_check_with_exit_1(self):
+    def test_lockdown_leftovers_fail_cleanup_check_with_exit_1(self) -> None:
         result, _ = self.run_lockdown(case='core', repeats=0, delay=0,
                                       after_left=('lockdown_wfp_provider', 'resume_task', 'matrix_user'))
         section = result['execution']
@@ -829,7 +832,7 @@ class LockdownFlow(ListFlow):
         self.assertTrue(any(f.startswith('cleanup-left:') and 'lockdown_wfp_provider' in f
                             and 'resume_task' in f and 'matrix_user' in f for f in section['findings']))
 
-    def test_incomplete_boot_chain_is_unverified_with_exit_2(self):
+    def test_incomplete_boot_chain_is_unverified_with_exit_2(self) -> None:
         result, _ = self.run_lockdown(case='reboot', repeats=1, delay=1, truncate_boot_chain=True)
         section = result['execution']
         self.assertEqual(2, result['exit_code'])

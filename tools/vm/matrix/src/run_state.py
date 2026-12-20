@@ -17,14 +17,17 @@ guest reset the controller saw itself. `identities.boot_id` is always its last
 element. The guest's own report is never a source for it.
 """
 
+from __future__ import annotations
+
+from datetime import datetime, timezone
 import hashlib
 import json
+from pathlib import Path
 import re
 import secrets
 import threading
-from datetime import datetime, timezone
-from pathlib import Path
 import time
+from typing import Any
 
 from . import evidence
 from .report import read_json
@@ -57,22 +60,23 @@ class RunStateError(ValueError):
     pass
 
 
-def _utc():
+def _utc() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def host_boot_id():
+def host_boot_id() -> str | None:
     try:
         return Path('/proc/sys/kernel/random/boot_id').read_text().strip()
     except OSError:
         return None
 
 
-def owner_digest(token):
+def owner_digest(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
-def limit(name, planned_reboots=0, planned_power_cuts=0, planned_session_rotations=0):
+def limit(name: str, planned_reboots: int = 0, planned_power_cuts: int = 0,
+          planned_session_rotations: int = 0) -> int:
     """What one run may spend of a budget; planned resets, power cuts and session rotations add bounded headroom."""
     if type(planned_power_cuts) is not int or not 0 <= planned_power_cuts <= MAX_PLANNED_POWER_CUTS:
         raise ValueError('planned_power_cuts out of range')
@@ -90,7 +94,7 @@ def limit(name, planned_reboots=0, planned_power_cuts=0, planned_session_rotatio
     return base
 
 
-def _name(value, *, optional=False):
+def _name(value: Any, *, optional: bool = False) -> str | None:
     if optional and value is None:
         return value
     if type(value) is not str or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}', value):
@@ -98,7 +102,7 @@ def _name(value, *, optional=False):
     return value
 
 
-def validate(document, *, run_id, stand_id, token):
+def validate(document: Any, *, run_id: str, stand_id: str, token: str) -> dict[str, Any]:
     """Strict reading: an unknown field, type or identity refuses the whole file."""
     if type(document) is not dict or set(document) != set(FIELDS.split()):
         raise RunStateError('run-state-fields')
@@ -181,7 +185,7 @@ def validate(document, *, run_id, stand_id, token):
 class RunState:
     """The one in-memory copy of a run's state for this controller; every change is written through."""
 
-    def __init__(self, run, document):
+    def __init__(self, run: Any, document: dict[str, Any]) -> None:
         self.run = run
         self.document = document
         # How many guest resets, power cuts and session rotations this run plans: set once by who starts/attaches it.
@@ -195,7 +199,8 @@ class RunState:
         self._lock = threading.RLock()
 
     @classmethod
-    def create(cls, run, *, phase='preparing', commit=None, configuration_sha256=None, **identities):
+    def create(cls, run: Any, *, phase: str = 'preparing', commit: str | None = None,
+               configuration_sha256: str | None = None, **identities: Any) -> RunState:
         if phase not in PHASES or set(identities) - set(IDENTITIES):
             raise RunStateError('run-state-invalid-start')
         run_id, stand_id, token = run._identity
@@ -214,7 +219,7 @@ class RunState:
         return state
 
     @classmethod
-    def load(cls, run):
+    def load(cls, run: Any) -> RunState:
         path = resource_path(run.directory, NAME)
         try:
             _regular_file(path)
@@ -234,7 +239,7 @@ class RunState:
         run._cache['run_state'] = state
         return state
 
-    def _write(self):
+    def _write(self) -> None:
         with self._lock:
             self.document['sequence'] += 1
             raw = (json.dumps(self.document, sort_keys=True, indent=2) + '\n').encode()
@@ -242,14 +247,14 @@ class RunState:
             evidence.write_run_state(self.run, raw, temporary='run-state.' + secrets.token_hex(8) + '.tmp')
 
     @property
-    def phase(self):
+    def phase(self) -> str:
         return self.document['phase']
 
     @property
-    def step(self):
+    def step(self) -> dict[str, str] | None:
         return self.document['step']
 
-    def transition(self, phase, step, status, *, reason=None):
+    def transition(self, phase: str, step: str, status: str, *, reason: str | None = None) -> None:
         """Record one step of a phase: `intent` before the action, `done` or `error` after it."""
         if phase not in PHASES or status not in STATUSES:
             raise RunStateError('run-state-invalid-transition')
@@ -266,7 +271,7 @@ class RunState:
                 self.document['reason'] = _name(reason)
             self._write()
 
-    def update(self, section, **values):
+    def update(self, section: str, **values: Any) -> None:
         """Merge values into `identities`, `deadlines`, `collected` or replace `job`."""
         with self._lock:
             if section == 'job':
@@ -291,10 +296,10 @@ class RunState:
             self._write()
 
     @property
-    def boot_chain(self):
+    def boot_chain(self) -> list[str]:
         return list(self.document['boot_chain'])
 
-    def extend_boot_chain(self, boot_id):
+    def extend_boot_chain(self, boot_id: str) -> None:
         """Append a boot the controller confirmed; `identities.boot_id` follows it in the same write."""
         with self._lock:
             chain = self.document['boot_chain']
@@ -304,14 +309,14 @@ class RunState:
             self.document['identities']['boot_id'] = boot_id
             self._write()
 
-    def deadline(self, name, seconds):
+    def deadline(self, name: str, seconds: int | float) -> None:
         """Record an absolute deadline `seconds` from now on the host's real-time clock."""
         self.update('deadlines', **{name: time.time() + seconds})
 
-    def budget(self, name):
+    def budget(self, name: str) -> int:
         return self.document['budgets'][name]
 
-    def record(self, name, value):
+    def record(self, name: str, value: int) -> None:
         """Record `value` as spent before it is used; a value past the limit or a failed write refuses."""
         with self._lock:
             if name not in BUDGETS or type(value) is not int:
@@ -323,13 +328,13 @@ class RunState:
                 self.document['budgets'][name] = value
                 self._write()
 
-    def spend(self, name):
+    def spend(self, name: str) -> int:
         with self._lock:
             self.record(name, self.document['budgets'][name] + 1)
             return self.document['budgets'][name]
 
 
-def of(run):
+def of(run: Any) -> RunState | None:
     """The state this controller holds for `run`, or None when it has none."""
     cache = getattr(run, '_cache', None)
     return cache.get('run_state') if cache is not None else None

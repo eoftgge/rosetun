@@ -1,10 +1,14 @@
 """Immutable L2 ISO preparation. No build, discovery, download or cleanup."""
 
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping, Sequence
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
+from typing import Any
 
 from . import linux_l2 as l2
 from .evidence import append_row, write_file
@@ -18,16 +22,16 @@ TOTAL_LIMIT = 1600 * 1024 * 1024
 ISO_LIMIT = 1700 * 1024 * 1024
 
 
-def content(profile='l2'):
+def content(profile: str = 'l2') -> tuple[str, ...]:
     return tuple(n for n in l2.profile_of(profile).payload if n != 'job.env')
 
 
-def request_resources(profile='l2'):
+def request_resources(profile: str = 'l2') -> tuple[str, ...]:
     """Generated requests live in the run, not in the owner's content directory."""
     return tuple('l3-requests/' + n for n in l2.profile_of(profile).requests)
 
 
-def resources(profile='l2'):
+def resources(profile: str = 'l2') -> tuple[str, ...]:
     """The run resources of one media attachment, in registration order.
 
     The requests come first: the controller registers them before the media is attached.
@@ -41,11 +45,11 @@ def resources(profile='l2'):
 RESOURCES = resources('l2')
 
 
-def manifest(hashes, names):
+def manifest(hashes: Mapping[str, str], names: Sequence[str]) -> bytes:
     return ''.join(hashes[n] + '  ' + n + '\n' for n in names).encode('ascii')
 
 
-def copy_verified(source, target, sha, size):
+def copy_verified(source: Path, target: Path, sha: str, size: int) -> None:
     l2._regular_file(source)
     before = source.stat()
     digest = hashlib.sha256()
@@ -61,7 +65,7 @@ def copy_verified(source, target, sha, size):
         after = os.fstat(src.fileno())
         dst.flush()
         os.fsync(dst.fileno())
-    def key(s):
+    def key(s: os.stat_result) -> tuple[int, int, int, int, int]:
         return s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns, s.st_ctime_ns
     l2._regular_file(source)
     if (not key(before) == key(opened) == key(after) == key(source.stat()) or
@@ -69,7 +73,7 @@ def copy_verified(source, target, sha, size):
         raise ValueError('l2-source-changed')
 
 
-def write_requests(run, server, port, diagnostic=False, profile='l3'):
+def write_requests(run: Any, server: str, port: int, diagnostic: bool = False, profile: str = 'l3') -> None:
     """After qemu.prepare, before attach_media: create the requests of the profile (L3, Proxy or L5) as run resources."""
     from . import l3_requests
     manifest = run._read()
@@ -97,7 +101,7 @@ def write_requests(run, server, port, diagnostic=False, profile='l3'):
         raise
 
 
-def verify_media(record):
+def verify_media(record: dict[str, Any]) -> None:
     if (set(record) != {'path', 'sha256', 'size', 'content_sha256', 'package'} or
             type(record['size']) is not int or not 0 < record['size'] <= ISO_LIMIT or
             not re.fullmatch('[0-9a-f]{64}', record['sha256']) or
@@ -108,8 +112,9 @@ def verify_media(record):
         raise ValueError('l2-media-changed')
 
 
-def attach_media(run, *, directory, checkout, xorriso, executor=execute, profile='l2',
-                 sing_box_sha256=None):
+def attach_media(run: Any, *, directory: str | Path, checkout: str | Path, xorriso: str | Path,
+                 executor: Callable[..., CommandResult] = execute, profile: str = 'l2',
+                 sing_box_sha256: str | None = None) -> dict[str, Any]:
     """After qemu.prepare, before start. Input is the exact immutable content tree of the profile."""
     profile = l2.profile_of(profile).name
     names = content(profile)
@@ -136,9 +141,9 @@ def attach_media(run, *, directory, checkout, xorriso, executor=execute, profile
             run.register(dict(id='l2-media-' + str(i), kind='file', path=name))
             registered = True
             path.parent.mkdir(parents=True, exist_ok=True)
-        def event(**row):
+        def event(**row: Any) -> None:
             append_row(run, 'l2-media.jsonl', row, require_registered=True, forbid=run._identity[2])
-        def command(args, timeout):
+        def command(args: Sequence[str], timeout: int | float) -> bytes:
             argv = [str(xorriso), '-no_rc', *args]
             event(argv=argv, timeout=timeout, output_limit=65536, state='intent')
             try:
@@ -169,7 +174,7 @@ def attach_media(run, *, directory, checkout, xorriso, executor=execute, profile
         if not re.search(r'xorriso(?: version)?\s*:?\s*1\.5\.6(?:\s|$)', version):
             raise ValueError('xorriso-1.5.6-required')
         # The requests are checked where the controller wrote them, not in the owner's tree.
-        source_options = dict(requests_directory=resource_path(run.directory, 'l3-requests')) if requests else {}
+        source_options: dict[str, Any] = dict(requests_directory=resource_path(run.directory, 'l3-requests')) if requests else {}
         package = l2.validate_package(directory, checkout=checkout, immutable=True, profile=profile,
                                       sing_box_sha256=sing_box_sha256, **source_options)
         if sum(package['sizes'].values()) > TOTAL_LIMIT:

@@ -1,3 +1,6 @@
+from __future__ import annotations
+
+from typing import Any
 import contextlib
 import copy
 import hashlib
@@ -21,7 +24,7 @@ ROOT = REPOSITORY_ROOT
 PACKAGE = CONFIGS
 
 
-def synthetic_inputs(suite="linux-l2", mode="exploratory"):
+def synthetic_inputs(suite: Any = "linux-l2", mode: Any = "exploratory") -> Any:
     plan = make_plan(suite, "synthetic-test", {
         "mode": mode, "run_id": "synthetic-test-run", "boot_id": "synthetic-test-boot",
     })
@@ -39,7 +42,7 @@ def synthetic_inputs(suite="linux-l2", mode="exploratory"):
     return plan, report, {"run_id": "synthetic-test-run", "state": "finished"}
 
 
-def summarize(report):
+def summarize(report: Any) -> None:
     counts = {name.lower(): sum(row["result"] == name for row in report["scenarios"])
               for name in ("PASS", "FAIL", "ERROR", "SKIP")}
     overall = "ERROR" if counts["error"] or report["cleanup"]["status"] != "PASS" else "FAIL" if counts["fail"] else "PASS"
@@ -48,7 +51,7 @@ def summarize(report):
 
 
 class CatalogTests(unittest.TestCase):
-    def test_all_existing_catalogs_keep_their_fields(self):
+    def test_all_existing_catalogs_keep_their_fields(self) -> None:
         expected_counts = {"linux-l2": 34, "linux-l3": 65, "linux-l4": 27,
                            "linux-l5": 17, "linux-proxy": 47, "linux-reboot-smoke": 3}
         for suite, filename in SUITES.items():
@@ -64,7 +67,7 @@ class CatalogTests(unittest.TestCase):
                 self.assertTrue(preflight["required"])
                 self.assertEqual(preflight["evidence"], "infrastructure")
 
-    def test_catalog_structure_and_duplicate_ids_are_rejected(self):
+    def test_catalog_structure_and_duplicate_ids_are_rejected(self) -> None:
         header = "id\trequired\tevidence\tgroup\tdetail\ttitle\n"
         row = "test.id\tyes\ttransport-fixture\ttest\t-\ttest title\n"
         invalid = ["", header, "wrong\n" + row, header + "short\tyes\n",
@@ -79,7 +82,7 @@ class CatalogTests(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         read_catalog(path)
 
-    def test_plan_and_digest_are_deterministic_and_sensitive_to_catalog(self):
+    def test_plan_and_digest_are_deterministic_and_sensitive_to_catalog(self) -> None:
         first = make_plan("linux-l2", "test", {"mode": "exploratory"})
         second = make_plan("linux-l2", "test", {"mode": "exploratory"})
         self.assertEqual(canonical(first), canonical(second))
@@ -89,7 +92,7 @@ class CatalogTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             validate_plan(second)
 
-    def test_config_and_plan_reject_unknown_schema_and_fields(self):
+    def test_config_and_plan_reject_unknown_schema_and_fields(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "config.toml"
             for content in ('schema=9\n[profiles.test]\nmode="release"',
@@ -111,11 +114,11 @@ class CatalogTests(unittest.TestCase):
 class NotRunClassTests(unittest.TestCase):
     """The evidence class of a scenario that has no check yet: read by the catalog, kept by the plan, skipped by the report."""
 
-    def setUp(self):
+    def setUp(self) -> None:
         self.plan, self.report, self.status = synthetic_inputs('linux-l3')
         self.unrun = [row['id'] for row in read_catalog(LINUX_ROOT / 'scenarios-l3.tsv') if row['evidence'] == 'not-run']
 
-    def test_the_catalog_reads_the_class_as_it_is_and_the_plan_keeps_it_for_both_catalogs_that_have_it(self):
+    def test_the_catalog_reads_the_class_as_it_is_and_the_plan_keeps_it_for_both_catalogs_that_have_it(self) -> None:
         self.assertEqual(22, len(self.unrun))
         expected = {'linux-l3': (self.unrun, {'two-hop', 'protocols'}),
                     'linux-proxy': ([i for i in self.unrun if i.startswith('two-hop.')], {'two-hop'})}
@@ -128,7 +131,7 @@ class NotRunClassTests(unittest.TestCase):
                 self.assertEqual(expected_groups, {row['group'] for row in rows})
                 validate_plan(plan)
 
-    def test_a_skip_of_an_optional_scenario_of_the_class_is_no_problem_and_the_run_is_partial(self):
+    def test_a_skip_of_an_optional_scenario_of_the_class_is_no_problem_and_the_run_is_partial(self) -> None:
         result = assess(self.report, self.status, self.plan)
         self.assertEqual(('PASS', []), (result['validation']['status'], result['validation']['problems']))
         self.assertEqual(22, result['execution']['counts']['SKIP'])
@@ -138,7 +141,7 @@ class NotRunClassTests(unittest.TestCase):
         self.assertEqual([[]], [rows[i]['problems'] for i in self.unrun[:1]])
         self.assertTrue(result['acceptance']['accepted'])
 
-    def test_a_scenario_of_the_class_that_claims_a_pass_is_a_problem_of_the_report(self):
+    def test_a_scenario_of_the_class_that_claims_a_pass_is_a_problem_of_the_report(self) -> None:
         self.report['scenarios'][-1]['result'] = 'PASS'
         from tools.vm.matrix.tests.test_matrix import summarize
         summarize(self.report)
@@ -146,34 +149,34 @@ class NotRunClassTests(unittest.TestCase):
         self.assertEqual(['protocol.anytls: scenario without a check claims PASS'],
                          result['validation']['problems'])
 
-    def test_a_class_the_catalog_does_not_declare_is_not_accepted_in_its_place(self):
+    def test_a_class_the_catalog_does_not_declare_is_not_accepted_in_its_place(self) -> None:
         self.plan['catalog'][-1]['evidence'] = 'not-run-typo'
         with self.assertRaises(ValueError):
             validate_plan(self.plan)
 
 
 class ReportTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.plan, self.report, self.status = synthetic_inputs()
 
-    def judge(self):
+    def judge(self) -> Any:
         return assess(self.report, self.status, self.plan)
 
-    def assert_invalid(self):
+    def assert_invalid(self) -> Any:
         result = self.judge()
         self.assertEqual(result["validation"]["status"], "ERROR")
         self.assertFalse(result["acceptance"]["accepted"])
         self.assertFalse(result["acceptance"]["release"])
         return result
 
-    def test_complete_reports_for_every_suite(self):
+    def test_complete_reports_for_every_suite(self) -> None:
         for suite in SUITES:
             plan, report, status = synthetic_inputs(suite)
             result = assess(report, status, plan)
             self.assertEqual(result["legacy_verdict"], "PASS", result["validation"])
             self.assertTrue(result["acceptance"]["exploratory"])
 
-    def test_missing_required_and_optional_scenarios_are_errors(self):
+    def test_missing_required_and_optional_scenarios_are_errors(self) -> None:
         for index in (0, -1):
             with self.subTest(index=index):
                 _, self.report, _ = synthetic_inputs()
@@ -181,7 +184,7 @@ class ReportTests(unittest.TestCase):
                 summarize(self.report)
                 self.assert_invalid()
 
-    def test_required_skip_fail_error_and_unverified_block_acceptance(self):
+    def test_required_skip_fail_error_and_unverified_block_acceptance(self) -> None:
         for status in ("SKIP", "FAIL", "ERROR", "UNVERIFIED"):
             with self.subTest(status=status):
                 self.report["scenarios"][0]["result"] = status
@@ -190,14 +193,14 @@ class ReportTests(unittest.TestCase):
                 self.assertFalse(result["acceptance"]["accepted"])
                 self.assertFalse(result["acceptance"]["release"])
 
-    def test_unknown_and_duplicate_scenarios_are_errors(self):
+    def test_unknown_and_duplicate_scenarios_are_errors(self) -> None:
         for scenario_id in ("unknown.synthetic", self.report["scenarios"][0]["id"]):
             _, self.report, _ = synthetic_inputs()
             self.report["scenarios"].append({"id": scenario_id, "result": "PASS", "evidence": "infrastructure"})
             summarize(self.report)
             self.assert_invalid()
 
-    def test_foreign_run_and_status_and_unfinished_job_are_errors(self):
+    def test_foreign_run_and_status_and_unfinished_job_are_errors(self) -> None:
         for target, field, value in (("report", "run_id", "foreign"),
                                      ("status", "run_id", "foreign"),
                                      ("status", "state", "running")):
@@ -207,11 +210,11 @@ class ReportTests(unittest.TestCase):
         self.status = None
         self.assert_invalid()
 
-    def test_plans_without_identity_cannot_accept_reports(self):
+    def test_plans_without_identity_cannot_accept_reports(self) -> None:
         self.plan["policy"] = {"mode": "exploratory"}
         self.assert_invalid()
 
-    def test_status_boot_must_match_final_report_boot_when_present(self):
+    def test_status_boot_must_match_final_report_boot_when_present(self) -> None:
         self.status["boot_id"] = "synthetic-test-boot"
         self.assertEqual(self.judge()["legacy_verdict"], "PASS")
         self.status["boot_id"] = "foreign"
@@ -222,7 +225,7 @@ class ReportTests(unittest.TestCase):
         self.status["boot_id"] = "second"
         self.assertEqual(self.judge()["legacy_verdict"], "PASS")
 
-    def test_boot_changes_and_bad_chains_are_errors(self):
+    def test_boot_changes_and_bad_chains_are_errors(self) -> None:
         for field in ("boot_id", "boot_id_at_end"):
             _, self.report, _ = synthetic_inputs()
             self.report["guest"][field] = "foreign"
@@ -244,7 +247,7 @@ class ReportTests(unittest.TestCase):
         self.report["guest"]["boot_ids"] = [boot, "second"]
         self.assert_invalid()
 
-    def test_unknown_schema_and_status_are_errors(self):
+    def test_unknown_schema_and_status_are_errors(self) -> None:
         for schema in (9, True, "1", None):
             self.report["schema"] = schema
             self.assert_invalid()
@@ -253,7 +256,7 @@ class ReportTests(unittest.TestCase):
             self.report["scenarios"][0]["result"] = status
             self.assert_invalid()
 
-    def test_summary_counts_total_overall_and_coverage_are_checked(self):
+    def test_summary_counts_total_overall_and_coverage_are_checked(self) -> None:
         for field, value in (("pass", 0), ("pass", True), ("total", -1),
                              ("overall", "unknown"), ("overall", "FAIL"),
                              ("coverage", "complete")):
@@ -263,26 +266,26 @@ class ReportTests(unittest.TestCase):
         del self.report["summary"]
         self.assert_invalid()
 
-    def test_evidence_cannot_be_missing_or_relabelled(self):
+    def test_evidence_cannot_be_missing_or_relabelled(self) -> None:
         for value in (None, "external-packet-capture"):
             self.report["scenarios"][0]["evidence"] = value
             self.assert_invalid()
         del self.report["scenarios"][0]["evidence"]
         self.assert_invalid()
 
-    def test_not_run_cannot_claim_pass(self):
+    def test_not_run_cannot_claim_pass(self) -> None:
         self.report["scenarios"][-1]["result"] = "PASS"
         summarize(self.report)
         self.assert_invalid()
 
-    def test_execution_pass_does_not_verify_an_invariant(self):
+    def test_execution_pass_does_not_verify_an_invariant(self) -> None:
         result = self.judge()
         self.assertEqual(result["execution"]["status"], "PASS")
         self.assertEqual(result["invariant"]["status"], "UNVERIFIED")
         self.assertTrue(all(row["invariant"] == "UNVERIFIED" for row in result["rows"]))
         self.assertFalse(result["acceptance"]["release"])
 
-    def test_fail_survives_infrastructure_error_and_duplicate_row(self):
+    def test_fail_survives_infrastructure_error_and_duplicate_row(self) -> None:
         failed = copy.deepcopy(self.report["scenarios"][0])
         failed["result"] = "FAIL"
         self.report["scenarios"].append(failed)
@@ -293,14 +296,14 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(result["execution"]["counts"]["FAIL"], 1)
         self.assertEqual(result["execution"]["failures"][0]["id"], failed["id"])
 
-    def test_cleanup_is_independent_and_required(self):
+    def test_cleanup_is_independent_and_required(self) -> None:
         for status in ("FAIL", "ERROR", "SKIP", "UNVERIFIED", "unknown", None):
             self.report["cleanup"]["status"] = status
             self.assert_invalid()
         del self.report["cleanup"]
         self.assert_invalid()
 
-    def test_exploratory_partial_coverage_is_not_release_acceptance(self):
+    def test_exploratory_partial_coverage_is_not_release_acceptance(self) -> None:
         result = self.judge()
         self.assertTrue(result["acceptance"]["accepted"])
         self.assertEqual(result["coverage"], "partial")
@@ -309,7 +312,7 @@ class ReportTests(unittest.TestCase):
         self.assertFalse(result["acceptance"]["accepted"])
         self.assertFalse(result["acceptance"]["release"])
 
-    def test_arbitrary_json_shapes_do_not_crash_or_pass(self):
+    def test_arbitrary_json_shapes_do_not_crash_or_pass(self) -> None:
         for value in (None, [], 1, "text", {}):
             result = assess(value, self.status, self.plan)
             self.assertEqual(result["validation"]["status"], "ERROR")
@@ -320,25 +323,25 @@ class ReportTests(unittest.TestCase):
 
 
 class FileAndCliTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.directory = Path(self.temp.name)
         self.plan, self.report, self.status = synthetic_inputs()
         self.save()
 
-    def save(self):
+    def save(self) -> None:
         for name, value in (("plan", self.plan), ("report", self.report), ("status", self.status)):
             (self.directory / f"{name}.json").write_text(json.dumps(value), encoding="utf-8")
 
-    def cli(self, *args):
+    def cli(self, *args: Any) -> Any:
         return subprocess.run([sys.executable, "-B", "-m", "tools.vm.matrix", *map(str, args)],
                               cwd=ROOT, capture_output=True, text=True, check=False)
 
-    def report_cli(self):
+    def report_cli(self) -> Any:
         return self.cli("report", self.directory / "report.json", "--plan", self.directory / "plan.json")
 
-    def test_report_uses_only_saved_snapshot_and_leaves_raw_files_unchanged(self):
+    def test_report_uses_only_saved_snapshot_and_leaves_raw_files_unchanged(self) -> None:
         paths = list(self.directory.glob("*.json"))
         before = {path: path.read_bytes() for path in paths}
         with patch("tools.vm.matrix.config.read_catalog", side_effect=AssertionError("live catalog read")):
@@ -347,7 +350,7 @@ class FileAndCliTests(unittest.TestCase):
         self.assertEqual(before, {path: path.read_bytes() for path in paths})
         self.assertEqual(len(result["sources"]["report_sha256"]), 64)
 
-    def test_invalid_truncated_and_ambiguous_json_are_rejected(self):
+    def test_invalid_truncated_and_ambiguous_json_are_rejected(self) -> None:
         path = self.directory / "report.json"
         for text in ("", '{"schema":', '{"schema":1,"schema":1}', '{"x":NaN}', '{"x":Infinity}'):
             path.write_text(text, encoding="utf-8")
@@ -357,7 +360,7 @@ class FileAndCliTests(unittest.TestCase):
             self.assertEqual(result.returncode, 2, result.stderr)
             self.assertFalse(json.loads(result.stdout)["acceptance"]["accepted"])
 
-    def test_cli_exit_codes(self):
+    def test_cli_exit_codes(self) -> None:
         self.assertEqual(self.report_cli().returncode, 0)
         self.plan["policy"]["mode"] = "release"
         self.save()
@@ -373,7 +376,7 @@ class FileAndCliTests(unittest.TestCase):
         self.assertEqual(self.cli("plan", "unknown").returncode, 2)
         self.assertEqual(self.cli("report", self.directory / "missing", "--plan", self.directory / "plan.json").returncode, 2)
 
-    def test_missing_or_invalid_status_cannot_hide_a_fail(self):
+    def test_missing_or_invalid_status_cannot_hide_a_fail(self) -> None:
         self.report["scenarios"][0]["result"] = "FAIL"
         summarize(self.report)
         self.save()
@@ -387,7 +390,7 @@ class FileAndCliTests(unittest.TestCase):
             self.assertEqual(result.returncode, 2)
             self.assertEqual(json.loads(result.stdout)["execution"]["status"], "FAIL")
 
-    def test_doctor_and_plan_run_from_repository_root(self):
+    def test_doctor_and_plan_run_from_repository_root(self) -> None:
         result = self.cli("doctor")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse(json.loads(result.stdout)["qemu"]["qualified"])
@@ -400,7 +403,7 @@ class FileAndCliTests(unittest.TestCase):
 
 
 class StandCliTests(unittest.TestCase):
-    def test_run_prints_the_stage_error_and_artifacts_in_text_by_default(self):
+    def test_run_prints_the_stage_error_and_artifacts_in_text_by_default(self) -> None:
         from tools.vm.matrix import execution, orchestrator
 
         arguments = ['run', 'linux-proxy', '--config', 'synthetic']
@@ -426,7 +429,7 @@ class StandCliTests(unittest.TestCase):
                 self.assertEqual(2, main([*arguments, '--json']))
             self.assertEqual(result, json.loads(output.getvalue()))
 
-    def test_text_summary_keeps_check_totals_and_bounds_the_problem_list(self):
+    def test_text_summary_keeps_check_totals_and_bounds_the_problem_list(self) -> None:
         from tools.vm.matrix.console import format_run
 
         result = dict(execution=dict(
@@ -441,7 +444,7 @@ class StandCliTests(unittest.TestCase):
         self.assertIn('window-detected:session', text)
         self.assertNotIn('check-failed:check-0', text)
 
-    def test_stand_dry_run_validates_each_supported_suite(self):
+    def test_stand_dry_run_validates_each_supported_suite(self) -> None:
         from tools.vm import stand
         from tools.vm.matrix import execution, windows_list_lab, windows_smoke
 
@@ -488,7 +491,7 @@ class StandCliTests(unittest.TestCase):
 
 
 class RecoverArchiveCliTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name) / "state"
@@ -497,11 +500,11 @@ class RecoverArchiveCliTests(unittest.TestCase):
             self.run.register({"id": "qemu", "kind": "process", "pid": 4242, "platform": "posix",
                                "boot_id": "boot-a", "start_id": "777", "executable": "/usr/bin/qemu"})
 
-    def tree(self):
+    def tree(self) -> Any:
         return {p: p.read_bytes() for p in self.root.rglob("*") if p.is_file() and "archive" not in p.parts}
 
-    def call(self, *args, boot="boot-b"):
-        def read(path):
+    def call(self, *args: Any, boot: Any = "boot-b") -> Any:
+        def read(path: Any) -> Any:
             if path.endswith("boot_id"):
                 return boot
             raise FileNotFoundError(path)
@@ -510,7 +513,7 @@ class RecoverArchiveCliTests(unittest.TestCase):
             code = main(["recover", "--state-directory", str(self.root), *args])
         return code, json.loads(out.getvalue())
 
-    def test_recover_without_archive_only_reads_and_shows_the_status(self):
+    def test_recover_without_archive_only_reads_and_shows_the_status(self) -> None:
         before = self.tree()
         code, result = self.call()
         self.assertEqual(0, code)
@@ -519,7 +522,7 @@ class RecoverArchiveCliTests(unittest.TestCase):
         self.assertEqual(before, self.tree())
         self.assertFalse((self.root / "archive").exists())
 
-    def test_archive_moves_the_run_and_the_next_acquire_passes(self):
+    def test_archive_moves_the_run_and_the_next_acquire_passes(self) -> None:
         code, result = self.call("--run-id", "run-a", "--archive")
         self.assertEqual((0, True), (code, result["archived"]))
         self.assertTrue((self.root / "archive" / "run-a" / "manifest.json").is_file())
@@ -527,12 +530,12 @@ class RecoverArchiveCliTests(unittest.TestCase):
         with StandLease(self.root, "stand-a"):
             pass
 
-    def test_archive_refuses_a_matching_process_with_a_named_reason(self):
+    def test_archive_refuses_a_matching_process_with_a_named_reason(self) -> None:
         # The fake /proc has no entry for the pid, so a matching boot id is "absent";
         # an unreadable stat file is what makes the status unknown here.
         before = self.tree()
 
-        def read(path):
+        def read(path: Any) -> Any:
             if path.endswith("boot_id"):
                 return "boot-a"
             raise PermissionError(path)
@@ -545,7 +548,7 @@ class RecoverArchiveCliTests(unittest.TestCase):
                          {k: result[k] for k in ("archived", "reason")})
         self.assertEqual(before, self.tree())
 
-    def test_archive_needs_run_id_and_run_id_needs_archive(self):
+    def test_archive_needs_run_id_and_run_id_needs_archive(self) -> None:
         for args in (("--archive",), ("--run-id", "run-a")):
             with self.subTest(args=args), contextlib.redirect_stderr(io.StringIO()):
                 with self.assertRaises(SystemExit) as caught:
@@ -553,7 +556,7 @@ class RecoverArchiveCliTests(unittest.TestCase):
                 self.assertEqual(2, caught.exception.code)
         self.assertTrue((self.root / "runs" / "run-a").is_dir())
 
-    def test_archive_of_unreadable_run_is_refused(self):
+    def test_archive_of_unreadable_run_is_refused(self) -> None:
         (self.root / "runs" / "broken").mkdir()
         code, result = self.call("--run-id", "broken", "--archive")
         self.assertEqual((1, "run-manifest-invalid"), (code, result["reason"]))

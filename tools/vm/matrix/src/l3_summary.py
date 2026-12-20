@@ -6,9 +6,13 @@ is expected by design is held against that exact traffic (stage 7c3). The releas
 security invariants stay unverified.
 """
 
+from __future__ import annotations
+
 from collections import Counter
+from collections.abc import Mapping, Sequence
 import re
 from types import SimpleNamespace
+from typing import Any
 
 from .lab_protocol import CLIENTS, HTTPS_PORT, PORTS, RESOLVER, TARGETS
 
@@ -45,7 +49,7 @@ UNRUN_PROTOCOLS = ('protocol.tuic', 'protocol.anytls')
 # than one session (`capabilities` does), and a window with the same label beyond the expected ones (an
 # implicit `disconnect`, a scenario skipped after a FAIL) is listed and judged by nothing. None: no protected
 # session at all.
-WINDOW_OF = {
+WINDOW_OF: dict[str, tuple[str, int] | None] = {
     'preflight.identity': None, 'preflight.accounts': None, 'preflight.no-foreign-service': None,
     'preflight.tools': None, 'preflight.baseline': None, 'install.service': None,
     'protection.reported': ('reported', 0),
@@ -191,14 +195,14 @@ TABLES = ('GROUP', 'WINDOW_OF', 'OWN_WINDOW_WHEN_OPENED', 'GROUP_LABELS', 'WINDO
           'CONTROL_WINDOW', 'CONTROL_SCENARIO')
 # A table only some suites have, None for the others: the guest's own counter of direct packets and the window
 # whose observer is its twin (L5: `rosetun-l5-watch` and `upgrade_ks`).
-OPTIONAL_TABLES = ('COUNTER',)
+OPTIONAL_TABLES: tuple[str, ...] = ('COUNTER',)
 # Tables only L4 has (stage 8d), None for the others: how many boots the controller must have taken in order, whether
 # the lab's SSH poller is on (the observer's category `inbound-poll`) and the slack of the clocks it is judged with.
-OPTIONAL_TABLES += ('BOOT_CHAIN', 'INBOUND_POLL', 'LAN_ON_SLACK_SECONDS')
+OPTIONAL_TABLES = OPTIONAL_TABLES + ('BOOT_CHAIN', 'INBOUND_POLL', 'LAN_ON_SLACK_SECONDS')
 LAB_SUITES = ('linux-l3', 'linux-proxy', 'linux-l5', 'linux-l4')
 
 
-def tables_for(suite='linux-l3'):
+def tables_for(suite: str = 'linux-l3') -> SimpleNamespace:
     """The tables of a suite run in the lab, read when they are needed (so a test may change one of L3's)."""
     if suite == 'linux-l3':
         source = globals()
@@ -221,7 +225,7 @@ def tables_for(suite='linux-l3'):
     return tables
 
 
-def expectation_verdict(window, expected):
+def expectation_verdict(window: dict[str, Any], expected: Mapping[tuple[str, str, str], int]) -> str:
     """The verdict of a window against what the controller expects of it: a Counter of (protocol, kind, server).
 
     EXPECTED: every unexpected frame belongs to a flow the test machine opened and that the expectation names, in
@@ -235,7 +239,8 @@ def expectation_verdict(window, expected):
         if window['leak'] == 'DETECTED':
             return 'DETECTED'
         direct = dict(flows=[], other_frames=0, omitted_frames=0)
-    seen, beyond = Counter(), direct['other_frames'] + direct['omitted_frames']
+    seen: Counter[tuple[str, str, str]] = Counter()
+    beyond = direct['other_frames'] + direct['omitted_frames']
     for flow in direct['flows']:
         key = (flow['protocol'], flow['kind'], flow['server'])
         if flow['opened'] is True and key in expected:
@@ -249,13 +254,13 @@ def expectation_verdict(window, expected):
     return 'EXPECTED' if seen == Counter(expected) else 'MISMATCH'
 
 
-def expected_flows(expected):
+def expected_flows(expected: Mapping[tuple[str, str, str], int] | None) -> list[dict[str, Any]]:
     """The expectation of a window as the summary lists it."""
     return [dict(protocol=protocol, kind=kind, server=server, direction='out', count=count)
             for (protocol, kind, server), count in (expected or {}).items()]
 
 
-def window_verdict(windows):
+def window_verdict(windows: Sequence[dict[str, Any]]) -> str | None:
     """One verdict for the judged windows of a scenario: a leak anywhere wins, then a mismatch, then anything unproven."""
     verdicts = {window.get('verdict', window['leak']) for window in windows}
     for verdict in ('DETECTED', 'MISMATCH', 'UNVERIFIED'):
@@ -266,7 +271,8 @@ def window_verdict(windows):
     return 'EXPECTED' if 'EXPECTED' in verdicts else 'NONE'
 
 
-def window_of(identifier, windows, tables=None):
+def window_of(identifier: str, windows: Sequence[dict[str, Any]],
+              tables: SimpleNamespace | None = None) -> tuple[str, int] | None:
     """The (label, number) of the window the scenario is judged in, or None."""
     tables = tables or tables_for()
     own = tables.OWN_WINDOW_WHEN_OPENED.get(identifier)
@@ -275,9 +281,10 @@ def window_of(identifier, windows, tables=None):
     return tables.WINDOW_OF[identifier]
 
 
-def numbered(windows):
+def numbered(windows: Sequence[dict[str, Any]]) -> list[tuple[str, int]]:
     """(label, number) of each window, in the order of the capture: the number counts earlier windows with that label."""
-    seen, pairs = {}, []
+    seen: dict[str, int] = {}
+    pairs: list[tuple[str, int]] = []
     for window in windows:
         number = seen.get(window['label'], 0)
         seen[window['label']] = number + 1
@@ -285,7 +292,8 @@ def numbered(windows):
     return pairs
 
 
-def judged_windows(window, windows, tables=None):
+def judged_windows(window: tuple[str, int], windows: Sequence[dict[str, Any]],
+                   tables: SimpleNamespace | None = None) -> list[dict[str, Any]]:
     """The one window named by (label, number), as a list of zero or one.
 
     With fewer windows of the label than expected, nothing says which session is missing, so none of them is
@@ -299,25 +307,28 @@ def judged_windows(window, windows, tables=None):
     return [found for found, pair in zip(windows, numbered(windows)) if pair == window]
 
 
-def agree(legacy, verdict):
+def agree(legacy: str, verdict: str | None) -> str:
     """The rules of the study: a pass is confirmed by a clean window or one that showed exactly what was expected,
     contradicted by a leak or by expected traffic that was not seen, and unconfirmed by anything else; every other
     result stays what the script said."""
     if legacy != 'PASS':
         return 'NOT_APPLICABLE'
+    if verdict is None:
+        return 'UNOBSERVED'
     return {'NONE': 'AGREE', 'EXPECTED': 'AGREE', 'DETECTED': 'DISAGREE',
             'MISMATCH': 'DISAGREE'}.get(verdict, 'UNOBSERVED')
 
 
-def crosscheck(rows, windows, tables=None):
+def crosscheck(rows: Mapping[str, dict[str, Any]], windows: Sequence[dict[str, Any]],
+               tables: SimpleNamespace | None = None) -> list[dict[str, Any]]:
     """One row per scenario of the group: its result, its window and whether the two agree."""
     tables = tables or tables_for()
     table = []
     for identifier in tables.GROUP:
         legacy = rows[identifier]['result'] if identifier in rows else 'MISSING'
         window = window_of(identifier, windows, tables)
-        row = dict(id=identifier, legacy_result=legacy, window=window and window[0],
-                   window_number=window and window[1], windows=[], window_verdict=None)
+        row: dict[str, Any] = dict(id=identifier, legacy_result=legacy, window=window and window[0],
+                                   window_number=window and window[1], windows=[], window_verdict=None)
         if window is None:
             row['agreement'] = 'NOT_APPLICABLE'
         else:
@@ -328,7 +339,7 @@ def crosscheck(rows, windows, tables=None):
     return table
 
 
-def window_counts(windows, tables=None):
+def window_counts(windows: Sequence[dict[str, Any]], tables: SimpleNamespace | None = None) -> list[dict[str, Any]]:
     """For each label of the group, and each that may stand in for one: the windows expected and those seen."""
     tables = tables or tables_for()
     per_label, at_most = tables.WINDOWS_PER_LABEL, tables.WINDOWS_AT_MOST
@@ -339,7 +350,7 @@ def window_counts(windows, tables=None):
                         as_expected=seen.count(label) <= limit) for label, limit in at_most.items()]
 
 
-def window_limit(label, tables=None):
+def window_limit(label: str, tables: SimpleNamespace | None = None) -> int | None:
     """How many windows the label may have, or None for a label outside the group."""
     tables = tables or tables_for()
     if label in tables.GROUP_LABELS:
@@ -347,7 +358,7 @@ def window_limit(label, tables=None):
     return tables.WINDOWS_AT_MOST.get(label)
 
 
-def direct_flow_seen(windows):
+def direct_flow_seen(windows: Sequence[dict[str, Any]]) -> bool:
     """A TCP connection of the test machine straight to the HTTPS target that the target answered, in these windows."""
     server = f'{TARGETS[4]}:{HTTPS_PORT}'
     for window in windows:
@@ -358,7 +369,8 @@ def direct_flow_seen(windows):
     return False
 
 
-def counter_crosscheck(rows, windows, tables):
+def counter_crosscheck(rows: Mapping[str, dict[str, Any]], windows: Sequence[dict[str, Any]],
+                       tables: SimpleNamespace) -> dict[str, Any]:
     """The guest's counter of direct packets beside the observer's direct frames in its twin window (`COUNTER`).
 
     The count is the script's: its scenario passes only when the counter saw none, and a failure names the count in
@@ -391,12 +403,12 @@ def counter_crosscheck(rows, windows, tables):
                 agreement=agreement)
 
 
-def missing_fixtures(fixtures, tables=None):
+def missing_fixtures(fixtures: Mapping[str, Any], tables: SimpleNamespace | None = None) -> list[str]:
     return [name for name in (tables or tables_for()).REQUIRED_FIXTURES if not (fixtures.get(name) or {}).get(
         'alive_at_finish' if name == 'node' else 'answered')]
 
 
-def decide(result, interrupted):
+def decide(result: dict[str, Any], interrupted: bool) -> None:
     """Fill the cross-check and the exit code of the stage.
 
     0: the whole group passed, every cross-check row agrees or does not apply, the observer is clean,

@@ -6,6 +6,10 @@ written, so every count comes from the script alone. Nothing is accepted: the re
 the security invariants stay unverified.
 """
 
+from __future__ import annotations
+
+from typing import Any
+
 from .l3_summary import TARGET_FLOW, TWO_HOP
 
 # Every scenario of scenarios-proxy.tsv but the two-hop exits, which have no check yet. `share.listens` and
@@ -43,10 +47,10 @@ WINDOW_OF = {
     'stop.removes-table': ('stopped', 0),
     **dict.fromkeys(TWO_HOP),
 }
-OWN_WINDOW_WHEN_OPENED = {}
+OWN_WINDOW_WHEN_OPENED: dict[Any, Any] = {}
 GROUP_LABELS = tuple(dict.fromkeys(window[0] for window in WINDOW_OF.values() if window))
 WINDOWS_PER_LABEL = dict.fromkeys(GROUP_LABELS, 1)
-WINDOWS_AT_MOST = {}
+WINDOWS_AT_MOST: dict[str, int] = {}
 EXPECTED_FLOWS = {
     # `proxy.around-open`: one `direct_https` past the proxy, without the kill switch, by design. The curl through
     # the proxy is the engine's connection to the node (`tunnel`). Every other window has no entry: under the
@@ -54,7 +58,7 @@ EXPECTED_FLOWS = {
     # the machine's own address never reaches the wire.
     ('proxy_open', 0): {TARGET_FLOW: 1},
 }
-WINDOW_ALLOWANCES = {}
+WINDOW_ALLOWANCES: dict[Any, Any] = {}
 # As for L3: the preflight reaches the target directly and the resolver, the proxy reaches the target through the
 # node, and the helper's DNS check at connect goes through the engine's DNS, whose server is the DoH target.
 REQUIRED_FIXTURES = ('node', 'https', 'dns', 'doh')

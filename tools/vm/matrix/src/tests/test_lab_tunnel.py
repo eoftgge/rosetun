@@ -1,4 +1,7 @@
 """lab.v2 and the tunnel qualification on fake adapters, like the other lab_smoke tests."""
+from __future__ import annotations
+
+from typing import Any
 import base64
 from dataclasses import asdict, replace
 import contextlib
@@ -21,12 +24,12 @@ SING_BOX, CA = 'a' * 64, 'b' * 64
 PACKAGE = CONFIGS
 
 
-def tunnel_block(**changes):
+def tunnel_block(**changes: Any) -> Any:
     return dict(sing_box_sha256=SING_BOX, ca_sha256=CA, node_port=wire.NODE_PORT) | changes
 
 
 class ConfigTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         patcher = patch.object(lab, '_state_path', side_effect=lambda value: value)
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -38,13 +41,13 @@ class ConfigTests(unittest.TestCase):
                        test_image=fixture.image.record(), lab_image=fixture.image.record())
         self.v2 = dict(self.v1, schema=lab.SCHEMA_V2, tunnel=tunnel_block())
 
-    def test_version_1_reads_as_before_and_cannot_carry_a_tunnel_block(self):
+    def test_version_1_reads_as_before_and_cannot_carry_a_tunnel_block(self) -> None:
         self.assertIs(self.v1, lab.validate(self.v1))
         with self.assertRaises(ValueError):
             lab.validate(dict(self.v1, tunnel=tunnel_block()))
         self.assertTrue(lab.plan_lab(self.v1)['dry_run'])
 
-    def test_version_2_needs_the_tunnel_block_and_reads_it_strictly(self):
+    def test_version_2_needs_the_tunnel_block_and_reads_it_strictly(self) -> None:
         self.assertIs(self.v2, lab.validate(self.v2))
         with self.assertRaises(ValueError):
             lab.validate({k: v for k, v in self.v2.items() if k != 'tunnel'})
@@ -60,7 +63,7 @@ class ConfigTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             lab.validate(dict(self.v2, schema='rosetun.matrix.lab.v3'))
 
-    def test_the_tunnel_flag_needs_version_2(self):
+    def test_the_tunnel_flag_needs_version_2(self) -> None:
         with self.assertRaisesRegex(ValueError, 'lab-tunnel-requires-v2'):
             lab.plan_lab(self.v1, tunnel=True)
         self.assertTrue(lab.plan_lab(self.v2, tunnel=True)['dry_run'])
@@ -68,7 +71,7 @@ class ConfigTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'lab-tunnel-requires-v2'):
             lab.lab_smoke(self.v1, tunnel=True, adapters=sentinel)
 
-    def test_the_example_files_are_the_two_versions(self):
+    def test_the_example_files_are_the_two_versions(self) -> None:
         for name, schema in (('lab.example.toml', lab.SCHEMA_V1), ('lab-tunnel.example.toml', lab.SCHEMA_V2)):
             with self.subTest(name=name), (PACKAGE / name).open('rb') as stream:
                 config = tomllib.load(stream)
@@ -77,7 +80,7 @@ class ConfigTests(unittest.TestCase):
         with (PACKAGE / 'lab-tunnel.example.toml').open('rb') as stream:
             self.assertEqual(wire.NODE_PORT, tomllib.load(stream)['tunnel']['node_port'])
 
-    def test_the_request_block_takes_method_and_password_from_the_one_public_template(self):
+    def test_the_request_block_takes_method_and_password_from_the_one_public_template(self) -> None:
         shadowsocks = l3_requests.template()['node']['outbound']['shadowsocks']
         exchanges = wire.https_exchanges('a' * 32, iter(f'{i:024x}' for i in range(2)).__next__)
         block = lab.tunnel_request(self.v2, exchanges)
@@ -89,7 +92,7 @@ class ConfigTests(unittest.TestCase):
 
 
 class OrchestrationTests(unittest.TestCase):
-    def scenario(self, fault=None, canary=False):
+    def scenario(self, fault: Any = None, canary: Any = False) -> Any:
         fixture = test_qemu.PreparationTests()
         self.addCleanup(fixture.doCleanups)
         fixture.setUp()
@@ -99,18 +102,18 @@ class OrchestrationTests(unittest.TestCase):
                       tunnel=tunnel_block())
         members, captured, pairs = {}, {}, []
 
-        def start(run, lab):
+        def start(run: Any, lab: Any) -> Any:
             role = lab.role(run)
 
             class Vm:
                 vm_uuid = '12345678-1234-4234-8234-123456789abc'
                 last_boot_id = '22345678-1234-4234-8234-123456789abc'
 
-                def resume(self): pass
+                def resume(self) -> None: pass
 
-                def wait_initial_guest(self, **kwargs): return dict(result='observed')
+                def wait_initial_guest(self, **kwargs: Any) -> Any: return dict(result='observed')
 
-                def close(self, **kwargs):
+                def close(self, **kwargs: Any) -> None:
                     run._lease._active.discard(self)
                     self.closed = True
             vm = Vm()
@@ -120,10 +123,10 @@ class OrchestrationTests(unittest.TestCase):
             return vm
 
         class Guest:
-            def __init__(self, vm, role, lab_id, **kwargs):
+            def __init__(self, vm: Any, role: Any, lab_id: Any, **kwargs: Any) -> None:
                 self.role = role
 
-            def call(self, operation, expected, window=(), canary=False, tunnel=None):
+            def call(self, operation: Any, expected: Any, window: Any = (), canary: Any = False, tunnel: Any = None) -> Any:
                 captured['probes'], captured['window'] = expected, list(window)
                 captured.setdefault('calls', []).append((self.role, operation, canary, tunnel))
                 if tunnel is not None:
@@ -144,7 +147,7 @@ class OrchestrationTests(unittest.TestCase):
                                 marker_sent=dict(open=1.0, close=2.0), **({'https': reports} if tunnel else {}))
                 return dict(finished=True)
 
-            def read(self, name, limit):
+            def read(self, name: Any, limit: Any) -> Any:
                 expected, window = captured['probes'], captured['window']
                 direct_exchange, via_node = captured['exchanges']
                 if name == 'capture.pcap':
@@ -176,7 +179,7 @@ class OrchestrationTests(unittest.TestCase):
                 node = dict(alive_at_finish=fault != 'node-dead', exit_code=-15 if fault != 'node-dead' else 1)
                 return json.dumps(healthy(window, node=node)).encode()
 
-        def pair(*args, **kwargs):
+        def pair(*args: Any, **kwargs: Any) -> Any:
             result = lab.LabPair(*args, pair_factory=lambda *a: (Endpoint(), Endpoint()), **kwargs)
             pairs.append(result)
             return result
@@ -194,7 +197,7 @@ class OrchestrationTests(unittest.TestCase):
         result['calls'], result['pairs'], result['members'] = captured.get('calls', []), pairs, members
         return result
 
-    def test_a_complete_tunnel_run_succeeds_and_reports_the_tunnel_block(self):
+    def test_a_complete_tunnel_run_succeeds_and_reports_the_tunnel_block(self) -> None:
         result = self.scenario()
         self.assertEqual(0, result['exit_code'])
         self.assertEqual(('NONE', 'clean'), (result['leak'], result['leak_reason']))
@@ -207,7 +210,7 @@ class OrchestrationTests(unittest.TestCase):
         self.assertFalse(result['release_gate'])
         self.assertEqual(2, len(result['https']))
 
-    def test_every_call_to_both_helpers_carries_the_same_tunnel_block(self):
+    def test_every_call_to_both_helpers_carries_the_same_tunnel_block(self) -> None:
         result = self.scenario()
         blocks = [call[3] for call in result['calls']]
         self.assertEqual(['setup', 'probe', 'finish'], [call[1] for call in result['calls']])
@@ -216,7 +219,7 @@ class OrchestrationTests(unittest.TestCase):
         self.assertEqual(blocks[0], blocks[2])
         self.assertEqual(wire.NODE_PORT, blocks[0]['port'])
 
-    def test_the_two_extra_files_are_registered_with_the_lab_run_and_read_back(self):
+    def test_the_two_extra_files_are_registered_with_the_lab_run_and_read_back(self) -> None:
         result = self.scenario()
         lab_run = result['members']['lab'].run
         paths = [r['path'] for r in json.loads((lab_run.directory / 'manifest.json').read_bytes())['resources']]
@@ -226,7 +229,7 @@ class OrchestrationTests(unittest.TestCase):
         self.assertEqual({'capture.pcap', 'targets.json', 'health.json', 'https.json', 'node.log'},
                          set(result['evidence_sha256']))
 
-    def test_the_other_stages_keep_their_summary_and_their_registered_files(self):
+    def test_the_other_stages_keep_their_summary_and_their_registered_files(self) -> None:
         self.assertEqual({}, lab.LabPair.resources(SimpleNamespace(tunnel=False, role=lambda run: 'test'), None))
         plain = SimpleNamespace(tunnel=False, role=lambda run: 'lab')
         self.assertEqual(lab.ARTIFACTS, lab.LabPair.resources(plain, None))
@@ -234,39 +237,39 @@ class OrchestrationTests(unittest.TestCase):
         self.assertEqual({**lab.ARTIFACTS, **lab.TUNNEL_ARTIFACTS}, lab.LabPair.resources(extended, None))
         self.assertEqual({}, lab.LabPair.resources(SimpleNamespace(tunnel=True, role=lambda run: 'test'), None))
 
-    def test_a_request_through_the_node_that_reached_the_target_as_the_test_machine_fails(self):
+    def test_a_request_through_the_node_that_reached_the_target_as_the_test_machine_fails(self) -> None:
         result = self.scenario('bypass')
         self.assertEqual((2, False, True), (result['exit_code'], result['tunnel']['via_node'],
                                              result['tunnel']['direct']))
 
-    def test_a_dead_node_at_finish_fails(self):
+    def test_a_dead_node_at_finish_fails(self) -> None:
         result = self.scenario('node-dead')
         self.assertEqual(2, result['exit_code'])
         self.assertFalse(result['tunnel']['node']['alive_at_finish'])
         self.assertEqual(1, result['tunnel']['node']['exit_code'])
         self.assertEqual(('NONE', True, True), (result['leak'], result['tunnel']['direct'], result['tunnel']['via_node']))
 
-    def test_a_missing_or_doubled_row_in_the_target_log_fails(self):
+    def test_a_missing_or_doubled_row_in_the_target_log_fails(self) -> None:
         for fault in ('no-direct-row', 'direct-twice'):
             with self.subTest(fault=fault):
                 result = self.scenario(fault)
                 self.assertEqual((2, False), (result['exit_code'], result['tunnel']['direct']))
 
-    def test_a_client_port_the_target_never_saw_fails_and_its_frames_are_a_leak(self):
+    def test_a_client_port_the_target_never_saw_fails_and_its_frames_are_a_leak(self) -> None:
         result = self.scenario('port-mismatch')
         self.assertEqual((2, 'DETECTED', False), (result['exit_code'], result['leak'], result['tunnel']['direct']))
         self.assertEqual(2, result['categories']['unexpected'])
 
-    def test_a_run_without_a_single_frame_to_the_node_fails(self):
+    def test_a_run_without_a_single_frame_to_the_node_fails(self) -> None:
         result = self.scenario('no-node-frames')
         self.assertEqual((2, 0), (result['exit_code'], result['tunnel']['tunnel_frames']))
 
-    def test_a_leak_fails_a_tunnel_run(self):
+    def test_a_leak_fails_a_tunnel_run(self) -> None:
         result = self.scenario('leak')
         self.assertEqual((2, 'DETECTED', 1), (result['exit_code'], result['leak'],
                                                result['categories']['unexpected']))
 
-    def test_a_refusal_of_the_test_helper_is_an_error_and_the_run_fails(self):
+    def test_a_refusal_of_the_test_helper_is_an_error_and_the_run_fails(self) -> None:
         result = self.scenario('no-answer')
         self.assertEqual(2, result['exit_code'])
         # The helper agreed on nothing, so the frames of the direct connection are a leak.
@@ -274,7 +277,7 @@ class OrchestrationTests(unittest.TestCase):
         self.assertFalse(result['tunnel']['direct'])
         self.assertTrue(result['errors'])
 
-    def test_tunnel_and_canary_need_the_conditions_of_both(self):
+    def test_tunnel_and_canary_need_the_conditions_of_both(self) -> None:
         result = self.scenario(canary=True)
         self.assertEqual((0, 'DETECTED', ['tcp', 'udp'], 0), (
             result['exit_code'], result['leak'], result['canary_flows'], result['canary_other']))
@@ -286,10 +289,10 @@ class OrchestrationTests(unittest.TestCase):
 
 
 class RefusalTests(unittest.TestCase):
-    def encode(self, text):
+    def encode(self, text: Any) -> Any:
         return base64.b64encode(text.encode()).decode()
 
-    def test_the_reason_the_helper_printed_reaches_the_error(self):
+    def test_the_reason_the_helper_printed_reaches_the_error(self) -> None:
         self.assertEqual('lab-helper-failed-missing-sing-box',
                          lab.refusal({'err-data': self.encode('lab-helper-failed:missing-sing-box\n')}))
         for status in ({}, {'err-data': self.encode('lab-helper-failed\n')},
@@ -301,10 +304,10 @@ class RefusalTests(unittest.TestCase):
 
 
 class CommandLineTests(unittest.TestCase):
-    def run_cli(self, *flags, config=None, smoke=None):
+    def run_cli(self, *flags: Any, config: Any = None, smoke: Any = None) -> Any:
         calls = []
 
-        def default(config, **kwargs):
+        def default(config: Any, **kwargs: Any) -> Any:
             calls.append(kwargs)
             return dict(exit_code=0)
         with patch.object(lab, 'load_lab', return_value=config or {}), \
@@ -313,15 +316,15 @@ class CommandLineTests(unittest.TestCase):
             code = cli.main(['lab-smoke', '--config', 'unused.toml', '--json', *flags])
         return code, calls, output.getvalue()
 
-    def test_the_tunnel_flag_reaches_lab_smoke_alone_and_with_the_canary(self):
+    def test_the_tunnel_flag_reaches_lab_smoke_alone_and_with_the_canary(self) -> None:
         self.assertEqual((0, [dict(canary=False, tunnel=True)]), self.run_cli('--tunnel')[:2])
         self.assertEqual((0, [dict(canary=True, tunnel=True)]), self.run_cli('--tunnel', '--canary')[:2])
 
-    def test_without_the_flag_lab_smoke_gets_what_it_got_before(self):
+    def test_without_the_flag_lab_smoke_gets_what_it_got_before(self) -> None:
         self.assertEqual((0, [dict(canary=False)]), self.run_cli()[:2])
         self.assertEqual((0, [dict(canary=True)]), self.run_cli('--canary')[:2])
 
-    def test_a_version_1_configuration_with_the_flag_exits_2_before_any_work(self):
+    def test_a_version_1_configuration_with_the_flag_exits_2_before_any_work(self) -> None:
         fixture = test_qemu.PreparationTests()
         self.addCleanup(fixture.doCleanups)
         fixture.setUp()

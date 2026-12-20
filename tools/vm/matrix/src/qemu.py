@@ -1,12 +1,17 @@
 """Disk preparation and launch plans; execution is isolated in lifecycle.py."""
 
-from dataclasses import dataclass, asdict
+from __future__ import annotations
+
+from collections.abc import Callable, Sequence
+from dataclasses import asdict, dataclass
 import json
 import math
 import os
+from pathlib import Path
 import re
 import subprocess
 import threading
+from typing import Any, IO
 import uuid
 
 from .images import IMAGE_REFUSALS, WindowsImageDescriptor, image_chain, local_file
@@ -19,7 +24,8 @@ TIMEOUT_SECONDS = 30
 
 
 class CommandError(ValueError):
-    pass
+    stdout: bytes
+    stderr: bytes
 
 
 @dataclass(frozen=True)
@@ -29,7 +35,7 @@ class CommandResult:
     stderr: bytes = b''
 
 
-def execute(argv, *, timeout, output_limit):
+def execute(argv: Sequence[str], *, timeout: int | float, output_limit: int) -> CommandResult:
     """Bound both pipes during collection; discard raw exceptions at the API boundary."""
     if (type(timeout) not in (int, float) or not math.isfinite(timeout) or timeout <= 0
             or type(output_limit) is not int or output_limit <= 0):
@@ -38,19 +44,21 @@ def execute(argv, *, timeout, output_limit):
     # Do not use Popen's context manager: its __exit__ may wait without a timeout.
     process = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                stderr=subprocess.PIPE, shell=False, bufsize=0)
-    threads = []
+    threads: list[threading.Thread] = []
+    buffers = [bytearray(), bytearray()]
     try:
-        buffers = [bytearray(), bytearray()]
         overflow = threading.Event()
         read_error = threading.Event()
 
-        def stop():
+        def stop() -> None:
             try:
                 process.kill()
             except OSError:
                 pass
 
-        def drain(pipe, buffer):
+        def drain(pipe: IO[bytes] | None, buffer: bytearray) -> None:
+            if pipe is None:
+                return
             try:
                 while block := pipe.read(4096):
                     remaining = output_limit + 1 - len(buffer)
@@ -88,8 +96,10 @@ def execute(argv, *, timeout, output_limit):
                 process.kill()
                 process.wait(timeout=2)
         finally:
-            process.stdout.close()
-            process.stderr.close()
+            if process.stdout is not None:
+                process.stdout.close()
+            if process.stderr is not None:
+                process.stderr.close()
             for thread in threads:
                 thread.join(timeout=1)
 
@@ -107,14 +117,14 @@ class QemuConfig:
     vcpus: int = 1
     qga: bool = False
 
-    def validate(self):
+    def validate(self) -> None:
         if (self.schema != 'rosetun.matrix.qemu.v1' or self.accelerator != 'kvm'
                 or self.cpu != 'host' or type(self.machine) is not str
                 or not re.fullmatch(r'pc-i440fx-[0-9]+\.[0-9]+', self.machine)):
             raise ValueError("unsupported QEMU configuration")
         self._validate_common()
 
-    def _validate_common(self):
+    def _validate_common(self) -> None:
         if type(self.memory_mib) is not int or not 256 <= self.memory_mib <= 65536:
             raise ValueError("memory out of range")
         if type(self.vcpus) is not int or not 1 <= self.vcpus <= 64:
@@ -135,7 +145,7 @@ class WindowsQemuConfig(QemuConfig):
 
     swtpm: str = ''
 
-    def validate(self):
+    def validate(self) -> None:
         # The image's device list has the agent channel, so the profile always has it.
         if (self.schema != 'rosetun.matrix.qemu.v1' or self.accelerator != 'kvm' or self.cpu != 'host'
                 or self.machine != 'q35' or self.qga is not True or type(self.swtpm) is not str):
@@ -144,12 +154,13 @@ class WindowsQemuConfig(QemuConfig):
         self._validate_common()
 
 
-def qemu_config_of(record):
+def qemu_config_of(record: dict[str, Any]) -> QemuConfig:
     """The configuration a launch plan carries: the Windows one when it names a TPM emulator."""
     return WindowsQemuConfig(**record) if type(record) is dict and 'swtpm' in record else QemuConfig(**record)
 
 
-def _launch_plan(config, image, overlay, vm_uuid, *, media=None):
+def _launch_plan(config: QemuConfig, image: Any, overlay: str | Path, vm_uuid: str,
+                 *, media: dict[str, Any] | None = None) -> dict[str, Any]:
     """Build only after prepare has verified the owned overlay and image chain."""
     config.validate()
     uuid.UUID(vm_uuid)
@@ -159,7 +170,7 @@ def _launch_plan(config, image, overlay, vm_uuid, *, media=None):
     if windows:
         if media is not None:
             raise ValueError('unsupported-windows-media')
-        argv, record = windows_run.launch(config, image, overlay, vm_uuid)
+        argv, record = windows_run.launch(config, image, Path(overlay), vm_uuid)
         configuration = asdict(config)
         return {'schema': 'rosetun.matrix.qemu-launch.v1', 'executed': False,
                 'kvm_qualified': False, 'firmware_profile': image.profile,
@@ -198,7 +209,8 @@ def _launch_plan(config, image, overlay, vm_uuid, *, media=None):
     return result
 
 
-def prepare(run, image, config, *, executor=execute):
+def prepare(run: Any, image: Any, config: QemuConfig,
+            *, executor: Callable[..., CommandResult] = execute) -> dict[str, Any]:
     """Prepare one disk in an owned, empty PreparedRun under its StandLease.
 
     Executor receives argv, timeout and output_limit, and returns CommandResult.
@@ -217,7 +229,7 @@ def prepare(run, image, config, *, executor=execute):
     for name in (diagnostics, plan_path):
         run.register({'id': name.split('.')[0], 'kind': 'file', 'path': name})
 
-    def event(value, *, initial=False):
+    def event(value: dict[str, Any], *, initial: bool = False) -> None:
         # No external output, exception strings or ownership records are logged.
         append_row(run, diagnostics, value, create=initial, forbid=run._identity[2])
 
@@ -238,7 +250,7 @@ def prepare(run, image, config, *, executor=execute):
         if ',' in str(overlay) or any(ord(c) < 32 for c in str(overlay)):
             raise ValueError("unsupported QEMU path characters")
 
-        def command(operation, arguments):
+        def command(operation: str, arguments: Sequence[str]) -> bytes:
             run._read()
             argv = [config.image_executable, *arguments]
             event({'stage': operation, 'status': 'command-intent', 'argv': argv,
@@ -257,7 +269,7 @@ def prepare(run, image, config, *, executor=execute):
                 raise CommandError('command-nonzero')
             return result.stdout
 
-        def info(path):
+        def info(path: Path) -> bytes:
             return command(stage, ['info', '--output=json', '--backing-chain', '-f', 'qcow2', str(path)])
 
         stage = 'base-info'
@@ -316,5 +328,5 @@ def prepare(run, image, config, *, executor=execute):
         failed = ValueError('QEMU preparation failed; retain run evidence')
         # Which of the image's files was refused is a fixed sentence of the controller's own: the summary may say it.
         if str(error) in IMAGE_REFUSALS:
-            failed.image_refusal = str(error)
+            setattr(failed, 'image_refusal', str(error))
         raise failed from None

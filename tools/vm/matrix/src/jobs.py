@@ -3,11 +3,14 @@
 Delivery is a separate staging facade; there is no remote shell or retry API.
 """
 
+from __future__ import annotations
+
 import base64
 import hashlib
 import json
 import re
 import time
+from typing import Any
 import uuid
 
 from .evidence import append_row
@@ -23,7 +26,7 @@ class JobError(ValueError):
     pass
 
 
-def _uuid(value):
+def _uuid(value: Any) -> str:
     if type(value) is not str or str(uuid.UUID(value)) != value or uuid.UUID(value).int == 0:
         raise JobError('invalid-job-uuid')
     return value
@@ -32,7 +35,7 @@ def _uuid(value):
 class SmokeJob:
     """Explicit opt-in; guest_run_id is an owner-supplied legacy ID, never truncated."""
 
-    def __init__(self, vm, *, enabled=False, guest_run_id, manifest_sha256):
+    def __init__(self, vm: Any, *, enabled: bool = False, guest_run_id: str, manifest_sha256: str) -> None:
         vm._check()
         if enabled is not True or vm.qga is None:
             raise JobError('job-rpc-explicit-opt-in-required')
@@ -56,9 +59,10 @@ class SmokeJob:
         self.launcher = 'unknown'
         self.job = 'unknown'
         self.verification = 'UNVERIFIED'
-        self.pid = self.session = None
+        self.pid: int | None = None
+        self.session: str | None = None
         self.polls = self.calls = 0
-        self.handles = {}
+        self.handles: dict[str, str] = {}
         self.deadline = time.monotonic() + 180
         if not vm._guest_lock.acquire(blocking=False):
             raise JobError('job-operation-in-progress')
@@ -71,10 +75,10 @@ class SmokeJob:
         self._evidence('created')
 
     @property
-    def identity(self):
+    def identity(self) -> dict[str, str]:
         return dict(self._identity)
 
-    def _evidence(self, operation, **extra):
+    def _evidence(self: Any, operation: str, **extra: Any) -> None:
         vm = self.vm
         try:
             row = dict(schema='rosetun.job-evidence.v1', identity=self.identity,
@@ -87,7 +91,7 @@ class SmokeJob:
             vm.evidence_failed = True
             raise JobError('job-evidence-write-failed') from None
 
-    def _begin(self):
+    def _begin(self) -> None:
         vm = self.vm
         vm._check()
         if (vm.process.poll() is not None or not vm.qga.valid or vm.qga.closed
@@ -97,7 +101,7 @@ class SmokeJob:
             raise JobError('job-deadline')
         vm.qga.deadline = min(self.deadline, time.monotonic() + 10)
 
-    def _rpc(self, name, arguments=None):
+    def _rpc(self, name: str, arguments: dict[str, Any] | None = None) -> Any:
         # Leave one slot for a known handle's close; never raise session limits.
         if self.calls >= 64 or (self.calls >= 63 and name != 'guest-file-close'):
             raise JobError('job-rpc-budget')
@@ -105,7 +109,7 @@ class SmokeJob:
         return self.vm.qga._rpc(name, 5, arguments)
 
     @_guest_serialized
-    def submit(self):
+    def submit(self) -> dict[str, Any]:
         # _guest_serialized expects the Vm lock, exposed below on this facade.
         package = getattr(self.vm, '_smoke_package', None)
         if package is not None:
@@ -148,15 +152,15 @@ class SmokeJob:
         return self.snapshot()
 
     @property
-    def _guest_lock(self):
+    def _guest_lock(self) -> Any:
         return self.vm._guest_lock
 
-    def snapshot(self):
+    def snapshot(self) -> dict[str, Any]:
         return dict(identity=dict(self.identity), submission=self.submission, launcher=self.launcher,
                     job=self.job, verification=self.verification,
                     security_invariants='UNVERIFIED', release_gate=False)
 
-    def _read(self, name):
+    def _read(self, name: str) -> bytes:
         if name not in ('started', 'terminal', 'artifact'):
             raise JobError('unknown-job-file')
         suffix = 'artifact.txt' if name == 'artifact' else name + '.json'
@@ -198,7 +202,7 @@ class SmokeJob:
                     raise JobError('invalid-job-close')
                 self.handles[key] = 'closed'
 
-    def _record(self, name):
+    def _record(self, name: str) -> dict[str, Any]:
         value = json.loads(self._read(name).decode('utf-8'), object_pairs_hook=_unique_object,
                            parse_constant=_invalid_constant)
         if (type(value) is not dict or set(value) != set(self.identity) | {'schema', 'state', 'artifact_sha256'}
@@ -213,7 +217,7 @@ class SmokeJob:
             raise JobError('invalid-job-artifact-digest')
         return value
 
-    def _poll(self, terminal):
+    def _poll(self, terminal: bool) -> dict[str, Any]:
         self.verification = 'UNVERIFIED'
         try:
             self._begin()
@@ -248,11 +252,11 @@ class SmokeJob:
         return self.snapshot()
 
     @_guest_serialized
-    def inspect(self):
+    def inspect(self) -> dict[str, Any]:
         """Read the saved started marker; no absence inference and no waiting loop."""
         return self._poll(False)
 
     @_guest_serialized
-    def collect(self):
+    def collect(self) -> dict[str, Any]:
         """Read terminal result and artifact, retaining every guest file."""
         return self._poll(True)

@@ -1,3 +1,6 @@
+from __future__ import annotations
+
+from typing import Any
 import copy
 import json
 from pathlib import Path
@@ -19,27 +22,27 @@ PRODUCER = ROOT / 'tools/vm/windows/tests/Test-RosetunListResults.ps1'
 
 @unittest.skipUnless(shutil.which('pwsh'), 'PowerShell 7 required for serialization integration')
 class WindowsListTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.directory = Path(self.temp.name) / 'run'
 
-    def produce(self, case='success'):
+    def produce(self, case: Any = 'success') -> None:
         result = subprocess.run(['pwsh', '-NoProfile', '-File', str(PRODUCER),
                                  '-Directory', str(self.directory), '-Case', case],
                                 capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
-    def judge(self):
+    def judge(self) -> Any:
         return assess_files(self.directory / 'report.json', self.directory / 'plan.json')
 
-    def load(self, name):
+    def load(self, name: Any) -> Any:
         return json.loads((self.directory / name).read_text(encoding='utf-8-sig'))
 
-    def save(self, name, value):
+    def save(self, name: Any, value: Any) -> None:
         (self.directory / name).write_text(json.dumps(value), encoding='utf-8')
 
-    def test_real_helper_serialization_and_snapshot_independence(self):
+    def test_real_helper_serialization_and_snapshot_independence(self) -> None:
         self.produce()
         with patch('tools.vm.matrix.config.read_catalog', side_effect=AssertionError), \
              patch('tools.vm.matrix.windows_list.ROOT', Path('missing-current-catalog')):
@@ -57,7 +60,7 @@ class WindowsListTests(unittest.TestCase):
         self.save('plan.json', plan)
         self.assertFalse(self.judge()['acceptance']['accepted'])
 
-    def test_canonical_digest_with_special_characters_and_real_recorder(self):
+    def test_canonical_digest_with_special_characters_and_real_recorder(self) -> None:
         module_dir = Path(self.temp.name) / 'module'
         module_dir.mkdir()
         module = module_dir / 'RosetunListResults.psm1'
@@ -85,7 +88,7 @@ class WindowsListTests(unittest.TestCase):
                 self.assertEqual(plan['catalog_digest'], digest(rows))
                 self.assertTrue(self.judge()['acceptance']['accepted'])
 
-    def test_relative_paths_use_powershell_location(self):
+    def test_relative_paths_use_powershell_location(self) -> None:
         script = ROOT / 'tools/vm/windows/tests/Test-RosetunListPaths.ps1'
         for executable in ('pwsh', 'powershell'):
             if not shutil.which(executable):
@@ -99,7 +102,7 @@ class WindowsListTests(unittest.TestCase):
                 self.directory = base / 'ps location/nested/run [literal]'
                 self.assertTrue(self.judge()['acceptance']['accepted'])
 
-    def test_failure_abort_srs_cleanup_and_fail_preservation(self):
+    def test_failure_abort_srs_cleanup_and_fail_preservation(self) -> None:
         for case in ('fail', 'abort', 'srs', 'cleanup', 'fail-abort'):
             with self.subTest(case=case):
                 self.directory = Path(self.temp.name) / case
@@ -116,14 +119,14 @@ class WindowsListTests(unittest.TestCase):
                 if case == 'fail':
                     self.assertEqual(result['validation']['status'], 'PASS')
 
-    def test_write_failure_and_directory_reuse(self):
+    def test_write_failure_and_directory_reuse(self) -> None:
         for case in ('write', 'reuse'):
             self.directory = Path(self.temp.name) / case
             self.produce(case)
             self.assertFalse((self.directory / 'status.json').exists())
             self.assertFalse(self.judge()['acceptance']['accepted'])
 
-    def test_identity_schema_completion_and_summary(self):
+    def test_identity_schema_completion_and_summary(self) -> None:
         self.produce()
         for name in ('report.json', 'status.json'):
             original = self.load(name)
@@ -144,7 +147,7 @@ class WindowsListTests(unittest.TestCase):
         (self.directory / 'status.json').unlink()
         self.assertFalse(self.judge()['acceptance']['accepted'])
 
-    def test_invalid_events_keep_observed_failures(self):
+    def test_invalid_events_keep_observed_failures(self) -> None:
         self.produce('fail')
         path = self.directory / 'events.jsonl'
         original = path.read_text(encoding='utf-8-sig')
@@ -176,14 +179,14 @@ class WindowsListTests(unittest.TestCase):
 
 
 class WindowsPlanTests(unittest.TestCase):
-    def test_unbound_plan_is_inspectable_but_cannot_accept(self):
+    def test_unbound_plan_is_inspectable_but_cannot_accept(self) -> None:
         plan = make_plan('test', {'mode': 'exploratory'})
         validate_plan(plan)
         validate_foundation_plan(plan)
         self.assertEqual(len(plan['catalog']), 11)
         self.assertFalse(assess({}, {}, [], plan)['acceptance']['accepted'])
 
-    def test_digest_rejects_changes_to_every_field_and_order(self):
+    def test_digest_rejects_changes_to_every_field_and_order(self) -> None:
         plan = make_plan('test', {'mode': 'exploratory'})
         for key in plan['catalog'][0]:
             bad = copy.deepcopy(plan)
@@ -204,7 +207,7 @@ class WindowsPlanTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             validate_plan(bad)
 
-    def test_legacy_windows_plan_is_explicitly_rejected(self):
+    def test_legacy_windows_plan_is_explicitly_rejected(self) -> None:
         plan = make_plan('test', {'mode': 'exploratory'})
         plan['schema'] = 'rosetun.windows-list.plan.v1'
         del plan['catalog_digest']
@@ -212,7 +215,7 @@ class WindowsPlanTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'plan.v1 has no catalog digest'):
                 validator(plan)
 
-    def test_invalid_windows_plan_fields_and_identity_types(self):
+    def test_invalid_windows_plan_fields_and_identity_types(self) -> None:
         plan = make_plan('test', {'mode': 'exploratory'})
         for field, value in (('schema', 1), ('identity', {}), ('identity', {'run_id': [], 'vm_id': 'v', 'boot_id': 'b'}),
                              ('policy', {'mode': 'invalid'}), ('catalog', []), ('profile', True)):
