@@ -1590,7 +1590,7 @@ def start(run, *, timeout=5, executor=execute, lab=None):
     vm = Vm(run, timeout)
     vm.state = state
     if lab is not None and (getattr(lab, 'journal_full', False) or getattr(lab, 'lockdown', False)) and lab.role(run) == 'test':
-        # The whole journal of the service (or the 72-check multi-boot Lockdown collection) comes back in one reply.
+        # The whole journal of the service (or the multi-boot Lockdown collection) comes back in one reply.
         vm.qga_line_limit = DIAGNOSTIC_LINE_LIMIT
     vm.vm_uuid = plan['uuid']
     vm.wire = f'{lab.role(run)}-wire' if lab is not None else None

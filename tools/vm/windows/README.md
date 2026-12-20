@@ -10,7 +10,7 @@ QEMU/KVM lab — see [../matrix/docs/WINDOWS.md](../matrix/docs/WINDOWS.md) (`wi
 - **`guest/`** — autonomous PowerShell 5.1 runners (`run-windows-*.ps1`, `lib.ps1`,
   `failure-probes.ps1`) executed inside the QEMU lab VM via read-only ISO delivery.
 - **`RosetunListResults.psm1`** — shared structured result recorder imported by the guest runners.
-- **Check catalogs** — `list-checks.json` (11), `failure-core.tsv` (132), `lockdown-core.tsv` (72),
+- **Check catalogs** — `list-checks.json` (11), `failure-core.tsv` (132), `lockdown-core.tsv` (77),
   `proxy-checks.json` (46), `lan-core.tsv` (72), `upgrade-checks.json` (45),
   `protocols-checks.tsv` (17), `two-hop-scenarios.tsv` (40).
 - **`tests/`** — offline PowerShell AST and result-recorder tests (no VM required).

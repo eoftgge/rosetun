@@ -1,7 +1,7 @@
 """Stage 10c: Windows Lockdown suite and controller power_cycle, offline.
 
 Tests cover the Lockdown catalog and check-ID parity with `run-windows-lockdown.ps1`, QGA payload
-size ceilings for 72 checks, configuration and CLI validation, `run_state` / `resources` / `diagnostics`
+size ceilings for 77 checks, configuration and CLI validation, `run_state` / `resources` / `diagnostics`
 power-cut extensions, framing-aware `_WireRelay` survival across abrupt `test` disconnect,
 `lifecycle.Vm.power_cycle()`, and full multi-boot synthetic two-machine execution (1 clean reboot +
 6 abrupt power cuts -> 8 distinct `win-*` boot IDs).
@@ -58,8 +58,12 @@ class CatalogAndPlanTests(unittest.TestCase):
         core = lockdown.Case('core', power_cut_repeats=0)
         reboot3 = lockdown.Case('reboot', power_cut_repeats=3)
         reboot1 = lockdown.Case('reboot', power_cut_repeats=1)
-        self.assertEqual(72, len(full.checks))
-        self.assertEqual(57, len(core.checks))
+        self.assertEqual(77, len(full.checks))
+        self.assertEqual(62, len(core.checks))
+        virtual = {check for check in full.checks if '.virtual-networks-' in check}
+        self.assertEqual(5, len(virtual))
+        self.assertTrue(virtual.issubset(core.checks))
+        self.assertTrue(virtual.isdisjoint(reboot3.checks))
         self.assertEqual(24, len(reboot3.checks))
         self.assertEqual(18, len(reboot1.checks))
         self.assertEqual((1, 6, True), (full.planned_reboots, full.planned_power_cuts, full.multi_boot))
@@ -91,7 +95,7 @@ class CatalogAndPlanTests(unittest.TestCase):
         self.assertIn(lockdown.ENTRY, script)
         self.assertTrue(guest.script_limit_ok(case.collect_script()) and guest.script_limit_ok(case.after_script()))
 
-        # Verify worst-case 72-check collected payload and status.json fit comfortably inside QGA limits.
+        # Verify worst-case collected payload and status.json fit comfortably inside QGA limits.
         identity = dict(run_id='11111111-2222-4333-8444-555555555555', vm_id=UUID, boot_id='win-10')
         rec_plan = dict(schema=lockdown.PREFIX + 'plan.v1', suite='windows-lockdown', profile='exploratory',
                         policy=dict(mode='exploratory'), identity=identity, catalog=case.catalog,
@@ -116,7 +120,7 @@ class CatalogAndPlanTests(unittest.TestCase):
         parsed_collect = case.collected(payload)
         self.assertEqual(UUID, parsed_collect['identity']['uuid'])
 
-        # Verify 72-check runner status.json fits well inside STATUS_ANSWER_LIMIT and validates.
+        # Verify runner status.json fits well inside STATUS_ANSWER_LIMIT and validates.
         runner_status = dict(
             schema=guest.STATUS_SCHEMA, run=RUN, state='finished', step='done', sequence=200,
             started_utc='2026-11-23T00:00:00.000Z', updated_utc='2026-11-23T00:15:00.000Z',

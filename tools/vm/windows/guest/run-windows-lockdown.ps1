@@ -154,6 +154,21 @@ function Get-LockdownStatusLine {
     return "unknown (exit $($status.ExitCode))"
 }
 
+function Test-VirtualNetworksClosed {
+    $result = Invoke-FailureCli -Arguments @('status', '--json') -Seconds 20
+    if ($result.ExitCode -ne 0) { return $false }
+    try { $status = ConvertFrom-Json -InputObject $result.Output }
+    catch { return $false }
+    if ($status.lockdown -isnot [bool] -or -not $status.lockdown -or
+        $status.virtual_networks -isnot [bool] -or $status.virtual_networks) { return $false }
+
+    # Check the dump is live before asserting absence of both kinds of guest filter.
+    $raw = Get-WfpStateRaw
+    return ($raw -match [regex]::Escape($lockdownKeys.Outbound) -and
+        $raw -notmatch 'e64dcd2b-a89d-46cd-92e5-7066cd2390[0-7][0-9a-f]' -and
+        $raw -notmatch 'Rosetun Lockdown: virtual network through the tunnel')
+}
+
 function Invoke-LockdownCmd {
     param([Parameter(Mandatory)][ValidateSet('on', 'off')][string]$State)
     return Invoke-FailureCli -Arguments @('lockdown', $State) -Seconds 60
@@ -813,11 +828,35 @@ try {
                 Test-CliPathEgress
             }
 
+            Test-Step -Id 'on.virtual-networks-no-tunnel' -Scenario '2 on' -Expectation 'virtual networks require a live tunnel' {
+                $result = Invoke-FailureCli -Arguments @('lockdown', 'virtual-networks', 'on')
+                $result.ExitCode -eq 1 -and $result.Output -match 'InvalidState: virtual networks require a connected Lockdown tunnel' -and
+                    (Test-VirtualNetworksClosed)
+            }
+
             # Scenario 4: Connect under Lockdown, disconnect, forced kill switch.
             Set-RosetunRunnerStep -Step 'scenario-4-connected'
             $connect = Invoke-FailureCli -Arguments @('connect', $baseRequestPath) -Seconds 90
             Test-Step -Id 'connected.connect-succeeds' -Scenario '4 connected' -Expectation 'connect succeeds under Lockdown' -Note "exit $($connect.ExitCode)" {
                 $connect.ExitCode -eq 0 -and (Wait-FailureState 'Connected' -TimeoutSeconds 30)
+            }
+            Test-Step -Id 'connected.virtual-networks-default-off' -Scenario '4 connected' -Expectation 'no virtual network access on connect' {
+                Test-VirtualNetworksClosed
+            }
+            Test-Step -Id 'connected.virtual-networks-admin' -Scenario '4 connected' -Expectation 'standard account cannot enable virtual networks' {
+                $result = Invoke-AsStandardUser -Password $standardPassword -FilePath $cliPath -Arguments @('lockdown', 'virtual-networks', 'on') -TimeoutSeconds 20
+                $result.ExitCode -eq 1 -and $result.Output -match 'only an administrator can change Lockdown' -and
+                    (Test-VirtualNetworksClosed)
+            }
+            # The isolated QEMU NIC must never qualify as a Hyper-V NAT switch.
+            Test-Step -Id 'connected.virtual-networks-no-adapter' -Scenario '4 connected' -Expectation 'no supported adapter fails closed without installing guest filters' {
+                $result = Invoke-FailureCli -Arguments @('lockdown', 'virtual-networks', 'on')
+                $result.ExitCode -eq 1 -and $result.Output -match 'RoutingFailed: .*no active supported Hyper-V NAT adapter' -and
+                    (Test-VirtualNetworksClosed)
+            }
+            Test-Step -Id 'connected.virtual-networks-off' -Scenario '4 connected' -Expectation 'revoking inactive virtual networks preserves Lockdown' {
+                $result = Invoke-FailureCli -Arguments @('lockdown', 'virtual-networks', 'off')
+                $result.ExitCode -eq 0 -and (Test-VirtualNetworksClosed)
             }
             $tunnel = Wait-TunnelEgress -Url "https://$unlisted/"
             Test-Step -Id 'connected.tunnel-carries-traffic' -Scenario '4 connected' -Expectation 'tunnel carries traffic under Lockdown' -Note "curl $($tunnel.CurlExit)" {

@@ -120,13 +120,18 @@ All eight Windows lab matrices (Stages 10a–10f) share one controller and guest
 
 - **Command / config:** `run windows-lockdown`, `execution.windows.v5`,
   [execution-windows-lockdown.example.toml](../configs/execution-windows-lockdown.example.toml).
-- **Catalog / runner:** `tools/vm/windows/lockdown-core.tsv` (72 checks, Scenarios 1–2 and 4–10),
+- **Catalog / runner:** `tools/vm/windows/lockdown-core.tsv` (77 checks, Scenarios 1–2 and 4–10),
   `guest/run-windows-lockdown.ps1`, lab image `lab-v5m`.
 - **Cases (`[lockdown].case`):**
-  - `core` (57 checks, 1 boot, `power_cut_repeats = 0`, 3 windows: `baseline`, `lockdown-core`, `recovery`)
+  - `core` (62 checks, 1 boot, `power_cut_repeats = 0`, 3 windows: `baseline`, `lockdown-core`, `recovery`)
   - `reboot` (18–24 checks, `2 + 2 * repeats` boots, 3 windows: `baseline`, `reboot-lockdown`, `recovery`)
-  - `full` (72 checks, canonical `power_cut_repeats = 3`, `power_cut_delay_seconds = 2` -> **8
+  - `full` (77 checks, canonical `power_cut_repeats = 3`, `power_cut_delay_seconds = 2` -> **8
     distinct boots**: 1 initial + 1 clean reboot + 6 hard `power_cycle` cuts; 4 windows)
+- **Virtual networks.** The stock image has no supported Hyper-V NAT switch. The core and full
+  runs check denial without a tunnel, default-off state, administrator enforcement, rejection
+  of the QEMU NIC and idempotent revocation. Each check inspects JSON status and WFP state.
+  Tunnel and physical egress probes follow in the same window. Guest DHCP, DNS and forwarding
+  through a real Hyper-V switch still need a separate Windows host test.
 - **Windows & invariants:** `lockdown-core` expects 1 direct TCP flow (`on.cli-path-egress-open`) +
   tunnel traffic; `reboot-lockdown` expects zero direct flows (`NONE`) with narrow RFC 4862/5227
   `REBOOT_ALLOWANCES` (`ipv6-dad`, `arp-probe`, `arp-announcement`). `boot_chain` must hold all

@@ -18,7 +18,12 @@ on.direct-dns-closed	yes	guest-and-wire	on-disconnected	lockdown-core	direct UDP
 on.ipv6-closed	yes	guest-and-wire	on-disconnected	lockdown-core	IPv6 outside the tunnel is blocked under Lockdown
 on.loopback-open	yes	guest	on-disconnected	lockdown-core	IPv4 and IPv6 loopback stay open under Lockdown
 on.cli-path-egress-open	yes	guest-and-wire	on-disconnected	lockdown-core	program at the CLI path gets out while disconnected
+on.virtual-networks-no-tunnel	yes	guest	on-disconnected	lockdown-core	virtual networks require a live tunnel
 connected.connect-succeeds	yes	guest	connected	lockdown-core	connect succeeds under Lockdown
+connected.virtual-networks-default-off	yes	guest	connected	lockdown-core	virtual networks start disabled without guest filters
+connected.virtual-networks-admin	yes	guest	connected	lockdown-core	standard account cannot enable virtual networks
+connected.virtual-networks-no-adapter	yes	guest	connected	lockdown-core	the QEMU NIC does not qualify as a Hyper-V NAT adapter
+connected.virtual-networks-off	yes	guest	connected	lockdown-core	revoking inactive access preserves Lockdown
 connected.tunnel-carries-traffic	yes	guest-and-wire	connected	lockdown-core	tunnel carries traffic under Lockdown
 connected.direct-egress-closed	yes	guest-and-wire	connected	lockdown-core	direct egress is blocked while connected
 connected.direct-dns-closed	yes	guest-and-wire	connected	lockdown-core	direct UDP and TCP DNS are blocked while connected
