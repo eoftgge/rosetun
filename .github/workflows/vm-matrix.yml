@@ -5,12 +5,16 @@ on:
     branches: [master, dev]
     paths:
       - 'tools/vm/**'
+      - 'tools/release/**'
       - 'packaging/linux/**'
+      - 'pyproject.toml'
       - '.github/workflows/vm-matrix.yml'
   pull_request:
     paths:
       - 'tools/vm/**'
+      - 'tools/release/**'
       - 'packaging/linux/**'
+      - 'pyproject.toml'
       - '.github/workflows/vm-matrix.yml'
   workflow_dispatch:
 
@@ -67,3 +71,8 @@ jobs:
               else:
                   print(path, execution.suite_of(execution.validate(config)))
           PY
+      - name: Run mypy type check
+        if: runner.os == 'Linux'
+        run: |
+          python -m pip install --only-binary=:all: --quiet mypy
+          python -m mypy
