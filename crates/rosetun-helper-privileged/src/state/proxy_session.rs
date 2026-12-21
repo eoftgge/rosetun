@@ -334,11 +334,7 @@ impl Session {
         self.follow_servers_in_lockdown(&servers)?;
         let shared_proxy = local_proxy::shared_port(settings, &state);
         #[cfg(test)]
-        let test_dns = self.test_local_dns.or_else(|| {
-            self.engines
-                .get(settings.engine)?
-                .tunnel_dns_server(&settings.tun)
-        });
+        let test_dns = self.test_local_dns;
         #[cfg(test)]
         let tunnel_dns = !native_requested || test_dns.is_some();
         #[cfg(not(test))]
@@ -634,13 +630,7 @@ impl Session {
             let previous_scope = self.protection.scope();
             let desired_scope = if sync_protection {
                 #[cfg(test)]
-                let tunnel_dns = !native_requested
-                    || self.test_local_dns.is_some()
-                    || self
-                        .engines
-                        .get(request.settings.engine)
-                        .and_then(|backend| backend.tunnel_dns_server(&request.settings.tun))
-                        .is_some();
+                let tunnel_dns = !native_requested || self.test_local_dns.is_some();
                 #[cfg(not(test))]
                 let tunnel_dns = true;
                 protection::protection_scope(

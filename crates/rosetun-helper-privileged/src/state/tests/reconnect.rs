@@ -6,7 +6,6 @@ fn missing_route_fails_before_starting_engine_or_protection() {
     let mut engines = EngineRegistry::new();
     engines.register(Box::new(ControlledEngine {
         controls: Arc::clone(&controls),
-        dns_server: None,
     }));
     let helper = Helper::new(engines, Box::new(UnusedRouting), VerboseGate::default())
         .with_test_physical_interface(|_| None);

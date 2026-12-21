@@ -276,7 +276,6 @@ fn clients_at_once_do_not_block_each_other_and_leave_the_state_right() {
     let mut engines = EngineRegistry::new();
     engines.register(Box::new(ControlledEngine {
         controls: Arc::clone(&controls),
-        dns_server: Some(server.address()),
     }));
     let helper = Helper::new(
         engines,
@@ -284,6 +283,7 @@ fn clients_at_once_do_not_block_each_other_and_leave_the_state_right() {
         VerboseGate::default(),
     );
     shorten_dns_timeouts(&helper);
+    helper.session().unwrap().test_local_dns = Some(server.address());
     let helper = Arc::new(helper);
     let owner = test_caller;
     let other = || Caller::fake(b"another-account", false);
@@ -481,7 +481,6 @@ fn lockdown_permit_test_helper() -> (
     let mut engines = EngineRegistry::new();
     engines.register(Box::new(ControlledEngine {
         controls: Arc::clone(&controls),
-        dns_server: Some(server.address()),
     }));
     let helper = Helper::new(
         engines,
@@ -489,6 +488,7 @@ fn lockdown_permit_test_helper() -> (
         VerboseGate::default(),
     );
     shorten_dns_timeouts(&helper);
+    helper.session().unwrap().test_local_dns = Some(server.address());
     (helper, controls, ledger, server)
 }
 

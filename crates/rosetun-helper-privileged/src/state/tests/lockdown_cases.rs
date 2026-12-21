@@ -38,7 +38,6 @@ fn lockdown_program_permits_leave_with_a_session_and_return_after_it() {
         let server = Server::new(Behavior::Noerror);
         let mut engines = EngineRegistry::new();
         engines.register(Box::new(DnsEngine {
-            server: Some(server.address()),
             stopped: Arc::new(AtomicUsize::new(0)),
         }));
         let plans = Arc::new(Mutex::new(Vec::new()));
@@ -52,6 +51,7 @@ fn lockdown_program_permits_leave_with_a_session_and_return_after_it() {
             VerboseGate::default(),
         );
         shorten_dns_timeouts(&helper);
+        helper.session().unwrap().test_local_dns = Some(server.address());
         let caller = Caller::fake(b"owner", administrator);
         let with_programs = |apps: &LockdownApps| apps.gui.is_some() && apps.cli.is_some();
 
@@ -326,7 +326,6 @@ fn without_cgroup_leaves_engines_run_and_only_the_kill_switch_is_refused() {
     let mut engines = EngineRegistry::new();
     engines.register(Box::new(ControlledEngine {
         controls: Arc::clone(&controls),
-        dns_server: None,
     }));
     let helper = Helper::new(
         engines,
@@ -568,7 +567,6 @@ fn a_new_local_network_is_followed_by_a_protected_reconnect() {
     let mut engines = EngineRegistry::new();
     engines.register(Box::new(ControlledEngine {
         controls: Arc::clone(&controls),
-        dns_server: None,
     }));
     let helper = Helper::new(
         engines,

@@ -951,7 +951,6 @@ fn cancellation_at_each_stage_releases_the_session_and_guard() {
             spawned: Some(started),
             ready: Arc::clone(&ready),
             stopped: Arc::clone(&stopped),
-            dns: (stage == ConnectStage::CheckingServer).then_some(dns.address()),
         }));
         let helper = Arc::new(Helper::new(
             engines,
@@ -960,6 +959,9 @@ fn cancellation_at_each_stage_releases_the_session_and_guard() {
             }),
             VerboseGate::default(),
         ));
+        if stage == ConnectStage::CheckingServer {
+            helper.session().unwrap().test_local_dns = Some(dns.address());
+        }
         if stage == ConnectStage::WaitingForAdapter {
             helper.session().unwrap().adapter_lookup = |_| Ok(true);
         }
@@ -1016,7 +1018,6 @@ fn shutdown_cancels_a_running_connect_before_waiting_for_session() {
         spawned: Some(started),
         ready: Arc::clone(&ready),
         stopped: Arc::new(AtomicUsize::new(0)),
-        dns: None,
     }));
     let helper = Arc::new(Helper::new(
         engines,

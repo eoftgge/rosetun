@@ -482,7 +482,6 @@ fn fresh_connect_waits_for_dns_with_and_without_kill_switch() {
         let reverted = Arc::new(AtomicUsize::new(0));
         let mut engines = EngineRegistry::new();
         engines.register(Box::new(DnsEngine {
-            server: Some(server.address()),
             stopped: Arc::clone(&stopped),
         }));
 
@@ -491,6 +490,7 @@ fn fresh_connect_waits_for_dns_with_and_without_kill_switch() {
         });
         let helper = Helper::new(engines, routing, VerboseGate::default());
         shorten_dns_timeouts(&helper);
+        helper.session().unwrap().test_local_dns = Some(server.address());
 
         let mut request = connect_request();
         request.settings.kill_switch = kill_switch;
@@ -526,7 +526,6 @@ fn fresh_dns_timeout_stops_workers_and_retains_the_kill_switch() {
         let reverted = Arc::new(AtomicUsize::new(0));
         let mut engines = EngineRegistry::new();
         engines.register(Box::new(DnsEngine {
-            server: Some(server.address()),
             stopped: Arc::clone(&stopped),
         }));
 
@@ -538,6 +537,7 @@ fn fresh_dns_timeout_stops_workers_and_retains_the_kill_switch() {
             VerboseGate::default(),
         );
         shorten_dns_timeouts(&helper);
+        helper.session().unwrap().test_local_dns = Some(server.address());
 
         let mut request = connect_request();
         request.settings.kill_switch = kill_switch;
@@ -575,11 +575,11 @@ fn dns_lock_failure_does_not_block_connect() {
         let stopped = Arc::new(AtomicUsize::new(0));
         let mut engines = EngineRegistry::new();
         engines.register(Box::new(DnsEngine {
-            server: Some(server.address()),
             stopped: Arc::clone(&stopped),
         }));
         let helper = Helper::new(engines, Box::new(FailingRouting), VerboseGate::default());
         shorten_dns_timeouts(&helper);
+        helper.session().unwrap().test_local_dns = Some(server.address());
         let mut request = connect_request();
         request.settings.kill_switch = kill_switch;
 
@@ -617,7 +617,6 @@ fn dns_lock_is_dropped_when_the_tunnel_cannot_be_authorized() {
         let reverted = Arc::new(AtomicUsize::new(0));
         let mut engines = EngineRegistry::new();
         engines.register(Box::new(DnsEngine {
-            server: Some(server.address()),
             stopped: Arc::clone(&stopped),
         }));
         let helper = Helper::new(
@@ -628,6 +627,7 @@ fn dns_lock_is_dropped_when_the_tunnel_cannot_be_authorized() {
             VerboseGate::default(),
         );
         shorten_dns_timeouts(&helper);
+        helper.session().unwrap().test_local_dns = Some(server.address());
         let mut request = connect_request();
         request.settings.kill_switch = kill_switch;
 
@@ -659,10 +659,10 @@ fn protected_dns_timeout_stops_engine_but_retains_guard_and_cache() {
     let server = Server::new(Behavior::Silent);
     let stopped = Arc::new(AtomicUsize::new(0));
     let (helper, prepared, authorized, reverted) = protected_helper(Box::new(DnsEngine {
-        server: Some(server.address()),
         stopped: Arc::clone(&stopped),
     }));
     shorten_dns_timeouts(&helper);
+    helper.session().unwrap().test_local_dns = Some(server.address());
 
     let error = helper
         .connect(&protected_request())
@@ -697,7 +697,6 @@ fn backend_without_dns_server_connects_without_checking_dns() {
     let stopped = Arc::new(AtomicUsize::new(0));
     let mut engines = EngineRegistry::new();
     engines.register(Box::new(DnsEngine {
-        server: None,
         stopped: Arc::clone(&stopped),
     }));
 

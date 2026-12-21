@@ -436,10 +436,10 @@ fn a_missing_lock_is_reported_through_an_engine_restart() {
     let mut engines = EngineRegistry::new();
     engines.register(Box::new(ControlledEngine {
         controls: Arc::clone(&controls),
-        dns_server: Some(server.address()),
     }));
     let helper = Helper::new(engines, Box::new(FailingRouting), VerboseGate::default());
     shorten_dns_timeouts(&helper);
+    helper.session().unwrap().test_local_dns = Some(server.address());
     let request = dns_lock_request();
     helper.connect(&request).unwrap();
     assert!(helper.status().protection.unmet().is_some());

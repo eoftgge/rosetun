@@ -241,9 +241,6 @@ pub trait TrafficProbe: Send + std::fmt::Debug {
 
 pub trait EngineBackend: Send + Sync + std::fmt::Debug {
     fn kind(&self) -> EngineKind;
-    fn tunnel_dns_server(&self, _tun: &rosetun_config::TunSettings) -> Option<SocketAddr> {
-        None
-    }
     fn locate_binary(&self) -> Result<PathBuf, EngineError>;
     fn locate_outbound_worker(&self) -> Result<PathBuf, EngineError> {
         self.locate_binary()
@@ -728,10 +725,6 @@ mod tests {
     impl EngineBackend for TestBackend {
         fn kind(&self) -> EngineKind {
             EngineKind::SingBox
-        }
-
-        fn tunnel_dns_server(&self, _: &rosetun_config::TunSettings) -> Option<SocketAddr> {
-            None
         }
 
         fn locate_binary(&self) -> Result<PathBuf, EngineError> {

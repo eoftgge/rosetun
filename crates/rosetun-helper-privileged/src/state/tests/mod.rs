@@ -220,10 +220,6 @@ impl EngineBackend for UnsupportedRuleEngine {
         EngineKind::SingBox
     }
 
-    fn tunnel_dns_server(&self, _tun: &rosetun_config::TunSettings) -> Option<SocketAddr> {
-        None
-    }
-
     fn locate_binary(&self) -> Result<PathBuf, EngineError> {
         panic!("the helper must reject unsupported rules before locating the engine binary");
     }
@@ -240,10 +236,6 @@ impl EngineBackend for UnsupportedRuleEngine {
 impl EngineBackend for StubEngine {
     fn kind(&self) -> EngineKind {
         EngineKind::SingBox
-    }
-
-    fn tunnel_dns_server(&self, _tun: &rosetun_config::TunSettings) -> Option<SocketAddr> {
-        None
     }
 
     fn locate_binary(&self) -> Result<PathBuf, EngineError> {
@@ -280,10 +272,6 @@ struct SpawnSignalingEngine {
 impl EngineBackend for SpawnSignalingEngine {
     fn kind(&self) -> EngineKind {
         EngineKind::SingBox
-    }
-
-    fn tunnel_dns_server(&self, _tun: &rosetun_config::TunSettings) -> Option<SocketAddr> {
-        None
     }
 
     fn locate_binary(&self) -> Result<PathBuf, EngineError> {
@@ -323,10 +311,6 @@ impl EngineBackend for ExitedEngine {
         EngineKind::SingBox
     }
 
-    fn tunnel_dns_server(&self, _tun: &rosetun_config::TunSettings) -> Option<SocketAddr> {
-        None
-    }
-
     fn locate_binary(&self) -> Result<PathBuf, EngineError> {
         Ok(PathBuf::from("sing-box"))
     }
@@ -363,10 +347,6 @@ struct RunningThenExitedEngine {
 impl EngineBackend for RunningThenExitedEngine {
     fn kind(&self) -> EngineKind {
         EngineKind::SingBox
-    }
-
-    fn tunnel_dns_server(&self, _tun: &rosetun_config::TunSettings) -> Option<SocketAddr> {
-        None
     }
 
     fn locate_binary(&self) -> Result<PathBuf, EngineError> {
@@ -426,16 +406,11 @@ impl EngineControls {
 #[derive(Debug)]
 struct ControlledEngine {
     controls: Arc<EngineControls>,
-    dns_server: Option<SocketAddr>,
 }
 
 impl EngineBackend for ControlledEngine {
     fn kind(&self) -> EngineKind {
         EngineKind::SingBox
-    }
-
-    fn tunnel_dns_server(&self, _tun: &rosetun_config::TunSettings) -> Option<SocketAddr> {
-        self.dns_server
     }
 
     fn locate_binary(&self) -> Result<PathBuf, EngineError> {
@@ -573,7 +548,6 @@ fn supervised_helper_with_dns(
     let mut engines = EngineRegistry::new();
     engines.register(Box::new(ControlledEngine {
         controls: Arc::clone(&controls),
-        dns_server,
     }));
     let routing: Box<dyn RoutingBackend> = if protected || dns_server.is_some() {
         Box::new(ReconnectRouting {
@@ -583,12 +557,9 @@ fn supervised_helper_with_dns(
     } else {
         Box::new(UnusedRouting)
     };
-    (
-        Helper::new(engines, routing, VerboseGate::default()),
-        controls,
-        prepared,
-        reverted,
-    )
+    let helper = Helper::new(engines, routing, VerboseGate::default());
+    helper.session().unwrap().test_local_dns = dns_server;
+    (helper, controls, prepared, reverted)
 }
 
 fn unprotected_helper() -> (Helper, Arc<EngineControls>) {
@@ -596,7 +567,6 @@ fn unprotected_helper() -> (Helper, Arc<EngineControls>) {
     let mut engines = EngineRegistry::new();
     engines.register(Box::new(ControlledEngine {
         controls: Arc::clone(&controls),
-        dns_server: None,
     }));
     let helper = Helper::new(
         engines,
@@ -702,17 +672,12 @@ impl RoutingBackend for FailingRouting {
 
 #[derive(Debug)]
 struct DnsEngine {
-    server: Option<SocketAddr>,
     stopped: Arc<AtomicUsize>,
 }
 
 impl EngineBackend for DnsEngine {
     fn kind(&self) -> EngineKind {
         EngineKind::SingBox
-    }
-
-    fn tunnel_dns_server(&self, _tun: &rosetun_config::TunSettings) -> Option<SocketAddr> {
-        self.server
     }
 
     fn locate_binary(&self) -> Result<PathBuf, EngineError> {
@@ -1068,7 +1033,6 @@ fn xray_chain_helper() -> XrayChainHelper {
     let mut engines = EngineRegistry::new();
     engines.register(Box::new(ControlledEngine {
         controls: Arc::clone(&controls),
-        dns_server: None,
     }));
     let runner = Arc::new(FakeXrayRunner {
         controls: Arc::clone(&controls),
@@ -1238,7 +1202,6 @@ fn ordered_helper() -> (Helper, Arc<EngineControls>) {
     let mut engines = EngineRegistry::new();
     engines.register(Box::new(ControlledEngine {
         controls: Arc::clone(&controls),
-        dns_server: None,
     }));
     let routing = Box::new(OrderedRouting {
         controls: Arc::clone(&controls),
@@ -1284,10 +1247,6 @@ struct ProbeEngine {
 impl EngineBackend for ProbeEngine {
     fn kind(&self) -> EngineKind {
         EngineKind::SingBox
-    }
-
-    fn tunnel_dns_server(&self, _: &rosetun_config::TunSettings) -> Option<SocketAddr> {
-        None
     }
 
     fn locate_binary(&self) -> Result<PathBuf, EngineError> {
@@ -1502,15 +1461,11 @@ struct CancellableEngine {
     spawned: Option<Sender<()>>,
     ready: Arc<AtomicBool>,
     stopped: Arc<AtomicUsize>,
-    dns: Option<SocketAddr>,
 }
 
 impl EngineBackend for CancellableEngine {
     fn kind(&self) -> EngineKind {
         EngineKind::SingBox
-    }
-    fn tunnel_dns_server(&self, _: &rosetun_config::TunSettings) -> Option<SocketAddr> {
-        self.dns
     }
     fn locate_binary(&self) -> Result<PathBuf, EngineError> {
         StubEngine.locate_binary()
@@ -1687,7 +1642,6 @@ fn network_wait_helper(
         spawned: None,
         ready: Arc::new(AtomicBool::new(true)),
         stopped: Arc::new(AtomicUsize::new(0)),
-        dns: None,
     }));
     let helper = Helper::new(
         engines,
@@ -1712,9 +1666,6 @@ struct SlowCheckEngine {
 impl EngineBackend for SlowCheckEngine {
     fn kind(&self) -> EngineKind {
         EngineKind::SingBox
-    }
-    fn tunnel_dns_server(&self, _: &rosetun_config::TunSettings) -> Option<SocketAddr> {
-        None
     }
     fn locate_binary(&self) -> Result<PathBuf, EngineError> {
         while !self.checked.load(Ordering::Acquire) {
@@ -1869,7 +1820,6 @@ impl RoutingBackend for HoldRouting {
 fn held_dns_helper(server: SocketAddr) -> (Helper, Arc<Mutex<Vec<String>>>) {
     let mut engines = EngineRegistry::new();
     engines.register(Box::new(DnsEngine {
-        server: Some(server),
         stopped: Arc::new(AtomicUsize::new(0)),
     }));
     let events = Arc::new(Mutex::new(Vec::new()));
@@ -1882,6 +1832,7 @@ fn held_dns_helper(server: SocketAddr) -> (Helper, Arc<Mutex<Vec<String>>>) {
         VerboseGate::default(),
     );
     shorten_dns_timeouts(&helper);
+    helper.session().unwrap().test_local_dns = Some(server);
     helper.restore_lockdown();
     assert!(helper.status().upgrade_hold);
     events.lock().unwrap().clear();
@@ -2061,7 +2012,6 @@ fn lan_helper(events: &Arc<Mutex<Vec<String>>>, controls: &Arc<EngineControls>) 
     let mut engines = EngineRegistry::new();
     engines.register(Box::new(ControlledEngine {
         controls: Arc::clone(controls),
-        dns_server: None,
     }));
     Helper::new(
         engines,
@@ -2115,11 +2065,11 @@ fn dns_engine_helper(
 ) -> Helper {
     let mut engines = EngineRegistry::new();
     engines.register(Box::new(DnsEngine {
-        server: Some(server.address()),
         stopped: Arc::new(AtomicUsize::new(0)),
     }));
     let helper = Helper::new(engines, routing, VerboseGate::default());
     shorten_dns_timeouts(&helper);
+    helper.session().unwrap().test_local_dns = Some(server.address());
     helper
 }
 
