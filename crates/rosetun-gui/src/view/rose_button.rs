@@ -188,14 +188,14 @@ fn draw_petal_fill(
     if n < 3 || colors.len() != n {
         return;
     }
-    let inner_inset = -0.25 * pixel;
     let outer_feather = 0.85 * pixel;
     let mut mesh = Mesh::default();
     mesh.vertices.reserve(n * 2);
     mesh.indices.reserve(petal.triangles.len() * 3 + n * 6);
 
     for (i, &color) in colors.iter().enumerate() {
-        let pos = center + petal.norm[i] * rose_r + petal.outward[i] * inner_inset;
+        // Keep core vertices exact so ear-clipped sliver triangles never invert and double-blend.
+        let pos = center + petal.norm[i] * rose_r;
         mesh.colored_vertex(pos, color);
     }
     for &[a, b, c] in &petal.triangles {
@@ -700,6 +700,22 @@ mod tests {
         assert!(!interaction.step(0.016, true, true, true));
         near(interaction.hover, 1.0);
         near(interaction.press, 1.0);
+    }
+
+    #[test]
+    fn petal_triangles_have_strictly_positive_area_without_inversion() {
+        for (idx, petal) in static_petals().iter().enumerate() {
+            for &[ia, ib, ic] in &petal.triangles {
+                let a = petal.norm[ia as usize];
+                let b = petal.norm[ib as usize];
+                let c = petal.norm[ic as usize];
+                let cross = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+                assert!(
+                    cross > 0.0,
+                    "petal {idx} triangle ({ia},{ib},{ic}) inverted: {cross}"
+                );
+            }
+        }
     }
 
     #[test]
