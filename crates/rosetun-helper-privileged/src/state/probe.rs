@@ -7,9 +7,10 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use rosetun_config::{ConnectionState, DelayMode, EngineKind, Node, Outbound, uses_xray};
+use rosetun_dataplane::DelayInbound;
 use rosetun_engine::{
-    ControlEndpoint, DelayInbound, EngineBackend, EngineProcess, PROBE_TIMEOUT, PROBE_URLS,
-    ProbeRenderRequest, SocksProxy, UrlTestTarget, url_test_any_of,
+    ControlEndpoint, EngineBackend, EngineProcess, PROBE_TIMEOUT, PROBE_URLS, ProbeRenderRequest,
+    SocksProxy, UrlTestTarget, url_test_any_of,
 };
 use rosetun_engine_xray::SocksEndpoint;
 use rosetun_ipc::{
@@ -164,7 +165,7 @@ impl Helper {
             entry
                 .accounts
                 .iter()
-                .find(|account| account.tag == rosetun_engine::SUBSCRIPTION_PROXY_USER)
+                .find(|account| account.tag == rosetun_dataplane::SUBSCRIPTION_PROXY_USER)
                 .map(|account| rosetun_ipc::SubscriptionProxy {
                     port: entry.address.port(),
                     username: account.tag.clone(),

@@ -32,7 +32,7 @@ pub mod process;
 pub const ENGINE_OUTPUT_TARGET: &str = "engine_output";
 
 use errors::EngineError;
-use rosetun_config::{ConnectionNetwork, EngineKind, ExitId, Node, RuleSet};
+use rosetun_config::{EngineKind, ExitId, Node, RuleSet};
 use std::net::{SocketAddr, TcpListener};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, atomic::AtomicU64, mpsc};
@@ -49,8 +49,6 @@ pub const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Outbound tag of the session's main node.
 pub const PROXY_TAG: &str = "proxy";
-/// A separate credential for client subscription requests through the main node.
-pub const SUBSCRIPTION_PROXY_USER: &str = "subscription";
 
 /// A local-only control API that the engine serves for one session.
 #[derive(Clone, PartialEq, Eq)]
@@ -98,141 +96,6 @@ fn random_secret() -> std::io::Result<String> {
         secret.push(char::from(hex[usize::from(byte & 0x0f)]));
     }
     Ok(secret)
-}
-
-/// A loopback SOCKS5 entry the engine offers for timing a request through one
-/// outbound on a connection that stays open. Each outbound has an account of
-/// its own, so a client that holds one account reaches that outbound only.
-#[derive(Clone, PartialEq, Eq)]
-pub struct DelayInbound {
-    pub address: SocketAddr,
-    pub accounts: Vec<DelayAccount>,
-}
-
-/// The account for one outbound: the user name is its tag.
-#[derive(Clone, PartialEq, Eq)]
-pub struct DelayAccount {
-    pub tag: String,
-    pub password: String,
-}
-
-impl DelayInbound {
-    /// A free loopback port and a random password per tag.
-    pub fn local(tags: impl IntoIterator<Item = String>) -> std::io::Result<Self> {
-        let address = free_loopback_address()?;
-        let accounts = tags
-            .into_iter()
-            .map(|tag| {
-                Ok(DelayAccount {
-                    tag,
-                    password: random_secret()?,
-                })
-            })
-            .collect::<std::io::Result<Vec<_>>>()?;
-        Ok(Self { address, accounts })
-    }
-
-    /// The account that reaches the outbound tagged `tag`.
-    pub fn account(&self, tag: &str) -> Option<&DelayAccount> {
-        self.accounts.iter().find(|account| account.tag == tag)
-    }
-}
-
-impl std::fmt::Debug for DelayInbound {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("DelayInbound")
-            .field("address", &self.address)
-            .field("accounts", &self.accounts.len())
-            .finish()
-    }
-}
-
-impl std::fmt::Debug for DelayAccount {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("DelayAccount")
-            .field("tag", &self.tag)
-            .field("password", &"<redacted>")
-            .finish()
-    }
-}
-
-/// Bytes the engine has carried since it started, split between VPN
-/// (`Proxy` / `Exit`) and `Direct` routes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct TrafficTotals {
-    pub up: u64,
-    pub down: u64,
-    pub direct_up: u64,
-    pub direct_down: u64,
-}
-
-/// Where the engine routed a connection, by the outbound tag it reports.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub enum EngineRoute {
-    Proxy,
-    Direct,
-    /// An extra node's outbound, by [`exit_tag`].
-    Exit(String),
-    Other,
-}
-
-/// Longest connection id the helper passes on or the engine closes.
-pub const MAX_CONNECTION_ID_CHARS: usize = 64;
-
-/// Whether `id` may be sent to the engine to close a connection.
-pub fn valid_connection_id(id: &str) -> bool {
-    !id.is_empty() && id.chars().count() <= MAX_CONNECTION_ID_CHARS
-}
-
-/// One connection the engine carries now. Its `Debug` shows no destination or
-/// program: the list is the user's browsing history.
-#[derive(Clone, PartialEq, Eq)]
-pub struct EngineConnection {
-    /// The engine's own identifier, stable for the connection's lifetime.
-    pub id: String,
-    pub start_unix_ms: u64,
-    pub process: Option<String>,
-    pub host: String,
-    /// The destination address when `host` is a name.
-    pub ip: Option<String>,
-    pub port: u16,
-    pub network: ConnectionNetwork,
-    pub route: EngineRoute,
-    pub upload: u64,
-    pub download: u64,
-}
-
-impl std::fmt::Debug for EngineConnection {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("EngineConnection")
-            .field("network", &self.network)
-            .field("upload", &self.upload)
-            .field("download", &self.download)
-            .finish_non_exhaustive()
-    }
-}
-
-/// One poll of the engine's statistics.
-#[derive(Clone, PartialEq, Eq, Default)]
-pub struct TrafficSample {
-    pub totals: TrafficTotals,
-    /// Present only when the poll asked for connections.
-    pub connections: Option<Vec<EngineConnection>>,
-}
-
-impl std::fmt::Debug for TrafficSample {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("TrafficSample")
-            .field("totals", &self.totals)
-            .field("connections", &self.connections.as_ref().map(Vec::len))
-            .finish()
-    }
-}
-
-pub trait TrafficProbe: Send + std::fmt::Debug {
-    /// Reads the totals and, with `connections`, the connections the engine
-    /// carries now; without it the connection list is not parsed at all.
-    fn sample(&mut self, connections: bool) -> TrafficSample;
 }
 
 pub trait EngineBackend: Send + Sync + std::fmt::Debug {
@@ -354,17 +217,6 @@ impl std::fmt::Debug for ExtraOutbound<'_> {
             .field("xray", &self.socks.is_some())
             .finish()
     }
-}
-
-/// The inbounds of the proxy mode.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LocalProxyListen {
-    /// HTTP and SOCKS5 on one port, on each of these. Anything but loopback only
-    /// with sharing on.
-    pub addresses: Vec<SocketAddr>,
-    /// Loopback DNS answered by the engine: with no adapter, it is how the
-    /// service checks a session, and how it looks names up behind a kill switch.
-    pub dns: SocketAddr,
 }
 
 #[derive(Clone, Copy)]
@@ -621,41 +473,6 @@ mod tests {
 
     fn program(name: &str) -> RuleMatcher {
         RuleMatcher::Process(ProcessMatch::Name(name.to_owned()))
-    }
-
-    #[test]
-    fn each_delay_account_has_a_password_of_its_own() {
-        let inbound =
-            DelayInbound::local([PROXY_TAG.to_owned(), exit_tag(0), exit_tag(1)]).unwrap();
-        assert!(inbound.address.ip().is_loopback());
-        let mut passwords: Vec<_> = inbound
-            .accounts
-            .iter()
-            .map(|account| account.password.as_str())
-            .collect();
-        assert!(passwords.iter().all(|password| password.len() == 64));
-        passwords.sort_unstable();
-        passwords.dedup();
-        assert_eq!(passwords.len(), 3);
-    }
-
-    #[test]
-    fn a_target_reaches_the_account_of_its_own_outbound() {
-        let inbound = DelayInbound::local([PROXY_TAG.to_owned(), exit_tag(1)]).unwrap();
-        let main = inbound.account(UrlTestTarget::Session.tag()).unwrap();
-        assert_eq!(main.tag, PROXY_TAG);
-        let exit = inbound.account("exit-1").unwrap();
-        assert_eq!(exit.tag, "exit-1");
-        assert_ne!(main.password, exit.password);
-        assert!(inbound.account("exit-0").is_none());
-    }
-
-    #[test]
-    fn the_delay_passwords_stay_out_of_debug_output() {
-        let inbound = DelayInbound::local([PROXY_TAG.to_owned()]).unwrap();
-        let shown = format!("{inbound:?} {:?}", inbound.accounts[0]);
-        assert!(!shown.contains(&inbound.accounts[0].password));
-        assert!(shown.contains("<redacted>"));
     }
 
     #[test]

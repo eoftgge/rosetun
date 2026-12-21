@@ -12,8 +12,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, PoisonError, RwLock};
 use std::thread::{self, JoinHandle};
 
+use crate::{DelayInbound, PROXY_TAG, SUBSCRIPTION_PROXY_USER};
 use rosetun_config::ExitId;
-use rosetun_engine::{DelayInbound, PROXY_TAG, SUBSCRIPTION_PROXY_USER};
 
 use super::Verdict;
 use super::router::Router;

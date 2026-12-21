@@ -160,7 +160,7 @@ impl Router {
     pub(crate) fn meta(
         target: &Target,
         domain: Option<&str>,
-        route: rosetun_engine::EngineRoute,
+        route: crate::FlowRoute,
         network: ConnectionNetwork,
     ) -> ConnectionMeta {
         let (host, ip) = match (&target.host, domain) {
@@ -263,7 +263,7 @@ impl Router {
             return Ok(());
         };
         let dial_target = match (&target.host, domain.as_deref()) {
-            (Host::Ip(_), Some(name)) if route != rosetun_engine::EngineRoute::Direct => Target {
+            (Host::Ip(_), Some(name)) if route != crate::FlowRoute::Direct => Target {
                 host: Host::Domain(name.to_owned()),
                 port: target.port,
             },

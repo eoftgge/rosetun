@@ -17,8 +17,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use crate::{FlowRoute, TrafficProbe};
 use rosetun_config::ConnectionNetwork;
-use rosetun_engine::{EngineRoute, TrafficProbe};
 
 #[cfg(target_os = "linux")]
 use active_tcp::ActiveTcpConnector;
@@ -817,7 +817,7 @@ fn tunnel_tcp(
                 "native TCP upstream connect failed"
             );
         })?;
-    if route == EngineRoute::Direct {
+    if route == FlowRoute::Direct {
         tracing::debug!(
             dst_port = flow.destination.port(),
             "native direct TCP connected"
@@ -835,7 +835,7 @@ fn tunnel_tcp(
 /// Sends the known domain name to proxy/exit outbounds so the remote server
 /// resolves CDN records near the exit; direct flows keep the original IP.
 fn outbound_target(destination: SocketAddr, selected: &policy::Selected) -> Target {
-    if selected.domain_known && selected.meta.route != EngineRoute::Direct {
+    if selected.domain_known && selected.meta.route != FlowRoute::Direct {
         Target {
             host: Host::Domain(selected.meta.host.clone()),
             port: destination.port(),

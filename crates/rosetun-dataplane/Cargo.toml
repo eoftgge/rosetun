@@ -14,7 +14,6 @@ polling.workspace = true
 regex-automata.workspace = true
 ring.workspace = true
 rosetun-config.workspace = true
-rosetun-engine.workspace = true
 rustls.workspace = true
 rustls-native-certs = "0.8"
 webpki-roots.workspace = true

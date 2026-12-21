@@ -6,8 +6,8 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread;
 use std::time::Duration;
 
+use crate::{DelayInbound, FlowRoute, PROXY_TAG, SUBSCRIPTION_PROXY_USER};
 use rosetun_config::{ConnectionNetwork, ExitId};
-use rosetun_engine::{DelayInbound, EngineRoute, PROXY_TAG, SUBSCRIPTION_PROXY_USER};
 
 use super::*;
 use crate::conntable::ConnectionTable;
@@ -457,7 +457,7 @@ fn sniffing_routes_ip_connection_by_first_bytes_and_replays_prefix() {
     assert_eq!(closed.len(), 1);
     assert_eq!(closed[0].connection.host, "sniffed.example.com");
     assert_eq!(closed[0].connection.ip.as_deref(), Some("127.0.0.1"));
-    assert_eq!(closed[0].connection.route, EngineRoute::Proxy);
+    assert_eq!(closed[0].connection.route, FlowRoute::Proxy);
 
     proxy.shutdown();
 }

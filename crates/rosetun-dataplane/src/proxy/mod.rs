@@ -25,9 +25,9 @@ use std::net::{IpAddr, TcpStream};
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::FlowRoute;
 use rosetun_config::ConnectionNetwork;
 use rosetun_config::ExitId;
-use rosetun_engine::EngineRoute;
 
 use crate::net::Dialer;
 
@@ -134,18 +134,18 @@ impl fmt::Debug for Outbounds {
 
 impl Outbounds {
     /// The dialer and the route a verdict names; `None` is a refusal.
-    pub(crate) fn select(&self, verdict: &Verdict) -> Option<(Arc<dyn Dialer>, EngineRoute)> {
+    pub(crate) fn select(&self, verdict: &Verdict) -> Option<(Arc<dyn Dialer>, FlowRoute)> {
         match verdict {
-            Verdict::Direct => Some((Arc::clone(&self.direct), EngineRoute::Direct)),
+            Verdict::Direct => Some((Arc::clone(&self.direct), FlowRoute::Direct)),
             Verdict::Block => None,
             Verdict::Proxy => self
                 .proxy
                 .as_ref()
-                .map(|dialer| (Arc::clone(dialer), EngineRoute::Proxy)),
+                .map(|dialer| (Arc::clone(dialer), FlowRoute::Proxy)),
             Verdict::Exit(exit) => self
                 .exits
                 .get(exit)
-                .map(|(tag, dialer)| (Arc::clone(dialer), EngineRoute::Exit(tag.clone()))),
+                .map(|(tag, dialer)| (Arc::clone(dialer), FlowRoute::Exit(tag.clone()))),
         }
     }
 }

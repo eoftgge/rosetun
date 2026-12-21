@@ -16,8 +16,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::{ConnectionInfo, FlowRoute, TrafficProbe, TrafficSample, TrafficTotals};
 use rosetun_config::ConnectionNetwork;
-use rosetun_engine::{EngineConnection, EngineRoute, TrafficProbe, TrafficSample, TrafficTotals};
 
 /// Most connections the table holds at once.
 pub const MAX_ACTIVE_CONNECTIONS: usize = 8192;
@@ -34,7 +34,7 @@ pub struct ConnectionMeta {
     pub ip: Option<IpAddr>,
     pub port: u16,
     pub network: ConnectionNetwork,
-    pub route: EngineRoute,
+    pub route: FlowRoute,
 }
 
 impl fmt::Debug for ConnectionMeta {
@@ -48,7 +48,7 @@ impl fmt::Debug for ConnectionMeta {
 /// A finished connection with the time it ended.
 #[derive(Clone, PartialEq, Eq)]
 pub struct ClosedConnection {
-    pub connection: EngineConnection,
+    pub connection: ConnectionInfo,
     pub end_unix_ms: u64,
 }
 
@@ -139,7 +139,7 @@ impl ConnectionTable {
     /// [`Registration`] is dropped.
     pub fn register(&self, meta: ConnectionMeta) -> Result<Registration, TableFull> {
         let shared = Arc::new(Shared {
-            direct: meta.route == EngineRoute::Direct,
+            direct: meta.route == FlowRoute::Direct,
             up: AtomicU64::new(0),
             down: AtomicU64::new(0),
             closed: AtomicBool::new(false),
@@ -184,9 +184,9 @@ impl ConnectionTable {
     }
 
     /// The connections carried now, oldest first.
-    pub fn active(&self) -> Vec<EngineConnection> {
+    pub fn active(&self) -> Vec<ConnectionInfo> {
         let active = lock(&self.inner.active);
-        let mut list: Vec<EngineConnection> = active
+        let mut list: Vec<ConnectionInfo> = active
             .iter()
             .map(|(id, entry)| snapshot(id, entry))
             .collect();
@@ -202,7 +202,7 @@ impl ConnectionTable {
     /// Shuts down the connection with `id`. `false` when no active
     /// connection has it (an unknown id is not an error).
     pub fn close_connection(&self, id: &str) -> bool {
-        if !rosetun_engine::valid_connection_id(id) {
+        if !crate::valid_connection_id(id) {
             return false;
         }
         let shared = lock(&self.inner.active)
@@ -429,8 +429,8 @@ impl Shared {
     }
 }
 
-fn snapshot(id: &str, entry: &Entry) -> EngineConnection {
-    EngineConnection {
+fn snapshot(id: &str, entry: &Entry) -> ConnectionInfo {
+    ConnectionInfo {
         id: id.to_owned(),
         start_unix_ms: entry.start_unix_ms,
         process: entry.meta.process.clone(),
@@ -488,7 +488,7 @@ mod tests {
             ip: Some("192.0.2.10".parse().unwrap()),
             port: 443,
             network: ConnectionNetwork::Tcp,
-            route: EngineRoute::Proxy,
+            route: FlowRoute::Proxy,
         }
     }
 
@@ -501,7 +501,7 @@ mod tests {
         first.add_down(20);
         second.counters().add_up(5);
         let mut direct_meta = meta("direct.example.com");
-        direct_meta.route = EngineRoute::Direct;
+        direct_meta.route = FlowRoute::Direct;
         let direct = table.register(direct_meta).unwrap();
         direct.add_up(70);
         direct.add_down(300);

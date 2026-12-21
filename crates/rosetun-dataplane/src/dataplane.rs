@@ -12,8 +12,8 @@ use std::net::{IpAddr, SocketAddr, TcpStream};
 use std::path::Path;
 use std::sync::Arc;
 
+use crate::{DelayInbound, TrafficProbe};
 use rosetun_config::{ConnectionNetwork, DnsSettings, ExitId, ListRef, UploadedListFormat};
-use rosetun_engine::{DelayInbound, LocalProxyListen, SocksProxy, TrafficProbe};
 use rustls::pki_types::CertificateDer;
 
 use crate::conntable::ConnectionTable;
@@ -51,16 +51,6 @@ impl fmt::Debug for UpstreamProxy {
             .field("username", &"<redacted>")
             .field("password", &"<redacted>")
             .finish_non_exhaustive()
-    }
-}
-
-impl From<SocksProxy<'_>> for UpstreamProxy {
-    fn from(proxy: SocksProxy<'_>) -> Self {
-        Self {
-            address: proxy.address,
-            username: proxy.username.to_owned(),
-            password: proxy.password.to_owned(),
-        }
     }
 }
 
@@ -108,6 +98,17 @@ impl fmt::Debug for OutboundEndpoints {
             .field("exits", &self.exits.len())
             .finish()
     }
+}
+
+/// The inbounds of the proxy mode.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LocalProxyListen {
+    /// HTTP and SOCKS5 on one port, on each of these. Anything but loopback only
+    /// with sharing on.
+    pub addresses: Vec<SocketAddr>,
+    /// Loopback DNS answered by the data plane: with no adapter, it is how the
+    /// service checks a session, and how it looks names up behind a kill switch.
+    pub dns: SocketAddr,
 }
 
 /// Complete configuration to start one [`Dataplane`] session.
@@ -569,7 +570,7 @@ impl Dataplane {
             .native
             .as_ref()
             .map_or_else(|| self.router.table(), |native| native.runtime.table());
-        active_table.close_matching(|meta| meta.route != rosetun_engine::EngineRoute::Direct)
+        active_table.close_matching(|meta| meta.route != crate::FlowRoute::Direct)
     }
 
     pub fn running(&self) -> bool {
@@ -673,8 +674,8 @@ mod tests {
     use std::io::Write;
     use std::time::{SystemTime, UNIX_EPOCH};
 
+    use crate::FlowRoute;
     use rosetun_config::{DomainMatch, Rule, RuleId, RuleMatcher, RuleSet, RuleSetId, RuleTarget};
-    use rosetun_engine::EngineRoute;
 
     use super::*;
     use crate::conntable::ConnectionMeta;
@@ -714,42 +715,42 @@ mod tests {
             .register(meta(
                 "keep.example.com",
                 ConnectionNetwork::Tcp,
-                EngineRoute::Proxy,
+                FlowRoute::Proxy,
             ))
             .unwrap();
         let proxy_to_direct = table
             .register(meta(
                 "direct.example.com",
                 ConnectionNetwork::Tcp,
-                EngineRoute::Proxy,
+                FlowRoute::Proxy,
             ))
             .unwrap();
         let direct_to_block = table
             .register(meta(
                 "blocked.example.com",
                 ConnectionNetwork::Tcp,
-                EngineRoute::Direct,
+                FlowRoute::Direct,
             ))
             .unwrap();
         let proxy_to_exit = table
             .register(meta(
                 "exit.example.com",
                 ConnectionNetwork::Tcp,
-                EngineRoute::Proxy,
+                FlowRoute::Proxy,
             ))
             .unwrap();
         let stayed_exit = table
             .register(meta(
                 "same-exit.example.com",
                 ConnectionNetwork::Tcp,
-                EngineRoute::Exit("exit-a".to_owned()),
+                FlowRoute::Exit("exit-a".to_owned()),
             ))
             .unwrap();
         let udp_ignored = table
             .register(meta(
                 "blocked.example.com",
                 ConnectionNetwork::Udp,
-                EngineRoute::Direct,
+                FlowRoute::Direct,
             ))
             .unwrap();
 
@@ -824,7 +825,7 @@ mod tests {
     #[test]
     fn close_proxied_connections_keeps_direct_flows_alive() {
         let table = ConnectionTable::new();
-        let register = |host: &str, route: EngineRoute| {
+        let register = |host: &str, route: FlowRoute| {
             table
                 .register(ConnectionMeta {
                     process: None,
@@ -836,11 +837,11 @@ mod tests {
                 })
                 .unwrap()
         };
-        let direct = register("game.example.com", EngineRoute::Direct);
-        let proxied = register("blocked.example.com", EngineRoute::Proxy);
-        let exited = register("exit.example.com", EngineRoute::Exit("exit-a".to_owned()));
+        let direct = register("game.example.com", FlowRoute::Direct);
+        let proxied = register("blocked.example.com", FlowRoute::Proxy);
+        let exited = register("exit.example.com", FlowRoute::Exit("exit-a".to_owned()));
 
-        let closed = table.close_matching(|meta| meta.route != EngineRoute::Direct);
+        let closed = table.close_matching(|meta| meta.route != FlowRoute::Direct);
         assert_eq!(closed, 2);
         assert!(!direct.is_closed());
         assert!(proxied.is_closed());

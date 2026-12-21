@@ -861,7 +861,7 @@ fn subscription_credentials_belong_only_to_the_session_owner_and_expire_on_disco
         .subscription_proxy_as(&test_caller())
         .unwrap()
         .unwrap();
-    assert_eq!(proxy.username, rosetun_engine::SUBSCRIPTION_PROXY_USER);
+    assert_eq!(proxy.username, rosetun_dataplane::SUBSCRIPTION_PROXY_USER);
     assert_eq!(proxy.port, entry.address.port());
     assert_ne!(proxy.password, entry.accounts[0].password);
     assert_ne!(proxy.password, entry.accounts[1].password);

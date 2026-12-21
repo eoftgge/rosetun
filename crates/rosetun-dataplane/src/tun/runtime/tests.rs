@@ -482,7 +482,7 @@ fn outbound_target_passes_known_domain_for_proxy_and_exit_only() {
     };
 
     // Proxy with known domain -> passes Host::Domain for optimal remote CDN resolution.
-    let proxy_named = make_selected(EngineRoute::Proxy, true, "cdn.example.com");
+    let proxy_named = make_selected(FlowRoute::Proxy, true, "cdn.example.com");
     assert_eq!(
         outbound_target(destination, &proxy_named),
         Target {
@@ -493,7 +493,7 @@ fn outbound_target_passes_known_domain_for_proxy_and_exit_only() {
 
     // Extra exit with known domain -> passes Host::Domain.
     let exit_named = make_selected(
-        EngineRoute::Exit("exit-1".to_owned()),
+        FlowRoute::Exit("exit-1".to_owned()),
         true,
         "cdn.example.com",
     );
@@ -506,7 +506,7 @@ fn outbound_target_passes_known_domain_for_proxy_and_exit_only() {
     );
 
     // Direct with known domain -> keeps Host::Ip (avoid redundant local re-resolution).
-    let direct_named = make_selected(EngineRoute::Direct, true, "cdn.example.com");
+    let direct_named = make_selected(FlowRoute::Direct, true, "cdn.example.com");
     assert_eq!(
         outbound_target(destination, &direct_named),
         Target {
@@ -516,7 +516,7 @@ fn outbound_target_passes_known_domain_for_proxy_and_exit_only() {
     );
 
     // Proxy without known domain -> keeps Host::Ip.
-    let proxy_ip = make_selected(EngineRoute::Proxy, false, "198.51.100.42");
+    let proxy_ip = make_selected(FlowRoute::Proxy, false, "198.51.100.42");
     assert_eq!(
         outbound_target(destination, &proxy_ip),
         Target {

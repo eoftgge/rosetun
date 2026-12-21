@@ -6,7 +6,7 @@ use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use rosetun_config::{ConnectionMode, Settings};
-use rosetun_engine::LocalProxyListen;
+use rosetun_dataplane::LocalProxyListen;
 use rosetun_ipc::{ErrorCode, HelperError};
 
 use super::lockdown::LockdownState;

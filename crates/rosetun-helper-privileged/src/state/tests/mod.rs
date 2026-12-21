@@ -19,10 +19,9 @@ use rosetun_config::{
     RuleMatcher, RuleSet, RuleSetId, RuleTarget, RuleTemplate, Selection, Settings, SubscriptionId,
     Traffic, VlessParams,
 };
+use rosetun_dataplane::{ConnectionInfo, FlowRoute, TrafficSample};
 use rosetun_engine::errors::EngineError;
-use rosetun_engine::{
-    ControlEndpoint, EngineBackend, EngineConnection, EngineRoute, RenderedConfig, TrafficSample,
-};
+use rosetun_engine::{ControlEndpoint, EngineBackend, RenderedConfig};
 use rosetun_ipc::ExtraNode;
 use rosetun_routing::errors::RoutingError;
 use rosetun_routing::{RoutingBackend, RoutingGuard, TunnelInterface};
@@ -729,7 +728,7 @@ impl TrafficProbe for PollRecorder {
             totals: TrafficTotals::default(),
             connections: connections.then(|| {
                 first
-                    .then(|| EngineConnection {
+                    .then(|| ConnectionInfo {
                         id: "short".to_owned(),
                         start_unix_ms: 1,
                         process: None,
@@ -737,7 +736,7 @@ impl TrafficProbe for PollRecorder {
                         ip: None,
                         port: 443,
                         network: rosetun_config::ConnectionNetwork::Tcp,
-                        route: EngineRoute::Proxy,
+                        route: FlowRoute::Proxy,
                         upload: 1,
                         download: 2,
                     })
@@ -1423,7 +1422,13 @@ fn probe_request() -> rosetun_ipc::ProbeRequest {
     }
 }
 
-fn accounts_of(entry: &rosetun_engine::DelayInbound) -> Vec<(String, String)> {
+/// The session names an entry account after the worker outbound it reaches.
+#[test]
+fn the_entry_and_the_workers_name_the_main_node_alike() {
+    assert_eq!(rosetun_dataplane::PROXY_TAG, rosetun_engine::PROXY_TAG);
+}
+
+fn accounts_of(entry: &rosetun_dataplane::DelayInbound) -> Vec<(String, String)> {
     entry
         .accounts
         .iter()
@@ -1433,7 +1438,7 @@ fn accounts_of(entry: &rosetun_engine::DelayInbound) -> Vec<(String, String)> {
 
 fn session_with_one_exit(
     completed: Arc<AtomicUsize>,
-) -> (Helper, PathBuf, rosetun_engine::DelayInbound) {
+) -> (Helper, PathBuf, rosetun_dataplane::DelayInbound) {
     let (helper, _, dir) = probe_fixture_with_counter(true, None, false, false, completed);
     let mut request = connect_request();
     request.extra_nodes = vec![extra_node("first", "192.0.2.20")];

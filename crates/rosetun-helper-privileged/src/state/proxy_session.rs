@@ -8,11 +8,11 @@ use std::time::Instant;
 use rosetun_config::{ConnectStage, EngineKind, ExitId, Settings, uses_xray};
 use rosetun_dataplane::rules::{RuleEngine, RulePlan};
 use rosetun_dataplane::{
-    Dataplane, DataplaneConfig, ExitUpstream, OutboundEndpoints, load_list_files,
+    Dataplane, DataplaneConfig, DelayInbound, ExitUpstream, OutboundEndpoints,
+    SUBSCRIPTION_PROXY_USER, UpstreamProxy, load_list_files,
 };
 use rosetun_engine::{
-    DelayInbound, EngineProcess, EngineRights, ExtraOutbound, PROXY_TAG, RenderedConfig,
-    SUBSCRIPTION_PROXY_USER, exit_tag,
+    EngineProcess, EngineRights, ExtraOutbound, PROXY_TAG, RenderedConfig, exit_tag,
 };
 use rosetun_engine_xray::SocksEndpoint;
 use rosetun_ipc::{ConnectRequest, ErrorCode, HelperError};
@@ -180,7 +180,11 @@ impl WorkerUpdate {
             singbox
                 .and_then(|worker| worker.sockets.get(tag))
                 .or_else(|| xray.and_then(|worker| worker.sockets.get(tag)))
-                .map(|endpoint| socks_proxy(endpoint).into())
+                .map(|endpoint| UpstreamProxy {
+                    address: endpoint.address(),
+                    username: endpoint.username().to_owned(),
+                    password: endpoint.password().to_owned(),
+                })
         };
         OutboundEndpoints {
             proxy: upstream(PROXY_TAG),
@@ -295,7 +299,7 @@ impl Session {
         )?;
         let listen = match listener {
             Some(listen) => listen,
-            None if native_requested => rosetun_engine::LocalProxyListen {
+            None if native_requested => rosetun_dataplane::LocalProxyListen {
                 addresses: if cfg!(test) {
                     vec![std::net::SocketAddr::from((
                         std::net::Ipv4Addr::LOCALHOST,

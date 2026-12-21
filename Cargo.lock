@@ -3122,7 +3122,6 @@ dependencies = [
  "ring",
  "rosetun-config",
  "rosetun-core",
- "rosetun-engine",
  "rosetun-ipc",
  "rustls",
  "rustls-native-certs",

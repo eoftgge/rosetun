@@ -21,10 +21,8 @@ use rosetun_dataplane::proxy::RouterConfig;
 use rosetun_dataplane::rules::RulePlan;
 use rosetun_dataplane::sniff::SniffLimits;
 use rosetun_dataplane::{
-    Dataplane, DataplaneConfig, ExitUpstream, OutboundEndpoints, UpstreamProxy,
-};
-use rosetun_engine::{
-    DelayInbound, EngineRoute, LocalProxyListen, PROXY_TAG, SUBSCRIPTION_PROXY_USER,
+    Dataplane, DataplaneConfig, DelayInbound, ExitUpstream, FlowRoute, LocalProxyListen,
+    OutboundEndpoints, PROXY_TAG, SUBSCRIPTION_PROXY_USER, UpstreamProxy,
 };
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 use rustls::{ServerConfig, ServerConnection, StreamOwned};
@@ -779,7 +777,7 @@ fn full_dataplane_stack_routes_dns_sniffing_rules_exits_and_delay_entry() {
     let closed = dataplane.connections().closed();
     assert!(closed.iter().any(|c| {
         c.connection.host == "sni.example.com"
-            && c.connection.route == EngineRoute::Exit("exit-0".into())
+            && c.connection.route == FlowRoute::Exit("exit-0".into())
     }));
 
     // 8. Authenticated delay/subscription entry bypasses rules and stays hidden from connection table.

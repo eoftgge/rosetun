@@ -5,7 +5,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use rosetun_config::{Status, Traffic};
-use rosetun_engine::{TrafficProbe, TrafficTotals};
+use rosetun_dataplane::{TrafficProbe, TrafficTotals};
 
 use super::connections::{self, ConnectionBook, Translation};
 
@@ -75,7 +75,7 @@ impl TrafficMonitor {
                         .unwrap_or_else(std::sync::PoisonError::into_inner);
                     match sample.connections {
                         Some(list) if book.watched(Instant::now()) => {
-                            book.record(translation.translate(list), connections::now_unix_ms())
+                            book.record(translation.translate(list), connections::now_unix_ms());
                         }
                         _ if !book.is_empty() => book.forget(),
                         _ => {}

@@ -114,7 +114,7 @@ impl DnsWatchdog {
     pub(super) fn start_proxy(
         status: Arc<Mutex<Status>>,
         server: SocketAddr,
-        entry: rosetun_engine::DelayInbound,
+        entry: rosetun_dataplane::DelayInbound,
         timing: WatchdogTiming,
     ) -> io::Result<Self> {
         Self::start_with_probes(
@@ -124,7 +124,7 @@ impl DnsWatchdog {
             move |stopped| {
                 !stopped()
                     && entry
-                        .account(rosetun_engine::PROXY_TAG)
+                        .account(rosetun_dataplane::PROXY_TAG)
                         .is_some_and(|account| {
                             super::repeated::full_delay_any(
                                 entry.address,

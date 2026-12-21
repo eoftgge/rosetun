@@ -419,7 +419,7 @@ fn an_empty_or_long_connection_id_is_refused() {
 
     for id in [
         String::new(),
-        "a".repeat(rosetun_engine::MAX_CONNECTION_ID_CHARS + 1),
+        "a".repeat(rosetun_dataplane::MAX_CONNECTION_ID_CHARS + 1),
     ] {
         assert_eq!(
             helper.close_connection_as(&owner, &id).unwrap_err().code,
@@ -427,7 +427,10 @@ fn an_empty_or_long_connection_id_is_refused() {
         );
     }
     helper
-        .close_connection_as(&owner, &"a".repeat(rosetun_engine::MAX_CONNECTION_ID_CHARS))
+        .close_connection_as(
+            &owner,
+            &"a".repeat(rosetun_dataplane::MAX_CONNECTION_ID_CHARS),
+        )
         .expect("the longest id is accepted");
     helper.disconnect().expect("disconnect");
 }

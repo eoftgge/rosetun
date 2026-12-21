@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use rosetun_config::{ConnectionRoute, ExitId, LiveConnection};
-use rosetun_engine::{EngineConnection, EngineRoute, MAX_CONNECTION_ID_CHARS};
+use rosetun_dataplane::{ConnectionInfo, FlowRoute, MAX_CONNECTION_ID_CHARS};
 use rosetun_ipc::{
     MAX_ACTIVE_CONNECTIONS, MAX_CLOSED_CONNECTIONS, MAX_CONNECTION_HOST_CHARS,
     MAX_CONNECTION_PROCESS_CHARS,
@@ -121,7 +121,7 @@ impl std::fmt::Debug for Translation {
 impl Translation {
     pub(super) fn translate(
         &self,
-        connections: Vec<EngineConnection>,
+        connections: Vec<ConnectionInfo>,
     ) -> Vec<(String, LiveConnection)> {
         connections
             .into_iter()
@@ -133,9 +133,9 @@ impl Translation {
             })
             .map(|connection| {
                 let route = match connection.route {
-                    EngineRoute::Proxy => ConnectionRoute::Proxy,
-                    EngineRoute::Direct => ConnectionRoute::Direct,
-                    EngineRoute::Exit(tag) => self
+                    FlowRoute::Proxy => ConnectionRoute::Proxy,
+                    FlowRoute::Direct => ConnectionRoute::Direct,
+                    FlowRoute::Exit(tag) => self
                         .exit_tags
                         .iter()
                         .find(|(exit, exit_tag)| {
@@ -145,7 +145,7 @@ impl Translation {
                         .map_or(ConnectionRoute::Other, |(exit, _)| {
                             ConnectionRoute::Exit(exit.clone())
                         }),
-                    EngineRoute::Other => ConnectionRoute::Other,
+                    FlowRoute::Other => ConnectionRoute::Other,
                 };
                 let id = if connection.id.chars().count() <= MAX_CONNECTION_ID_CHARS {
                     connection.id.clone()
@@ -213,8 +213,8 @@ mod tests {
     use rosetun_config::ConnectionNetwork;
     use rosetun_ipc::{Frame, MAX_FRAME_BYTES, Response, read_frame, write_frame};
 
-    fn engine(id: &str, start: u64) -> EngineConnection {
-        EngineConnection {
+    fn engine(id: &str, start: u64) -> ConnectionInfo {
+        ConnectionInfo {
             id: id.to_owned(),
             start_unix_ms: start,
             process: Some(r"C:\Program Files\Example\app.exe".to_owned()),
@@ -222,7 +222,7 @@ mod tests {
             ip: Some("192.0.2.10".to_owned()),
             port: 443,
             network: ConnectionNetwork::Tcp,
-            route: EngineRoute::Proxy,
+            route: FlowRoute::Proxy,
             upload: 1,
             download: 2,
         }
@@ -325,17 +325,17 @@ mod tests {
         let mut service = engine("service", 1);
         service.process =
             Some(r"c:\program files\rosetun\ROSETUN-HELPER-PRIVILEGED.EXE".to_owned());
-        let routed = |route| EngineConnection {
+        let routed = |route| ConnectionInfo {
             route,
             ..engine("x", 1)
         };
         let routes: Vec<_> = translation
             .translate(vec![
                 service,
-                routed(EngineRoute::Direct),
-                routed(EngineRoute::Exit("exit-0".to_owned())),
-                routed(EngineRoute::Exit("exit-1".to_owned())),
-                routed(EngineRoute::Other),
+                routed(FlowRoute::Direct),
+                routed(FlowRoute::Exit("exit-0".to_owned())),
+                routed(FlowRoute::Exit("exit-1".to_owned())),
+                routed(FlowRoute::Other),
             ])
             .into_iter()
             .map(|(_, connection)| connection.route)

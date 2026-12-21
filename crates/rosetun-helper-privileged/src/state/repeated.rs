@@ -10,7 +10,7 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use rosetun_engine::DelayAccount;
+use rosetun_dataplane::DelayAccount;
 use ureq::Agent;
 
 static NEXT_CHECK: AtomicU64 = AtomicU64::new(1);

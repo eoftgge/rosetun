@@ -49,11 +49,11 @@ use rosetun_config::{
     ConnectionState, ExitId, ListRef, LiveConnection, Node, ProtectionCapabilities, Rule, Status,
     Traffic,
 };
+#[cfg(test)]
+use rosetun_dataplane::{TrafficProbe, TrafficTotals};
 use rosetun_engine::{
     EngineProcess, EngineRegistry, EngineRights, RenderedConfig, errors::EngineError,
 };
-#[cfg(test)]
-use rosetun_engine::{TrafficProbe, TrafficTotals};
 use rosetun_engine_xray::{SocksEndpoint, XrayHelper};
 use rosetun_ipc::transport::{AccountIdentity, PeerIdentity};
 use rosetun_ipc::{ConnectRequest, ErrorCode, HelperError, ListFormat, SessionExit};
@@ -738,7 +738,7 @@ impl Helper {
     /// and an id the engine no longer knows is not an error: the connection
     /// may have closed on its own.
     pub(crate) fn close_connection_as(&self, caller: &Caller, id: &str) -> Result<(), HelperError> {
-        if !rosetun_engine::valid_connection_id(id) {
+        if !rosetun_dataplane::valid_connection_id(id) {
             return Err(HelperError::new(
                 ErrorCode::InvalidRequest,
                 "the connection id is empty or too long",

@@ -8,9 +8,9 @@ use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use crate::FlowRoute;
 use polling::{Events, Poller};
 use rosetun_config::{ConnectionNetwork, FlowPriority};
-use rosetun_engine::EngineRoute;
 
 use super::super::packet::{UDP_HEADROOM, udp_reply_in_place};
 use super::super::{FullConeNat, MappingKey, PacketDevice, TcpFlow};
@@ -38,7 +38,7 @@ const UDP_POOL_MAX_CAPACITY: usize = 2048;
 #[derive(Clone, PartialEq, Eq, Hash)]
 struct UdpEgress {
     generation: u64,
-    route: EngineRoute,
+    route: FlowRoute,
 }
 
 struct UdpMapping {
@@ -291,7 +291,7 @@ struct CachedUdpFlow {
     domain_known: bool,
     reclassify_budget: u8,
     published: bool,
-    route: EngineRoute,
+    route: FlowRoute,
     priority: FlowPriority,
     process: Option<String>,
     conn_id: String,

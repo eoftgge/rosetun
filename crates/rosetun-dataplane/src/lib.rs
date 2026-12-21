@@ -10,6 +10,7 @@
 
 pub mod conntable;
 pub mod dataplane;
+mod delay;
 pub mod dns;
 pub mod net;
 #[expect(
@@ -35,9 +36,15 @@ mod socket_ready;
     )
 )]
 mod thread_priority;
+mod traffic;
 pub mod tun;
 
 pub use dataplane::{
-    Dataplane, DataplaneConfig, DataplaneError, ExitUpstream, NativeTunnel, OutboundEndpoints,
-    UpstreamProxy, load_list_files,
+    Dataplane, DataplaneConfig, DataplaneError, ExitUpstream, LocalProxyListen, NativeTunnel,
+    OutboundEndpoints, UpstreamProxy, load_list_files,
+};
+pub use delay::{DelayAccount, DelayInbound, PROXY_TAG, SUBSCRIPTION_PROXY_USER};
+pub use traffic::{
+    ConnectionInfo, FlowRoute, MAX_CONNECTION_ID_CHARS, TrafficProbe, TrafficSample, TrafficTotals,
+    valid_connection_id,
 };
