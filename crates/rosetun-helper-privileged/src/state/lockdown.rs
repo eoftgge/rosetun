@@ -123,8 +123,12 @@ impl Helper {
         let tunnel = rosetun_routing::TunnelInterface::try_from(&request.settings.tun)
             .map_err(routing_failed)?;
         session.guest_permit = Some(
-            rosetun_routing::lockdown::permit_virtual_networks(&tunnel).map_err(routing_failed)?,
+            session
+                .routing
+                .permit_virtual_networks(&tunnel)
+                .map_err(routing_failed)?,
         );
+        session.requested_virtual_networks = true;
         self.with_status(|status| status.virtual_networks = true);
         Ok(())
     }
@@ -163,14 +167,19 @@ impl Helper {
                 "server ports require a connected Lockdown session",
             ));
         }
-        if session.server_permit.is_some() {
+        if session.server_permit.is_some() || !session.requested_server_ports.is_empty() {
             return Err(HelperError::new(
                 ErrorCode::InvalidState,
                 "close the current server ports first",
             ));
         }
-        session.server_permit =
-            Some(rosetun_routing::lockdown::permit_server_ports(ports).map_err(routing_failed)?);
+        session.server_permit = Some(
+            session
+                .routing
+                .permit_server_ports(ports)
+                .map_err(routing_failed)?,
+        );
+        session.requested_server_ports = ports.to_vec();
         self.with_status(|status| status.server_ports = ports.to_vec());
         Ok(())
     }
@@ -440,9 +449,80 @@ impl Session {
         Ok(())
     }
 
+    /// Drops live dynamic permits while the engine is down so no inbound port
+    /// or stale TUN LUID filter stays open between reconnect attempts.
+    pub(super) fn suspend_lockdown_permits(&mut self) {
+        self.guest_permit = None;
+        self.server_permit = None;
+        let mut status = self
+            .status
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        status.virtual_networks = false;
+        status.server_ports.clear();
+    }
+
+    /// Re-installs temporary Lockdown permits requested earlier in the same
+    /// session once a reconnected tunnel is ready.
+    pub(super) fn restore_lockdown_permits(&mut self, request: &rosetun_ipc::ConnectRequest) {
+        if !self.requested_virtual_networks && self.requested_server_ports.is_empty() {
+            return;
+        }
+        let lockdown = read(&self.lockdown);
+        if !lockdown.enabled
+            || lockdown.upgrade_hold
+            || self.stopping
+            || self.proxy_session.is_none()
+        {
+            self.close_lockdown_permits();
+            return;
+        }
+        if !self.requested_server_ports.is_empty() {
+            match self
+                .routing
+                .permit_server_ports(&self.requested_server_ports)
+            {
+                Ok(permit) => {
+                    self.server_permit = Some(permit);
+                    self.status
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .server_ports
+                        .clone_from(&self.requested_server_ports);
+                }
+                Err(error) => {
+                    tracing::warn!(%error, "could not restore temporary server ports after reconnect");
+                    self.close_server_ports();
+                }
+            }
+        }
+        if self.requested_virtual_networks {
+            if !super::native_tun_requested(request) || !request.settings.tun.auto_route {
+                self.close_virtual_networks();
+                return;
+            }
+            let restored = rosetun_routing::TunnelInterface::try_from(&request.settings.tun)
+                .and_then(|tunnel| self.routing.permit_virtual_networks(&tunnel));
+            match restored {
+                Ok(permit) => {
+                    self.guest_permit = Some(permit);
+                    self.status
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .virtual_networks = true;
+                }
+                Err(error) => {
+                    tracing::warn!(%error, "could not restore virtual network access after reconnect");
+                    self.close_virtual_networks();
+                }
+            }
+        }
+    }
+
     /// The session's filters move back to the Rosetun sublayer first, so
     /// removing the Lockdown sublayer does not fail with FWP_E_IN_USE.
     pub(super) fn close_server_ports(&mut self) {
+        self.requested_server_ports.clear();
         self.server_permit = None;
         self.status
             .lock()
@@ -452,6 +532,7 @@ impl Session {
     }
 
     pub(super) fn close_virtual_networks(&mut self) {
+        self.requested_virtual_networks = false;
         self.guest_permit = None;
         self.status
             .lock()
@@ -459,9 +540,13 @@ impl Session {
             .virtual_networks = false;
     }
 
-    fn disable_lockdown(&mut self) -> Result<(), HelperError> {
+    pub(super) fn close_lockdown_permits(&mut self) {
         self.close_virtual_networks();
         self.close_server_ports();
+    }
+
+    fn disable_lockdown(&mut self) -> Result<(), HelperError> {
+        self.close_lockdown_permits();
         self.protection.leave_lockdown()?;
         let removed = match self.routing.disable_lockdown() {
             Ok(removed) => removed,

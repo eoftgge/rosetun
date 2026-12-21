@@ -389,6 +389,7 @@ impl Helper {
         } else {
             session.teardown();
         }
+        session.close_lockdown_permits();
         session.request = None;
         session.pin_lists(&[]);
         self.with_status(|status| {

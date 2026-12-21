@@ -307,6 +307,21 @@ pub trait RoutingBackend: std::fmt::Debug + Send {
         Err(RoutingError::Unsupported)
     }
 
+    /// Permits temporary inbound IPv4 TCP server ports in the Lockdown sublayer
+    /// for as long as the guard lives.
+    fn permit_server_ports(&self, _ports: &[u16]) -> Result<RoutingGuard, RoutingError> {
+        Err(RoutingError::Unsupported)
+    }
+
+    /// Permits supported guest virtual networks through `tunnel` in the
+    /// Lockdown sublayer for as long as the guard lives.
+    fn permit_virtual_networks(
+        &self,
+        _tunnel: &TunnelInterface,
+    ) -> Result<RoutingGuard, RoutingError> {
+        Err(RoutingError::Unsupported)
+    }
+
     /// A client connected: programs Lockdown permits by where they run, not
     /// by their file (Linux scopes), may have appeared or been made again.
     /// Nothing elsewhere.

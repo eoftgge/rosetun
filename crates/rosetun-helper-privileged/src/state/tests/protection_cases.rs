@@ -390,3 +390,214 @@ fn clients_at_once_do_not_block_each_other_and_leave_the_state_right() {
     drop(session);
     assert!(controls.spawns() > 0, "no client got anywhere");
 }
+
+#[derive(Debug, Default)]
+struct PermitLedger {
+    active_ports: Mutex<Vec<u16>>,
+    active_virtual: AtomicUsize,
+    port_grants: AtomicUsize,
+    virtual_grants: AtomicUsize,
+}
+
+#[derive(Debug)]
+struct PermitTrackingLockdownRouting(Arc<PermitLedger>);
+
+impl RoutingBackend for PermitTrackingLockdownRouting {
+    fn name(&self) -> &'static str {
+        "permit-tracking-lockdown"
+    }
+
+    fn capabilities(&self) -> ProtectionCapabilities {
+        FULL_PROTECTION
+    }
+
+    fn preflight(&self) -> Result<(), RoutingError> {
+        Ok(())
+    }
+
+    fn begin_protection(
+        &mut self,
+        _plan: &RoutingPlan,
+        _engine_binaries: &[&Path],
+    ) -> Result<RoutingGuard, RoutingError> {
+        Ok(RoutingGuard::noop())
+    }
+
+    fn lockdown_status(&self) -> Result<rosetun_routing::LockdownStatus, RoutingError> {
+        Ok(rosetun_routing::LockdownStatus::default())
+    }
+
+    fn enable_lockdown(
+        &self,
+        _lan: Option<&rosetun_routing::lan::LanAccess>,
+        _apps: &LockdownApps,
+    ) -> Result<rosetun_routing::LockdownStatus, RoutingError> {
+        Ok(rosetun_routing::LockdownStatus {
+            enabled: true,
+            complete: true,
+            ..Default::default()
+        })
+    }
+
+    fn disable_lockdown(&self) -> Result<bool, RoutingError> {
+        Ok(true)
+    }
+
+    fn permit_server_ports(&self, ports: &[u16]) -> Result<RoutingGuard, RoutingError> {
+        self.0.port_grants.fetch_add(1, Ordering::AcqRel);
+        *self.0.active_ports.lock().unwrap() = ports.to_vec();
+        let ledger = Arc::clone(&self.0);
+        Ok(RoutingGuard::new(move || {
+            ledger.active_ports.lock().unwrap().clear();
+            Ok(())
+        }))
+    }
+
+    fn permit_virtual_networks(
+        &self,
+        _tunnel: &TunnelInterface,
+    ) -> Result<RoutingGuard, RoutingError> {
+        self.0.virtual_grants.fetch_add(1, Ordering::AcqRel);
+        self.0.active_virtual.fetch_add(1, Ordering::AcqRel);
+        let ledger = Arc::clone(&self.0);
+        Ok(RoutingGuard::new(move || {
+            ledger.active_virtual.fetch_sub(1, Ordering::AcqRel);
+            Ok(())
+        }))
+    }
+}
+
+fn lockdown_permit_test_helper() -> (
+    Helper,
+    Arc<EngineControls>,
+    Arc<PermitLedger>,
+    dns::test_support::Server,
+) {
+    use dns::test_support::{Behavior, Server};
+
+    let server = Server::new(Behavior::Noerror);
+    let controls = Arc::new(EngineControls::default());
+    let ledger = Arc::new(PermitLedger::default());
+    let mut engines = EngineRegistry::new();
+    engines.register(Box::new(ControlledEngine {
+        controls: Arc::clone(&controls),
+        dns_server: Some(server.address()),
+    }));
+    let helper = Helper::new(
+        engines,
+        Box::new(PermitTrackingLockdownRouting(Arc::clone(&ledger))),
+        VerboseGate::default(),
+    );
+    shorten_dns_timeouts(&helper);
+    (helper, controls, ledger, server)
+}
+
+#[test]
+fn temporary_lockdown_permits_survive_in_session_reconnects_and_close_while_offline() {
+    let (helper, controls, ledger, _dns) = lockdown_permit_test_helper();
+    let admin = Caller::fake(b"admin", true);
+    helper.set_lockdown_as(&admin, true, false, false).unwrap();
+
+    let mut request = connect_request();
+    request.settings.connection_mode = ConnectionMode::Tun;
+    request.settings.tun.auto_route = true;
+    helper.connect_as(&admin, &request).unwrap();
+
+    helper.set_server_ports_as(&admin, &[25565]).unwrap();
+    helper.set_virtual_networks_as(&admin, true).unwrap();
+    assert_eq!(helper.status().server_ports, [25565]);
+    assert!(helper.status().virtual_networks);
+    assert_eq!(*ledger.active_ports.lock().unwrap(), [25565]);
+    assert_eq!(ledger.active_virtual.load(Ordering::Acquire), 1);
+
+    // A failed first supervisor retry drops the live guards while the tunnel is down;
+    // the successful retry restores both against the reconnected session.
+    let now = Instant::now();
+    controls.fail_next(1);
+    controls.kill();
+    helper.supervise(now);
+    assert!(matches!(
+        helper.status().state,
+        ConnectionState::Reconnecting
+    ));
+    assert!(ledger.active_ports.lock().unwrap().is_empty());
+    assert_eq!(ledger.active_virtual.load(Ordering::Acquire), 0);
+    assert!(helper.status().server_ports.is_empty());
+    assert!(!helper.status().virtual_networks);
+
+    helper.supervise(now + Duration::from_secs(3));
+    assert!(matches!(helper.status().state, ConnectionState::Connected));
+    assert_eq!(helper.status().server_ports, [25565]);
+    assert!(helper.status().virtual_networks);
+    assert_eq!(*ledger.active_ports.lock().unwrap(), [25565]);
+    assert_eq!(ledger.active_virtual.load(Ordering::Acquire), 1);
+    assert_eq!(ledger.port_grants.load(Ordering::Acquire), 2);
+    assert_eq!(ledger.virtual_grants.load(Ordering::Acquire), 2);
+
+    // A full client reconnect (changed LAN policy) keeps both permits; switching
+    // to manual TUN routes retires virtual networks while keeping server ports.
+    let mut lan_changed = request.clone();
+    lan_changed.settings.allow_lan = !request.settings.allow_lan;
+    helper.reconnect_with_as(&admin, &lan_changed).unwrap();
+    assert_eq!(helper.status().server_ports, [25565]);
+    assert!(helper.status().virtual_networks);
+    assert_eq!(ledger.port_grants.load(Ordering::Acquire), 3);
+    assert_eq!(ledger.virtual_grants.load(Ordering::Acquire), 3);
+
+    let mut manual_routes = lan_changed;
+    manual_routes.settings.tun.auto_route = false;
+    helper.reconnect_with_as(&admin, &manual_routes).unwrap();
+    assert_eq!(helper.status().server_ports, [25565]);
+    assert!(!helper.status().virtual_networks);
+    assert_eq!(*ledger.active_ports.lock().unwrap(), [25565]);
+    assert_eq!(ledger.active_virtual.load(Ordering::Acquire), 0);
+
+    // Explicit disconnect revokes the session permits so the next connect starts clean.
+    helper.disconnect_as(&admin).unwrap();
+    assert!(ledger.active_ports.lock().unwrap().is_empty());
+    assert!(helper.status().server_ports.is_empty());
+
+    helper.connect_as(&admin, &request).unwrap();
+    assert!(helper.status().server_ports.is_empty());
+    assert!(!helper.status().virtual_networks);
+    assert!(ledger.active_ports.lock().unwrap().is_empty());
+    assert_eq!(ledger.active_virtual.load(Ordering::Acquire), 0);
+}
+
+#[test]
+fn temporary_lockdown_permits_do_not_outlive_terminal_failures_or_lockdown_disable() {
+    let (helper, controls, ledger, _dns) = lockdown_permit_test_helper();
+    let admin = Caller::fake(b"admin", true);
+    helper.set_lockdown_as(&admin, true, false, false).unwrap();
+
+    let mut request = connect_request();
+    request.settings.connection_mode = ConnectionMode::Tun;
+    request.settings.tun.auto_route = true;
+    request.settings.auto_reconnect = false;
+    helper.connect_as(&admin, &request).unwrap();
+
+    helper.set_server_ports_as(&admin, &[25565]).unwrap();
+    helper.set_virtual_networks_as(&admin, true).unwrap();
+
+    controls.kill();
+    helper.supervise(Instant::now());
+    assert!(matches!(
+        helper.status().state,
+        ConnectionState::FailedProtected { .. }
+    ));
+    assert!(ledger.active_ports.lock().unwrap().is_empty());
+    assert_eq!(ledger.active_virtual.load(Ordering::Acquire), 0);
+
+    // Connecting again from FailedProtected begins a new session without old temporary permits.
+    helper.connect_as(&admin, &request).unwrap();
+    assert!(helper.status().server_ports.is_empty());
+    assert!(!helper.status().virtual_networks);
+
+    helper.set_server_ports_as(&admin, &[25565]).unwrap();
+    helper.set_virtual_networks_as(&admin, true).unwrap();
+    helper.set_lockdown_as(&admin, false, false, false).unwrap();
+    assert!(helper.status().server_ports.is_empty());
+    assert!(!helper.status().virtual_networks);
+    assert!(ledger.active_ports.lock().unwrap().is_empty());
+    assert_eq!(ledger.active_virtual.load(Ordering::Acquire), 0);
+}

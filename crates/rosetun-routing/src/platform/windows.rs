@@ -107,4 +107,15 @@ impl RoutingBackend for WfpBackend {
     ) -> Result<RoutingGuard, RoutingError> {
         lockdown::permit_programs(binaries)
     }
+
+    fn permit_server_ports(&self, ports: &[u16]) -> Result<RoutingGuard, RoutingError> {
+        lockdown::permit_server_ports(ports)
+    }
+
+    fn permit_virtual_networks(
+        &self,
+        tunnel: &crate::TunnelInterface,
+    ) -> Result<RoutingGuard, RoutingError> {
+        lockdown::permit_virtual_networks(tunnel)
+    }
 }

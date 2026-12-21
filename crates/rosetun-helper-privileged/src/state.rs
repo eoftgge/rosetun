@@ -295,6 +295,8 @@ impl XrayRunner for XrayHelper {
 struct Session {
     guest_permit: Option<rosetun_routing::RoutingGuard>,
     server_permit: Option<rosetun_routing::RoutingGuard>,
+    requested_virtual_networks: bool,
+    requested_server_ports: Vec<u16>,
     engines: Arc<EngineRegistry>,
     routing: Box<dyn RoutingBackend>,
     gate: VerboseGate,
@@ -416,6 +418,8 @@ impl Helper {
             session: Mutex::new(Session {
                 guest_permit: None,
                 server_permit: None,
+                requested_virtual_networks: false,
+                requested_server_ports: Vec::new(),
                 engines,
                 routing,
                 gate,
@@ -1018,6 +1022,7 @@ impl Helper {
                         status.connect_stage = None;
                         status.stage_since_unix = None;
                     });
+                    session.close_lockdown_permits();
                     session.request = None;
                     session.pin_lists(&[]);
                     return;
@@ -1207,6 +1212,7 @@ impl Helper {
                         status.connect_stage = None;
                         status.stage_since_unix = None;
                     });
+                    session.close_lockdown_permits();
                     session.request = None;
                     session.pin_lists(&[]);
                 }
@@ -1267,6 +1273,7 @@ impl Helper {
             lockdown_lan.as_ref(),
         )?;
         let previous_owner = self.begin_connect(caller)?;
+        session.close_lockdown_permits();
         session.request = None;
         session.reconnect = None;
         session.missing_route_ticks = 0;
@@ -1924,7 +1931,9 @@ impl Session {
                 extra_endpoints,
                 dns_timeout,
             },
-        )
+        )?;
+        self.restore_lockdown_permits(request);
+        Ok(())
     }
 
     /// Who looks a new server's name up during this session.
@@ -2070,8 +2079,7 @@ impl Session {
     }
 
     fn stop_engine(&mut self) -> Result<(), HelperError> {
-        self.close_virtual_networks();
-        self.close_server_ports();
+        self.suspend_lockdown_permits();
         self.bypass.reset();
         self.tunnel_egress = None;
         self.active_tun_name = None;
@@ -2126,6 +2134,7 @@ impl Session {
     }
 
     fn teardown(&mut self) {
+        self.close_lockdown_permits();
         match self.stop_engine() {
             Ok(()) => {
                 if let Err(error) = self.clear_staged_lists() {
