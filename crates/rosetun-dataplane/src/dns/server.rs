@@ -23,6 +23,9 @@ const TCP_IO_TIMEOUT: Duration = Duration::from_secs(5);
 const SHUTDOWN_POLL: Duration = Duration::from_millis(50);
 const MAX_UDP_PACKET: usize = 4096;
 const EPHEMERAL_BIND_ATTEMPTS: usize = 32;
+/// How many of the attempts leave the port to the system.
+const SYSTEM_CHOSEN_ATTEMPTS: usize = 8;
+const RANDOM_PORT_START: u16 = 20_000;
 
 struct UdpJob {
     socket: Arc<UdpSocket>,
@@ -224,47 +227,71 @@ impl Drop for DnsServer {
     }
 }
 
-fn bind_pair(addr: SocketAddr) -> io::Result<(UdpSocket, TcpListener, SocketAddr)> {
-    let attempts = if addr.port() == 0 {
-        EPHEMERAL_BIND_ATTEMPTS
-    } else {
-        1
-    };
-    let mut last_err = None;
-    for attempt in 0..attempts {
-        // Windows can reserve different ephemeral ranges for TCP and UDP.
-        // Alternate the socket that selects the port so one range does not
-        // consume the entire retry budget.
-        let pair = if addr.port() == 0 && attempt % 2 == 0 {
-            UdpSocket::bind(addr).and_then(|udp| {
-                let bound = udp.local_addr()?;
-                Ok((udp, TcpListener::bind(bound)?, bound))
-            })
+type BoundPair = (UdpSocket, TcpListener, SocketAddr);
+
+fn bind_pair(addr: SocketAddr) -> io::Result<BoundPair> {
+    if addr.port() != 0 {
+        return bind_udp_first(addr);
+    }
+    retry_ephemeral(|attempt| {
+        // Windows reserves different blocks of ephemeral ports for TCP and
+        // UDP and hands ports out in order, so its choices can all land in one
+        // block. Let each protocol choose in turn, then leave the block.
+        if attempt >= SYSTEM_CHOSEN_ATTEMPTS {
+            let mut chosen = addr;
+            chosen.set_port(random_port()?);
+            bind_udp_first(chosen)
+        } else if attempt.is_multiple_of(2) {
+            bind_udp_first(addr)
         } else {
-            TcpListener::bind(addr).and_then(|tcp| {
-                let bound = tcp.local_addr()?;
-                Ok((UdpSocket::bind(bound)?, tcp, bound))
-            })
-        };
-        match pair {
-            Ok((udp, tcp, bound)) => {
-                udp.set_read_timeout(Some(SHUTDOWN_POLL))?;
-                return Ok((udp, tcp, bound));
-            }
-            // On Windows, excluded UDP port ranges return WSAEACCES (PermissionDenied).
+            bind_tcp_first(addr)
+        }
+    })
+}
+
+fn bind_udp_first(addr: SocketAddr) -> io::Result<BoundPair> {
+    let udp = UdpSocket::bind(addr)?;
+    let bound = udp.local_addr()?;
+    let tcp = TcpListener::bind(bound)?;
+    udp.set_read_timeout(Some(SHUTDOWN_POLL))?;
+    Ok((udp, tcp, bound))
+}
+
+fn bind_tcp_first(addr: SocketAddr) -> io::Result<BoundPair> {
+    let tcp = TcpListener::bind(addr)?;
+    let bound = tcp.local_addr()?;
+    let udp = UdpSocket::bind(bound)?;
+    udp.set_read_timeout(Some(SHUTDOWN_POLL))?;
+    Ok((udp, tcp, bound))
+}
+
+/// Repeats `bind` while the port it tried is taken or reserved.
+fn retry_ephemeral<T>(mut bind: impl FnMut(usize) -> io::Result<T>) -> io::Result<T> {
+    let mut last_err = None;
+    for attempt in 0..EPHEMERAL_BIND_ATTEMPTS {
+        match bind(attempt) {
+            // Windows answers WSAEACCES (PermissionDenied) for a reserved port.
             Err(err)
-                if addr.port() == 0
-                    && matches!(
-                        err.kind(),
-                        io::ErrorKind::AddrInUse | io::ErrorKind::PermissionDenied
-                    ) =>
+                if matches!(
+                    err.kind(),
+                    io::ErrorKind::AddrInUse | io::ErrorKind::PermissionDenied
+                ) =>
             {
                 last_err = Some(err);
             }
-            Err(err) => return Err(err),
+            result => return result,
         }
     }
     Err(last_err.unwrap_or_else(|| io::Error::new(io::ErrorKind::AddrInUse, "could not bind port")))
+}
+
+/// A port from `RANDOM_PORT_START` up. Most of that span lies below the
+/// dynamic range of Windows, where the reserved blocks gather.
+fn random_port() -> io::Result<u16> {
+    let mut bytes = [0; 2];
+    getrandom::fill(&mut bytes).map_err(|error| io::Error::other(error.to_string()))?;
+    let span = u16::MAX - RANDOM_PORT_START + 1;
+    Ok(RANDOM_PORT_START + u16::from_ne_bytes(bytes) % span)
 }
 
 fn wake_addr(addr: SocketAddr) -> SocketAddr {
@@ -530,5 +557,66 @@ fn write_all_interruptible(
             }
         }
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reserved_and_taken_ports_are_retried_until_one_binds() {
+        let mut attempts = Vec::new();
+        let bound = retry_ephemeral(|attempt| {
+            attempts.push(attempt);
+            match attempt {
+                0..SYSTEM_CHOSEN_ATTEMPTS => Err(io::ErrorKind::PermissionDenied.into()),
+                SYSTEM_CHOSEN_ATTEMPTS => Err(io::ErrorKind::AddrInUse.into()),
+                _ => Ok(attempt),
+            }
+        });
+        assert_eq!(bound.unwrap(), SYSTEM_CHOSEN_ATTEMPTS + 1);
+        assert_eq!(
+            attempts,
+            (0..=SYSTEM_CHOSEN_ATTEMPTS + 1).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn retries_are_bounded_and_other_errors_end_them() {
+        let mut calls = 0;
+        let error = retry_ephemeral(|_| {
+            calls += 1;
+            Err::<(), _>(io::ErrorKind::PermissionDenied.into())
+        })
+        .unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+        assert_eq!(calls, EPHEMERAL_BIND_ATTEMPTS);
+
+        calls = 0;
+        let error = retry_ephemeral(|_| {
+            calls += 1;
+            Err::<(), _>(io::ErrorKind::AddrNotAvailable.into())
+        })
+        .unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::AddrNotAvailable);
+        assert_eq!(calls, 1);
+    }
+
+    #[test]
+    fn random_ports_stay_in_range_and_differ() {
+        let ports: Vec<u16> = (0..64).map(|_| random_port().unwrap()).collect();
+        assert!(ports.iter().all(|port| *port >= RANDOM_PORT_START));
+        assert!(ports.iter().any(|port| *port != ports[0]));
+    }
+
+    #[test]
+    fn both_protocols_get_the_same_port_and_a_fixed_port_is_not_replaced() {
+        let any = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
+        let (udp, tcp, bound) = bind_pair(any).unwrap();
+        assert_ne!(bound.port(), 0);
+        assert_eq!(udp.local_addr().unwrap(), bound);
+        assert_eq!(tcp.local_addr().unwrap(), bound);
+        assert!(bind_pair(bound).is_err());
     }
 }
