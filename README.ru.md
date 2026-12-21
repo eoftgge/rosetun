@@ -36,7 +36,7 @@
 
 ## Установка
 
-Для окна Rosetun 1.0 нужны Direct3D 12 на Windows, Vulkan на Linux или Metal на macOS. На Linux установите загрузчик Vulkan и совместимый драйвер.
+Для окна Rosetun 0.10 нужны Direct3D 12 на Windows, Vulkan на Linux или Metal на macOS. На Linux установите загрузчик Vulkan и совместимый драйвер.
 
 - Windows 11 (x64 / ARM64): скачайте установщик `-setup.exe` со страницы выпуска по кнопке выше. [Установка на Windows](https://eoftgge.github.io/rosetun/docs/install/#windows)
 - Debian 13 (amd64 / arm64): установите пакет `.deb`, добавьте свою учётную запись в группу `rosetun` и перезагрузите компьютер. Требования для Ubuntu и Linux Mint перечислены в руководстве. [Установка на Debian](https://eoftgge.github.io/rosetun/docs/install/#debian-13)

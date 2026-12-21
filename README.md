@@ -36,7 +36,7 @@ On Windows, **Advanced → Virtual networks** (experimental) or `rosetun lockdow
 
 ## Install
 
-The desktop app in Rosetun 1.0 requires Direct3D 12 on Windows, Vulkan on Linux or Metal on macOS. On Linux, install the Vulkan loader and a compatible driver.
+The desktop app in Rosetun 0.10 requires Direct3D 12 on Windows, Vulkan on Linux or Metal on macOS. On Linux, install the Vulkan loader and a compatible driver.
 
 - Windows 11 (x64 / ARM64): download the `-setup.exe` installer from the release linked above. [Windows installation](https://eoftgge.github.io/rosetun/en/docs/install/#windows)
 - Debian 13 (amd64 / arm64): install the `.deb` package, add your account to the `rosetun` group and restart the computer. The guide lists requirements for Ubuntu and Linux Mint. [Debian installation](https://eoftgge.github.io/rosetun/en/docs/install/#debian-13)

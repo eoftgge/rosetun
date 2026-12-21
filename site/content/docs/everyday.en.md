@@ -9,7 +9,7 @@ overview = "Everyday use"
 
 - **Start at sign-in.** On Windows it is a scheduled task, on Linux an autostart entry in your home folder. Turn it on in Settings.
 - **Tray icon** shows the state by shape. The rose is coloured only while connected; otherwise it is grey with a badge in the corner: connecting, traffic blocked, connection failed, service not running. The menu connects, disconnects, reconnects, switches between your five most recent servers and opens the window.
-- **Memory use in the Windows tray.** Starting with Rosetun 1.0, launching directly into the tray skips window creation. When you hide the window in the tray, Rosetun keeps it ready for 15 seconds, then releases its graphics resources. Reopening can take a little longer. Your VPN stays connected and the tray menu works throughout. Minimizing to the taskbar keeps the window in memory.
+- **Memory use in the Windows tray.** Starting with Rosetun 0.10, launching directly into the tray skips window creation. When you hide the window in the tray, Rosetun keeps it ready for 15 seconds, then releases its graphics resources. Reopening can take a little longer. Your VPN stays connected and the tray menu works throughout. Minimizing to the taskbar keeps the window in memory.
 - **Notifications** appear when the VPN drops, comes back or cannot connect. They name no server, since they can show on the lock screen. Turn them off in Settings › General.
 - **Quitting** while connected asks whether to disconnect or keep the VPN. The service holds the VPN without the window. The answer can be remembered (Settings › General › **When quitting Rosetun**).
 - **New versions** are offered on the connection screen, in the tray menu and by one notification per version, until you update or skip it. Nothing downloads by itself. On Windows (`.exe`), Debian/Ubuntu (`.deb`) and macOS (`.pkg`) the notice downloads the installer, checks it against the signed `SHA256SUMS.txt` and starts the update with **Install and restart**. On Arch Linux and archive builds, update by hand.
@@ -40,6 +40,6 @@ rosetun settings set delay-mode repeated
 rosetun dns set quad9
 ```
 
-Use `rosetun apply` for live changes such as DNS and rules. It keeps the current connection mode and protection. In 1.0, **`rosetun reconnect` reads saved settings**, including changes to the kill switch and mode. To restart the existing session with its current settings, use `rosetun reconnect --current`. Run Apply and Reconnect from the account that connected.
+Use `rosetun apply` for live changes such as DNS and rules. It keeps the current connection mode and protection. In 0.10, **`rosetun reconnect` reads saved settings**, including changes to the kill switch and mode. To restart the existing session with its current settings, use `rosetun reconnect --current`. Run Apply and Reconnect from the account that connected.
 
 Choose `rosetun mode tun` or `rosetun mode proxy`. Set the local port with `rosetun proxy port 10808`. Only the desktop app manages the [system proxy preferences](../modes/). For a server that needs incoming connections, see [Windows Lockdown](../protection/#server-ports).

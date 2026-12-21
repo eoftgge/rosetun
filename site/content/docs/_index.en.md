@@ -8,7 +8,7 @@ page_template = "doc.html"
 toc_labels = { "history" = "History" }
 +++
 
-## New in 1.0 {#new-in-10}
+## New in 0.10 {#new-in-010}
 
 - [More rule conditions and traffic priority](../docs/rules/#priority): regular expressions, entire program folders, destination ports (`tcp:`, `udp:`, `port:`) and **High / Normal / Low** traffic priority.
 - Choose a [first hop for a manual proxy](../docs/subscriptions/). Rosetun uses it for both the tunnel and server checks.

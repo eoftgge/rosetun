@@ -24,7 +24,7 @@ In Settings → Connection, Lockdown is nested under Kill switch. While Lockdown
 
 ## Virtual networks on Windows {#virtual-networks}
 
-In Rosetun 1.0, **Settings → Advanced → Virtual networks (experimental)** lets guests on supported Hyper-V NAT adapters, such as the Hyper-V Default Switch and eligible WSL 2 or Docker Desktop networks, use the current TUN connection under Lockdown.
+In Rosetun 0.10, **Settings → Advanced → Virtual networks (experimental)** lets guests on supported Hyper-V NAT adapters, such as the Hyper-V Default Switch and eligible WSL 2 or Docker Desktop networks, use the current TUN connection under Lockdown.
 
 1. Start the guests. Connect with **TUN**, automatic routes and **Lockdown** enabled.
 2. Turn on **Virtual networks (experimental)** and approve the administrator prompt. From an administrator terminal, you can also run `rosetun lockdown virtual-networks on`.

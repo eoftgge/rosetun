@@ -271,8 +271,8 @@ class SiteBuild(unittest.TestCase):
                         self.assertIn('Apple Silicon, Intel', install)
                         self.assertIn('config.v14.json', install)
 
-    def test_version_one_upgrade_and_session_commands_in_both_languages(self):
-        output = self.built(preview_values('1.0.0', True, True))
+    def test_version_zero_ten_upgrade_and_session_commands_in_both_languages(self):
+        output = self.built(preview_values('0.10.0', True, True))
         for prefix in ('en/', ''):
             with self.subTest(prefix=prefix):
                 install = read(output, f'{prefix}docs/install/index.html')
