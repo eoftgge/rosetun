@@ -709,7 +709,7 @@ mod tests {
 
     use super::super::protection::protection_scope;
     use crate::log_gate::VerboseGate;
-    use crate::state::{Caller, Helper, SessionHolder, StartMode};
+    use crate::session::{Caller, Helper, SessionHolder, StartMode};
 
     #[test]
     fn lockdown_forces_the_all_traffic_policy() {

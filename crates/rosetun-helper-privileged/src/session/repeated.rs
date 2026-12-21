@@ -286,21 +286,21 @@ pub(super) mod fake {
 
     /// What one request that reached the site looked like to the entry.
     #[derive(Debug, Clone, PartialEq, Eq)]
-    pub(in crate::state) struct Seen {
-        pub(in crate::state) user: String,
-        pub(in crate::state) host: String,
-        pub(in crate::state) method: String,
+    pub(in crate::session) struct Seen {
+        pub(in crate::session) user: String,
+        pub(in crate::session) host: String,
+        pub(in crate::session) method: String,
     }
 
-    pub(in crate::state) struct FakeEntry {
-        pub(in crate::state) address: SocketAddr,
+    pub(in crate::session) struct FakeEntry {
+        pub(in crate::session) address: SocketAddr,
         /// Connections that got past the account check.
-        pub(in crate::state) connections: Arc<AtomicUsize>,
+        pub(in crate::session) connections: Arc<AtomicUsize>,
         /// Connections the account check refused.
-        pub(in crate::state) refused: Arc<AtomicUsize>,
+        pub(in crate::session) refused: Arc<AtomicUsize>,
         /// The user of every connection that got past the account check.
-        pub(in crate::state) users: Arc<Mutex<Vec<String>>>,
-        pub(in crate::state) seen: Arc<Mutex<Vec<Seen>>>,
+        pub(in crate::session) users: Arc<Mutex<Vec<String>>>,
+        pub(in crate::session) seen: Arc<Mutex<Vec<Seen>>>,
         stop: Arc<AtomicBool>,
         worker: Option<thread::JoinHandle<()>>,
     }
@@ -310,7 +310,7 @@ pub(super) mod fake {
         /// on a connection waits `delays[n]` before its answer (the last one
         /// repeats). With `answers` off the connection is closed after the
         /// account check.
-        pub(in crate::state) fn start(
+        pub(in crate::session) fn start(
             address: Option<SocketAddr>,
             accounts: Vec<(String, String)>,
             delays: Vec<Duration>,

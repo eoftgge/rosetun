@@ -9,8 +9,8 @@ use rosetun_ipc::{
     Response,
 };
 
-use crate::state::Caller;
-pub(crate) use crate::state::Helper;
+use crate::session::Caller;
+pub(crate) use crate::session::Helper;
 
 const HELPER_VERSION: &str = env!("CARGO_PKG_VERSION");
 const MAX_ACTIVE_CONNECTIONS: usize = 32;

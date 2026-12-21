@@ -7,21 +7,21 @@ mod endpoints;
 mod exits;
 mod lan;
 mod local_proxy;
+mod lock;
 mod lockdown;
 #[cfg(target_os = "linux")]
-#[path = "state/native_tun_linux.rs"]
+#[path = "session/native_tun_linux.rs"]
 mod native_tun;
 #[cfg(target_os = "macos")]
-#[path = "state/native_tun_macos.rs"]
+#[path = "session/native_tun_macos.rs"]
 mod native_tun;
 #[cfg(all(windows, any(target_arch = "x86_64", target_arch = "aarch64")))]
-#[path = "state/native_tun_windows.rs"]
+#[path = "session/native_tun_windows.rs"]
 mod native_tun;
 mod probe;
 mod protection;
 mod proxy_session;
 mod repeated;
-mod session_lock;
 mod startup;
 #[cfg(target_os = "linux")]
 mod system_dns_linux;
@@ -72,7 +72,7 @@ use endpoints::{
     node_with_endpoint, node_with_endpoints, normalize_server, protected_endpoints, resolve_quiet,
     select_endpoint,
 };
-use session_lock::{Acquired, SESSION_POLL, SESSION_WAIT, SessionGuard, SessionHolder};
+use lock::{Acquired, SESSION_POLL, SESSION_WAIT, SessionGuard, SessionHolder};
 #[cfg(test)]
 use startup::wait_for_previous_adapter;
 use startup::{

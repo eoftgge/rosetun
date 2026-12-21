@@ -296,7 +296,7 @@ fn a_shared_proxy_follows_the_addresses_it_listens_on() {
 
 #[test]
 fn the_scope_of_the_proxy_mode_follows_the_kill_switch_and_sharing() {
-    use crate::state::protection::protection_scope;
+    use crate::session::protection::protection_scope;
     use rosetun_policy::ProtectionScope;
 
     let scope = |kill_switch, lockdown, shared| {
@@ -326,7 +326,7 @@ fn the_scope_of_the_proxy_mode_follows_the_kill_switch_and_sharing() {
 #[test]
 fn sharing_under_lockdown_needs_its_local_network() {
     use super::local_proxy::{shared_port, sharing_allowed};
-    use crate::state::lockdown::LockdownState;
+    use crate::session::lockdown::LockdownState;
 
     let mut settings = Settings {
         connection_mode: ConnectionMode::SystemProxy,

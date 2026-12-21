@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use crate::log_gate::VerboseGate;
 use crate::server::{Server, ShutdownHandle};
-use crate::state::Helper;
+use crate::session::Helper;
 use rosetun_ipc::SERVICE_NAME;
 use windows_sys::Win32::Foundation::{
     ERROR_ACCESS_DENIED, ERROR_CALL_NOT_IMPLEMENTED, ERROR_FAILED_SERVICE_CONTROLLER_CONNECT,

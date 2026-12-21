@@ -29,9 +29,9 @@ mod sd_notify;
 mod server;
 #[cfg(windows)]
 mod service;
+mod session;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod signals;
-mod state;
 #[cfg(windows)]
 mod upgrade_hold;
 
@@ -682,7 +682,7 @@ fn initialize(
         ))
     })?;
     #[cfg(target_os = "linux")]
-    state::recover_linux_dns();
+    session::recover_linux_dns();
     let run_dir = run_dir.as_path();
     let data_dir = data_dir.as_path();
     let mut engines = EngineRegistry::new();
@@ -731,9 +731,9 @@ fn initialize(
     let helper = helper.with_upgrade_marker(UPGRADE_MARKER.into());
     let helper = Arc::new(helper);
     helper.restore_lockdown();
-    state::spawn_list_reaper(Arc::clone(&helper))
+    session::spawn_list_reaper(Arc::clone(&helper))
         .map_err(|error| StartError(format!("failed to start list cleanup thread: {error}")))?;
-    state::spawn_supervisor(Arc::clone(&helper)).map_err(|error| {
+    session::spawn_supervisor(Arc::clone(&helper)).map_err(|error| {
         StartError(format!("failed to start engine supervisor thread: {error}"))
     })?;
     Ok((listener, helper))
