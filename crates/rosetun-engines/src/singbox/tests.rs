@@ -9,10 +9,10 @@ fn proxy_credentials_are_hidden_with_detailed_logging_on_or_off() {
     }
 }
 use super::*;
+use crate::{PROBE_TIMEOUT, PROBE_URLS};
 use rosetun_config::{
     LogLevel, Node, NodeId, Outbound, RealityParams, StreamSettings, TlsMode, VlessParams,
 };
-use rosetun_engine::{PROBE_TIMEOUT, PROBE_URLS};
 use serde_json::Value;
 
 fn node() -> Node {
@@ -340,7 +340,7 @@ fn url_test_any_falls_back_through_the_clash_api() {
         }
         assert!(seen.into_iter().all(|seen| seen));
     });
-    let delay = rosetun_engine::url_test_any_of(
+    let delay = crate::url_test_any_of(
         Arc::new(SingBoxBackend::new("unused")),
         &control,
         UrlTestTarget::Probe("probe-0"),

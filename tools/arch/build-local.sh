@@ -55,9 +55,9 @@ XRAY_ARCHIVE_SHA256=$(read_pin XRAY_AMD64_ARCHIVE_SHA256)
 supported_version() {
     sed -n "s/^pub const $1: &str = \"\([^\"]*\)\";.*/\1/p" "$2"
 }
-[ "$SING_BOX_VERSION" = "$(supported_version SUPPORTED_SING_BOX_VERSION crates/rosetun-engine-singbox/src/version.rs)" ] ||
+[ "$SING_BOX_VERSION" = "$(supported_version SUPPORTED_SING_BOX_VERSION crates/rosetun-engines/src/singbox/version.rs)" ] ||
     die "sing-box $SING_BOX_VERSION differs from SUPPORTED_SING_BOX_VERSION"
-[ "$XRAY_VERSION" = "$(supported_version SUPPORTED_XRAY_VERSION crates/rosetun-engine-xray/src/version.rs)" ] ||
+[ "$XRAY_VERSION" = "$(supported_version SUPPORTED_XRAY_VERSION crates/rosetun-engines/src/xray/version.rs)" ] ||
     die "Xray $XRAY_VERSION differs from SUPPORTED_XRAY_VERSION"
 
 version=$(awk '

@@ -2,12 +2,12 @@ use rosetun_config::{
     FragmentPackets, LogLevel, Node, NodeId, Outbound, RealityParams, StreamSettings, TlsFragment,
     TlsMode, TlsParams, TrojanParams, VlessParams,
 };
-use rosetun_engine_xray::{SocksEndpoint, render_outbound_worker, render_probe};
+use rosetun_engines::xray::{SocksEndpoint, render_outbound_worker, render_probe};
 use serde_json::{Value, json};
 
-const PLAIN: &str = include_str!("fixtures/config.json");
-const FRAGMENTED: &str = include_str!("fixtures/fragment-config.json");
-const FRAGMENTED_RANGE: &str = include_str!("fixtures/fragment-range-probe.json");
+const PLAIN: &str = include_str!("fixtures/xray/config.json");
+const FRAGMENTED: &str = include_str!("fixtures/xray/fragment-config.json");
+const FRAGMENTED_RANGE: &str = include_str!("fixtures/xray/fragment-range-probe.json");
 
 fn reality_node() -> Node {
     Node {

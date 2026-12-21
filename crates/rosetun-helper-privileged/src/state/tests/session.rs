@@ -40,12 +40,12 @@ fn resolved_https_proxy_keeps_the_original_certificate_name() {
 #[test]
 fn startup_hint_extends_only_slow_tunnel_deadline() {
     assert_eq!(
-        startup_timeout(rosetun_engine::StartupHints::default(), false),
+        startup_timeout(rosetun_engines::StartupHints::default(), false),
         Duration::from_secs(15)
     );
     assert_eq!(
         startup_timeout(
-            rosetun_engine::StartupHints {
+            rosetun_engines::StartupHints {
                 slow_tunnel_creation: true,
                 ..Default::default()
             },
@@ -58,14 +58,14 @@ fn startup_hint_extends_only_slow_tunnel_deadline() {
 #[test]
 fn a_cold_start_gets_the_slow_start_deadline() {
     assert_eq!(
-        startup_timeout(rosetun_engine::StartupHints::default(), true),
+        startup_timeout(rosetun_engines::StartupHints::default(), true),
         Duration::from_secs(45)
     );
 }
 
 #[test]
 fn only_windows_tun_post_start_progress_extends_a_warm_start() {
-    let hints = rosetun_engine::StartupHints {
+    let hints = rosetun_engines::StartupHints {
         tunnel_created: true,
         ..Default::default()
     };
@@ -74,7 +74,7 @@ fn only_windows_tun_post_start_progress_extends_a_warm_start() {
         Duration::from_secs(if cfg!(windows) { 45 } else { 15 })
     );
     assert_eq!(
-        startup_timeout(rosetun_engine::StartupHints::default(), false),
+        startup_timeout(rosetun_engines::StartupHints::default(), false),
         Duration::from_secs(15)
     );
 }
@@ -97,8 +97,8 @@ fn tunnel_creation_alone_never_completes_readiness_and_can_be_cancelled() {
             Ok(())
         }
 
-        fn startup_hints(&self) -> rosetun_engine::StartupHints {
-            rosetun_engine::StartupHints {
+        fn startup_hints(&self) -> rosetun_engines::StartupHints {
+            rosetun_engines::StartupHints {
                 tunnel_created: true,
                 ..Default::default()
             }

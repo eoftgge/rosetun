@@ -40,9 +40,9 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use rosetun_engine::{EngineBackend, EngineRegistry};
-use rosetun_engine_singbox::SingBoxBackend;
-use rosetun_engine_xray::XrayHelper;
+use rosetun_engines::singbox::SingBoxBackend;
+use rosetun_engines::xray::XrayHelper;
+use rosetun_engines::{EngineBackend, EngineRegistry};
 use rosetun_ipc::Listener;
 use tracing_subscriber::prelude::*;
 
@@ -117,7 +117,7 @@ fn log_filter() -> tracing_subscriber::EnvFilter {
     tracing_subscriber::EnvFilter::try_from_env("ROSETUN_LOG").unwrap_or_else(|_| {
         tracing_subscriber::EnvFilter::new(format!(
             "info,rosetun_dataplane=debug,{}=trace",
-            rosetun_engine::ENGINE_OUTPUT_TARGET
+            rosetun_engines::ENGINE_OUTPUT_TARGET
         ))
     })
 }
@@ -485,8 +485,8 @@ fn run_linux(signals: signals::Blocked, service: bool) -> std::process::ExitCode
         None
     };
 
-    rosetun_engine::process::run_engines_as(engine_identity(
-        rosetun_engine::process::engine_account(),
+    rosetun_engines::process::run_engines_as(engine_identity(
+        rosetun_engines::process::engine_account(),
         service,
     ));
     // Before anything else starts: the helper moves into its own leaf and
@@ -613,7 +613,7 @@ fn prepare_start(run_dir: &Path) -> Result<PreparedStart, StartError> {
     #[cfg(target_os = "linux")]
     {
         rosetun_ipc::transport::prepare_service_directories(
-            rosetun_engine::process::engine_group(),
+            rosetun_engines::process::engine_group(),
         )
         .map_err(|error| StartError(format!("failed to prepare service directories: {error}")))?;
         Ok(PreparedStart {
@@ -758,10 +758,10 @@ fn singbox_backend(run_dir: &Path, data_dir: &Path) -> SingBoxBackend {
 /// A helper started by hand is a developer's, with nothing installed.
 #[cfg(target_os = "linux")]
 fn engine_identity(
-    account: std::io::Result<Option<rosetun_engine::process::Account>>,
+    account: std::io::Result<Option<rosetun_engines::process::Account>>,
     service: bool,
-) -> rosetun_engine::process::Identity {
-    use rosetun_engine::process::{ENGINE_ACCOUNT, Identity};
+) -> rosetun_engines::process::Identity {
+    use rosetun_engines::process::{ENGINE_ACCOUNT, Identity};
 
     let missing = match account {
         Ok(Some(account)) => return Identity::Account(account),
@@ -822,8 +822,8 @@ mod tests {
         }
 
         fn line(round: &str) {
-            tracing::info!(target: rosetun_engine::ENGINE_OUTPUT_TARGET, "info {round}");
-            tracing::debug!(target: rosetun_engine::ENGINE_OUTPUT_TARGET, "debug {round}");
+            tracing::info!(target: rosetun_engines::ENGINE_OUTPUT_TARGET, "info {round}");
+            tracing::debug!(target: rosetun_engines::ENGINE_OUTPUT_TARGET, "debug {round}");
         }
 
         let gate = VerboseGate::default();
@@ -866,7 +866,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn the_service_never_runs_engines_as_root() {
-        use rosetun_engine::process::{Account, Identity};
+        use rosetun_engines::process::{Account, Identity};
 
         let account = Account {
             uid: 64000,
@@ -911,7 +911,7 @@ mod tests {
         );
         assert!(matches!(
             backend.locate_binary(),
-            Err(rosetun_engine::errors::EngineError::BinaryUnavailable(_))
+            Err(rosetun_engines::errors::EngineError::BinaryUnavailable(_))
         ));
     }
 

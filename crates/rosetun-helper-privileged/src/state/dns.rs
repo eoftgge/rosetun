@@ -5,7 +5,7 @@ use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
 use std::time::{Duration, Instant};
 
 use rosetun_dns::wire::{self, skip_name, word};
-use rosetun_engine::errors::EngineError;
+use rosetun_engines::errors::EngineError;
 use rosetun_ipc::{ErrorCode, HelperError};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -322,7 +322,7 @@ pub(super) fn check(
     mut is_running: impl FnMut() -> Result<bool, EngineError>,
 ) -> Result<(), HelperError> {
     check_observed(server, timeout, attempt_timeout, || {
-        is_running().map(|running| (running, rosetun_engine::OutboundFailures::default()))
+        is_running().map(|running| (running, rosetun_engines::OutboundFailures::default()))
     })
 }
 
@@ -331,7 +331,7 @@ pub(super) fn check_observed(
     server: SocketAddr,
     timeout: Duration,
     attempt_timeout: Duration,
-    observe: impl FnMut() -> Result<(bool, rosetun_engine::OutboundFailures), EngineError>,
+    observe: impl FnMut() -> Result<(bool, rosetun_engines::OutboundFailures), EngineError>,
 ) -> Result<(), HelperError> {
     check_cancellable(server, timeout, attempt_timeout, None, observe, || false)
 }
@@ -341,7 +341,7 @@ pub(super) fn check_cancellable(
     timeout: Duration,
     attempt_timeout: Duration,
     grace_deadline: Option<Instant>,
-    mut observe: impl FnMut() -> Result<(bool, rosetun_engine::OutboundFailures), EngineError>,
+    mut observe: impl FnMut() -> Result<(bool, rosetun_engines::OutboundFailures), EngineError>,
     stopped: impl Fn() -> bool,
 ) -> Result<(), HelperError> {
     let initial = std::cell::Cell::new(None);
@@ -449,9 +449,9 @@ pub(super) fn check_cancellable(
             && grace_deadline.is_none_or(|deadline| Instant::now() >= deadline)
         {
             let code = match category {
-                rosetun_engine::OutboundFailure::Unreachable => ErrorCode::ServerUnreachable,
-                rosetun_engine::OutboundFailure::Rejected => ErrorCode::ServerRejected,
-                rosetun_engine::OutboundFailure::Closed => ErrorCode::ServerClosed,
+                rosetun_engines::OutboundFailure::Unreachable => ErrorCode::ServerUnreachable,
+                rosetun_engines::OutboundFailure::Rejected => ErrorCode::ServerRejected,
+                rosetun_engines::OutboundFailure::Closed => ErrorCode::ServerClosed,
             };
             return Err(HelperError::new(
                 code,
@@ -617,7 +617,7 @@ mod tests {
     #[test]
     fn repeated_snapshot_does_not_count_a_line_twice() {
         let server = Server::new(Behavior::Silent);
-        let counters = rosetun_engine::OutboundFailures {
+        let counters = rosetun_engines::OutboundFailures {
             unreachable: 1,
             ..Default::default()
         };
@@ -628,8 +628,8 @@ mod tests {
         assert_eq!(error.code, ErrorCode::DnsTimeout);
     }
 
-    fn unreachable(count: u64) -> rosetun_engine::OutboundFailures {
-        rosetun_engine::OutboundFailures {
+    fn unreachable(count: u64) -> rosetun_engines::OutboundFailures {
+        rosetun_engines::OutboundFailures {
             unreachable: count,
             ..Default::default()
         }
@@ -694,15 +694,15 @@ mod tests {
                     calls += 1;
                     let count = if calls == 1 { 0 } else { 3 };
                     let counters = match category {
-                        0 => rosetun_engine::OutboundFailures {
+                        0 => rosetun_engines::OutboundFailures {
                             unreachable: count,
                             ..Default::default()
                         },
-                        1 => rosetun_engine::OutboundFailures {
+                        1 => rosetun_engines::OutboundFailures {
                             rejected: count,
                             ..Default::default()
                         },
-                        _ => rosetun_engine::OutboundFailures {
+                        _ => rosetun_engines::OutboundFailures {
                             closed: count,
                             ..Default::default()
                         },

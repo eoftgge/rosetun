@@ -3,7 +3,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use rosetun_config::FailureKind;
-use rosetun_engine::{EngineProcess, StartupHints};
+use rosetun_engines::{EngineProcess, StartupHints};
 use rosetun_ipc::{ErrorCode, HelperError};
 
 pub(super) const TUNNEL_READY_TIMEOUT: Duration = Duration::from_secs(15);

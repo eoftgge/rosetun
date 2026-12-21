@@ -1,7 +1,7 @@
 use std::net::IpAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use rosetun_engine::{OutboundFailure, OutboundFailures};
+use crate::{OutboundFailure, OutboundFailures};
 
 #[derive(Debug, Default)]
 pub(crate) struct FailureCounters {
@@ -224,7 +224,7 @@ mod tests {
 
     #[test]
     fn classifies_documentation_only_xray_errors() {
-        let lines = include_str!("../tests/fixtures/output-errors.txt");
+        let lines = include_str!("../../tests/fixtures/xray/output-errors.txt");
         let kinds = lines.lines().map(classify_failure).collect::<Vec<_>>();
         assert_eq!(
             kinds,
@@ -250,7 +250,7 @@ mod tests {
 
     #[test]
     fn hides_the_node_in_every_fixture_line() {
-        let lines = include_str!("../tests/fixtures/output-errors.txt");
+        let lines = include_str!("../../tests/fixtures/xray/output-errors.txt");
         let hidden = lines.lines().map(hide_destinations).collect::<Vec<_>>();
         assert_eq!(
             hidden,
@@ -325,7 +325,7 @@ mod tests {
 
     #[test]
     fn lines_without_a_session_id_stay_in_the_journal() {
-        let lines = include_str!("../tests/fixtures/output-errors.txt");
+        let lines = include_str!("../../tests/fixtures/xray/output-errors.txt");
         for line in lines.lines() {
             assert!(journal_line(line, false).is_some(), "{line}");
         }

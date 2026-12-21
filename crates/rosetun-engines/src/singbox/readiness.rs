@@ -106,7 +106,7 @@ mod tests {
 
     #[test]
     fn accepts_only_final_readiness_line_from_windows_1_14_1_fixture() {
-        let output = include_str!("../tests/fixtures/startup-1.14.1-windows.txt");
+        let output = include_str!("../../tests/fixtures/singbox/startup-1.14.1-windows.txt");
         let lines: Vec<&str> = output.lines().collect();
 
         assert_eq!(

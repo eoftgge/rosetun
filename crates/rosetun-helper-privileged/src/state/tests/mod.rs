@@ -20,8 +20,8 @@ use rosetun_config::{
     Traffic, VlessParams,
 };
 use rosetun_dataplane::{ConnectionInfo, FlowRoute, TrafficSample};
-use rosetun_engine::errors::EngineError;
-use rosetun_engine::{ControlEndpoint, EngineBackend, RenderedConfig};
+use rosetun_engines::errors::EngineError;
+use rosetun_engines::{ControlEndpoint, EngineBackend, RenderedConfig};
 use rosetun_ipc::ExtraNode;
 use rosetun_routing::errors::RoutingError;
 use rosetun_routing::{RoutingBackend, RoutingGuard, TunnelInterface};
@@ -1254,7 +1254,7 @@ impl EngineBackend for ProbeEngine {
 
     fn render_probe(
         &self,
-        request: &rosetun_engine::ProbeRenderRequest<'_>,
+        request: &rosetun_engines::ProbeRenderRequest<'_>,
     ) -> Result<RenderedConfig, EngineError> {
         for (tag, socks) in request.socks {
             assert!(request.nodes.iter().any(|(name, _)| name == tag));
@@ -1279,15 +1279,15 @@ impl EngineBackend for ProbeEngine {
     fn url_test(
         &self,
         _: &ControlEndpoint,
-        target: rosetun_engine::UrlTestTarget<'_>,
+        target: rosetun_engines::UrlTestTarget<'_>,
         _: &str,
         _: Duration,
     ) -> Result<Duration, EngineError> {
         assert!(!self.panic_url, "test URL worker panicked");
         let tag = match target {
-            rosetun_engine::UrlTestTarget::Session => "proxy",
-            rosetun_engine::UrlTestTarget::SessionExit(tag)
-            | rosetun_engine::UrlTestTarget::Probe(tag) => tag,
+            rosetun_engines::UrlTestTarget::Session => "proxy",
+            rosetun_engines::UrlTestTarget::SessionExit(tag)
+            | rosetun_engines::UrlTestTarget::Probe(tag) => tag,
         };
         let blocked = (tag == "probe-0")
             .then(|| self.blocked.lock().unwrap().take())
@@ -1425,7 +1425,7 @@ fn probe_request() -> rosetun_ipc::ProbeRequest {
 /// The session names an entry account after the worker outbound it reaches.
 #[test]
 fn the_entry_and_the_workers_name_the_main_node_alike() {
-    assert_eq!(rosetun_dataplane::PROXY_TAG, rosetun_engine::PROXY_TAG);
+    assert_eq!(rosetun_dataplane::PROXY_TAG, rosetun_engines::PROXY_TAG);
 }
 
 fn accounts_of(entry: &rosetun_dataplane::DelayInbound) -> Vec<(String, String)> {

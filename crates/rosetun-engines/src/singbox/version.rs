@@ -6,7 +6,7 @@ use std::sync::{Condvar, LazyLock, Mutex, MutexGuard, PoisonError, mpsc};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
-use rosetun_engine::errors::EngineError;
+use crate::errors::EngineError;
 
 pub const SUPPORTED_SING_BOX_VERSION: &str = "1.14.3";
 
@@ -96,10 +96,7 @@ struct Cache {
 
 static CACHE: LazyLock<Cache> = LazyLock::new(Cache::default);
 
-pub(super) fn check(
-    binary: &Path,
-    rights: rosetun_engine::EngineRights,
-) -> Result<(), EngineError> {
+pub(super) fn check(binary: &Path, rights: crate::EngineRights) -> Result<(), EngineError> {
     CACHE.check(binary, |binary| run(binary, rights))
 }
 
@@ -174,7 +171,7 @@ impl Drop for Running<'_> {
     }
 }
 
-fn run(binary: &Path, _rights: rosetun_engine::EngineRights) -> Result<(), CheckFailure> {
+fn run(binary: &Path, _rights: crate::EngineRights) -> Result<(), CheckFailure> {
     let deadline = Instant::now() + CHECK_TIMEOUT;
     let mut command = Command::new(binary);
     command
@@ -183,7 +180,7 @@ fn run(binary: &Path, _rights: rosetun_engine::EngineRights) -> Result<(), Check
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
     #[cfg(any(target_os = "linux", target_os = "macos"))]
-    let spawned = rosetun_engine::process::spawn_with_rights(command, _rights);
+    let spawned = crate::process::spawn_with_rights(command, _rights);
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     let spawned = command.spawn();
     let mut child = spawned.map_err(|error| failure(binary, error))?;
@@ -351,7 +348,7 @@ mod tests {
 
     #[test]
     fn parses_observed_windows_1_14_3_version_output() {
-        let output = include_str!("../tests/fixtures/version-1.14.3-windows.txt");
+        let output = include_str!("../../tests/fixtures/singbox/version-1.14.3-windows.txt");
 
         assert_eq!(
             parse_version(output),

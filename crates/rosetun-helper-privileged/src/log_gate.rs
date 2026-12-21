@@ -42,7 +42,7 @@ impl VerboseGate {
 }
 
 fn line_allowed(target: &str, level: tracing::Level, now_unix: u64, until_unix: u64) -> bool {
-    let verbose_only = if target == rosetun_engine::ENGINE_OUTPUT_TARGET {
+    let verbose_only = if target == rosetun_engines::ENGINE_OUTPUT_TARGET {
         level > tracing::Level::WARN
     } else if target == "rosetun_dataplane" || target.starts_with("rosetun_dataplane::") {
         level > tracing::Level::INFO
@@ -73,13 +73,13 @@ mod tests {
     fn engine_warnings_and_errors_are_always_allowed() {
         for level in [tracing::Level::ERROR, tracing::Level::WARN] {
             assert!(line_allowed(
-                rosetun_engine::ENGINE_OUTPUT_TARGET,
+                rosetun_engines::ENGINE_OUTPUT_TARGET,
                 level,
                 100,
                 0
             ));
             assert!(line_allowed(
-                rosetun_engine::ENGINE_OUTPUT_TARGET,
+                rosetun_engines::ENGINE_OUTPUT_TARGET,
                 level,
                 100,
                 100
@@ -95,25 +95,25 @@ mod tests {
             tracing::Level::TRACE,
         ] {
             assert!(line_allowed(
-                rosetun_engine::ENGINE_OUTPUT_TARGET,
+                rosetun_engines::ENGINE_OUTPUT_TARGET,
                 level,
                 99,
                 100
             ));
             assert!(!line_allowed(
-                rosetun_engine::ENGINE_OUTPUT_TARGET,
+                rosetun_engines::ENGINE_OUTPUT_TARGET,
                 level,
                 100,
                 100
             ));
             assert!(!line_allowed(
-                rosetun_engine::ENGINE_OUTPUT_TARGET,
+                rosetun_engines::ENGINE_OUTPUT_TARGET,
                 level,
                 101,
                 100
             ));
             assert!(!line_allowed(
-                rosetun_engine::ENGINE_OUTPUT_TARGET,
+                rosetun_engines::ENGINE_OUTPUT_TARGET,
                 level,
                 0,
                 0

@@ -1,4 +1,4 @@
-#![deny(unsafe_code)]
+//! sing-box: outbound worker, server checks and process.
 
 #[cfg(windows)]
 #[expect(
@@ -27,13 +27,13 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::Deserialize;
 
-use output::LineLevel;
-use readiness::Readiness;
-use rosetun_config::EngineKind;
-use rosetun_engine::{
+use crate::{
     ControlEndpoint, EngineBackend, EngineProcess, EngineRights, ProbeRenderRequest,
     RenderedConfig, UrlTestTarget, errors::EngineError,
 };
+use output::LineLevel;
+use readiness::Readiness;
+use rosetun_config::EngineKind;
 
 pub use render::{PrimaryViaOutbound, render_outbound_worker};
 pub use version::SUPPORTED_SING_BOX_VERSION;
@@ -97,7 +97,7 @@ impl SingBoxBackend {
         };
         let binary = std::fs::canonicalize(binary)?;
         #[cfg(any(target_os = "linux", target_os = "macos"))]
-        rosetun_engine::installed::verify(&binary)?;
+        crate::installed::verify(&binary)?;
 
         version::check(&binary, rights)?;
         Ok(binary)
@@ -194,7 +194,7 @@ impl EngineBackend for SingBoxBackend {
         #[cfg(not(any(target_os = "linux", target_os = "macos")))]
         let _ = rights;
         #[cfg(any(target_os = "linux", target_os = "macos"))]
-        rosetun_engine::installed::verify(binary)?;
+        crate::installed::verify(binary)?;
         std::fs::create_dir_all(&self.work_dir)?;
         let config_path = self.work_dir.join(&config.file_name);
         std::fs::write(&config_path, &config.body)?;
@@ -216,7 +216,7 @@ impl EngineBackend for SingBoxBackend {
         #[cfg(windows)]
         let mut child = console::spawn(&mut command)?;
         #[cfg(any(target_os = "linux", target_os = "macos"))]
-        let mut child = rosetun_engine::process::spawn_with_rights(command, rights)?;
+        let mut child = crate::process::spawn_with_rights(command, rights)?;
         #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
         let mut child = command.spawn()?;
 
@@ -318,7 +318,7 @@ where
 }
 
 fn log_output_line(stream: &'static str, line: &str, verbose_until_unix: &AtomicU64) {
-    use rosetun_engine::ENGINE_OUTPUT_TARGET as TARGET;
+    use crate::ENGINE_OUTPUT_TARGET as TARGET;
     let Some(line) = safe_output_line(line, verbose_until_unix, now_unix()) else {
         return;
     };
@@ -415,7 +415,7 @@ impl EngineProcess for SingBoxProcess {
         Ok(())
     }
 
-    fn outbound_failures(&self) -> rosetun_engine::OutboundFailures {
+    fn outbound_failures(&self) -> crate::OutboundFailures {
         self.failures.snapshot()
     }
 }
@@ -428,5 +428,4 @@ impl Drop for SingBoxProcess {
 }
 
 #[cfg(test)]
-#[path = "lib_tests.rs"]
 mod tests;

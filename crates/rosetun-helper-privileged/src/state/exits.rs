@@ -8,8 +8,8 @@ use std::collections::{HashMap, HashSet};
 use std::net::IpAddr;
 
 use rosetun_config::{ExitId, Node, RuleSet, RuleTarget};
-use rosetun_engine::{ExtraOutbound, SocksProxy, exit_tag};
-use rosetun_engine_xray::SocksEndpoint;
+use rosetun_engines::xray::SocksEndpoint;
+use rosetun_engines::{ExtraOutbound, SocksProxy, exit_tag};
 use rosetun_ipc::ExtraNode;
 
 use super::{

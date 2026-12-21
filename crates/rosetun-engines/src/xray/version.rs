@@ -5,7 +5,7 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use rosetun_engine::errors::EngineError;
+use crate::errors::EngineError;
 
 pub const SUPPORTED_XRAY_VERSION: &str = "26.11.9";
 
@@ -29,10 +29,7 @@ fn failure(binary: &Path, message: impl std::fmt::Display) -> EngineError {
     .into()
 }
 
-pub(crate) fn check(
-    binary: &Path,
-    rights: rosetun_engine::EngineRights,
-) -> Result<(), EngineError> {
+pub(crate) fn check(binary: &Path, rights: crate::EngineRights) -> Result<(), EngineError> {
     let deadline = Instant::now() + CHECK_TIMEOUT;
     let mut command = Command::new(binary);
     command
@@ -40,10 +37,10 @@ pub(crate) fn check(
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
-    let mut child = crate::start(command, rights).map_err(|error| failure(binary, error))?;
+    let mut child = crate::xray::start(command, rights).map_err(|error| failure(binary, error))?;
 
     let Some(mut stdout) = child.stdout.take() else {
-        crate::stop_failed_spawn(&mut child);
+        crate::xray::stop_failed_spawn(&mut child);
         return Err(failure(binary, "stdout pipe is unavailable"));
     };
     let (sender, receiver) = mpsc::channel();
@@ -63,7 +60,7 @@ pub(crate) fn check(
             let _ = sender.send(result);
         })
     {
-        crate::stop_failed_spawn(&mut child);
+        crate::xray::stop_failed_spawn(&mut child);
         return Err(failure(binary, error));
     }
 
@@ -72,12 +69,12 @@ pub(crate) fn check(
             Ok(Some(status)) => break status,
             Ok(None) => {}
             Err(error) => {
-                crate::stop_failed_spawn(&mut child);
+                crate::xray::stop_failed_spawn(&mut child);
                 return Err(failure(binary, error));
             }
         }
         if Instant::now() >= deadline {
-            crate::stop_failed_spawn(&mut child);
+            crate::xray::stop_failed_spawn(&mut child);
             return Err(failure(binary, "Xray version timed out after 30 seconds"));
         }
         thread::sleep(Duration::from_millis(10));

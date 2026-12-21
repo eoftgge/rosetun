@@ -129,7 +129,7 @@ impl DnsWatchdog {
                             super::repeated::full_delay_any(
                                 entry.address,
                                 account,
-                                &rosetun_engine::PROBE_URLS,
+                                &rosetun_engines::PROBE_URLS,
                                 timing.path_timeout,
                             )
                             .is_ok()

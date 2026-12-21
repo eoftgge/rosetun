@@ -397,8 +397,10 @@ fn tuic_outbound_matches_golden_and_handles_optional_fields() {
         raw: None,
     };
     let outbound = proxy_outbound(&node, "proxy").unwrap();
-    let golden: Value =
-        serde_json::from_str(include_str!("../tests/fixtures/tuic-outbound.json")).unwrap();
+    let golden: Value = serde_json::from_str(include_str!(
+        "../../tests/fixtures/singbox/tuic-outbound.json"
+    ))
+    .unwrap();
     assert_eq!(outbound, golden);
     assert!(outbound["tls"].get("utls").is_none());
 
@@ -478,8 +480,10 @@ fn anytls_outbound_matches_golden_and_supports_reality() {
         raw: None,
     };
     let outbound = proxy_outbound(&node, "proxy").unwrap();
-    let golden: Value =
-        serde_json::from_str(include_str!("../tests/fixtures/anytls-outbound.json")).unwrap();
+    let golden: Value = serde_json::from_str(include_str!(
+        "../../tests/fixtures/singbox/anytls-outbound.json"
+    ))
+    .unwrap();
     assert_eq!(outbound, golden);
 
     node.outbound = Outbound::AnyTls(AnyTlsParams {
@@ -556,7 +560,7 @@ fn tuic_and_anytls_render_in_probes_and_as_first_hop_in_a_two_hop_chain() {
         },
         raw: None,
     };
-    let control = rosetun_engine::ControlEndpoint {
+    let control = crate::ControlEndpoint {
         address: "127.0.0.1:9090".parse().unwrap(),
         secret: "fixture-secret".into(),
     };
@@ -632,8 +636,10 @@ fn wireguard_endpoint_matches_fixture_and_omits_optional_fields() {
         raw: None,
     };
     let endpoint = wireguard_endpoint(&node, "proxy").unwrap();
-    let golden: Value =
-        serde_json::from_str(include_str!("../tests/fixtures/wireguard-endpoint.json")).unwrap();
+    let golden: Value = serde_json::from_str(include_str!(
+        "../../tests/fixtures/singbox/wireguard-endpoint.json"
+    ))
+    .unwrap();
     assert_eq!(endpoint, golden);
 
     node.outbound = Outbound::WireGuard(rosetun_config::WireGuardParams {
@@ -725,7 +731,7 @@ fn wireguard_renders_in_endpoints_probes_and_two_hop_without_duplicating_endpoin
     );
 
     // Probe places WireGuard in `endpoints` and keeps `direct` in `outbounds`.
-    let control = rosetun_engine::ControlEndpoint::local().unwrap();
+    let control = crate::ControlEndpoint::local().unwrap();
     let probe_nodes = [("probe-0".to_owned(), wg)];
     let probe = render_probe(&ProbeRenderRequest {
         nodes: &probe_nodes,
@@ -768,7 +774,7 @@ fn primary_via_worker_and_probe_detour_render_correctly() {
     assert_eq!(main["detour"], "hop-proxy");
     assert_eq!(main["network"], "tcp");
 
-    let control = rosetun_engine::ControlEndpoint::local().unwrap();
+    let control = crate::ControlEndpoint::local().unwrap();
     let probe_nodes = [
         ("hop-probe".to_owned(), first_hop),
         ("probe-0".to_owned(), proxy),

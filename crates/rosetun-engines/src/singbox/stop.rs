@@ -122,7 +122,7 @@ pub(crate) struct ChildStop<'a>(pub(crate) &'a mut Child);
 impl ChildStop<'_> {
     fn exited(&self) {
         #[cfg(windows)]
-        crate::console::forget(self.0.id());
+        crate::singbox::console::forget(self.0.id());
     }
 }
 
@@ -138,11 +138,11 @@ impl Stoppable for ChildStop<'_> {
     fn interrupt(&mut self) -> io::Result<()> {
         #[cfg(windows)]
         {
-            crate::console::interrupt_group(self.0.id())
+            crate::singbox::console::interrupt_group(self.0.id())
         }
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         {
-            rosetun_engine::process::interrupt_group(self.0)
+            crate::process::interrupt_group(self.0)
         }
         #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
         {
@@ -291,7 +291,7 @@ mod tests {
     #[test]
     fn process_outside_its_own_group_is_killed_not_interrupted() {
         let mut child = waitfor().spawn().unwrap();
-        let error = crate::console::interrupt_group(child.id()).unwrap_err();
+        let error = crate::singbox::console::interrupt_group(child.id()).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::Unsupported);
         assert_eq!(
             stop(&mut ChildStop(&mut child), STOP_GRACE).unwrap(),
@@ -304,14 +304,14 @@ mod tests {
     fn exited_child_gets_no_event_and_is_forgotten() {
         let mut command = std::process::Command::new("cmd.exe");
         command.args(["/c", "exit 0"]);
-        let mut child = crate::console::spawn(&mut command).unwrap();
+        let mut child = crate::singbox::console::spawn(&mut command).unwrap();
         child.wait().unwrap();
         assert_eq!(
             stop(&mut ChildStop(&mut child), STOP_GRACE).unwrap(),
             StopOutcome::AlreadyExited
         );
         assert_eq!(
-            crate::console::interrupt_group(child.id())
+            crate::singbox::console::interrupt_group(child.id())
                 .unwrap_err()
                 .kind(),
             io::ErrorKind::Unsupported
@@ -374,7 +374,7 @@ mod tests {
                 sh -c 'trap "echo term > \"$1/child-term\"; exit 0" TERM; echo > "$1/child"; while :; do sleep 1; done' inner "$1" &
                 while :; do sleep 1; done
             "#;
-            let mut child = rosetun_engine::process::spawn(shell(script, &dir.0)).unwrap();
+            let mut child = crate::process::spawn(shell(script, &dir.0)).unwrap();
             wait_for(&dir.0.join("child"));
             let outcome = stop(&mut ChildStop(&mut child), STOP_GRACE).unwrap();
             assert!(matches!(outcome, StopOutcome::Graceful(_)), "{outcome:?}");
@@ -386,7 +386,7 @@ mod tests {
         fn an_engine_that_ignores_sigterm_is_killed_after_the_grace_period() {
             let dir = TempDir::new("ignore");
             let script = r#"trap '' TERM; echo > "$1/ready"; exec sleep 30"#;
-            let mut child = rosetun_engine::process::spawn(shell(script, &dir.0)).unwrap();
+            let mut child = crate::process::spawn(shell(script, &dir.0)).unwrap();
             wait_for(&dir.0.join("ready"));
             let grace = Duration::from_millis(300);
             let outcome = stop(&mut ChildStop(&mut child), grace).unwrap();

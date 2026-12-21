@@ -1,13 +1,13 @@
+use crate::{RenderedConfig, errors::EngineError};
 use rosetun_config::{
     BalancerStrategy, BurstObservatory, FinalMask, FragmentPackets, HeaderCustomItem,
     HeaderCustomPacket, HeaderCustomPacketType, HeaderCustomTcp, LogLevel, Node, Outbound,
     StandardObservatory, StreamSettings, TcpFinalMask, TlsFragment, TlsMode, Transport, XhttpExtra,
     XhttpRange, XrayBalancer, XrayObservatory,
 };
-use rosetun_engine::{RenderedConfig, errors::EngineError};
 use serde_json::{Value, json};
 
-use crate::SocksEndpoint;
+use crate::xray::SocksEndpoint;
 
 /// One outbound (or balancer group) per `(tag, node, socks)`, reached through its own SOCKS
 /// inbound `<tag>-in`. A node that `fragment` applies to dials its server through a `freedom`

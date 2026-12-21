@@ -8,11 +8,11 @@ use std::time::{Duration, Instant};
 
 use rosetun_config::{ConnectionState, DelayMode, EngineKind, Node, Outbound, uses_xray};
 use rosetun_dataplane::DelayInbound;
-use rosetun_engine::{
+use rosetun_engines::xray::SocksEndpoint;
+use rosetun_engines::{
     ControlEndpoint, EngineBackend, EngineProcess, PROBE_TIMEOUT, PROBE_URLS, ProbeRenderRequest,
     SocksProxy, UrlTestTarget, url_test_any_of,
 };
-use rosetun_engine_xray::SocksEndpoint;
 use rosetun_ipc::{
     ErrorCode, ExitDelay, ExitOutcome, HelperError, MAX_PROBE_NODES, ProbeOutcome, ProbeRequest,
     ProbeResult, TunnelDelays,
@@ -419,7 +419,7 @@ impl Helper {
                 )
             })?;
             Some(
-                rosetun_engine_xray::render_probe(
+                rosetun_engines::xray::render_probe(
                     &xray_nodes,
                     physical,
                     &request.settings.tls_fragment,

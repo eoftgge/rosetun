@@ -56,7 +56,7 @@ else {
     $wintunDllHash = 'E5DA8447DC2C320EDC0FC52FA01885C103DE8C118481F683643CACC3220DAFCE'
     $setupFileName = "rosetun-$version-setup.exe"
 }
-$versionFile = Get-Content -LiteralPath (Join-Path $root 'crates/rosetun-engine-singbox/src/version.rs') -Raw
+$versionFile = Get-Content -LiteralPath (Join-Path $root 'crates/rosetun-engines/src/singbox/version.rs') -Raw
 $supportedVersion = [regex]::Match($versionFile, '(?m)^pub const SUPPORTED_SING_BOX_VERSION:\s*&str\s*=\s*"([^"]+)"\s*;')
 if (-not $supportedVersion.Success) {
     throw 'Cannot read SUPPORTED_SING_BOX_VERSION from version.rs.'
@@ -64,7 +64,7 @@ if (-not $supportedVersion.Success) {
 if ($singBoxVersion -ne $supportedVersion.Groups[1].Value) {
     throw "Installer sing-box $singBoxVersion differs from SUPPORTED_SING_BOX_VERSION $($supportedVersion.Groups[1].Value)."
 }
-$xrayVersionFile = Get-Content -LiteralPath (Join-Path $root 'crates/rosetun-engine-xray/src/version.rs') -Raw
+$xrayVersionFile = Get-Content -LiteralPath (Join-Path $root 'crates/rosetun-engines/src/xray/version.rs') -Raw
 $supportedXrayVersion = [regex]::Match($xrayVersionFile, '(?m)^pub const SUPPORTED_XRAY_VERSION:\s*&str\s*=\s*"([^"]+)"\s*;')
 if (-not $supportedXrayVersion.Success -or $xrayVersion -ne $supportedXrayVersion.Groups[1].Value) {
     throw "Installer Xray $xrayVersion differs from SUPPORTED_XRAY_VERSION in version.rs."

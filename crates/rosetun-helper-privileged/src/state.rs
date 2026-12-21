@@ -51,10 +51,10 @@ use rosetun_config::{
 };
 #[cfg(test)]
 use rosetun_dataplane::{TrafficProbe, TrafficTotals};
-use rosetun_engine::{
+use rosetun_engines::xray::{SocksEndpoint, XrayHelper};
+use rosetun_engines::{
     EngineProcess, EngineRegistry, EngineRights, RenderedConfig, errors::EngineError,
 };
-use rosetun_engine_xray::{SocksEndpoint, XrayHelper};
 use rosetun_ipc::transport::{AccountIdentity, PeerIdentity};
 use rosetun_ipc::{ConnectRequest, ErrorCode, HelperError, ListFormat, SessionExit};
 #[cfg(test)]

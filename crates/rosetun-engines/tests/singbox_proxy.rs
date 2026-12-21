@@ -1,11 +1,11 @@
 use rosetun_config::{
     ExitId, LogLevel, Node, NodeId, Outbound, ProxyCredentials, StreamSettings, TlsMode, TlsParams,
 };
-use rosetun_engine::{
+use rosetun_engines::singbox::{SingBoxBackend, render_outbound_worker};
+use rosetun_engines::{
     ControlEndpoint, EngineBackend, ExtraOutbound, ProbeRenderRequest, RenderedConfig,
     errors::EngineError,
 };
-use rosetun_engine_singbox::{SingBoxBackend, render_outbound_worker};
 use serde_json::{Value, json};
 
 fn worker(node: &Node, extra: &[ExtraOutbound<'_>]) -> Result<RenderedConfig, EngineError> {

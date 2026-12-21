@@ -1,3 +1,5 @@
+//! Xray: outbound worker, server checks and process.
+
 #![forbid(unsafe_code)]
 
 mod output;
@@ -16,7 +18,7 @@ use std::sync::{
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use rosetun_engine::{EngineProcess, OutboundFailures, RenderedConfig, errors::EngineError};
+use crate::{EngineProcess, OutboundFailures, RenderedConfig, errors::EngineError};
 
 pub use render::{render_outbound_worker, render_probe};
 pub use version::SUPPORTED_XRAY_VERSION;
@@ -118,24 +120,21 @@ impl XrayHelper {
     }
 
     pub fn locate_binary(&self) -> Result<PathBuf, EngineError> {
-        self.locate_with_rights(rosetun_engine::EngineRights::Network)
+        self.locate_with_rights(crate::EngineRights::Network)
     }
 
     pub fn locate_outbound_worker(&self) -> Result<PathBuf, EngineError> {
-        self.locate_with_rights(rosetun_engine::EngineRights::OutboundWorker)
+        self.locate_with_rights(crate::EngineRights::OutboundWorker)
     }
 
-    fn locate_with_rights(
-        &self,
-        rights: rosetun_engine::EngineRights,
-    ) -> Result<PathBuf, EngineError> {
+    fn locate_with_rights(&self, rights: crate::EngineRights) -> Result<PathBuf, EngineError> {
         let path = self.binary_path()?;
         if !path.is_file() {
             return Err(EngineError::BinaryNotFound(BINARY.into()));
         }
         let binary = std::fs::canonicalize(path)?;
         #[cfg(any(target_os = "linux", target_os = "macos"))]
-        rosetun_engine::installed::verify(&binary)?;
+        crate::installed::verify(&binary)?;
         version::check(&binary, rights)?;
         Ok(binary)
     }
@@ -152,7 +151,7 @@ impl XrayHelper {
             config,
             endpoints,
             verbose_until_unix,
-            rosetun_engine::EngineRights::Network,
+            crate::EngineRights::Network,
         )
     }
 
@@ -168,7 +167,7 @@ impl XrayHelper {
             config,
             endpoints,
             verbose_until_unix,
-            rosetun_engine::EngineRights::OutboundWorker,
+            crate::EngineRights::OutboundWorker,
         )
     }
 
@@ -178,10 +177,10 @@ impl XrayHelper {
         config: &RenderedConfig,
         endpoints: &[&SocksEndpoint],
         verbose_until_unix: Arc<AtomicU64>,
-        rights: rosetun_engine::EngineRights,
+        rights: crate::EngineRights,
     ) -> Result<Box<dyn EngineProcess>, EngineError> {
         #[cfg(any(target_os = "linux", target_os = "macos"))]
-        rosetun_engine::installed::verify(binary)?;
+        crate::installed::verify(binary)?;
         std::fs::create_dir_all(&self.work_dir)?;
         let config_path = self.work_dir.join(&config.file_name);
         std::fs::write(&config_path, &config.body)?;
@@ -247,10 +246,10 @@ impl XrayHelper {
 
 /// On Linux and macOS in a process group of its own (and tied to the helper's
 /// life on Linux).
-fn start(command: Command, _rights: rosetun_engine::EngineRights) -> std::io::Result<Child> {
+fn start(command: Command, _rights: crate::EngineRights) -> std::io::Result<Child> {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     {
-        rosetun_engine::process::spawn_with_rights(command, _rights)
+        crate::process::spawn_with_rights(command, _rights)
     }
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     {
@@ -268,7 +267,7 @@ fn interrupt_and_wait(child: &mut Child, grace: Duration) -> std::io::Result<boo
     const POLL: Duration = Duration::from_millis(50);
 
     let started = Instant::now();
-    rosetun_engine::process::interrupt_group(child)?;
+    crate::process::interrupt_group(child)?;
     loop {
         if child.try_wait()?.is_some() {
             tracing::debug!(
@@ -341,7 +340,7 @@ fn spawn_output_drain(
 }
 
 fn log_output_line(stream: &'static str, line: &str, secrets: &[String], until_unix: &AtomicU64) {
-    use rosetun_engine::ENGINE_OUTPUT_TARGET as TARGET;
+    use crate::ENGINE_OUTPUT_TARGET as TARGET;
     let verbose = now_unix() < until_unix.load(Ordering::Acquire);
     let Some(mut safe) = output::journal_line(line, verbose) else {
         return;
@@ -459,7 +458,7 @@ mod tests {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
-        let mut child = start(command, rosetun_engine::EngineRights::OutboundWorker).unwrap();
+        let mut child = start(command, crate::EngineRights::OutboundWorker).unwrap();
         // Wait until the shell has set its trap and said so.
         let mut line = String::new();
         BufReader::new(child.stdout.take().unwrap())

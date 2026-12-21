@@ -382,9 +382,9 @@ fn dispatch(
                 helper_version: HELPER_VERSION.to_owned(),
                 protocol_version: PROTOCOL_VERSION,
                 sing_box_version: Some(
-                    rosetun_engine_singbox::SUPPORTED_SING_BOX_VERSION.to_owned(),
+                    rosetun_engines::singbox::SUPPORTED_SING_BOX_VERSION.to_owned(),
                 ),
-                xray_version: Some(rosetun_engine_xray::SUPPORTED_XRAY_VERSION.to_owned()),
+                xray_version: Some(rosetun_engines::xray::SUPPORTED_XRAY_VERSION.to_owned()),
                 protection: helper.protection_capabilities(),
             }
         }
@@ -569,7 +569,7 @@ mod tests {
     #[test]
     fn shutdown_requires_the_platform_policy() {
         let helper = Helper::new(
-            rosetun_engine::EngineRegistry::new(),
+            rosetun_engines::EngineRegistry::new(),
             rosetun_routing::backend(),
             crate::log_gate::VerboseGate::default(),
         );
@@ -606,7 +606,7 @@ mod tests {
     #[test]
     fn unix_shutdown_rejects_an_authenticated_non_administrator() {
         let helper = Helper::new(
-            rosetun_engine::EngineRegistry::new(),
+            rosetun_engines::EngineRegistry::new(),
             rosetun_routing::backend(),
             crate::log_gate::VerboseGate::default(),
         );
@@ -630,7 +630,7 @@ mod tests {
     #[test]
     fn unidentified_caller_can_only_hello_and_read_status() {
         let helper = Helper::new(
-            rosetun_engine::EngineRegistry::new(),
+            rosetun_engines::EngineRegistry::new(),
             rosetun_routing::backend(),
             crate::log_gate::VerboseGate::default(),
         );
@@ -713,7 +713,7 @@ mod tests {
     #[test]
     fn identified_account_can_use_public_list_and_probe_requests() {
         let helper = Helper::new(
-            rosetun_engine::EngineRegistry::new(),
+            rosetun_engines::EngineRegistry::new(),
             rosetun_routing::backend(),
             crate::log_gate::VerboseGate::default(),
         );
@@ -748,7 +748,7 @@ mod tests {
     #[test]
     fn server_check_and_delay_dispatch_return_helper_errors() {
         let helper = Helper::new(
-            rosetun_engine::EngineRegistry::new(),
+            rosetun_engines::EngineRegistry::new(),
             rosetun_routing::backend(),
             crate::log_gate::VerboseGate::default(),
         );

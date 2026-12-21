@@ -25,6 +25,8 @@ pub mod process;
 )]
 #[path = "process_macos.rs"]
 pub mod process;
+pub mod singbox;
+pub mod xray;
 
 /// Tracing target for lines an engine writes to its own output. The helper's
 /// default filter passes it at every level, because `Settings::log_level`

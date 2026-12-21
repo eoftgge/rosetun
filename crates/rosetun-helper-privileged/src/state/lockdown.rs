@@ -699,7 +699,7 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
 
-    use rosetun_engine::EngineRegistry;
+    use rosetun_engines::EngineRegistry;
     use rosetun_ipc::ErrorCode;
     use rosetun_ipc::transport::AccountIdentity;
     use rosetun_routing::{

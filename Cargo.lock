@@ -3142,37 +3142,18 @@ dependencies = [
 ]
 
 [[package]]
-name = "rosetun-engine"
+name = "rosetun-engines"
 version = "0.10.0"
 dependencies = [
  "getrandom 0.4.3",
  "libc",
  "rosetun-config",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "rosetun-engine-singbox"
-version = "0.10.0"
-dependencies = [
- "rosetun-config",
- "rosetun-engine",
  "serde",
  "serde_json",
+ "thiserror 2.0.21",
  "tracing",
  "ureq",
  "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "rosetun-engine-xray"
-version = "0.10.0"
-dependencies = [
- "getrandom 0.4.3",
- "rosetun-config",
- "rosetun-engine",
- "serde_json",
- "tracing",
 ]
 
 [[package]]
@@ -3218,9 +3199,7 @@ dependencies = [
  "rosetun-config",
  "rosetun-dataplane",
  "rosetun-dns",
- "rosetun-engine",
- "rosetun-engine-singbox",
- "rosetun-engine-xray",
+ "rosetun-engines",
  "rosetun-ipc",
  "rosetun-routing",
  "serde",

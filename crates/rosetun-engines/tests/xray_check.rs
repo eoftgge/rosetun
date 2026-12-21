@@ -8,7 +8,7 @@ use rosetun_config::{
     StreamSettings, TcpFinalMask, TlsFragment, TlsMode, TlsParams, Transport, VlessParams,
     XhttpExtra, XhttpMode, XhttpRange, XhttpXmux, XrayBalancer, XrayObservatory,
 };
-use rosetun_engine_xray::{
+use rosetun_engines::xray::{
     SUPPORTED_XRAY_VERSION, SocksEndpoint, render_outbound_worker, render_probe,
 };
 
@@ -289,7 +289,7 @@ fn check_config(
     binary: &Path,
     directory: &Path,
     name: &str,
-    config: rosetun_engine::RenderedConfig,
+    config: rosetun_engines::RenderedConfig,
 ) {
     let path = directory.join(format!("{name}.json"));
     std::fs::write(&path, config.body).unwrap();

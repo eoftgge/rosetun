@@ -57,7 +57,7 @@ Delegate=yes
 # helper is asked to open it or a connect replaces it.
 
 # All this service and its engines may ever hold. The engines keep the first
-# three (see rosetun_engine::process) and run as rosetun-engine:
+# three (see rosetun_engines::process) and run as rosetun-engine:
 # - CAP_NET_ADMIN: the TUN device, routes and rules, nftables;
 # - CAP_NET_RAW: binding a socket to the physical interface;
 # - CAP_NET_BIND_SERVICE: a local proxy on a port below 1024.

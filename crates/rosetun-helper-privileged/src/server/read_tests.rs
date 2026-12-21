@@ -118,7 +118,7 @@ impl TestServer {
         let active = Arc::clone(&server.active);
         let shutdown = server.shutdown_handle();
         let helper = Arc::new(Helper::new(
-            rosetun_engine::EngineRegistry::new(),
+            rosetun_engines::EngineRegistry::new(),
             rosetun_routing::backend(),
             crate::log_gate::VerboseGate::default(),
         ));

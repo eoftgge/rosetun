@@ -63,7 +63,7 @@ binary before packaging. Set `ROSETUN_TEST_XRAY` to its absolute path, or place 
 in `target/installer/xray/`, then run:
 
 ```sh
-cargo test -q -p rosetun-engine-xray --locked --test xray_check -- --ignored
+cargo test -q -p rosetun-engines --locked --test xray_check -- --ignored
 ```
 
 This runs `xray run -test` for session and probe configurations, including

@@ -1,5 +1,5 @@
-use crate::readiness::strip_ansi_csi;
-use rosetun_engine::{OutboundFailure, OutboundFailures};
+use crate::singbox::readiness::strip_ansi_csi;
+use crate::{OutboundFailure, OutboundFailures};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 #[derive(Debug, Default)]
@@ -295,7 +295,7 @@ mod tests {
 
     #[test]
     fn classifies_only_proxy_outbound_failures() {
-        use rosetun_engine::OutboundFailure::*;
+        use crate::OutboundFailure::*;
         for (cause, expected) in [
             ("dial tcp 192.0.2.1:443: i/o timeout", Unreachable),
             ("connection refused", Unreachable),
@@ -352,7 +352,8 @@ mod tests {
 
     #[test]
     fn recognizes_every_startup_fixture_line() {
-        for line in include_str!("../tests/fixtures/startup-1.14.1-windows.txt").lines() {
+        for line in include_str!("../../tests/fixtures/singbox/startup-1.14.1-windows.txt").lines()
+        {
             assert_eq!(line_level(line), Some(LineLevel::Info), "{line}");
         }
     }

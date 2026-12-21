@@ -3,8 +3,8 @@ use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use rosetun_config::{ExitId, LogLevel, Node, NodeId, Outbound, ShadowsocksParams, StreamSettings};
-use rosetun_engine::{ControlEndpoint, EngineBackend, ExtraOutbound, SocksProxy, exit_tag};
-use rosetun_engine_singbox::{PrimaryViaOutbound, SingBoxBackend, render_outbound_worker};
+use rosetun_engines::singbox::{PrimaryViaOutbound, SingBoxBackend, render_outbound_worker};
+use rosetun_engines::{ControlEndpoint, EngineBackend, ExtraOutbound, SocksProxy, exit_tag};
 
 static NEXT_TEST_DIR: AtomicU64 = AtomicU64::new(0);
 
@@ -248,7 +248,7 @@ fn sing_box_check_accepts_worker_and_probe_configs() {
     }
 
     let probe = SingBoxBackend::new(&directory.0)
-        .render_probe(&rosetun_engine::ProbeRenderRequest {
+        .render_probe(&rosetun_engines::ProbeRenderRequest {
             nodes: &[("probe-0".to_owned(), wireguard.clone())],
             socks: &[],
             detours: &[],

@@ -1,8 +1,6 @@
+use crate::errors::EngineError;
+use crate::{ExtraOutbound, PROXY_TAG, ProbeRenderRequest, RenderedConfig, SocksProxy, exit_tag};
 use rosetun_config::{LogLevel, Node, Outbound, TlsMode, Transport};
-use rosetun_engine::errors::EngineError;
-use rosetun_engine::{
-    ExtraOutbound, PROXY_TAG, ProbeRenderRequest, RenderedConfig, SocksProxy, exit_tag,
-};
 use serde_json::{Map, Value, json};
 
 pub(crate) const TAG_PROXY: &str = PROXY_TAG;

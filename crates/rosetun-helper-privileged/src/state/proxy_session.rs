@@ -11,10 +11,10 @@ use rosetun_dataplane::{
     Dataplane, DataplaneConfig, DelayInbound, ExitUpstream, OutboundEndpoints,
     SUBSCRIPTION_PROXY_USER, UpstreamProxy, load_list_files,
 };
-use rosetun_engine::{
+use rosetun_engines::xray::SocksEndpoint;
+use rosetun_engines::{
     EngineProcess, EngineRights, ExtraOutbound, PROXY_TAG, RenderedConfig, exit_tag,
 };
-use rosetun_engine_xray::SocksEndpoint;
 use rosetun_ipc::{ConnectRequest, ErrorCode, HelperError};
 use rosetun_routing::RoutingPlan;
 use rosetun_routing::lan::LanAccess;
@@ -216,8 +216,8 @@ impl ProxySession {
             .is_some_and(|worker| worker.sockets.contains_key(PROXY_TAG))
     }
 
-    fn outbound_failures(&self) -> rosetun_engine::OutboundFailures {
-        let mut totals = rosetun_engine::OutboundFailures::default();
+    fn outbound_failures(&self) -> rosetun_engines::OutboundFailures {
+        let mut totals = rosetun_engines::OutboundFailures::default();
         for process in [&self.workers.singbox, &self.workers.xray]
             .into_iter()
             .filter_map(|worker| worker.as_ref()?.process.as_deref())
@@ -939,7 +939,7 @@ impl Session {
             )
             .filter(|(_, node)| uses_xray(node, settings))
             .collect::<Vec<_>>();
-        let xray_error = |error: rosetun_engine::errors::EngineError| {
+        let xray_error = |error: rosetun_engines::errors::EngineError| {
             HelperError::new(ErrorCode::XrayStartFailed, error.to_string())
         };
         let prev_xray = (!force_restart).then_some(previous.xray.as_ref()).flatten();
@@ -994,7 +994,7 @@ impl Session {
                     .iter()
                     .map(|(tag, node)| (tag.as_str(), *node, &sockets[tag]))
                     .collect::<Vec<_>>();
-                rosetun_engine_xray::render_outbound_worker(
+                rosetun_engines::xray::render_outbound_worker(
                     &nodes,
                     &settings.tls_fragment,
                     verbose,
@@ -1008,7 +1008,7 @@ impl Session {
         let singbox_main = (!xray_main).then_some(&main);
         let primary_via = primary_via_node.as_ref().map(|node| {
             let socks = xray_sockets.and_then(|sockets| sockets.get("hop-proxy"));
-            rosetun_engine_singbox::PrimaryViaOutbound {
+            rosetun_engines::singbox::PrimaryViaOutbound {
                 node,
                 socks: socks.map(socks_proxy),
             }
@@ -1054,7 +1054,7 @@ impl Session {
                     .iter()
                     .map(|tag| (tag.as_str(), socks_proxy(&sockets[tag])))
                     .collect::<Vec<_>>();
-                rosetun_engine_singbox::render_outbound_worker(
+                rosetun_engines::singbox::render_outbound_worker(
                     singbox_main,
                     primary_via,
                     &sb_extra,
