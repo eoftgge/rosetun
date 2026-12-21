@@ -143,8 +143,19 @@ fn show_with_rects(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) 
         motion::WindowView::of(ui.ctx(), state.window_hidden()),
         reduce_motion,
     );
-    if frames && (progress < 1.0 || petal_repaint(status.map(|status| &status.state), drift.weight))
-    {
+    let winter = brand::is_winter_month(crate::display::now_unix());
+    let animating_header =
+        progress < 1.0 || petal_repaint(status.map(|status| &status.state), drift.weight);
+    let snow = if winter {
+        ui.ctx().data_mut(|data| {
+            let snow = data.get_temp_mut_or_default::<brand::BrandSnow>(Id::unique("header_snow"));
+            let active = snow.advance(time, frames && animating_header, reduce_motion);
+            active.then_some(*snow)
+        })
+    } else {
+        None
+    };
+    if frames && (animating_header || snow.is_some()) {
         ui.ctx().request_repaint();
     }
 
@@ -225,7 +236,7 @@ fn show_with_rects(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) 
     let selected_rect = ui
         .with_layout(Layout::left_to_right(Align::Center), |ui| {
             ui.add_space(left_margin);
-            brand_rect = paint_brand(ui, compact_brand, &name, &tagline);
+            brand_rect = paint_brand(ui, compact_brand, &name, &tagline, snow.as_ref());
             ui.add_space(brand_gap);
 
             let mut selected_rect = None;
@@ -403,6 +414,7 @@ fn paint_brand(
     compact: bool,
     name: &Arc<egui::Galley>,
     tagline: &Arc<egui::Galley>,
+    snow: Option<&brand::BrandSnow>,
 ) -> Rect {
     let width = if compact {
         40.0
@@ -411,6 +423,10 @@ fn paint_brand(
     };
     let (rect, _) =
         ui.allocate_exact_size(egui::vec2(width, ui.max_rect().height()), Sense::hover());
+    if let Some(snow) = snow {
+        let snow_rect = rect.expand2(egui::vec2(theme::space::L, 0.0));
+        brand::paint_brand_snow(ui.painter(), snow_rect, snow);
+    }
     let emblem = Rect::from_center_size(
         egui::pos2(rect.left() + 20.0, rect.center().y),
         egui::vec2(40.0, 40.0),
@@ -751,7 +767,8 @@ mod tests {
         state.status.state = ConnectionState::Connected;
         let ctx = egui::Context::default();
         theme::apply(&ctx);
-        for step in 0..=660 {
+        // Allow time for DriftClock (10 s) plus any in-flight winter flakes (~5 s) to land.
+        for step in 0..=960 {
             let mut output = ctx.run_ui(
                 egui::RawInput {
                     time: Some(f64::from(step) / 60.0),
