@@ -1,5 +1,5 @@
 //! Top-level facade tying the rule engine, sniffer, DNS service, connection
-//! table and local mixed proxy into one lifecycle for `rosetun-helper-privileged`.
+//! table and local mixed proxy into one lifecycle for `rosetun-helper`.
 //!
 //! All state stays in memory on blocking worker threads. `Debug` never prints
 //! credentials, destinations or addresses.

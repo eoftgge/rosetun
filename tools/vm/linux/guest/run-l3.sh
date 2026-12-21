@@ -367,7 +367,7 @@ scenario_preflight() {
             fail_reason="a rosetun systemd unit is present; restore the clean checkpoint"
             return 1
         fi
-        pgrep -x rosetun-helper-privileged >/dev/null 2>&1 && { fail_reason="a helper process runs"; return 1; }
+        pgrep -x rosetun-helper >/dev/null 2>&1 && { fail_reason="a helper process runs"; return 1; }
         for path in "$PREFIX" "$UNIT_FILE" /run/rosetun /var/lib/rosetun; do
             [ ! -e "$path" ] || { fail_reason="$path exists; the stand installs only on a clean guest"; return 1; }
         done
@@ -427,7 +427,7 @@ scenario_install() {
         : >"$STATE/installed"
         l2_install_engine_account "$STATE" "$ART" || { fail_reason="could not make the engines' account"; return 1; }
         install -d -m 0755 -o root -g root "$PREFIX" &&
-            install -m 0755 -o root -g root "$ART/rosetun-helper-privileged" "$ART/rosetun" "$ART/sing-box" "$PREFIX/" &&
+            install -m 0755 -o root -g root "$ART/rosetun-helper" "$ART/rosetun" "$ART/sing-box" "$PREFIX/" &&
             install -m 0644 -o root -g root "$ART/rosetun-helper.service" "$UNIT_FILE" ||
             { fail_reason="installing the files failed"; return 1; }
         systemctl daemon-reload && timeout "$UNIT_TIMEOUT_SECONDS" systemctl start rosetun-helper.service ||
@@ -1326,14 +1326,14 @@ EOF
         pid=$!
         # Atomic replacement matches pacman's unlink/extract behavior, avoiding
         # ETXTBSY while the old helper and engine still have their inodes open.
-        for program in rosetun-helper-privileged rosetun sing-box; do
+        for program in rosetun-helper rosetun sing-box; do
             install -m 0755 -o root -g root "$ART/$program" "$PREFIX/$program.new" &&
                 mv -f "$PREFIX/$program.new" "$PREFIX/$program" || rc=1
         done
         if [ "$rc" -eq 0 ]; then
-            timeout "$UNIT_TIMEOUT_SECONDS" "$PREFIX/rosetun-helper-privileged" --restart-for-upgrade >"$REPORT/upgrade-restart.txt" 2>&1 || rc=1
+            timeout "$UNIT_TIMEOUT_SECONDS" "$PREFIX/rosetun-helper" --restart-for-upgrade >"$REPORT/upgrade-restart.txt" 2>&1 || rc=1
             # A repeated request must retain the hold as well.
-            timeout "$UNIT_TIMEOUT_SECONDS" "$PREFIX/rosetun-helper-privileged" --restart-for-upgrade >>"$REPORT/upgrade-restart.txt" 2>&1 || rc=1
+            timeout "$UNIT_TIMEOUT_SECONDS" "$PREFIX/rosetun-helper" --restart-for-upgrade >>"$REPORT/upgrade-restart.txt" 2>&1 || rc=1
         fi
         rm -f "$STATE/upgrade-watch"
         wait "$pid" || true
@@ -1350,7 +1350,7 @@ EOF
     check upgrade.restart "no direct packets during file replacement and two upgrade restarts; reconnect works" upgraded
     idle_restart() {
         disconnect || return 1
-        timeout "$UNIT_TIMEOUT_SECONDS" "$PREFIX/rosetun-helper-privileged" --restart-for-upgrade >"$REPORT/upgrade-idle.txt" 2>&1 || return 1
+        timeout "$UNIT_TIMEOUT_SECONDS" "$PREFIX/rosetun-helper" --restart-for-upgrade >"$REPORT/upgrade-idle.txt" 2>&1 || return 1
         grep -q 'network was not held closed' "$REPORT/upgrade-idle.txt" || return 1
         expect_reached "direct HTTPS after an idle upgrade restart" direct_https
     }

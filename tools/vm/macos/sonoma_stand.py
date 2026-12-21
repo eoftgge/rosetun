@@ -420,7 +420,7 @@ def sync_and_build_in_guest(
     log_stream: Any = None,
 ) -> None:
     """Sync tracked workspace sources into ~/rosetun (preserving ~/rosetun/target)
-    and build/install rosetun-helper-privileged + rosetun CLI directly inside Sonoma."""
+    and build/install rosetun-helper + rosetun CLI directly inside Sonoma."""
     target = _ssh_target(cfg)
     print('sonoma_stand.py: syncing workspace sources to Sonoma...', file=log_stream or sys.stdout, flush=True)
     ls_files = subprocess.run(
@@ -454,20 +454,20 @@ def sync_and_build_in_guest(
     if tar_rc != 0 or unpack_rc != 0:
         raise RuntimeError(f'source sync failed (tar={tar_rc}, ssh={unpack_rc})')
 
-    print('sonoma_stand.py: building rosetun-helper-privileged and rosetun inside Sonoma...',
+    print('sonoma_stand.py: building rosetun-helper and rosetun inside Sonoma...',
           file=log_stream or sys.stdout, flush=True)
     build_cmd = (
         'set -euo pipefail; '
         'cd ~/rosetun; '
-        '"$HOME/.cargo/bin/cargo" build --release --locked -p rosetun-helper-privileged -p rosetun-cli; '
+        '"$HOME/.cargo/bin/cargo" build --release --locked -p rosetun-helper -p rosetun-cli; '
         'sudo /bin/launchctl bootout system/io.github.eoftgge.rosetun.helper >/dev/null 2>&1 || true; '
         'for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do '
         '  sudo /bin/launchctl print system/io.github.eoftgge.rosetun.helper >/dev/null 2>&1 || break; '
         '  /bin/sleep 0.2; '
         'done; '
         'sudo /usr/bin/install -o root -g wheel -m 0755 '
-        '~/rosetun/target/release/rosetun-helper-privileged '
-        '/usr/local/libexec/rosetun/rosetun-helper-privileged; '
+        '~/rosetun/target/release/rosetun-helper '
+        '/usr/local/libexec/rosetun/rosetun-helper; '
         'sudo /usr/bin/install -o root -g wheel -m 0755 '
         '~/rosetun/target/release/rosetun /usr/local/bin/rosetun; '
         'sudo /usr/bin/install -o root -g wheel -m 0755 '
@@ -854,7 +854,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         '--build',
         action='store_true',
-        help='Sync local workspace sources into Sonoma, build rosetun-helper-privileged + rosetun, and install them before running checks',
+        help='Sync local workspace sources into Sonoma, build rosetun-helper + rosetun, and install them before running checks',
     )
     parser.add_argument(
         '--state-directory',

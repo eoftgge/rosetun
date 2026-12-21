@@ -34,7 +34,7 @@ LABELS = ('baseline', 'session')
 # `example.org`, which it does not. The lab's resolver and its DoH target answer any name of the lab with the target.
 NAMES = dict(listed='listed.lab.test', unlisted='unlisted.lab.test')
 TUN_ALIAS = 'rosetun0'
-BINARIES = ('rosetun.exe', 'rosetun-helper-privileged.exe', 'sing-box.exe')
+BINARIES = ('rosetun.exe', 'rosetun-helper.exe', 'sing-box.exe')
 # What the runner is made of: the files of the checkout the medium carries beside the binaries and the plan.
 SCRIPTS = ('lib.ps1', 'run-windows-list.ps1', 'RosetunListResults.psm1', 'list-checks.json')
 PLAN_FILE = 'plan.json'
@@ -376,7 +376,7 @@ $state = @{
     wfp_sublayer = [bool]($raw -match '<subLayerKey>\s*\{?0c035ef5-4c5c-4583-ad9c-179791360f5e\}?\s*</subLayerKey>')
     runner_task = ($null -ne (Get-ScheduledTask -TaskName '%(task)s' -ErrorAction SilentlyContinue))
     helper_task = ($null -ne (Get-ScheduledTask -TaskName 'RosetunHelper' -ErrorAction SilentlyContinue))
-    helper_process = [bool](Get-Process -Name 'rosetun-helper-privileged' -ErrorAction SilentlyContinue)
+    helper_process = [bool](Get-Process -Name 'rosetun-helper*' -ErrorAction SilentlyContinue)
     engine_process = [bool](Get-Process -Name 'sing-box' -ErrorAction SilentlyContinue)
     tunnel_adapter = ($null -ne (Get-NetAdapter -Name '%(alias)s' -ErrorAction SilentlyContinue))
     binaries = (Test-Path -LiteralPath (Join-Path $root 'bin'))

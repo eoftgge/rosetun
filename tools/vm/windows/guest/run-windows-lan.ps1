@@ -26,7 +26,7 @@ $work = Join-Path $Root 'lan-matrix'
 $resultsDir = Join-Path $Root 'results'
 $helperLogPath = Join-Path $logs 'helper.log'
 $cliPath = Join-Path $bin 'rosetun.exe'
-$helperPath = Join-Path $bin 'rosetun-helper-privileged.exe'
+$helperPath = Join-Path $bin 'rosetun-helper.exe'
 $singBoxPath = Join-Path $bin 'sing-box.exe'
 $curlPath = Join-Path $env:SystemRoot 'System32\curl.exe'
 $taskName = 'RosetunHelper'
@@ -814,14 +814,14 @@ finally {
 
     Stop-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
     Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue
-    Get-Process -Name 'rosetun-helper-privileged', 'sing-box' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+    Get-Process -Name 'rosetun-helper', 'sing-box' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
     Start-Sleep -Milliseconds 500
 
     Remove-Item -LiteralPath $work, $bin -Recurse -Force -ErrorAction SilentlyContinue
 
     $parts['connection'] = if ($cliDisconnected -and -not (Get-Process -Name 'sing-box' -ErrorAction SilentlyContinue) -and -not (Test-TunAdapter)) { 'PASS' } else { 'ERROR' }
     $parts['extra_address'] = if (-not (Get-NetIPAddress -IPAddress $extraAddress -ErrorAction SilentlyContinue)) { 'PASS' } else { 'ERROR' }
-    $parts['helper'] = if ($null -eq (Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue) -and -not (Get-Process -Name 'rosetun-helper-privileged' -ErrorAction SilentlyContinue)) { 'PASS' } else { 'ERROR' }
+    $parts['helper'] = if ($null -eq (Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue) -and -not (Get-Process -Name 'rosetun-helper' -ErrorAction SilentlyContinue)) { 'PASS' } else { 'ERROR' }
     $parts['files'] = if (-not (Test-Path -LiteralPath $work) -and -not (Test-Path -LiteralPath $bin)) { 'PASS' } else { 'ERROR' }
 
     # Window 10: recovery (listed)

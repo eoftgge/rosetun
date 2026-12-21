@@ -15,7 +15,9 @@
 
 #define AppName "Rosetun"
 #define GuiExe "rosetun-gui.exe"
-#define HelperExe "rosetun-helper-privileged.exe"
+#define HelperExe "rosetun-helper.exe"
+; The helper's name up to 0.10. An upgrade removes that file.
+#define PreviousHelperExe "rosetun-helper-privileged.exe"
 #define TempHelperExe "rosetun-install-check.exe"
 
 [Setup]
@@ -344,6 +346,28 @@ begin
   end;
 end;
 
+// Only after the service runs from the new file: an upgrade that breaks before
+// that leaves the old service whole.
+procedure RemovePreviousHelper();
+var
+  Path: String;
+  Attempt: Integer;
+begin
+  Path := ExpandConstant('{app}\{#PreviousHelperExe}');
+  if not FileExists(Path) then
+    Exit;
+  for Attempt := 1 to 20 do
+  begin
+    if DeleteFile(Path) then
+    begin
+      Log('Removed the previous helper ' + Path);
+      Exit;
+    end;
+    Sleep(250);
+  end;
+  Log('Could not remove the previous helper ' + Path);
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   ResultCode: Integer;
@@ -385,7 +409,9 @@ begin
         mbError, MB_OK, IDOK);
       Log('Service setup failed with exit code ' + IntToStr(ResultCode));
       InstallFailureCode := 4;
-    end;
+    end
+    else
+      RemovePreviousHelper();
     // With the network held closed, the GUI starts in any mode and
     // reconnects: the user was connected before the upgrade. Not a [Run]
     // entry: Setup runs those before this step, when the install is not

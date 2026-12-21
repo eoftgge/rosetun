@@ -23,7 +23,7 @@ $bin = Join-Path $Root 'bin'
 $logs = Join-Path $Root 'logs'
 $work = Join-Path $Root 'list-matrix'
 $cliPath = Join-Path $bin 'rosetun.exe'
-$helperPath = Join-Path $bin 'rosetun-helper-privileged.exe'
+$helperPath = Join-Path $bin 'rosetun-helper.exe'
 $singBoxPath = Join-Path $bin 'sing-box.exe'
 $curlPath = Join-Path $env:SystemRoot 'System32\curl.exe'
 $taskName = 'RosetunHelper'
@@ -412,7 +412,7 @@ finally {
         Stop-FailureEgressWatch -Quiet | Out-Null
         $disconnected = $false
         if ($helperStarted -and (Test-Path -LiteralPath $cliPath)) {
-            if ($caseName -eq 'helper-killed' -and -not (Get-Process -Name 'rosetun-helper-privileged' -ErrorAction SilentlyContinue)) {
+            if ($caseName -eq 'helper-killed' -and -not (Get-Process -Name 'rosetun-helper' -ErrorAction SilentlyContinue)) {
                 $disconnected = (-not (Test-EngineRunning) -and -not (Test-TunAdapter) -and -not (Test-WfpFilters))
             }
             else {
@@ -437,14 +437,14 @@ finally {
         Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
         $parts['list_directory'] = if (-not (Test-Path -LiteralPath $work)) { 'PASS' } else { 'ERROR' }
 
-        Stop-Process -Name 'rosetun-helper-privileged' -Force -ErrorAction SilentlyContinue
+        Stop-Process -Name 'rosetun-helper' -Force -ErrorAction SilentlyContinue
         Stop-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
         $clock = [Diagnostics.Stopwatch]::StartNew()
-        while ($clock.Elapsed.TotalSeconds -lt 20 -and ((Get-Process -Name 'rosetun-helper-privileged' -ErrorAction SilentlyContinue) -or
+        while ($clock.Elapsed.TotalSeconds -lt 20 -and ((Get-Process -Name 'rosetun-helper' -ErrorAction SilentlyContinue) -or
                 (@(Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue | Where-Object { $_.State -eq 'Running' }).Count -gt 0))) {
             Start-Sleep -Milliseconds 200
         }
-        $parts['helper'] = if (-not (Get-Process -Name 'rosetun-helper-privileged' -ErrorAction SilentlyContinue)) { 'PASS' } else { 'ERROR' }
+        $parts['helper'] = if (-not (Get-Process -Name 'rosetun-helper' -ErrorAction SilentlyContinue)) { 'PASS' } else { 'ERROR' }
 
         if ($filesVerified -and (Test-Path -LiteralPath $helperPath)) {
             $reset = Invoke-RosetunNative -FilePath $helperPath -Arguments @('--reset-firewall') -TimeoutSeconds 60

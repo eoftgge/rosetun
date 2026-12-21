@@ -319,12 +319,11 @@ mod tests {
                 (ExitId::new("e".repeat(65)), Some("exit-1".to_owned())),
             ],
             hidden: vec![PathBuf::from(
-                r"C:\Program Files\Rosetun\rosetun-helper-privileged.exe",
+                r"C:\Program Files\Rosetun\rosetun-helper.exe",
             )],
         };
         let mut service = engine("service", 1);
-        service.process =
-            Some(r"c:\program files\rosetun\ROSETUN-HELPER-PRIVILEGED.EXE".to_owned());
+        service.process = Some(r"c:\program files\rosetun\ROSETUN-HELPER.EXE".to_owned());
         let routed = |route| ConnectionInfo {
             route,
             ..engine("x", 1)

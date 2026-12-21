@@ -12,7 +12,7 @@ pre_upgrade() {
 
 post_upgrade() {
     cat <<'MESSAGE'
-Restart the service: sudo rosetun-helper-privileged --restart-for-upgrade
+Restart the service: sudo rosetun-helper --restart-for-upgrade
 A normal systemctl restart opens the network when the kill switch is on.
 Reconnect in Rosetun, or use rosetun open-network to release the upgrade hold.
 MESSAGE

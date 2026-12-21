@@ -40,6 +40,14 @@
     "title": "the new setup installs and serves requests"
   },
   {
+    "id": "lockdown.previous-helper-removed",
+    "required": true,
+    "evidence": "legacy-check",
+    "group": "lockdown",
+    "detail": "-",
+    "title": "only the new helper file remains"
+  },
+  {
     "id": "lockdown.setup-saw-lockdown",
     "required": true,
     "evidence": "legacy-check",

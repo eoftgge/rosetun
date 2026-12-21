@@ -23,7 +23,7 @@ $work = Join-Path $Root 'twohop-matrix'
 $resultsDir = Join-Path $Root 'results'
 $helperLogPath = Join-Path $logs 'helper.log'
 $cliPath = Join-Path $bin 'rosetun.exe'
-$helperPath = Join-Path $bin 'rosetun-helper-privileged.exe'
+$helperPath = Join-Path $bin 'rosetun-helper.exe'
 $singBoxPath = Join-Path $bin 'sing-box.exe'
 $xrayPath = Join-Path $bin 'xray.exe'
 $curlPath = Join-Path $env:SystemRoot 'System32\curl.exe'
@@ -847,7 +847,7 @@ finally {
 
     Stop-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
     Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue
-    Get-Process -Name 'rosetun-helper-privileged', 'sing-box', 'xray' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+    Get-Process -Name 'rosetun-helper', 'sing-box', 'xray' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
     Start-Sleep -Milliseconds 500
     if (Test-Path -LiteralPath $helperPath) {
         [void](Invoke-RosetunNative -FilePath $helperPath -Arguments @('--reset-firewall') -TimeoutSeconds 20)
@@ -856,7 +856,7 @@ finally {
     Remove-Item -LiteralPath $work, $bin -Recurse -Force -ErrorAction SilentlyContinue
 
     $parts['connection'] = if ($cliDisconnected -and @(Get-SingBoxPids).Count -eq 0 -and @(Get-XrayPids).Count -eq 0 -and -not (Test-TunAdapter)) { 'PASS' } else { 'ERROR' }
-    $parts['helper'] = if ($null -eq (Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue) -and -not (Get-Process -Name 'rosetun-helper-privileged' -ErrorAction SilentlyContinue)) { 'PASS' } else { 'ERROR' }
+    $parts['helper'] = if ($null -eq (Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue) -and -not (Get-Process -Name 'rosetun-helper' -ErrorAction SilentlyContinue)) { 'PASS' } else { 'ERROR' }
     $parts['files'] = if (-not (Test-Path -LiteralPath $work) -and -not (Test-Path -LiteralPath $bin)) { 'PASS' } else { 'ERROR' }
 
     # Window 3: recovery (listed)

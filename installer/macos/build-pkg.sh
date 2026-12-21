@@ -185,7 +185,7 @@ fetch "https://github.com/XTLS/Xray-core/releases/download/v$XRAY_VERSION/$xray_
 export CARGO_PROFILE_RELEASE_STRIP=symbols
 export RUSTFLAGS="--remap-path-prefix=$repo=/rosetun --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo --remap-path-prefix=$target=/target"
 # Build the CLI separately so it does not inherit GUI crate features.
-cargo build -q --release --locked --target "$rust_target" -p rosetun-gui -p rosetun-helper-privileged
+cargo build -q --release --locked --target "$rust_target" -p rosetun-gui -p rosetun-helper
 cargo build -q --release --locked --target "$rust_target" -p rosetun-cli
 release_dir=$target/$rust_target/release
 
@@ -232,7 +232,7 @@ plutil -lint "$work/Info.plist" >/dev/null
 place 0644 "$work/Info.plist" "$app_contents/Info.plist"
 
 # Populate helper, bundled engines, CLI, LaunchDaemon plist and uninstall script.
-place 0755 "$release_dir/rosetun-helper-privileged" "$libexec/rosetun-helper-privileged"
+place 0755 "$release_dir/rosetun-helper" "$libexec/rosetun-helper"
 place 0755 "$release_dir/rosetun" usr/local/bin/rosetun
 place 0755 "$release_dir/rosetun" "$privileged_cli"
 place 0755 packaging/macos/uninstall.sh "$libexec/uninstall.sh"
@@ -297,13 +297,13 @@ if $signing_enabled; then
     }
     sign_binary "$root/$libexec/sing-box"
     sign_binary "$root/$libexec/xray"
-    sign_binary "$root/$libexec/rosetun-helper-privileged"
+    sign_binary "$root/$libexec/rosetun-helper"
     sign_binary "$root/usr/local/bin/rosetun"
     sign_binary "$root/$privileged_cli"
     sign_binary "$root/$app_contents/MacOS/rosetun-gui"
     codesign --force --options runtime --timestamp --sign "$APPLE_DEVELOPER_ID_APP" "$root/$app"
 
-    for bin in "$root/$libexec/rosetun-helper-privileged" "$root/$libexec/sing-box" \
+    for bin in "$root/$libexec/rosetun-helper" "$root/$libexec/sing-box" \
         "$root/$libexec/xray" "$root/usr/local/bin/rosetun" "$root/$privileged_cli"; do
         codesign --verify --strict --verbose=2 "$bin"
     done

@@ -115,6 +115,6 @@ fn installed_apps(install_dir: &Path) -> LockdownApps {
     LockdownApps {
         gui: find("rosetun-gui.exe"),
         cli: find("rosetun.exe"),
-        service: find("rosetun-helper-privileged.exe"),
+        service: find("rosetun-helper.exe"),
     }
 }

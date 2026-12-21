@@ -88,7 +88,7 @@ Push-Location $root
 try {
     $targetArgs = if ($rustTarget) { @('--target', $rustTarget) } else { @() }
     # The CLI in a run of its own: one run would give it the GUI's features.
-    & cargo build -q --release --locked @targetArgs -p rosetun-gui -p rosetun-helper-privileged
+    & cargo build -q --release --locked @targetArgs -p rosetun-gui -p rosetun-helper
     if ($LASTEXITCODE -ne 0) {
         throw "Building release binaries failed with cargo exit code $LASTEXITCODE."
     }

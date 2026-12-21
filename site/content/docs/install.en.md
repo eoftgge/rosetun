@@ -93,7 +93,7 @@ timeout 5s getent ahosts example.org
 
 The tunnel’s DNS should appear under **DNS Servers**. If it does but the lookup still fails, check that the system uses `systemd-resolved`: `/etc/resolv.conf` should be a symlink to `/run/systemd/resolve/stub-resolv.conf`. [systemd-resolved manual](https://man.archlinux.org/man/systemd-resolved.service.8.en)
 
-**Update:** update the package, then run `sudo rosetun-helper-privileged --restart-for-upgrade`. A plain `systemctl restart` opens the network when the kill switch is on; this command keeps it closed until you reconnect or run `rosetun open-network`. You enable the services; the package never does.
+**Update:** update the package, then run `sudo rosetun-helper --restart-for-upgrade`. A plain `systemctl restart` opens the network when the kill switch is on; this command keeps it closed until you reconnect or run `rosetun open-network`. You enable the services; the package never does.
 
 **Remove:** `sudo pacman -R rosetun-bin`. A hook takes Lockdown off before deleting files and stops the removal if that fails. To get out first: `sudo rosetun reset-firewall`. Settings and the group stay.
 

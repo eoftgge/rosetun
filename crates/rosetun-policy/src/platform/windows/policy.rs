@@ -668,7 +668,7 @@ pub(super) mod tests {
 
     #[test]
     fn only_the_proxy_session_permits_service_egress() {
-        let service = Path::new(r"C:\Program Files\Rosetun\rosetun-helper-privileged.exe");
+        let service = Path::new(r"C:\Program Files\Rosetun\rosetun-helper.exe");
         let engine = Path::new(r"C:\ProgramData\Rosetun\data\engines\sing-box.exe");
         let proxy = RoutingPlan {
             proxy_application: Some(service.to_owned()),
@@ -1635,7 +1635,7 @@ pub(super) mod tests {
     #[test]
     fn dns_only_with_proxy_application_allows_native_listener_authorization_without_blocking_all_traffic()
      {
-        let helper = Path::new(r"C:\Program Files\Rosetun\rosetun-helper-privileged.exe");
+        let helper = Path::new(r"C:\Program Files\Rosetun\rosetun-helper.exe");
         let plan = RoutingPlan {
             proxy_application: Some(helper.to_path_buf()),
             scope: ProtectionScope::DnsOnly,

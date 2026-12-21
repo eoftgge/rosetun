@@ -188,7 +188,7 @@ def sources(config: Mapping[str, Any]) -> list[tuple[str, str | Path, str | None
     block = runtime(config)
     guest_directory = WINDOWS_DIRECTORY / 'guest'
     binaries = [('rosetun.exe', block['rosetun'], block['rosetun_sha256']),
-            ('rosetun-helper-privileged.exe', block['helper'], block['helper_sha256']),
+            ('rosetun-helper.exe', block['helper'], block['helper_sha256']),
             ('sing-box.exe', block['sing_box'], block['sing_box_sha256'])]
     if config['suite'] == 'windows-failure':
         return binaries + [(name, guest_directory / name, None) for name in

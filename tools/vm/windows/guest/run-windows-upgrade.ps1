@@ -17,10 +17,12 @@ $logs = Join-Path $Root 'logs'
 $work = Join-Path $Root 'upgrade-matrix'
 $installDir = Join-Path $env:ProgramFiles 'Rosetun'
 $installedCli = Join-Path $installDir 'rosetun.exe'
-$installedHelper = Join-Path $installDir 'rosetun-helper-privileged.exe'
+$installedHelper = Join-Path $installDir 'rosetun-helper.exe'
+# The helper's name up to 0.10, which the old setup may still install.
+$previousHelper = Join-Path $installDir 'rosetun-helper-privileged.exe'
 $uninstaller = Join-Path $installDir 'unins000.exe'
 $cliPath = Join-Path $bin 'rosetun.exe'
-$helperPath = Join-Path $bin 'rosetun-helper-privileged.exe'
+$helperPath = Join-Path $bin 'rosetun-helper.exe'
 $curlPath = Join-Path $env:SystemRoot 'System32\curl.exe'
 $uninstallKey = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{833B7718-C11A-4F97-9ABC-6967646F9DBB}_is1'
 $urlClass = 'HKLM:\SOFTWARE\Classes\rosetun'
@@ -62,9 +64,11 @@ function Get-RosetunInstalledStatus {
 }
 
 function Test-RosetunInstalledService {
+    param([Parameter(Mandatory)][ValidateSet('old', 'new')][string]$Build)
     $service = Get-CimInstance -ClassName Win32_Service -Filter "Name = 'Rosetun'"
     if ($null -eq $service -or $service.State -ne 'Running') { return $false }
-    $expectedPath = [regex]::Escape($installedHelper)
+    $helper = if ($Build -eq 'old' -and [IO.File]::Exists($previousHelper)) { $previousHelper } else { $installedHelper }
+    $expectedPath = [regex]::Escape($helper)
     return ($service.PathName -match ('^"?' + $expectedPath + '(?:"|\s|$)') -and
         (Get-RosetunInstalledStatus) -match '(?m)^state: \w+\s*$')
 }
@@ -400,7 +404,7 @@ Set-RosetunRunnerStep -Step 'lockdown-old'
     $old = Invoke-RosetunUpgradeSetup -Build old -Scenario 'lockdown'
     Test-Step -Id 'lockdown.old-installed' -Scenario 'lockdown' -Expectation 'the old setup installs and serves requests' `
         -Note "exit $($old.ExitCode), seconds $($old.Seconds), version $($old.Version)" {
-            $old.Succeeded -and (Wait-RosetunUpgradeCondition -Condition { Test-RosetunInstalledService })
+            $old.Succeeded -and (Wait-RosetunUpgradeCondition -Condition { Test-RosetunInstalledService -Build old })
         }
     Open-RosetunUpgradeWindow 'lockdown'
     $on = Invoke-RosetunInstalledCli -Arguments @('lockdown', 'on')
@@ -413,8 +417,11 @@ Set-RosetunRunnerStep -Step 'lockdown-old'
     Test-Step -Id 'lockdown.new-installed' -Scenario 'lockdown' -Expectation 'the new setup installs and serves requests' `
         -Note "exit $($new.ExitCode), seconds $($new.Seconds), version $($new.Version)" {
             $new.Succeeded -and $new.Version -ne $old.Version -and
-                (Wait-RosetunUpgradeCondition -Condition { Test-RosetunInstalledService })
+                (Wait-RosetunUpgradeCondition -Condition { Test-RosetunInstalledService -Build new })
         }
+    Test-Step -Id 'lockdown.previous-helper-removed' -Scenario 'lockdown' -Expectation 'only the new helper file remains' {
+        [IO.File]::Exists($installedHelper) -and -not [IO.File]::Exists($previousHelper)
+    }
     Test-Step -Id 'lockdown.setup-saw-lockdown' -Scenario 'lockdown' -Expectation 'setup detects Lockdown and adds no hold' {
         $new.Log -match 'The network is not held for the upgrade \(code 4\)|Lockdown is on and holds the network'
     }
@@ -447,7 +454,7 @@ Set-RosetunRunnerStep -Step 'lockdown-old'
     $old = Invoke-RosetunUpgradeSetup -Build old -Scenario 'kill-switch'
     Test-Step -Id 'kill-switch.old-installed' -Scenario 'kill switch' -Expectation 'the old setup installs and serves requests' `
         -Note "exit $($old.ExitCode), seconds $($old.Seconds), version $($old.Version)" {
-            $old.Succeeded -and (Wait-RosetunUpgradeCondition -Condition { Test-RosetunInstalledService })
+            $old.Succeeded -and (Wait-RosetunUpgradeCondition -Condition { Test-RosetunInstalledService -Build old })
         }
     Open-RosetunUpgradeWindow 'kill-switch'
     Test-Step -Id 'kill-switch.before-connected' -Scenario 'kill switch' -Expectation 'the old service connects with kill switch on' {
@@ -462,7 +469,7 @@ Set-RosetunRunnerStep -Step 'lockdown-old'
     Test-Step -Id 'kill-switch.new-installed' -Scenario 'kill switch' -Expectation 'the new setup installs and serves requests' `
         -Note "exit $($new.ExitCode), seconds $($new.Seconds), version $($new.Version)" {
             $new.Succeeded -and $new.Version -ne $old.Version -and
-                (Wait-RosetunUpgradeCondition -Condition { Test-RosetunInstalledService })
+                (Wait-RosetunUpgradeCondition -Condition { Test-RosetunInstalledService -Build new })
         }
     Test-Step -Id 'kill-switch.setup-placed-hold' -Scenario 'kill switch' -Expectation 'setup reports placing the hold' {
         $new.Log -match 'The network is held closed for the upgrade|upgrade hold placed'
@@ -519,7 +526,7 @@ Set-RosetunRunnerStep -Step 'no-kill-switch-old'
     $old = Invoke-RosetunUpgradeSetup -Build old -Scenario 'no-kill-switch'
     Test-Step -Id 'no-kill-switch.old-installed' -Scenario 'no kill switch' -Expectation 'the old setup installs and serves requests' `
         -Note "exit $($old.ExitCode), seconds $($old.Seconds), version $($old.Version)" {
-            $old.Succeeded -and (Wait-RosetunUpgradeCondition -Condition { Test-RosetunInstalledService })
+            $old.Succeeded -and (Wait-RosetunUpgradeCondition -Condition { Test-RosetunInstalledService -Build old })
         }
     Open-RosetunUpgradeWindow 'no-kill-switch'
     Test-Step -Id 'no-kill-switch.before-connected' -Scenario 'no kill switch' -Expectation 'the old service connects without a kill switch' {
@@ -533,7 +540,7 @@ Set-RosetunRunnerStep -Step 'no-kill-switch-old'
     Test-Step -Id 'no-kill-switch.new-installed' -Scenario 'no kill switch' -Expectation 'the new setup installs and serves requests' `
         -Note "exit $($new.ExitCode), seconds $($new.Seconds), version $($new.Version)" {
             $new.Succeeded -and $new.Version -ne $old.Version -and
-                (Wait-RosetunUpgradeCondition -Condition { Test-RosetunInstalledService })
+                (Wait-RosetunUpgradeCondition -Condition { Test-RosetunInstalledService -Build new })
         }
     Test-Step -Id 'no-kill-switch.setup-skips-hold' -Scenario 'no kill switch' -Expectation 'setup reports no hold without kill switch' {
         $new.Log -match 'The network is not held for the upgrade \(code 3\)|no kill switch is on; the network is not held'
@@ -552,7 +559,7 @@ Set-RosetunRunnerStep -Step 'no-kill-switch-old'
     $old = Invoke-RosetunUpgradeSetup -Build old -Scenario 'broken'
     Test-Step -Id 'broken.old-installed' -Scenario 'broken' -Expectation 'the old setup installs and serves requests' `
         -Note "exit $($old.ExitCode), seconds $($old.Seconds), version $($old.Version)" {
-            $old.Succeeded -and (Wait-RosetunUpgradeCondition -Condition { Test-RosetunInstalledService })
+            $old.Succeeded -and (Wait-RosetunUpgradeCondition -Condition { Test-RosetunInstalledService -Build old })
         }
     Open-RosetunUpgradeWindow 'broken'
     Test-Step -Id 'broken.before-connected' -Scenario 'broken' -Expectation 'the old service connects with a kill switch' {
@@ -615,7 +622,7 @@ finally {
         $parts['installation'] = 'ERROR'
         try {
             Uninstall-RosetunUpgradeBuild 'cleanup'
-            if (-not (Get-Process -Name 'rosetun-helper-privileged', 'sing-box', 'xray' -ErrorAction SilentlyContinue) -and
+            if (-not (Get-Process -Name 'rosetun-helper', 'rosetun-helper-privileged', 'sing-box', 'xray' -ErrorAction SilentlyContinue) -and
                 -not (Get-NetAdapter -Name $tunAlias -ErrorAction SilentlyContinue)) { $parts['installation'] = 'PASS' }
         }
         catch { Set-RosetunRunnerError -Place 'cleanup' -Text "uninstall failed: $_" }

@@ -75,7 +75,7 @@ pub(super) fn test_apps() -> LockdownApps {
     LockdownApps {
         gui: Some(PathBuf::from(r"C:\Rosetun\rosetun-gui.exe")),
         cli: Some(PathBuf::from(r"C:\Rosetun\rosetun.exe")),
-        service: Some(PathBuf::from(r"C:\Rosetun\rosetun-helper-privileged.exe")),
+        service: Some(PathBuf::from(r"C:\Rosetun\rosetun-helper.exe")),
     }
 }
 

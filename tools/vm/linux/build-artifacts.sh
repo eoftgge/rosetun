@@ -104,37 +104,37 @@ elif [ "$stage" = l5 ]; then
     build_deb rosetun-new.deb
     provenance rosetun-old.deb rosetun-new.deb >"$out/provenance.json"
 elif [ "$stage" = proxy ]; then
-    cargo +1.99.1 build -q --locked --release -p rosetun-helper-privileged -p rosetun-cli
+    cargo +1.99.1 build -q --locked --release -p rosetun-helper -p rosetun-cli
     cargo +1.99.1 build -q --locked --release -p rosetun-shell --example desktop_proxy
-    for name in rosetun-helper-privileged rosetun examples/desktop_proxy; do
+    for name in rosetun-helper rosetun examples/desktop_proxy; do
         [ -f "$target_dir/release/$name" ] || { echo "build-artifacts.sh: a build product was not found" >&2; exit 1; }
     done
     mkdir -p -- "$out"
-    install -m 0755 -- "$target_dir/release/rosetun-helper-privileged" "$out/rosetun-helper-privileged"
+    install -m 0755 -- "$target_dir/release/rosetun-helper" "$out/rosetun-helper"
     install -m 0755 -- "$target_dir/release/rosetun" "$out/rosetun"
     install -m 0755 -- "$target_dir/release/examples/desktop_proxy" "$out/desktop_proxy"
-    provenance rosetun-helper-privileged rosetun desktop_proxy >"$out/provenance.json"
+    provenance rosetun-helper rosetun desktop_proxy >"$out/provenance.json"
 elif [ "$stage" = l3 ] || [ "$stage" = l4 ]; then
-    cargo +1.99.1 build -q --locked --release -p rosetun-helper-privileged -p rosetun-cli
-    for name in rosetun-helper-privileged rosetun; do
+    cargo +1.99.1 build -q --locked --release -p rosetun-helper -p rosetun-cli
+    for name in rosetun-helper rosetun; do
         [ -f "$target_dir/release/$name" ] || { echo "build-artifacts.sh: a build product was not found" >&2; exit 1; }
     done
     mkdir -p -- "$out"
-    install -m 0755 -- "$target_dir/release/rosetun-helper-privileged" "$out/rosetun-helper-privileged"
+    install -m 0755 -- "$target_dir/release/rosetun-helper" "$out/rosetun-helper"
     install -m 0755 -- "$target_dir/release/rosetun" "$out/rosetun"
-    provenance rosetun-helper-privileged rosetun >"$out/provenance.json"
+    provenance rosetun-helper rosetun >"$out/provenance.json"
 else
     json=$(mktemp)
     trap 'rm -f -- "$json"' EXIT
     cargo +1.99.1 build -q --locked -p rosetun-ipc --example l2_transport_fixture
-    cargo +1.99.1 test -q --locked --no-run --message-format=json -p rosetun-ipc -p rosetun-helper-privileged >"$json"
+    cargo +1.99.1 test -q --locked --no-run --message-format=json -p rosetun-ipc -p rosetun-helper >"$json"
 
     # target.test also appears on ordinary binaries; only profile.test selects
     # the test harness. Verify its scenario names before creating the payload.
     fixture=$target_dir/debug/examples/l2_transport_fixture
     ipc_tests=$(python3 tools/vm/linux/l2_test_artifacts.py "$json" lib rosetun_ipc \
         tools/vm/linux/scenarios.tsv unit_ipc)
-    helper_tests=$(python3 tools/vm/linux/l2_test_artifacts.py "$json" bin rosetun-helper-privileged \
+    helper_tests=$(python3 tools/vm/linux/l2_test_artifacts.py "$json" bin rosetun-helper \
         tools/vm/linux/scenarios.tsv unit_helper)
     for file in "$fixture" "$ipc_tests" "$helper_tests"; do
         if [ -z "$file" ] || [ ! -f "$file" ]; then
@@ -145,9 +145,9 @@ else
 
     mkdir -p -- "$out"
     install -m 0755 -- "$fixture" "$out/l2_transport_fixture"
-    install -m 0755 -- "$helper_tests" "$out/rosetun_helper_privileged_tests"
+    install -m 0755 -- "$helper_tests" "$out/rosetun_helper_tests"
     install -m 0755 -- "$ipc_tests" "$out/rosetun_ipc_tests"
-    provenance l2_transport_fixture rosetun_helper_privileged_tests rosetun_ipc_tests >"$out/provenance.json"
+    provenance l2_transport_fixture rosetun_helper_tests rosetun_ipc_tests >"$out/provenance.json"
 fi
 chmod 0644 "$out/provenance.json"
 

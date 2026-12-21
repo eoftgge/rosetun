@@ -21,7 +21,7 @@ use super::connected::tunnel_interface_by_ipv4;
 use super::pf_ctl::{Pf, SystemPf};
 use super::state::{self, Saved, Stored};
 
-/// POSIX account that owns the privileged helper (`rosetun-helper-privileged`)
+/// POSIX account that owns the privileged helper (`rosetun-helper`)
 /// and outbound proxy workers on macOS.
 const HELPER_USER: &str = "root";
 const LOCKDOWN_LABEL: &str = "io.github.eoftgge.rosetun.lockdown";

@@ -34,7 +34,7 @@ class StandLauncherTests(unittest.TestCase):
         win_bin = root / 'win-bin'
         hashes = {
             'rosetun': _write_file(win_bin / 'rosetun.exe', b'rosetun-bin'),
-            'helper': _write_file(win_bin / 'rosetun-helper-privileged.exe', b'helper-bin'),
+            'helper': _write_file(win_bin / 'rosetun-helper.exe', b'helper-bin'),
             'desktop_proxy': _write_file(win_bin / 'desktop_proxy.exe', b'desktop-proxy-bin'),
             'sing_box': _write_file(root / 'sing-box.exe', b'sing-box-bin'),
             'xray': _write_file(root / 'xray.exe', b'xray-bin'),
@@ -374,7 +374,7 @@ class StandLauncherTests(unittest.TestCase):
             release_dir.mkdir(parents=True)
             examples_dir.mkdir(parents=True)
             rosetun = release_dir / 'rosetun.exe'
-            helper = release_dir / 'rosetun-helper-privileged.exe'
+            helper = release_dir / 'rosetun-helper.exe'
             desktop = examples_dir / 'desktop_proxy.exe'
             rosetun.write_bytes(b'rosetun')
             helper.write_bytes(b'helper')
@@ -397,7 +397,7 @@ class StandLauncherTests(unittest.TestCase):
                             'executable': f'D:/repo/target/release/{name}.exe',
                             'target': {'kind': ['bin'], 'name': name},
                         })
-                        for name in ('rosetun', 'rosetun-helper-privileged')
+                        for name in ('rosetun', 'rosetun-helper')
                     ) + '\n'
                 return subprocess.CompletedProcess(cmd, 0, out, '')
 

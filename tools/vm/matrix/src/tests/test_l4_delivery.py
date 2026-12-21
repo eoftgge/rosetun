@@ -31,7 +31,7 @@ MARKER = '203.0.113.2:9100'
 class L4ProfileTests(unittest.TestCase):
     def test_l4_is_exactly_what_start_sh_requires(self) -> None:
         self.assertEqual(sorted(lines_of('tools/vm/linux/guest/start.sh', 'L4_START_REQUIRED')), sorted(L4.payload))
-        self.assertEqual(('rosetun-helper-privileged', 'rosetun', 'sing-box'), L4.binaries)
+        self.assertEqual(('rosetun-helper', 'rosetun', 'sing-box'), L4.binaries)
         self.assertEqual(('rosetun-helper.service', 'rosetun-engine.rules', 'rosetun-lockdown.service'),
                          tuple(a for a, _ in L4.packaged))
         self.assertEqual(('request-kill-switch.json', 'request-lan.json', 'request-dns-lock.json'), L4.requests)
@@ -44,7 +44,7 @@ class L4ProfileTests(unittest.TestCase):
         script = (CHECKOUT / 'tools/vm/linux/build-artifacts.sh').read_text(encoding='utf-8')
         self.assertIn('elif [ "${1-}" = --l4 ]; then\n    stage=l4\n', script)
         self.assertIn('elif [ "$stage" = l3 ] || [ "$stage" = l4 ]; then', script)
-        self.assertEqual(('rosetun-helper-privileged', 'rosetun'), L4.attested)
+        self.assertEqual(('rosetun-helper', 'rosetun'), L4.attested)
         self.assertEqual(L3.attested, L4.attested)
         self.assertEqual('l4', L4.stage)
 

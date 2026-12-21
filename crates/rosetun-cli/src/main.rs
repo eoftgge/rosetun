@@ -1036,7 +1036,7 @@ sudo rosetun reset-firewall.";
 const LOCKDOWN_HELP: &str = "Lockdown is not available on this system.";
 
 #[cfg(any(target_os = "macos", test))]
-const MACOS_RESET_HELPER: &str = "/usr/local/libexec/rosetun/rosetun-helper-privileged";
+const MACOS_RESET_HELPER: &str = "/usr/local/libexec/rosetun/rosetun-helper";
 
 #[cfg(target_os = "macos")]
 fn check_macos_reset_helper() -> std::io::Result<()> {
@@ -1079,10 +1079,7 @@ fn reset_firewall() -> ExitCode {
     };
     #[cfg(not(target_os = "macos"))]
     let helper = match std::env::current_exe() {
-        Ok(exe) => exe.with_file_name(format!(
-            "rosetun-helper-privileged{}",
-            std::env::consts::EXE_SUFFIX
-        )),
+        Ok(exe) => exe.with_file_name(format!("rosetun-helper{}", std::env::consts::EXE_SUFFIX)),
         Err(error) => {
             eprintln!("cannot find the Rosetun folder: {error}");
             return ExitCode::FAILURE;

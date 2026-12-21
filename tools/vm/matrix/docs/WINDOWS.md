@@ -62,7 +62,7 @@ Windows runs use `WindowsQemuConfig` and `images.WindowsImageDescriptor` (schema
 All eight Windows lab matrices (Stages 10a–10f) share one controller and guest architecture:
 
 - **Read-only ISO delivery (`windows_media`):** builds an ISO 9660 level-3/Joliet disc via
-  `xorriso` carrying pinned `rosetun.exe`, `rosetun-helper-privileged.exe`, pinned `sing-box.exe`
+  `xorriso` carrying pinned `rosetun.exe`, `rosetun-helper.exe`, pinned `sing-box.exe`
   (1.14.3, SHA-256 verified), optional `desktop_proxy.exe` / `xray.exe` / Inno Setup installers,
   guest runner scripts, and the plan JSON. Attached read-only as `ide-cd` (`bus=ide.2`); hashes are
   checked on the controller before launch and re-checked by the guest starter after copy.
@@ -171,7 +171,7 @@ Both suites require lab image `lab-v5n` (`lan_fixtures = true` + `lab-action-req
 - **Command / config:** `run windows-upgrade`, `execution.windows.v8`,
   [execution-windows-upgrade.example.toml](../configs/execution-windows-upgrade.example.toml) (pins two
   distinct Inno Setup installers for the same AppId + checkout recovery CLI/helper).
-- **Catalog / runner:** `tools/vm/windows/upgrade-checks.json` (45 checks),
+- **Catalog / runner:** `tools/vm/windows/upgrade-checks.json` (46 checks),
   `guest/run-windows-upgrade.ps1`, lab image `lab-v5n`.
 - **Windows (6):** `baseline`, `recovery`, plus 4 judged scenario windows: `lockdown` (`NONE`),
   `kill-switch` (`NONE`, verifies upgrade-hold provider `496d09fa-1d9a-451b-871f-35ba72197795`

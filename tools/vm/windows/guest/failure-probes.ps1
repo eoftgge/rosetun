@@ -185,10 +185,10 @@ function Stop-FailureEngine {
 
 function Stop-FailureHelper {
     # Hard kill of the helper process and its scheduled task, simulating an unexpected helper crash.
-    Stop-Process -Name 'rosetun-helper-privileged' -Force -ErrorAction SilentlyContinue
+    Stop-Process -Name 'rosetun-helper' -Force -ErrorAction SilentlyContinue
     Stop-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
     $clock = [Diagnostics.Stopwatch]::StartNew()
-    while ($clock.Elapsed.TotalSeconds -lt 15 -and ((Get-Process -Name 'rosetun-helper-privileged' -ErrorAction SilentlyContinue) -or
+    while ($clock.Elapsed.TotalSeconds -lt 15 -and ((Get-Process -Name 'rosetun-helper' -ErrorAction SilentlyContinue) -or
             (@(Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue | Where-Object { $_.State -eq 'Running' }).Count -gt 0))) {
         Start-Sleep -Milliseconds 200
     }

@@ -42,7 +42,7 @@ Conflicts=shutdown.target
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-ExecStart=/usr/lib/rosetun/rosetun-helper-privileged --restore-lockdown
+ExecStart=/usr/lib/rosetun/rosetun-helper --restore-lockdown
 # Stopping the unit removes nothing: the way out is
 # `rosetun reset-firewall` as root.
 

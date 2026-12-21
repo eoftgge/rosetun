@@ -37,7 +37,9 @@ RESULTS=$STATE/results.jsonl
 PREFIX=/usr/lib/rosetun
 UNIT_FILE=/usr/lib/systemd/system/rosetun-helper.service
 CLI=$PREFIX/rosetun
-HELPER=$PREFIX/rosetun-helper-privileged
+HELPER=$PREFIX/rosetun-helper
+# The helper's name up to 0.10, which the previous package may still have.
+PREVIOUS_HELPER=$PREFIX/rosetun-helper-privileged
 NFT=/usr/sbin/nft
 RECORD=/var/lib/rosetun/lockdown
 SERVICE_LEAF=/sys/fs/cgroup/system.slice/rosetun-helper.service
@@ -57,6 +59,10 @@ LAB_CONTROL=''
 SCENARIO_TIMEOUT_SECONDS=30 UNIT_TIMEOUT_SECONDS=180 JOB_TIMEOUT_SECONDS=1800
 EXPECTED_ARCH=x86_64
 PHYS=''
+
+installed_helper() {
+    if [ -x "$PREVIOUS_HELPER" ]; then echo "$PREVIOUS_HELPER"; else echo "$HELPER"; fi
+}
 
 write_status() {
     printf '{"run_id":%s,"state":%s,"current":%s,"updated":%s,"boot_id":%s}\n' \
@@ -254,7 +260,7 @@ scenario_preflight() {
             fail_reason="a rosetun systemd unit is present; restore the clean checkpoint"
             return 1
         fi
-        pgrep -x rosetun-helper-privileged >/dev/null 2>&1 && { fail_reason="a helper process runs"; return 1; }
+        pgrep -x 'rosetun-helper(-.*)?' >/dev/null 2>&1 && { fail_reason="a helper process runs"; return 1; }
         for path in "$PREFIX" "$UNIT_FILE" /run/rosetun /var/lib/rosetun; do
             [ ! -e "$path" ] || { fail_reason="$path exists; the stand installs only on a clean guest"; return 1; }
         done
@@ -432,7 +438,7 @@ scenario_install() {
         own=$(cat "/proc/$(main_pid)/cgroup" 2>/dev/null)
         [ "$own" = "0::/system.slice/rosetun-helper.service/helper" ] || { fail_reason="the helper is in '$own', not in its leaf"; return 1; }
         [ -d "$SERVICE_LEAF/engines" ] || { fail_reason="the engines' leaf does not exist"; return 1; }
-        for program in rosetun rosetun-gui rosetun-helper-privileged sing-box xray; do
+        for program in rosetun rosetun-gui "$(basename -- "$(installed_helper)")" sing-box xray; do
             [ "$(stat -c '%U %a' -- "$PREFIX/$program")" = 'root 755' ] || { fail_reason="$program is not root's with mode 0755"; return 1; }
         done
         [ "$(readlink -f /usr/bin/rosetun)" = "$CLI" ] || { fail_reason="/usr/bin/rosetun does not lead to the CLI"; return 1; }
@@ -525,6 +531,7 @@ scenario_upgrade() {
         wait_service_answers || return 1
         status_says 'network: held closed' || { fail_reason="the new service reports no hold: $CLI_OUT"; return 1; }
         [ ! -e /run/rosetun/upgrading ] || { fail_reason="the upgrade's marker is still there"; return 1; }
+        [ -x "$HELPER" ] && [ ! -e "$PREVIOUS_HELPER" ] || { fail_reason="the helper's previous file outlived the upgrade"; return 1; }
         expect_blocked "HTTPS on $PHYS" direct_https || return 1
         expect_blocked "HTTPS by the route" tunnel_blocked_https || return 1
     }
@@ -620,8 +627,8 @@ cleanup() {
     fi
     [ -f "$STATE/installed" ] || return 0
     # Lockdown or a hold may be on: the package's own way out, then its removal.
-    if [ -x "$HELPER" ]; then
-        timeout 90 "$HELPER" --reset-firewall >/dev/null 2>&1 && note "reset the firewall" || problem "reset-firewall failed"
+    if [ -x "$(installed_helper)" ]; then
+        timeout 90 "$(installed_helper)" --reset-firewall >/dev/null 2>&1 && note "reset the firewall" || problem "reset-firewall failed"
     fi
     if timeout 120 dpkg -P rosetun >/dev/null 2>&1; then
         note "purged the package"

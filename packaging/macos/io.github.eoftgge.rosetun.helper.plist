@@ -21,7 +21,7 @@
 	<string>io.github.eoftgge.rosetun.helper</string>
 	<key>ProgramArguments</key>
 	<array>
-		<string>/usr/local/libexec/rosetun/rosetun-helper-privileged</string>
+		<string>/usr/local/libexec/rosetun/rosetun-helper</string>
 		<string>--service</string>
 	</array>
 	<key>RunAtLoad</key>

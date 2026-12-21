@@ -35,7 +35,7 @@ use crate::server::{Helper, Server};
 #[cfg(target_os = "linux")]
 use crate::host::restart_linux::UPGRADE_MARKER;
 
-const USAGE: &str = "usage: rosetun-helper-privileged [--service | --install-service | --uninstall-service | --reset-firewall | --verify-install-dir <path> | --secure-install-dir <path> | --finalize-install-dir <path> | --hold-for-upgrade <path> | --restore-lockdown | --restart-for-upgrade]";
+const USAGE: &str = "usage: rosetun-helper [--service | --install-service | --uninstall-service | --reset-firewall | --verify-install-dir <path> | --secure-install-dir <path> | --finalize-install-dir <path> | --hold-for-upgrade <path> | --restore-lockdown | --restart-for-upgrade]";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Mode {

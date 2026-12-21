@@ -65,7 +65,7 @@ mod tests {
             tracing::Level::DEBUG,
             tracing::Level::TRACE,
         ] {
-            assert!(line_allowed("rosetun_helper_privileged", level, 100, 0));
+            assert!(line_allowed("rosetun_helper", level, 100, 0));
         }
     }
 

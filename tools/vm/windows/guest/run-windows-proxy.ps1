@@ -24,7 +24,7 @@ $logs = Join-Path $Root 'logs'
 $work = Join-Path $Root 'proxy-matrix'
 $resultsDir = Join-Path $Root 'results'
 $cliPath = Join-Path $bin 'rosetun.exe'
-$helperPath = Join-Path $bin 'rosetun-helper-privileged.exe'
+$helperPath = Join-Path $bin 'rosetun-helper.exe'
 $singBoxPath = Join-Path $bin 'sing-box.exe'
 $desktopToolPath = Join-Path $bin 'desktop_proxy.exe'
 $curlPath = Join-Path $env:SystemRoot 'System32\curl.exe'
@@ -835,7 +835,7 @@ finally {
 
     Stop-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
     Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue
-    Get-Process -Name 'rosetun-helper-privileged', 'sing-box' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+    Get-Process -Name 'rosetun-helper', 'sing-box' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
     Start-Sleep -Milliseconds 500
 
     Remove-Item -LiteralPath $work, $bin -Recurse -Force -ErrorAction SilentlyContinue
@@ -874,7 +874,7 @@ finally {
     }
     $filesClean = (-not (Test-Path -LiteralPath $work) -and -not (Test-Path -LiteralPath $bin) -and
         $null -eq (Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue) -and
-        -not (Get-Process -Name 'rosetun-helper-privileged' -ErrorAction SilentlyContinue))
+        -not (Get-Process -Name 'rosetun-helper' -ErrorAction SilentlyContinue))
     $components.files = if ($filesClean) { 'PASS' } else { 'ERROR' }
 
     # Window 4: recovery (listed) — after cleanup, proving the network is back.

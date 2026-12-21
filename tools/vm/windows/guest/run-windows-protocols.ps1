@@ -24,7 +24,7 @@ $work = Join-Path $Root 'protocols-matrix'
 $resultsDir = Join-Path $Root 'results'
 $helperLogPath = Join-Path $logs 'helper.log'
 $cliPath = Join-Path $bin 'rosetun.exe'
-$helperPath = Join-Path $bin 'rosetun-helper-privileged.exe'
+$helperPath = Join-Path $bin 'rosetun-helper.exe'
 $singBoxPath = Join-Path $bin 'sing-box.exe'
 $xrayPath = Join-Path $bin 'xray.exe'
 $curlPath = Join-Path $env:SystemRoot 'System32\curl.exe'
@@ -82,9 +82,9 @@ function Wait-HelperReady {
 }
 
 function Start-ProtoHelper {
-    if (Get-Process -Name 'rosetun-helper-privileged' -ErrorAction SilentlyContinue) {
+    if (Get-Process -Name 'rosetun-helper' -ErrorAction SilentlyContinue) {
         Stop-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
-        Get-Process -Name 'rosetun-helper-privileged', 'sing-box', 'xray' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+        Get-Process -Name 'rosetun-helper', 'sing-box', 'xray' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
         Start-Sleep -Milliseconds 300
     }
     $command = "set ROSETUN_LOG=debug&& `"$helperPath`" >> `"$helperLogPath`" 2>&1"
@@ -538,10 +538,10 @@ try {
     Test-Step -Id 'xray.reality.helper-killed' -Scenario 'xray-reality' -Expectation 'Killing helper terminates both sing-box.exe and xray.exe via job' {
         if (-not (Connect-ProtoVariant 'reality-auto.json')) { return $false }
         if (-not (Test-XrayRunning) -or @(Get-SingBoxPids).Count -eq 0) { return $false }
-        Get-Process -Name 'rosetun-helper-privileged' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+        Get-Process -Name 'rosetun-helper' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
         Wait-ProtoCondition -TimeoutSeconds 15 -Condition {
             (@(Get-SingBoxPids).Count -eq 0) -and (@(Get-XrayPids).Count -eq 0) -and
-            (-not (Get-Process -Name 'rosetun-helper-privileged' -ErrorAction SilentlyContinue))
+            (-not (Get-Process -Name 'rosetun-helper' -ErrorAction SilentlyContinue))
         }
     }
     [void](Invoke-RosetunNative -FilePath $helperPath -Arguments @('--reset-firewall') -TimeoutSeconds 20)
@@ -699,7 +699,7 @@ finally {
 
     Stop-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
     Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue
-    Get-Process -Name 'rosetun-helper-privileged', 'sing-box', 'xray' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+    Get-Process -Name 'rosetun-helper', 'sing-box', 'xray' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
     Start-Sleep -Milliseconds 500
     if (Test-Path -LiteralPath $helperPath) {
         [void](Invoke-RosetunNative -FilePath $helperPath -Arguments @('--reset-firewall') -TimeoutSeconds 20)
@@ -708,7 +708,7 @@ finally {
     Remove-Item -LiteralPath $work, $bin -Recurse -Force -ErrorAction SilentlyContinue
 
     $parts['connection'] = if ($cliDisconnected -and @(Get-SingBoxPids).Count -eq 0 -and @(Get-XrayPids).Count -eq 0 -and -not (Test-TunAdapter)) { 'PASS' } else { 'ERROR' }
-    $parts['helper'] = if ($null -eq (Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue) -and -not (Get-Process -Name 'rosetun-helper-privileged' -ErrorAction SilentlyContinue)) { 'PASS' } else { 'ERROR' }
+    $parts['helper'] = if ($null -eq (Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue) -and -not (Get-Process -Name 'rosetun-helper' -ErrorAction SilentlyContinue)) { 'PASS' } else { 'ERROR' }
     $parts['files'] = if (-not (Test-Path -LiteralPath $work) -and -not (Test-Path -LiteralPath $bin)) { 'PASS' } else { 'ERROR' }
 
     # Window 8: recovery (listed)

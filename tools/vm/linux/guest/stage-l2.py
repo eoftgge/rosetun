@@ -74,11 +74,11 @@ def vm_uuid():
     return Path('/sys/class/dmi/id/product_uuid').read_text().strip().lower()
 
 
-BINARIES = ('l2_transport_fixture', 'rosetun_helper_privileged_tests', 'rosetun_ipc_tests')
+BINARIES = ('l2_transport_fixture', 'rosetun_helper_tests', 'rosetun_ipc_tests')
 CONTENT = ('guest/launch.sh', 'guest/start.sh', 'guest/lib.sh', 'guest/run-l2.sh',
            'scenarios.tsv') + tuple('artifacts/' + n for n in BINARIES) + ('artifacts/provenance.json',)
 # The stage profiles. L2 names no profile in its request; L3 names itself in the identity.
-L3_BINARIES = ('rosetun-helper-privileged', 'rosetun', 'sing-box')
+L3_BINARIES = ('rosetun-helper', 'rosetun', 'sing-box')
 L3_CONTENT = ('guest/launch.sh', 'guest/start.sh', 'guest/lib.sh', 'guest/run-l3.sh',
               'scenarios-l3.tsv') + tuple('artifacts/' + n for n in L3_BINARIES + (
                   'rosetun-helper.service', 'rosetun-engine.rules', 'request-kill-switch.json',
@@ -86,7 +86,7 @@ L3_CONTENT = ('guest/launch.sh', 'guest/start.sh', 'guest/lib.sh', 'guest/run-l3
                   'request-program-direct.json', 'request-program-proxy.json')) + ('artifacts/provenance.json',)
 # The Proxy stage: the L3 binaries with the GUI's module for the desktop's proxy settings, the Lockdown unit and
 # the four requests of the proxy mode.
-PROXY_BINARIES = ('rosetun-helper-privileged', 'rosetun', 'desktop_proxy', 'sing-box')
+PROXY_BINARIES = ('rosetun-helper', 'rosetun', 'desktop_proxy', 'sing-box')
 PROXY_CONTENT = ('guest/launch.sh', 'guest/start.sh', 'guest/lib.sh', 'guest/run-proxy.sh',
                  'scenarios-proxy.tsv') + tuple('artifacts/' + n for n in PROXY_BINARIES + (
                      'rosetun-helper.service', 'rosetun-engine.rules', 'rosetun-lockdown.service',

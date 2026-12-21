@@ -1433,7 +1433,7 @@ mod tests {
             gui: Some(PathBuf::from(r"C:\Program Files\Rosetun\rosetun-gui.exe")),
             cli: Some(PathBuf::from(r"C:\Program Files\Rosetun\rosetun.exe")),
             service: Some(PathBuf::from(
-                r"C:\Program Files\Rosetun\rosetun-helper-privileged.exe",
+                r"C:\Program Files\Rosetun\rosetun-helper.exe",
             )),
         }
     }

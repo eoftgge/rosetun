@@ -124,7 +124,7 @@ class ProfileTableTests(unittest.TestCase):
     def test_proxy_is_exactly_what_start_sh_requires(self) -> None:
         self.assertEqual(sorted(lines_of('tools/vm/linux/guest/start.sh', 'PROXY_START_REQUIRED')),
                          sorted(PROXY.payload))
-        self.assertEqual(('rosetun-helper-privileged', 'rosetun', 'desktop_proxy', 'sing-box'), PROXY.binaries)
+        self.assertEqual(('rosetun-helper', 'rosetun', 'desktop_proxy', 'sing-box'), PROXY.binaries)
         self.assertEqual(('rosetun-helper.service', 'rosetun-engine.rules', 'rosetun-lockdown.service'),
                          tuple(a for a, _ in PROXY.packaged))
         self.assertEqual(l3_requests.PROXY_NAMES, PROXY.requests)
@@ -134,8 +134,8 @@ class ProfileTableTests(unittest.TestCase):
 
     def test_the_proxy_build_records_the_three_attested_binaries(self) -> None:
         script = (CHECKOUT / 'tools/vm/linux/build-artifacts.sh').read_text(encoding='utf-8')
-        self.assertIn('provenance rosetun-helper-privileged rosetun desktop_proxy >', script)
-        self.assertEqual(('rosetun-helper-privileged', 'rosetun', 'desktop_proxy'), PROXY.attested)
+        self.assertIn('provenance rosetun-helper rosetun desktop_proxy >', script)
+        self.assertEqual(('rosetun-helper', 'rosetun', 'desktop_proxy'), PROXY.attested)
 
     def test_l5_is_exactly_what_start_sh_requires(self) -> None:
         self.assertEqual(sorted(lines_of('tools/vm/linux/guest/start.sh', 'L5_START_REQUIRED')), sorted(L5.payload))
@@ -167,7 +167,7 @@ class ProfileTableTests(unittest.TestCase):
                                  profile.limit(artifact))
 
     def test_l3_delivers_the_documented_artifacts(self) -> None:
-        self.assertEqual(('rosetun-helper-privileged', 'rosetun', 'sing-box'), L3.binaries)
+        self.assertEqual(('rosetun-helper', 'rosetun', 'sing-box'), L3.binaries)
         self.assertEqual(('rosetun-helper.service', 'rosetun-engine.rules'), tuple(a for a, _ in L3.packaged))
         self.assertEqual(l3_requests.NAMES, L3.requests)
         self.assertEqual('l3', L3.stage)
@@ -180,7 +180,7 @@ class L2BytesTests(unittest.TestCase):
     """The old literals, written out so any drift in L2 is a visible edit."""
 
     SOURCES = ('guest/launch.sh', 'guest/start.sh', 'guest/lib.sh', 'guest/run-l2.sh', 'scenarios.tsv')
-    ARTIFACTS = ('artifacts/l2_transport_fixture', 'artifacts/rosetun_helper_privileged_tests',
+    ARTIFACTS = ('artifacts/l2_transport_fixture', 'artifacts/rosetun_helper_tests',
                  'artifacts/rosetun_ipc_tests', 'artifacts/provenance.json')
     ENV = ('RUN_ID', 'STAND_ID', 'EXPECTED_BOOT_ID', 'USER_A', 'USER_B', 'BIOS_GUID',
            'SCENARIO_TIMEOUT_SECONDS', 'UNIT_TIMEOUT_SECONDS', 'JOB_TIMEOUT_SECONDS')

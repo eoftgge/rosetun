@@ -169,10 +169,10 @@ fetch "https://github.com/XTLS/Xray-core/releases/download/v$XRAY_VERSION/$xray_
 export CARGO_PROFILE_RELEASE_STRIP=symbols
 export RUSTFLAGS="--remap-path-prefix=$repo=/rosetun --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo --remap-path-prefix=$target=/target"
 # The CLI in a run of its own: one run would give it the GUI's features.
-cargo build -q --release --locked -p rosetun-gui -p rosetun-helper-privileged
+cargo build -q --release --locked -p rosetun-gui -p rosetun-helper
 cargo build -q --release --locked -p rosetun-cli
 python3 installer/linux/check-abi.py --baseline "$baseline" \
-    "$target/release/rosetun-helper-privileged" "$target/release/rosetun" "$target/release/rosetun-gui"
+    "$target/release/rosetun-helper" "$target/release/rosetun" "$target/release/rosetun-gui"
 
 work=$(mktemp -d "$out/stage.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
@@ -192,7 +192,7 @@ lib=usr/lib/rosetun
 doc=usr/share/doc/rosetun
 licenses=$doc/licenses
 
-for program in rosetun-helper-privileged rosetun-gui rosetun; do
+for program in rosetun-helper rosetun-gui rosetun; do
     place 0755 "$target/release/$program" "$lib/$program"
 done
 tar -xzf "$cache/$sing_box_archive" -C "$work" "$sing_box_name/sing-box" "$sing_box_name/LICENSE"
@@ -201,7 +201,7 @@ unzip -q -o "$cache/$xray_archive" xray -d "$work"
 place 0755 "$work/xray" "$lib/xray"
 mkdir -p "$root/usr/bin"
 ln -s ../lib/rosetun/rosetun "$root/usr/bin/rosetun"
-ln -s ../lib/rosetun/rosetun-helper-privileged "$root/usr/bin/rosetun-helper-privileged"
+ln -s ../lib/rosetun/rosetun-helper "$root/usr/bin/rosetun-helper"
 ln -s ../lib/rosetun/rosetun-gui "$root/usr/bin/rosetun-gui"
 # The GUI's "Licenses" button opens the folder beside its program.
 ln -s ../../share/doc/rosetun/licenses "$root/$lib/licenses"
@@ -261,7 +261,7 @@ sed -e "s/@SING_BOX_VERSION@/$SING_BOX_VERSION/" -e "s/@XRAY_VERSION@/$XRAY_VERS
 mkdir -p "$work/shlibs/debian"
 : >"$work/shlibs/debian/control"
 libraries=$(cd "$work/shlibs" && dpkg-shlibdeps -O \
-    -e"$root/$lib/rosetun-helper-privileged" -e"$root/$lib/rosetun-gui" -e"$root/$lib/rosetun" |
+    -e"$root/$lib/rosetun-helper" -e"$root/$lib/rosetun-gui" -e"$root/$lib/rosetun" |
     sed -n 's/^shlibs:Depends=//p')
 [ -n "$libraries" ] || die 'dpkg-shlibdeps found no libraries'
 

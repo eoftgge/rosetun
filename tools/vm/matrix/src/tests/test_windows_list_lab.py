@@ -63,7 +63,7 @@ class PlanTests(unittest.TestCase):
         for label, index in (('baseline', 0), ('session', 1)):
             for word in ('open', 'close'):
                 self.assertEqual('rosetun-lab-marker:%s.%d.%s.%s' % (RUN, index, word, label), plan['markers'][label][word])
-        self.assertEqual(['rosetun.exe', 'rosetun-helper-privileged.exe', 'sing-box.exe'], [f['name'] for f in plan['files']])
+        self.assertEqual(['rosetun.exe', 'rosetun-helper.exe', 'sing-box.exe'], [f['name'] for f in plan['files']])
         self.assertEqual({'listed': 'listed.lab.test', 'unlisted': 'unlisted.lab.test'}, plan['names'])
         self.assertRegex(plan['baseline']['dns_name'], r'^a{32}\.1{24}\.lab\.test$')
 
@@ -635,8 +635,8 @@ class RunTests(ListFlow):
             self.assertEqual(hashlib.sha256(machines.disc[row['name']]).hexdigest(), row['sha256'])
         record = json.loads((Path(result['artifact_directories']['test']) / 'windows-media.json').read_text())
         self.assertEqual(sorted(machines.disc), sorted(row['name'] for row in record['files']))
-        self.assertEqual(('rosetun-helper-privileged.exe', 'helper'), (machines.plan['files'][1]['name'],
-                                                                      machines.disc['rosetun-helper-privileged.exe'].decode()))
+        self.assertEqual(('rosetun-helper.exe', 'helper'), (machines.plan['files'][1]['name'],
+                                                                      machines.disc['rosetun-helper.exe'].decode()))
         self.assertEqual(result['execution']['media']['iso']['sha256'], record['iso']['sha256'])
         self.assertNotIn('hunter2', json.dumps(result))
 

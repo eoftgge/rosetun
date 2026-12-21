@@ -40,7 +40,7 @@ Existing stands need these settings in `[macos]`:
    `launchctl`, and `installer`.
 3. If using `--build`, install Rust (`rustup`, MSRV 1.99) and Xcode Command Line
    Tools on the macOS target so `sonoma_stand.py --build` can compile and
-   install `rosetun-helper-privileged` and `rosetun` in place.
+   install `rosetun-helper` and `rosetun` in place.
 4. For `macos-pf` / `macos-tunnel` with `--pkg` instead of `--build`, set
    `pkg_path` in `[macos]` to a built macOS `.pkg`.
 

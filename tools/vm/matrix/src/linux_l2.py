@@ -24,7 +24,7 @@ from .qga import QgaError
 from .report import assess, _unique_object, _invalid_constant
 from .resources import _identifier, _no_links, _regular_file, resource_path
 
-BINARIES = ('l2_transport_fixture', 'rosetun_helper_privileged_tests', 'rosetun_ipc_tests')
+BINARIES = ('l2_transport_fixture', 'rosetun_helper_tests', 'rosetun_ipc_tests')
 SOURCES = ('guest/launch.sh', 'guest/start.sh', 'guest/lib.sh', 'guest/run-l2.sh', 'scenarios.tsv')
 PAYLOAD = SOURCES + ('job.env',) + tuple('artifacts/' + n for n in BINARIES) + ('artifacts/provenance.json',)
 FILES = PAYLOAD + ('manifest.sha256',)
@@ -91,8 +91,8 @@ PROFILES = {
     # The set is L3_START_REQUIRED of guest/start.sh.
     'l3': Profile('l3', 'l3',
                   ('guest/launch.sh', 'guest/start.sh', 'guest/lib.sh', 'guest/run-l3.sh', 'scenarios-l3.tsv'),
-                  ('rosetun-helper-privileged', 'rosetun', 'sing-box'),
-                  ('rosetun-helper-privileged', 'rosetun'),
+                  ('rosetun-helper', 'rosetun', 'sing-box'),
+                  ('rosetun-helper', 'rosetun'),
                   (('rosetun-helper.service', 'packaging/linux/rosetun-helper.service'),
                    ('rosetun-engine.rules', 'packaging/linux/rosetun-engine.rules')),
                   l3_requests.NAMES, ENV_L3),
@@ -100,8 +100,8 @@ PROFILES = {
     # settings, the Lockdown unit, and the four requests of the proxy mode.
     'proxy': Profile('proxy', 'proxy',
                      ('guest/launch.sh', 'guest/start.sh', 'guest/lib.sh', 'guest/run-proxy.sh', 'scenarios-proxy.tsv'),
-                     ('rosetun-helper-privileged', 'rosetun', 'desktop_proxy', 'sing-box'),
-                     ('rosetun-helper-privileged', 'rosetun', 'desktop_proxy'),
+                     ('rosetun-helper', 'rosetun', 'desktop_proxy', 'sing-box'),
+                     ('rosetun-helper', 'rosetun', 'desktop_proxy'),
                      (('rosetun-helper.service', 'packaging/linux/rosetun-helper.service'),
                       ('rosetun-engine.rules', 'packaging/linux/rosetun-engine.rules'),
                       ('rosetun-lockdown.service', 'packaging/linux/rosetun-lockdown.service')),
@@ -117,8 +117,8 @@ PROFILES = {
     # the L3 requests. The job reboots the guest twice (config.PLANNED_REBOOTS).
     'l4': Profile('l4', 'l4',
                   ('guest/launch.sh', 'guest/start.sh', 'guest/lib.sh', 'guest/run-l4.sh', 'scenarios-l4.tsv'),
-                  ('rosetun-helper-privileged', 'rosetun', 'sing-box'),
-                  ('rosetun-helper-privileged', 'rosetun'),
+                  ('rosetun-helper', 'rosetun', 'sing-box'),
+                  ('rosetun-helper', 'rosetun'),
                   (('rosetun-helper.service', 'packaging/linux/rosetun-helper.service'),
                    ('rosetun-engine.rules', 'packaging/linux/rosetun-engine.rules'),
                    ('rosetun-lockdown.service', 'packaging/linux/rosetun-lockdown.service')),

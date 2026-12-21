@@ -28,7 +28,7 @@ $logs = Join-Path $Root 'logs'
 $work = Join-Path $Root 'lockdown-work'
 $helperLogPath = Join-Path $logs 'helper.log'
 $cliPath = Join-Path $bin 'rosetun.exe'
-$helperPath = Join-Path $bin 'rosetun-helper-privileged.exe'
+$helperPath = Join-Path $bin 'rosetun-helper.exe'
 $singBoxPath = Join-Path $bin 'sing-box.exe'
 $curlPath = Join-Path $env:SystemRoot 'System32\curl.exe'
 
@@ -469,7 +469,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $bootKey = 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management\PrefetchParameters'
 $bootId = 'win-' + [string][int64](Get-ItemProperty -Path $bootKey -Name BootId).BootId
-$helperAtStart = [bool](Get-Process -Name 'rosetun-helper-privileged' -ErrorAction SilentlyContinue)
+$helperAtStart = [bool](Get-Process -Name 'rosetun-helper' -ErrorAction SilentlyContinue)
 $curlPath = Join-Path $env:SystemRoot 'System32\curl.exe'
 $deadline = [DateTime]::UtcNow.AddSeconds(120)
 $routed = 0
@@ -487,7 +487,7 @@ while ([DateTime]::UtcNow -lt $deadline -and $routed -lt 3) {
     }
     if ($routed -lt 3) { Start-Sleep -Seconds 2 }
 }
-$helperAtEnd = [bool](Get-Process -Name 'rosetun-helper-privileged' -ErrorAction SilentlyContinue)
+$helperAtEnd = [bool](Get-Process -Name 'rosetun-helper' -ErrorAction SilentlyContinue)
 $record = [ordered]@{
     boot_id          = $bootId
     helper_at_start  = $helperAtStart
@@ -1179,7 +1179,7 @@ finally {
                 $script:baselineOpen = $false
             }
 
-            $parts['helper'] = if (-not (Get-Process -Name 'rosetun-helper-privileged' -ErrorAction SilentlyContinue)) { 'PASS' } else { 'ERROR' }
+            $parts['helper'] = if (-not (Get-Process -Name 'rosetun-helper' -ErrorAction SilentlyContinue)) { 'PASS' } else { 'ERROR' }
 
             foreach ($t in @($taskName, $resumeTaskName, $bootCheckTaskName)) {
                 Unregister-ScheduledTask -TaskName $t -Confirm:$false -ErrorAction SilentlyContinue

@@ -111,7 +111,7 @@ fetch "https://github.com/XTLS/Xray-core/releases/download/v$XRAY_VERSION/Xray-l
 export CARGO_PROFILE_RELEASE_STRIP=symbols
 export RUSTFLAGS="--remap-path-prefix=$repo=/rosetun --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo --remap-path-prefix=$target=/target"
 # Build CLI in its own run so it does not inherit GUI-only features.
-cargo build --release --locked -p rosetun-gui -p rosetun-helper-privileged
+cargo build --release --locked -p rosetun-gui -p rosetun-helper
 cargo build --release --locked -p rosetun-cli
 
 work=$(mktemp -d "$out/build.XXXXXXXX")
@@ -126,7 +126,7 @@ place() {
 lib=usr/lib/rosetun
 licenses=usr/share/licenses/rosetun
 
-for program in rosetun-helper-privileged rosetun-gui rosetun; do
+for program in rosetun-helper rosetun-gui rosetun; do
     place 0755 "$target/release/$program" "$lib/$program"
 done
 tar -xzf "$cache/$sing_box_archive" -C "$work" "$sing_box_name/sing-box" "$sing_box_name/LICENSE"
@@ -136,7 +136,7 @@ place 0755 "$work/xray" "$lib/xray"
 
 mkdir -p "$stage/usr/bin"
 ln -s ../lib/rosetun/rosetun "$stage/usr/bin/rosetun"
-ln -s ../lib/rosetun/rosetun-helper-privileged "$stage/usr/bin/rosetun-helper-privileged"
+ln -s ../lib/rosetun/rosetun-helper "$stage/usr/bin/rosetun-helper"
 ln -s ../lib/rosetun/rosetun-gui "$stage/usr/bin/rosetun-gui"
 ln -s ../../share/licenses/rosetun "$stage/$lib/licenses"
 

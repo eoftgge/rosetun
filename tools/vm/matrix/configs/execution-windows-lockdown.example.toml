@@ -47,7 +47,7 @@ xorriso = "/usr/bin/xorriso"
 # The Windows build of the checkout and its hashes, which the disc carries and the guest checks again.
 rosetun = "/mnt/e/rosetun-target-win/release/rosetun.exe"
 rosetun_sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
-helper = "/mnt/e/rosetun-target-win/release/rosetun-helper-privileged.exe"
+helper = "/mnt/e/rosetun-target-win/release/rosetun-helper.exe"
 helper_sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
 # The sing-box of the Windows matrices, 1.14.3; the hash is fixed by the matrix.
 sing_box = "/mnt/d/Repositories/rosetun/tools/sing-box.exe"

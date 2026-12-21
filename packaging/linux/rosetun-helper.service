@@ -20,7 +20,7 @@ StartLimitIntervalSec=0
 # speak for the service.
 Type=notify
 NotifyAccess=main
-ExecStart=/usr/lib/rosetun/rosetun-helper-privileged --service
+ExecStart=/usr/lib/rosetun/rosetun-helper --service
 
 # /run/rosetun holds the client socket (group rosetun, mode 0660) and the
 # helper's private engine configuration. systemd removes the folder on every

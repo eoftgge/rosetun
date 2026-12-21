@@ -362,7 +362,7 @@ scenario_preflight() {
             fail_reason="a rosetun systemd unit is present; restore the clean checkpoint"
             return 1
         fi
-        pgrep -x rosetun-helper-privileged >/dev/null 2>&1 && { fail_reason="a helper process runs"; return 1; }
+        pgrep -x rosetun-helper >/dev/null 2>&1 && { fail_reason="a helper process runs"; return 1; }
         for path in "$PREFIX" "$UNIT_FILE" /run/rosetun /var/lib/rosetun; do
             [ ! -e "$path" ] || { fail_reason="$path exists; the stand installs only on a clean guest"; return 1; }
         done
@@ -423,7 +423,7 @@ scenario_install() {
         : >"$STATE/installed"
         l2_install_engine_account "$STATE" "$ART" || { fail_reason="could not make the engines' account"; return 1; }
         install -d -m 0755 -o root -g root "$PREFIX" &&
-            install -m 0755 -o root -g root "$ART/rosetun-helper-privileged" "$ART/rosetun" "$ART/sing-box" "$PREFIX/" &&
+            install -m 0755 -o root -g root "$ART/rosetun-helper" "$ART/rosetun" "$ART/sing-box" "$PREFIX/" &&
             install -m 0644 -o root -g root "$ART/rosetun-helper.service" "$UNIT_FILE" ||
             { fail_reason="installing the files failed"; return 1; }
         systemctl daemon-reload && timeout "$UNIT_TIMEOUT_SECONDS" systemctl start rosetun-helper.service ||

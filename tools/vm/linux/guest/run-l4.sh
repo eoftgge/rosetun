@@ -16,7 +16,7 @@
 # private network): the job never needs SSH, the host only polls and keeps polling
 # while it cannot connect. Every phase that turns Lockdown on without the local
 # network turns the local network back on before its next step, and the cleanup
-# removes Lockdown (`rosetun-helper-privileged --reset-firewall`) before the report
+# removes Lockdown (`rosetun-helper --reset-firewall`) before the report
 # is closed, so the host can always read it in the end. If the guest stays out of
 # reach, the host's wait runs out and its checkpoint restore removes everything.
 
@@ -50,7 +50,7 @@ EARLY_UNIT=rosetun-l2-early.service
 RESUME_UNIT=rosetun-l2-resume.service
 STAND_UNIT_DIR=/etc/systemd/system
 CLI=$PREFIX/rosetun
-HELPER=$PREFIX/rosetun-helper-privileged
+HELPER=$PREFIX/rosetun-helper
 NFT=/usr/sbin/nft
 RECORD=/var/lib/rosetun/lockdown
 # The peer: a namespace on a veth pair with link-local addresses. "Local network"
@@ -451,7 +451,7 @@ scenario_preflight() {
             fail_reason="a rosetun systemd unit is present; restore the clean checkpoint"
             return 1
         fi
-        pgrep -x rosetun-helper-privileged >/dev/null 2>&1 && { fail_reason="a helper process runs"; return 1; }
+        pgrep -x rosetun-helper >/dev/null 2>&1 && { fail_reason="a helper process runs"; return 1; }
         for path in "$PREFIX" "$UNIT_FILE" "$LOCKDOWN_UNIT_FILE" "$POLICY_FILE" "$STAND_UNIT_DIR/$EARLY_UNIT" \
             "$STAND_UNIT_DIR/$RESUME_UNIT" /run/rosetun /var/lib/rosetun; do
             [ ! -e "$path" ] || { fail_reason="$path exists; the stand installs only on a clean guest"; return 1; }
@@ -551,7 +551,7 @@ scenario_install() {
         : >"$STATE/installed"
         l2_install_engine_account "$STATE" "$ART" || { fail_reason="could not make the engines' account"; return 1; }
         install -d -m 0755 -o root -g root "$PREFIX" &&
-            install -m 0755 -o root -g root "$ART/rosetun-helper-privileged" "$ART/rosetun" "$ART/sing-box" "$PREFIX/" &&
+            install -m 0755 -o root -g root "$ART/rosetun-helper" "$ART/rosetun" "$ART/sing-box" "$PREFIX/" &&
             install -m 0755 -o root -g root "$ART/rosetun" "$PREFIX/rosetun-gui" &&
             install -m 0644 -o root -g root "$ART/rosetun-helper.service" "$UNIT_FILE" &&
             install -m 0644 -o root -g root "$ART/rosetun-lockdown.service" "$LOCKDOWN_UNIT_FILE" ||

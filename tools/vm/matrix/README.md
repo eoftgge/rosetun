@@ -99,7 +99,7 @@ The controller and its tests live in [src/](src/). Example configurations live i
 | `windows-lockdown` | 62 / 18–24 / 77 | `execution.windows.v5` / [execution-windows-lockdown.example.toml](configs/execution-windows-lockdown.example.toml) | `lab-v5m` | Lockdown `core`, `reboot`, `full` (8 boots: 1 reboot + 6 `power_cycle` cuts, Stage 10c) |
 | `windows-proxy` | 46 | `execution.windows.v6` / [execution-windows-proxy.example.toml](configs/execution-windows-proxy.example.toml) | `lab-v5n` | System proxy, WinINet desktop settings, LAN sharing, Lockdown (Stage 10d) |
 | `windows-lan` | 72 | `execution.windows.v7` / [execution-windows-lan.example.toml](configs/execution-windows-lan.example.toml) | `lab-v5n` | Local network, mDNS/SSDP/broadcast, 600 s session, live IP change (Stage 10d) |
-| `windows-upgrade` | 45 | `execution.windows.v8` / [execution-windows-upgrade.example.toml](configs/execution-windows-upgrade.example.toml) | `lab-v5n` | Inno Setup silent upgrade under Lockdown, KS hold, no-KS, interrupted setup (Stage 10e) |
+| `windows-upgrade` | 46 | `execution.windows.v8` / [execution-windows-upgrade.example.toml](configs/execution-windows-upgrade.example.toml) | `lab-v5n` | Inno Setup silent upgrade under Lockdown, KS hold, no-KS, interrupted setup (Stage 10e) |
 | `windows-protocols` | 17 | `execution.windows.v9` / [execution-windows-protocols.example.toml](configs/execution-windows-protocols.example.toml) | `lab-v5o` | Hysteria2, TUIC outage, AnyTLS, Xray REALITY/XHTTP, 2nd node, DHCP renew (Stage 10f) |
 | `windows-twohop` | 40 | `execution.windows.v10` / [execution-windows-twohop.example.toml](configs/execution-windows-twohop.example.toml) | `lab-v5o` | 20 two-hop proxy chain scenarios x 2 modes (`tun` + `system-proxy`, Stage 10f) |
 

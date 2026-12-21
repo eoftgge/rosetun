@@ -35,7 +35,9 @@ use crate::host::data_dir;
 const TRUSTED_INSTALLER_SID: &str =
     "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464";
 const PROFILE_LIST_KEY: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList";
-const HELPER_EXE: &str = "rosetun-helper-privileged.exe";
+const HELPER_EXE: &str = "rosetun-helper.exe";
+/// The helper's name up to 0.10; an upgrade finds such an install by it.
+const PREVIOUS_HELPER_EXE: &str = "rosetun-helper-privileged.exe";
 
 const GENERIC_ALL: u32 = 0x1000_0000;
 const GENERIC_WRITE: u32 = 0x4000_0000;
@@ -625,6 +627,15 @@ fn collect_children(facts: &mut Facts, installer: &LocalAllocation) -> Result<()
     Ok(())
 }
 
+fn holds_install(dir: &Path) -> Result<bool, Failure> {
+    for name in [HELPER_EXE, PREVIOUS_HELPER_EXE] {
+        if attributes(&dir.join(name))?.is_some() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 fn collect(path: &Path, include_contents: bool, check_children: bool) -> Result<Facts, Failure> {
     let path = normalize_path(path)?;
     let root = PathBuf::from(&path.to_str().expect("normalized path")[..3]);
@@ -732,7 +743,7 @@ fn collect(path: &Path, include_contents: bool, check_children: bool) -> Result<
                 .is_none()
             {
                 Target::Empty
-            } else if attributes(&current.join(HELPER_EXE))?.is_some() {
+            } else if holds_install(&current)? {
                 Target::ExistingInstall
             } else {
                 Target::Occupied
@@ -1002,6 +1013,22 @@ mod tests {
         fails(case.clone(), Reason::Permissions);
         case.components[1].aces.clear();
         assert!(decide(&case).is_ok());
+    }
+
+    #[test]
+    fn an_install_is_found_by_the_current_and_the_previous_helper_name() {
+        let dir =
+            std::env::temp_dir().join(format!("rosetun-install-names-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("rosetun.exe"), []).unwrap();
+        assert!(matches!(holds_install(&dir), Ok(false)));
+        for name in ["rosetun-helper.exe", "rosetun-helper-privileged.exe"] {
+            let helper = dir.join(name);
+            std::fs::write(&helper, []).unwrap();
+            assert!(matches!(holds_install(&dir), Ok(true)), "{name}");
+            std::fs::remove_file(helper).unwrap();
+        }
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

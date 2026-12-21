@@ -34,7 +34,7 @@ all | pre-reboot | post-reboot) ;;
     ;;
 esac
 
-HELPER='/usr/local/libexec/rosetun/rosetun-helper-privileged'
+HELPER='/usr/local/libexec/rosetun/rosetun-helper'
 CLI='/usr/local/bin/rosetun'
 HELPER_PLIST='/Library/LaunchDaemons/io.github.eoftgge.rosetun.helper.plist'
 LOCKDOWN_PLIST='/Library/LaunchDaemons/io.github.eoftgge.rosetun.lockdown.plist'

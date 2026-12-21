@@ -7,7 +7,7 @@
 
 set -eu
 
-HELPER=/usr/lib/rosetun/rosetun-helper-privileged
+HELPER=/usr/lib/rosetun/rosetun-helper
 RECORD=/var/lib/rosetun/lockdown
 MARKER=/run/rosetun/upgrading
 SERVICE=rosetun-helper.service

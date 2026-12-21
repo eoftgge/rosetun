@@ -94,7 +94,7 @@ timeout 5s getent ahosts example.org
 
 В строке **DNS Servers** должен появиться сервер туннеля. Если он есть, а запрос не проходит, проверьте, что система использует `systemd-resolved`: `/etc/resolv.conf` должен быть ссылкой на `/run/systemd/resolve/stub-resolv.conf`. [Справка systemd-resolved](https://man.archlinux.org/man/systemd-resolved.service.8.en)
 
-**Обновление:** обновите пакет и выполните `sudo rosetun-helper-privileged --restart-for-upgrade`. Обычный `systemctl restart` при включённом kill switch открывает сеть, а эта команда держит её закрытой до подключения или `rosetun open-network`. Службы включаете вы, пакет их не включает.
+**Обновление:** обновите пакет и выполните `sudo rosetun-helper --restart-for-upgrade`. Обычный `systemctl restart` при включённом kill switch открывает сеть, а эта команда держит её закрытой до подключения или `rosetun open-network`. Службы включаете вы, пакет их не включает.
 
 **Удаление:** `sudo pacman -R rosetun-bin`. Хук снимает Lockdown до удаления файлов и прерывает удаление, если не вышло. Аварийный выход: `sudo rosetun reset-firewall`. Настройки и группа остаются.
 

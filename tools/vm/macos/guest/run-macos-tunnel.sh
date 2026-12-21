@@ -43,7 +43,7 @@ if [ -z "$PROXY_PORT" ]; then
     exit 2
 fi
 
-HELPER='/usr/local/libexec/rosetun/rosetun-helper-privileged'
+HELPER='/usr/local/libexec/rosetun/rosetun-helper'
 CLI='/usr/local/bin/rosetun'
 UNINSTALL='/usr/local/libexec/rosetun/uninstall.sh'
 ANCHOR='io.github.eoftgge.rosetun'

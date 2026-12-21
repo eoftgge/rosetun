@@ -355,7 +355,7 @@ mod tests {
     fn writes_version_resource_with_aligned_blocks_and_strings() {
         for (description, filename, ico) in [
             ("Rosetun", "rosetun-gui.exe", Some(two_image_icon())),
-            ("Rosetun Service", "rosetun-helper-privileged.exe", None),
+            ("Rosetun Service", "rosetun-helper.exe", None),
             ("Rosetun CLI", "rosetun.exe", None),
         ] {
             let res =

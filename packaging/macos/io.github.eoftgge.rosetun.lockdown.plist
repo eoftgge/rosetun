@@ -15,7 +15,7 @@
 	<string>io.github.eoftgge.rosetun.lockdown</string>
 	<key>ProgramArguments</key>
 	<array>
-		<string>/usr/local/libexec/rosetun/rosetun-helper-privileged</string>
+		<string>/usr/local/libexec/rosetun/rosetun-helper</string>
 		<string>--restore-lockdown</string>
 	</array>
 	<key>RunAtLoad</key>

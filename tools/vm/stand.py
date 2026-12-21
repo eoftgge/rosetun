@@ -246,7 +246,7 @@ def render_config(
 
     win_bin = Path(stand['win_bin'])
     rosetun = win_bin / 'rosetun.exe'
-    helper = win_bin / 'rosetun-helper-privileged.exe'
+    helper = win_bin / 'rosetun-helper.exe'
     sing_box = Path(stand['sing_box_win'])
     rosetun_sha = sha256_file(rosetun)
     helper_sha = sha256_file(helper)
@@ -491,7 +491,7 @@ def _sync_linux_stage(suite: str, stand: dict[str, Any], repo_root: Path, releas
     stage = suite.removeprefix('linux-')
     profile = profile_of(stage)
 
-    for name in ('rosetun', 'rosetun-helper-privileged'):
+    for name in ('rosetun', 'rosetun-helper'):
         if name in profile.binaries:
             shutil.copy2(release_dir / name, artifacts_dir / name)
     if 'desktop_proxy' in profile.binaries:
@@ -551,7 +551,7 @@ def build_and_stage(suite: str, stand: dict[str, Any], repo_root: Path) -> None:
     if suite in LINUX_LAB_SUITES:
         print('stand.py: building Linux release binaries...', file=sys.stderr, flush=True)
         subprocess.run(
-            ['cargo', 'build', '--release', '-p', 'rosetun-helper-privileged', '-p', 'rosetun-cli'],
+            ['cargo', 'build', '--release', '-p', 'rosetun-helper', '-p', 'rosetun-cli'],
             cwd=repo_root,
             check=True,
         )
@@ -572,7 +572,7 @@ def build_and_stage(suite: str, stand: dict[str, Any], repo_root: Path) -> None:
     print('stand.py: building Windows release binaries via cargo.exe...', file=sys.stderr, flush=True)
     build = subprocess.run(
         [cargo_win, 'build', '--release', '--target-dir', 'target', '--message-format=json-render-diagnostics',
-         '-p', 'rosetun-helper-privileged', '-p', 'rosetun-cli'],
+         '-p', 'rosetun-helper', '-p', 'rosetun-cli'],
         cwd=repo_root,
         check=True,
         stdout=subprocess.PIPE,
@@ -586,7 +586,7 @@ def build_and_stage(suite: str, stand: dict[str, Any], repo_root: Path) -> None:
         and item['target']['kind'] == ['bin']
         and item['executable'].replace('\\', '/').endswith('/target/release/' + item['target']['name'] + '.exe')
     }
-    binaries = ('rosetun.exe', 'rosetun-helper-privileged.exe')
+    binaries = ('rosetun.exe', 'rosetun-helper.exe')
     for name in binaries:
         if name not in produced or not (release_dir / name).is_file():
             raise SystemExit(f'stand.py: Windows build did not produce {name}')

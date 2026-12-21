@@ -11,7 +11,9 @@ PLIST="/Library/LaunchDaemons/$LABEL.plist"
 LOCKDOWN_LABEL='io.github.eoftgge.rosetun.lockdown'
 LOCKDOWN_PLIST="/Library/LaunchDaemons/$LOCKDOWN_LABEL.plist"
 PKG_ID='io.github.eoftgge.rosetun'
-HELPER='/usr/local/libexec/rosetun/rosetun-helper-privileged'
+HELPER='/usr/local/libexec/rosetun/rosetun-helper'
+# Also matches rosetun-helper-privileged, the helper's name up to 0.10.
+HELPER_PROCESS="^$HELPER"
 
 purge=false
 while [ $# -gt 0 ]; do
@@ -66,15 +68,15 @@ if ! stop_daemon "$LABEL" "$PLIST"; then
     exit 1
 fi
 
-if /usr/bin/pgrep -x rosetun-helper-privileged >/dev/null 2>&1; then
+if /usr/bin/pgrep -f "$HELPER_PROCESS" >/dev/null 2>&1; then
     for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
-        if ! /usr/bin/pgrep -x rosetun-helper-privileged >/dev/null 2>&1; then
+        if ! /usr/bin/pgrep -f "$HELPER_PROCESS" >/dev/null 2>&1; then
             break
         fi
         /bin/sleep 0.5
     done
 fi
-if /usr/bin/pgrep -x rosetun-helper-privileged >/dev/null 2>&1; then
+if /usr/bin/pgrep -f "$HELPER_PROCESS" >/dev/null 2>&1; then
     printf 'Rosetun: the helper is still running; no files were removed.\n' >&2
     exit 1
 fi

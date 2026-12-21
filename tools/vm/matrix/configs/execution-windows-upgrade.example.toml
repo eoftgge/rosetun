@@ -36,7 +36,7 @@ new_setup_sha256 = "757aff6184e6ae869e81e39260ba300d6dc7168b1667693316ecc318a7de
 # The checkout build stays available for recovery if the interrupted installer leaves incomplete files.
 rosetun = "/srv/rosetun-artifacts/rosetun.exe"
 rosetun_sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
-helper = "/srv/rosetun-artifacts/rosetun-helper-privileged.exe"
+helper = "/srv/rosetun-artifacts/rosetun-helper.exe"
 helper_sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
 sing_box = "/srv/rosetun-artifacts/sing-box.exe"
 sing_box_sha256 = "5c19bb3f8c12d4e85b3d47fe63123a7624b314b58dd7a8e32f51004f1c4d2faf"

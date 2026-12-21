@@ -13,9 +13,9 @@ use crate::session::Helper;
 use rosetun_ipc::SERVICE_NAME;
 use windows_sys::Win32::Foundation::{
     ERROR_ACCESS_DENIED, ERROR_CALL_NOT_IMPLEMENTED, ERROR_FAILED_SERVICE_CONTROLLER_CONNECT,
-    ERROR_SERVICE_ALREADY_RUNNING, ERROR_SERVICE_CANNOT_ACCEPT_CTRL, ERROR_SERVICE_DOES_NOT_EXIST,
-    ERROR_SERVICE_EXISTS, ERROR_SERVICE_NOT_ACTIVE, ERROR_SERVICE_SPECIFIC_ERROR, LocalFree,
-    NO_ERROR,
+    ERROR_INSUFFICIENT_BUFFER, ERROR_SERVICE_ALREADY_RUNNING, ERROR_SERVICE_CANNOT_ACCEPT_CTRL,
+    ERROR_SERVICE_DOES_NOT_EXIST, ERROR_SERVICE_EXISTS, ERROR_SERVICE_NOT_ACTIVE,
+    ERROR_SERVICE_SPECIFIC_ERROR, LocalFree, NO_ERROR,
 };
 use windows_sys::Win32::Security::Authorization::{
     ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
@@ -23,17 +23,18 @@ use windows_sys::Win32::Security::Authorization::{
 use windows_sys::Win32::Security::{DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR};
 use windows_sys::Win32::System::Services::{
     ChangeServiceConfig2W, ChangeServiceConfigW, CloseServiceHandle, ControlService,
-    CreateServiceW, DeleteService, OpenSCManagerW, OpenServiceW, QueryServiceStatus,
-    RegisterServiceCtrlHandlerExW, SC_ACTION, SC_ACTION_RESTART, SC_HANDLE, SC_MANAGER_CONNECT,
-    SC_MANAGER_CREATE_SERVICE, SERVICE_ACCEPT_POWEREVENT, SERVICE_ACCEPT_PRESHUTDOWN,
-    SERVICE_ACCEPT_STOP, SERVICE_AUTO_START, SERVICE_CHANGE_CONFIG, SERVICE_CONFIG_DESCRIPTION,
-    SERVICE_CONFIG_FAILURE_ACTIONS, SERVICE_CONFIG_FAILURE_ACTIONS_FLAG,
-    SERVICE_CONFIG_PRESHUTDOWN_INFO, SERVICE_CONTROL_INTERROGATE, SERVICE_CONTROL_POWEREVENT,
-    SERVICE_CONTROL_PRESHUTDOWN, SERVICE_CONTROL_STOP, SERVICE_DESCRIPTIONW, SERVICE_ERROR_NORMAL,
-    SERVICE_FAILURE_ACTIONS_FLAG, SERVICE_FAILURE_ACTIONSW, SERVICE_PRESHUTDOWN_INFO,
-    SERVICE_QUERY_STATUS, SERVICE_RUNNING, SERVICE_START, SERVICE_START_PENDING, SERVICE_STATUS,
-    SERVICE_STATUS_HANDLE, SERVICE_STOP, SERVICE_STOP_PENDING, SERVICE_STOPPED,
-    SERVICE_TABLE_ENTRYW, SERVICE_WIN32_OWN_PROCESS, SetServiceObjectSecurity, SetServiceStatus,
+    CreateServiceW, DeleteService, OpenSCManagerW, OpenServiceW, QUERY_SERVICE_CONFIGW,
+    QueryServiceConfigW, QueryServiceStatus, RegisterServiceCtrlHandlerExW, SC_ACTION,
+    SC_ACTION_RESTART, SC_HANDLE, SC_MANAGER_CONNECT, SC_MANAGER_CREATE_SERVICE,
+    SERVICE_ACCEPT_POWEREVENT, SERVICE_ACCEPT_PRESHUTDOWN, SERVICE_ACCEPT_STOP, SERVICE_AUTO_START,
+    SERVICE_CHANGE_CONFIG, SERVICE_CONFIG_DESCRIPTION, SERVICE_CONFIG_FAILURE_ACTIONS,
+    SERVICE_CONFIG_FAILURE_ACTIONS_FLAG, SERVICE_CONFIG_PRESHUTDOWN_INFO,
+    SERVICE_CONTROL_INTERROGATE, SERVICE_CONTROL_POWEREVENT, SERVICE_CONTROL_PRESHUTDOWN,
+    SERVICE_CONTROL_STOP, SERVICE_DESCRIPTIONW, SERVICE_ERROR_NORMAL, SERVICE_FAILURE_ACTIONS_FLAG,
+    SERVICE_FAILURE_ACTIONSW, SERVICE_PRESHUTDOWN_INFO, SERVICE_QUERY_CONFIG, SERVICE_QUERY_STATUS,
+    SERVICE_RUNNING, SERVICE_START, SERVICE_START_PENDING, SERVICE_STATUS, SERVICE_STATUS_HANDLE,
+    SERVICE_STOP, SERVICE_STOP_PENDING, SERVICE_STOPPED, SERVICE_TABLE_ENTRYW,
+    SERVICE_WIN32_OWN_PROCESS, SetServiceObjectSecurity, SetServiceStatus,
     StartServiceCtrlDispatcherW, StartServiceW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{PBT_APMRESUMEAUTOMATIC, PBT_APMRESUMESUSPEND};
@@ -346,6 +347,37 @@ fn service_config(service: &ScHandle) -> io::Result<()> {
     Ok(())
 }
 
+/// The command line the SCM starts the service with.
+fn stored_command_line(service: &ScHandle) -> io::Result<String> {
+    let mut needed = 0;
+    // SAFETY: A null buffer of size zero only asks for the size it takes.
+    if unsafe { QueryServiceConfigW(service.0, ptr::null_mut(), 0, &mut needed) } == 0 {
+        let error = io::Error::last_os_error();
+        if error.raw_os_error() != Some(ERROR_INSUFFICIENT_BUFFER as i32) {
+            return Err(error);
+        }
+    }
+    // u64 elements align the structure at the start of the buffer.
+    let mut buffer = vec![0_u64; (needed as usize).div_ceil(size_of::<u64>())];
+    let config = buffer.as_mut_ptr().cast::<QUERY_SERVICE_CONFIGW>();
+    // SAFETY: The aligned buffer holds at least `needed` writable bytes.
+    if unsafe { QueryServiceConfigW(service.0, config, needed, &mut needed) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: The call filled the structure; its path is a NUL-terminated
+    // string inside `buffer`, which outlives both reads.
+    unsafe {
+        let path = (*config).lpBinaryPathName;
+        if path.is_null() {
+            return Ok(String::new());
+        }
+        let length = (0..).take_while(|&index| *path.add(index) != 0).count();
+        Ok(String::from_utf16_lossy(std::slice::from_raw_parts(
+            path, length,
+        )))
+    }
+}
+
 pub(crate) fn install() -> io::Result<()> {
     // SAFETY: Null names select the local SCM and active database.
     let manager = unsafe {
@@ -361,9 +393,15 @@ pub(crate) fn install() -> io::Result<()> {
     let manager = ScHandle(manager);
     let name = wide(SERVICE_NAME);
     let exe = std::env::current_exe()?;
-    let binary = wide(&command_line(&exe));
+    let command = command_line(&exe);
+    let binary = wide(&command);
     let dependencies = wide("BFE\0");
-    let access = SERVICE_CHANGE_CONFIG | SERVICE_START | SERVICE_QUERY_STATUS | WRITE_DAC;
+    let access = SERVICE_CHANGE_CONFIG
+        | SERVICE_QUERY_CONFIG
+        | SERVICE_START
+        | SERVICE_STOP
+        | SERVICE_QUERY_STATUS
+        | WRITE_DAC;
 
     // SAFETY: All strings and the SCM handle remain live throughout this call.
     let service = unsafe {
@@ -394,6 +432,7 @@ pub(crate) fn install() -> io::Result<()> {
             return Err(io::Error::last_os_error());
         }
         let existing = ScHandle(existing);
+        let moved = !stored_command_line(&existing)?.eq_ignore_ascii_case(&command);
         // SAFETY: The handle and all configuration strings remain live for the call.
         if unsafe {
             ChangeServiceConfigW(
@@ -412,6 +451,11 @@ pub(crate) fn install() -> io::Result<()> {
         } == 0
         {
             return Err(io::Error::last_os_error());
+        }
+        // A service still running from another file would count as started
+        // below, and the old version would go on.
+        if moved {
+            stop_and_wait(&existing)?;
         }
         existing
     } else {
@@ -674,12 +718,27 @@ mod tests {
     }
 
     #[test]
+    fn the_stored_command_line_of_a_service_is_read() {
+        // SAFETY: Null names select the local SCM and active database.
+        let manager = unsafe { OpenSCManagerW(ptr::null(), ptr::null(), SC_MANAGER_CONNECT) };
+        assert!(!manager.is_null());
+        let manager = ScHandle(manager);
+        let name = wide("EventLog");
+        // SAFETY: The SCM handle and NUL-terminated name are live during the call.
+        let service = unsafe { OpenServiceW(manager.0, name.as_ptr(), SERVICE_QUERY_CONFIG) };
+        assert!(!service.is_null());
+        let command = stored_command_line(&ScHandle(service)).unwrap();
+        assert!(
+            command.to_ascii_lowercase().contains(r"\svchost.exe"),
+            "{command}"
+        );
+    }
+
+    #[test]
     fn service_binary_path_is_quoted() {
         assert_eq!(
-            command_line(Path::new(
-                r"C:\Program Files\Rosetun\rosetun-helper-privileged.exe"
-            )),
-            r#""C:\Program Files\Rosetun\rosetun-helper-privileged.exe" --service"#,
+            command_line(Path::new(r"C:\Program Files\Rosetun\rosetun-helper.exe")),
+            r#""C:\Program Files\Rosetun\rosetun-helper.exe" --service"#,
         );
     }
 }

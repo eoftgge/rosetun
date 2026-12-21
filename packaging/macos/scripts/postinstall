@@ -15,7 +15,7 @@ RUN_DIR='/private/var/run/rosetun'
 
 /usr/sbin/chown -R root:wheel "$LIBEXEC"
 /bin/chmod 0755 "$LIBEXEC"
-for bin in rosetun-helper-privileged sing-box xray uninstall.sh; do
+for bin in rosetun-helper sing-box xray uninstall.sh; do
     if [ -f "$LIBEXEC/$bin" ]; then
         /bin/chmod 0755 "$LIBEXEC/$bin"
     fi
@@ -52,3 +52,6 @@ done
 /bin/launchctl enable "system/$LABEL" >/dev/null 2>&1 || true
 /bin/launchctl bootstrap system "$PLIST"
 /bin/launchctl kickstart -k "system/$LABEL" >/dev/null 2>&1 || true
+
+# The helper's name up to 0.10; both daemons run the new file now.
+/bin/rm -f -- "$LIBEXEC/rosetun-helper-privileged"

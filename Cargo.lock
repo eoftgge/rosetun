@@ -3191,7 +3191,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "rosetun-helper-privileged"
+name = "rosetun-helper"
 version = "0.10.0"
 dependencies = [
  "base64",

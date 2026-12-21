@@ -116,7 +116,7 @@ jobs:
       - name: Check workspace
         run: cargo check --workspace --all-targets --locked --target aarch64-apple-darwin
       - name: Build binaries
-        run: cargo build --locked --target aarch64-apple-darwin -p rosetun-cli -p rosetun-gui -p rosetun-helper-privileged
+        run: cargo build --locked --target aarch64-apple-darwin -p rosetun-cli -p rosetun-gui -p rosetun-helper
       - name: Run macOS tests
         run: cargo test --workspace --locked --target aarch64-apple-darwin
 

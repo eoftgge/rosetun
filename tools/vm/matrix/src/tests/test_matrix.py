@@ -452,7 +452,7 @@ class StandCliTests(unittest.TestCase):
             root = Path(temporary)
             for directory in ('win-bin', 'qual-images'):
                 (root / directory).mkdir()
-            for name in ('rosetun.exe', 'rosetun-helper-privileged.exe', 'desktop_proxy.exe', 'xray.exe'):
+            for name in ('rosetun.exe', 'rosetun-helper.exe', 'desktop_proxy.exe', 'xray.exe'):
                 (root / 'win-bin' / name).write_bytes(b'test artifact')
             (root / 'win-bin' / 'rosetun-old-setup.exe').write_bytes(b'old setup')
             (root / 'win-bin' / 'rosetun-new-setup.exe').write_bytes(b'new setup')

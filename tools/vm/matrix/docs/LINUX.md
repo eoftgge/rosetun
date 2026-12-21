@@ -91,7 +91,7 @@ tested without a network.
     HTTPS request, and exits 0 only when the observer flags `DETECTED` and `DISAGREE`) and
     `--diagnostic` (enables engine destination naming for debugging; never qualifies, exits >= 2).
 - **`linux-proxy` (System proxy, sharing, Lockdown):**
-  - Requires `rosetun-helper-privileged`, `rosetun`, `desktop_proxy`, and `sing-box` plus the
+  - Requires `rosetun-helper`, `rosetun`, `desktop_proxy`, and `sing-box` plus the
     three `packaging/linux/` unit files.
   - Because proxy LAN sharing requires a private IPv4 address, `run-proxy.sh` temporarily adds the
     owner-approved lab exception **`192.168.77.2/24`** when `LAB_MARKER_ADDRESS` is set and removes

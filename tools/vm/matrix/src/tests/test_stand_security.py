@@ -53,7 +53,7 @@ class StandSecurityTests(unittest.TestCase):
         output = self.root / 'bin'
         config = {'win_bin': str(output)}
         records = []
-        for name in ('rosetun', 'rosetun-helper-privileged'):
+        for name in ('rosetun', 'rosetun-helper'):
             path = release / (name + '.exe')
             path.touch()
             records.append(json.dumps(dict(reason='compiler-artifact', executable=str(path),

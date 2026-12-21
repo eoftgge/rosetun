@@ -16,7 +16,7 @@ fn main() {
         None,
         env!("CARGO_PKG_VERSION"),
         "Rosetun Service",
-        "rosetun-helper-privileged.exe",
+        "rosetun-helper.exe",
     )
     .unwrap_or_else(|error| panic!("invalid executable resource: {error}"));
     let path = std::path::Path::new(&std::env::var_os("OUT_DIR").expect("OUT_DIR is set by Cargo"))

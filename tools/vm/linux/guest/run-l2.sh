@@ -188,8 +188,8 @@ scenario_preflight() {
         if systemctl list-units --all --no-legend 'rosetun*' 2>/dev/null | grep -v "rosetun-l2-" | grep -q .; then
             found="a rosetun systemd unit is present"
         fi
-        if pgrep -x rosetun-helper-privileged >/dev/null 2>&1; then
-            found="a rosetun-helper-privileged process is running"
+        if pgrep -x rosetun-helper >/dev/null 2>&1; then
+            found="a rosetun-helper process is running"
         fi
         if pgrep -f l2_transport_fixture >/dev/null 2>&1; then
             found="an l2_transport_fixture process already runs"
@@ -535,7 +535,7 @@ scenario_units() {
         bin=${detail%%:*}
         name=${detail#*:}
         case $bin in
-            helper) binary=$ART/rosetun_helper_privileged_tests ;;
+            helper) binary=$ART/rosetun_helper_tests ;;
             ipc) binary=$ART/rosetun_ipc_tests ;;
             *) record "$id" ERROR "$title" "unknown test binary $bin" "$started"; continue ;;
         esac
