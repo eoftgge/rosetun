@@ -227,6 +227,16 @@ fn vless(id: &str) -> Node {
     )
 }
 
+fn socks5(id: &str) -> Node {
+    node(
+        id,
+        Outbound::Socks5(rosetun_config::ProxyCredentials {
+            username: "user".into(),
+            password: "pass".into(),
+        }),
+    )
+}
+
 fn extra<'a>(exit: &'a ExitId, node: &'a Node) -> ExtraOutbound<'a> {
     ExtraOutbound {
         index: 0,
@@ -271,7 +281,7 @@ fn an_unchanged_worker_keeps_running_with_its_endpoint() {
     assert_eq!(
         fixture.log.take(),
         [
-            "start sing-box:worker-a.json",
+            "start sing-box:worker-b.json",
             "stop sing-box:worker-a.json"
         ]
     );
@@ -311,12 +321,7 @@ fn the_old_worker_runs_until_commit_and_survives_a_dropped_update() {
 #[test]
 fn both_engines_share_a_session_and_xray_starts_first() {
     let mut fixture = Fixture::new(true);
-    let (main, exit, other) = (vless("main"), ExitId::new("exit"), shadowsocks("exit"));
-    let mut other = other;
-    other.outbound = Outbound::Http(rosetun_config::ProxyCredentials {
-        username: "user".into(),
-        password: "pass".into(),
-    });
+    let (main, exit, other) = (vless("main"), ExitId::new("exit"), socks5("exit"));
     fixture.apply(&main, &[extra(&exit, &other)], false);
     assert_eq!(
         fixture.log.take(),
@@ -375,5 +380,43 @@ fn a_cancelled_start_runs_nothing_and_a_failed_one_names_the_engine() {
     assert_eq!(
         fixture.log.take(),
         ["start xray:worker-a.json", "stop xray:worker-a.json"]
+    );
+}
+
+#[test]
+fn a_forced_restart_retires_an_engine_the_new_nodes_do_not_need() {
+    let mut fixture = Fixture::new(true);
+    let exit = ExitId::new("exit");
+    let (first, second) = (vless("first"), socks5("second"));
+    fixture.apply(&vless("main"), &[extra(&exit, &first)], false);
+    fixture.log.take();
+
+    let main = socks5("main");
+    let update = fixture
+        .prepare(&main, &[extra(&exit, &second)], true)
+        .unwrap();
+    assert_eq!(update.binaries(&fixture.workers), [Path::new("sing-box")]);
+    let old = fixture.workers.xray.as_ref().unwrap().sockets["exit-0"].address();
+    let new = update.endpoint(&fixture.workers, "exit-0").unwrap();
+    assert_ne!(
+        new.address(),
+        old,
+        "the exit must not stay on the old server"
+    );
+}
+
+#[test]
+fn a_forced_restart_does_not_overwrite_the_running_configuration() {
+    let mut fixture = Fixture::new(true);
+    let main = socks5("main");
+    fixture.apply(&main, &[], false);
+    fixture.log.take();
+    fixture.apply(&main, &[], true);
+    assert_eq!(
+        fixture.log.take(),
+        [
+            "start sing-box:worker-b.json",
+            "stop sing-box:worker-a.json"
+        ]
     );
 }

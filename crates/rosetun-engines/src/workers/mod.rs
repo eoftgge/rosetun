@@ -183,18 +183,20 @@ struct Worker {
 
 impl Worker {
     fn prepare(
-        previous: Option<&Self>,
+        running: Option<&Self>,
+        force_restart: bool,
         tags: &[String],
         binary: impl FnOnce() -> Result<PathBuf, WorkerError>,
         render: impl Fn(&HashMap<String, SocksEndpoint>) -> Result<RenderedConfig, WorkerError>,
     ) -> Result<WorkerChange, WorkerError> {
         if tags.is_empty() {
-            return Ok(if previous.is_some() {
+            return Ok(if running.is_some() {
                 WorkerChange::Replace(None)
             } else {
                 WorkerChange::Keep
             });
         }
+        let previous = running.filter(|_| !force_restart);
         if let Some(previous) = previous
             && tags.len() == previous.sockets.len()
             && tags.iter().all(|tag| previous.sockets.contains_key(tag))
@@ -212,7 +214,7 @@ impl Worker {
             .collect::<Result<HashMap<_, _>, _>>()?;
         let mut config = render(&sockets)?;
         config.file_name =
-            if previous.is_some_and(|worker| worker.config.file_name == "worker-a.json") {
+            if running.is_some_and(|worker| worker.config.file_name == "worker-a.json") {
                 "worker-b.json"
             } else {
                 "worker-a.json"
@@ -376,9 +378,8 @@ impl WorkerLauncher<'_> {
             )
             .filter(|(_, node)| uses_xray(node, settings))
             .collect::<Vec<_>>();
-        let prev_xray = (!force_restart).then_some(previous.xray.as_ref()).flatten();
         let mut located_xray = None;
-        if !xray_nodes.is_empty() && prev_xray.is_none() {
+        if !xray_nodes.is_empty() && (force_restart || previous.xray.is_none()) {
             match self.locate_xray() {
                 Ok(binary) => located_xray = Some(binary),
                 Err(error)
@@ -399,7 +400,8 @@ impl WorkerLauncher<'_> {
             .map(|(tag, _)| tag.clone())
             .collect::<Vec<_>>();
         let xray = Worker::prepare(
-            prev_xray,
+            previous.xray.as_ref(),
+            force_restart,
             &xray_tags,
             || located_xray.map_or_else(|| self.locate_xray(), Ok),
             |sockets| {
@@ -446,11 +448,9 @@ impl WorkerLauncher<'_> {
                     .map(|entry| exit_tag(entry.index)),
             )
             .collect::<Vec<_>>();
-        let prev_singbox = (!force_restart)
-            .then_some(previous.singbox.as_ref())
-            .flatten();
         let singbox = Worker::prepare(
-            prev_singbox,
+            previous.singbox.as_ref(),
+            force_restart,
             &singbox_tags,
             || {
                 self.engines
