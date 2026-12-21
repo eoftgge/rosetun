@@ -156,17 +156,26 @@ function Get-LockdownStatusLine {
 
 function Test-VirtualNetworksClosed {
     $result = Invoke-FailureCli -Arguments @('status', '--json') -Seconds 20
-    if ($result.ExitCode -ne 0) { return $false }
-    try { $status = ConvertFrom-Json -InputObject $result.Output }
-    catch { return $false }
-    if ($status.lockdown -isnot [bool] -or -not $status.lockdown -or
-        $status.virtual_networks -isnot [bool] -or $status.virtual_networks) { return $false }
+    if ($result.ExitCode -ne 0) { throw "status --json exited with code $($result.ExitCode)" }
+    try { $status = ConvertFrom-Json -InputObject $result.Stdout -ErrorAction Stop }
+    catch { throw 'status --json did not return valid JSON' }
+    if ($status.lockdown -isnot [bool] -or -not $status.lockdown) {
+        throw 'status --json did not report active Lockdown'
+    }
+    if ($status.virtual_networks -isnot [bool] -or $status.virtual_networks) {
+        throw 'status --json did not report virtual networks disabled'
+    }
 
     # Check the dump is live before asserting absence of both kinds of guest filter.
     $raw = Get-WfpStateRaw
-    return ($raw -match [regex]::Escape($lockdownKeys.Outbound) -and
-        $raw -notmatch 'e64dcd2b-a89d-46cd-92e5-7066cd2390[0-7][0-9a-f]' -and
-        $raw -notmatch 'Rosetun Lockdown: virtual network through the tunnel')
+    if ($raw -notmatch [regex]::Escape($lockdownKeys.Outbound)) {
+        throw 'WFP state did not contain the Lockdown outbound block'
+    }
+    if ($raw -match 'e64dcd2b-a89d-46cd-92e5-7066cd2390[0-7][0-9a-f]' -or
+        $raw -match 'Rosetun Lockdown: virtual network through the tunnel') {
+        throw 'WFP state contained virtual network filters'
+    }
+    return $true
 }
 
 function Invoke-LockdownCmd {

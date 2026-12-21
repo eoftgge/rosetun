@@ -17,15 +17,17 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import socket
 import struct
+import subprocess
 import tempfile
 import tomllib
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from tools.vm.matrix import CONFIGS
+from tools.vm.matrix import CONFIGS, VM_ROOT, windows_guest
 from tools.vm.matrix import (cli, config as matrix_config, diagnostics, lab, lab_protocol as wire,
                              lifecycle, qga, report as matrix_report, resources, run_state,
                              windows_list_guest as guest, windows_list_lab, windows_lockdown as lockdown,
@@ -55,6 +57,41 @@ def windows_for(case: Any, run: Any = RUN) -> Any:
 
 
 class CatalogAndPlanTests(unittest.TestCase):
+    def test_virtual_network_status_uses_stdout_when_cli_logs_to_stderr(self) -> None:
+        powershell = shutil.which('powershell.exe')
+        if powershell is None:
+            self.skipTest('Windows PowerShell is required')
+        script = r"""
+. ./lib.ps1
+$tokens = $null
+$errors = $null
+$ast = [Management.Automation.Language.Parser]::ParseFile(
+    (Join-Path (Get-Location) 'run-windows-lockdown.ps1'), [ref]$tokens, [ref]$errors)
+if ($errors.Count) { throw ($errors | Out-String) }
+$predicate = $ast.Find({
+    param($node)
+    $node -is [Management.Automation.Language.FunctionDefinitionAst] -and
+        $node.Name -eq 'Test-VirtualNetworksClosed'
+}, $true)
+. ([scriptblock]::Create($predicate.Extent.Text))
+$fixture = @'
+[Console]::Out.WriteLine('{"lockdown":true,"virtual_networks":false}')
+[Console]::Error.WriteLine('INFO connection established')
+'@
+$encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($fixture))
+function Invoke-FailureCli {
+    param($Arguments, $Seconds)
+    Invoke-RosetunNative -FilePath (Join-Path $PSHOME 'powershell.exe') -Arguments @(
+        '-NoProfile', '-EncodedCommand', $encoded)
+}
+$lockdownKeys = @{ Outbound = 'lockdown-outbound-block' }
+function Get-WfpStateRaw { $lockdownKeys.Outbound }
+if (-not (Test-VirtualNetworksClosed)) { throw 'Closed virtual networks check failed' }
+"""
+        result = subprocess.run([powershell, *windows_guest.arguments(script)], cwd=VM_ROOT / 'windows' / 'guest',
+                                capture_output=True, text=True, timeout=30, check=False)
+        self.assertEqual(0, result.returncode, result.stderr)
+
     def test_catalog_slices_match_runner_check_ids_and_counts(self) -> None:
         runner = (Path(matrix_config.LOCKDOWN_CATALOG).parent / 'guest' / lockdown.ENTRY).read_text(encoding='utf-8')
         full = lockdown.Case('full', power_cut_repeats=3)

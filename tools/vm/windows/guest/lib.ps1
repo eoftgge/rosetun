@@ -256,7 +256,7 @@ function Skip-RosetunStep {
 
 function Invoke-RosetunNative {
     # One program, with a time limit, its two streams read as UTF-8 and the environment of this call only.
-    # Returns ExitCode (-1 when it had to be killed) and Output (both streams, stdout first).
+    # Output combines both streams for diagnostics. Stdout keeps structured responses parseable.
     param(
         [Parameter(Mandatory)][string]$FilePath,
         [string[]]$Arguments = @(),
@@ -280,11 +280,11 @@ function Invoke-RosetunNative {
         if (-not $process.WaitForExit($TimeoutSeconds * 1000)) {
             try { $process.Kill() } catch { }
             [void]$process.WaitForExit(5000)
-            return [pscustomobject]@{ ExitCode = -1; Output = 'timed-out'; TimedOut = $true }
+            return [pscustomobject]@{ ExitCode = -1; Output = 'timed-out'; Stdout = ''; TimedOut = $true }
         }
         [void]$process.WaitForExit()
         $text = (($out.Result, $err.Result) | Where-Object { $_ }) -join "`n"
-        return [pscustomobject]@{ ExitCode = $process.ExitCode; Output = $text; TimedOut = $false }
+        return [pscustomobject]@{ ExitCode = $process.ExitCode; Output = $text; Stdout = $out.Result; TimedOut = $false }
     }
     finally { $process.Dispose() }
 }
