@@ -13,24 +13,33 @@ const DEFAULT_SAMPLE_INTERVAL_MS: u64 = 1_000;
 
 /// What the chart draws in one frame.
 struct Chart {
-    /// Oldest first; one more than fits while the columns move, for the one
-    /// sliding out on the left.
+    /// Oldest first; extra samples on the left keep the edge filled while scrolling.
     columns: Vec<(u64, u64)>,
     scale: u64,
     range: TrafficRange,
-    /// How far the columns have moved toward their places, `None` while they stand still.
-    travel: Option<f32>,
+    /// Whether one-second columns scroll continuously between samples.
+    scrolling: bool,
+    /// Measured gap between recent samples, used as the base scroll pace.
+    sample_interval_ms: u64,
     samples_taken: u64,
     reduce_motion: bool,
     /// Whether the chart may ask for continuous frames: someone sees it move.
     frames: bool,
 }
 
-/// Displayed column heights, kept between frames so they ease to new values.
+/// Displayed column heights and scroll position kept between frames.
 #[derive(Clone, Default)]
 struct ChartMotion {
     range: Option<TrafficRange>,
+    scroll: Option<ScrollMotion>,
     bars: Vec<BarMotion>,
+}
+
+#[derive(Clone, Copy)]
+struct ScrollMotion {
+    cursor: f64,
+    interval_ms: f64,
+    last_time: f64,
 }
 
 #[derive(Clone, Copy)]
@@ -76,25 +85,15 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) 
         });
     let range = state.traffic.traffic_range;
     let reduce_motion = state.config.interface.reduce_motion;
-    let travel = (!reduce_motion)
-        .then(|| {
-            chart_travel(
-                range,
-                state
-                    .traffic
-                    .sample_arrived_ms
-                    .map(|arrived| state.frame_time().saturating_sub(arrived)),
-                state
-                    .traffic
-                    .sample_interval_ms
-                    .unwrap_or(DEFAULT_SAMPLE_INTERVAL_MS),
-            )
-        })
-        .flatten();
+    let scrolling = !reduce_motion && range.samples_per_bar() == 1;
+    let sample_interval_ms = state
+        .traffic
+        .sample_interval_ms
+        .unwrap_or(DEFAULT_SAMPLE_INTERVAL_MS);
     let columns = chart_columns(
         &state.traffic.traffic_history,
         range,
-        CHART_COLUMNS + usize::from(travel.is_some()),
+        CHART_COLUMNS + if scrolling { 2 } else { 0 },
     );
     let visible = &columns[columns.len().saturating_sub(CHART_COLUMNS)..];
     let peak = chart_peak(visible);
@@ -103,7 +102,8 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) 
         columns,
         scale,
         range,
-        travel,
+        scrolling,
+        sample_interval_ms,
         samples_taken: state.traffic.samples_taken,
         reduce_motion,
         frames: traffic.is_some()
@@ -321,19 +321,39 @@ fn chart_scale(columns: &[(u64, u64)]) -> u64 {
     chart_peak(columns).max(1)
 }
 
-/// How far, from 0 to 1 column, the columns have moved left toward their
-/// places since the newest sample arrived `since_sample_ms` ago. Only where a
-/// column is one sample: wider columns stand still and change height only.
-fn chart_travel(
-    range: TrafficRange,
-    since_sample_ms: Option<u64>,
-    interval_ms: u64,
-) -> Option<f32> {
-    (range.samples_per_bar() == 1).then(|| {
-        since_sample_ms.map_or(1.0, |since| {
-            (since as f32 / interval_ms.max(1) as f32).min(1.0)
-        })
-    })
+/// Moves the chart's right-edge sample cursor at a steady pace so normal
+/// sample jitter neither pulses the speed nor freezes the bars.
+fn advance_scroll(
+    cursor: Option<f64>,
+    samples_taken: u64,
+    dt_s: f64,
+    interval_ms: f64,
+    reduce_motion: bool,
+) -> f64 {
+    let target = samples_taken as f64;
+    if reduce_motion {
+        return target;
+    }
+    let Some(cursor) = cursor else {
+        return (target - 1.0).max(0.0);
+    };
+    let lag = target - cursor;
+    // After a pause, sleep, or tab switch, jump back into the steady window.
+    if !lag.is_finite() || !(0.0..=3.5).contains(&lag) {
+        return (target - 1.0).max(0.0);
+    }
+    let dt = dt_s.clamp(0.0, 0.1);
+    let base_rate = 1_000.0 / interval_ms.clamp(250.0, 5_000.0);
+    // A deadband around one sample keeps the scroll at a constant conveyor
+    // speed across normal sample jitter instead of pulsing on every arrival.
+    let speed_factor = if lag > 1.75 {
+        (1.0 + (lag - 1.75) * 0.5).min(1.5)
+    } else if lag < 0.25 {
+        (lag / 0.25).clamp(0.0, 1.0)
+    } else {
+        1.0
+    };
+    (cursor + base_rate * speed_factor * dt).min(target)
 }
 
 /// Pixel heights above and below the baseline.
@@ -375,9 +395,8 @@ fn traffic_chart(ui: &mut egui::Ui, chart: &Chart) {
     let bar_width =
         ((width - COLUMN_GAP * (CHART_COLUMNS - 1) as f32) / CHART_COLUMNS as f32).max(0.0);
     let stride = bar_width + COLUMN_GAP;
-    // The newest column starts a whole column right of its place, past the edge.
-    let shift = chart.travel.map_or(0.0, |travel| (1.0 - travel) * stride);
-    let heights = displayed_heights(ui.ctx(), chart);
+    let (heights, lag) = displayed_chart(ui.ctx(), chart);
+    let shift = lag * stride;
     let painter = ui.painter_at(rect);
     for (from_right, &(down_height, up_height)) in heights.iter().rev().enumerate() {
         let x = rect.right() - bar_width - from_right as f32 * stride + shift;
@@ -419,21 +438,51 @@ fn traffic_chart(ui: &mut egui::Ui, chart: &Chart) {
     }
 }
 
-/// Column heights eased toward their real values, oldest first. Columns
-/// that move are told apart by their sample, fixed ones by their place.
-fn displayed_heights(ctx: &egui::Context, chart: &Chart) -> Vec<(f32, f32)> {
+/// Column heights eased toward their real values (oldest first) and the
+/// current scroll lag in columns. Moving columns are keyed by sample index so
+/// arrivals never reset their animation or position.
+fn displayed_chart(ctx: &egui::Context, chart: &Chart) -> (Vec<(f32, f32)>, f32) {
     let id = egui::Id::unique("traffic_chart_motion");
     let now = ctx.input(|input| input.time);
     let mut motion = ctx.data_mut(|data| data.get_temp::<ChartMotion>(id).unwrap_or_default());
     if motion.range != Some(chart.range) {
         motion.bars.clear();
+        motion.scroll = None;
     }
+    let (scroll, lag) = if chart.scrolling {
+        let (prev_cursor, prev_interval, dt_s) = motion
+            .scroll
+            .map_or((None, chart.sample_interval_ms as f64, 0.0), |s| {
+                (Some(s.cursor), s.interval_ms, (now - s.last_time).max(0.0))
+            });
+        let raw_interval = chart.sample_interval_ms.clamp(250, 5_000) as f64;
+        // Blend slowly toward the measured gap so one jittery sample never shifts pace.
+        let interval_ms = prev_interval + (raw_interval - prev_interval) * (dt_s * 0.5).min(1.0);
+        let cursor = advance_scroll(
+            prev_cursor,
+            chart.samples_taken,
+            dt_s,
+            interval_ms,
+            chart.reduce_motion,
+        );
+        let lag = (chart.samples_taken as f64 - cursor).max(0.0) as f32;
+        (
+            Some(ScrollMotion {
+                cursor,
+                interval_ms,
+                last_time: now,
+            }),
+            lag,
+        )
+    } else {
+        (None, 0.0)
+    };
     let newest = chart.columns.len().saturating_sub(1);
     let mut bars = Vec::with_capacity(chart.columns.len());
     let mut heights = Vec::with_capacity(chart.columns.len());
     for (index, &(down, up)) in chart.columns.iter().enumerate() {
         let from_right = (newest - index) as u64;
-        let key = if chart.travel.is_some() {
+        let key = if chart.scrolling {
             chart.samples_taken.wrapping_sub(from_right)
         } else {
             from_right
@@ -458,7 +507,7 @@ fn displayed_heights(ctx: &egui::Context, chart: &Chart) -> Vec<(f32, f32)> {
         bars.push(bar);
     }
     let settling = bars.iter().any(|bar| !bar.settled(now));
-    if chart.frames && (settling || chart.travel.is_some()) {
+    if chart.frames && (settling || lag > 0.001) {
         ctx.request_repaint();
     }
     ctx.data_mut(|data| {
@@ -466,18 +515,21 @@ fn displayed_heights(ctx: &egui::Context, chart: &Chart) -> Vec<(f32, f32)> {
             id,
             ChartMotion {
                 range: Some(chart.range),
+                scroll,
                 bars,
             },
         );
     });
-    heights
+    (heights, lag)
 }
 
 #[cfg(test)]
 mod tests {
     use std::collections::VecDeque;
 
-    use super::{CHART_COLUMNS, bar_heights, chart_columns, chart_peak, chart_scale, chart_travel};
+    use super::{
+        CHART_COLUMNS, advance_scroll, bar_heights, chart_columns, chart_peak, chart_scale,
+    };
     use crate::state::TrafficRange;
 
     #[test]
@@ -521,23 +573,25 @@ mod tests {
     }
 
     #[test]
-    fn one_second_columns_travel_one_column_between_samples_and_start_over() {
-        let range = TrafficRange::OneMinute;
-        assert_eq!(chart_travel(range, Some(0), 1_000), Some(0.0));
-        assert_eq!(chart_travel(range, Some(250), 1_000), Some(0.25));
-        assert_eq!(chart_travel(range, Some(1_000), 1_000), Some(1.0));
-        assert_eq!(chart_travel(range, Some(1_700), 1_000), Some(1.0));
-        assert_eq!(chart_travel(range, Some(600), 1_200), Some(0.5));
-        assert_eq!(chart_travel(range, Some(0), 1_000), Some(0.0), "new sample");
-        assert_eq!(chart_travel(range, None, 1_000), Some(1.0));
-    }
-
-    #[test]
-    fn wider_columns_stand_still() {
-        for range in [TrafficRange::FiveMinutes, TrafficRange::FifteenMinutes] {
-            assert_eq!(chart_travel(range, Some(400), 1_000), None);
-            assert_eq!(chart_travel(range, None, 1_000), None);
-        }
+    fn scroll_cursor_keeps_constant_speed_across_normal_sample_jitter() {
+        // First frame starts centered in the deadband.
+        assert_eq!(advance_scroll(None, 10, 0.016, 1_000.0, false), 9.0);
+        // Steady, early, and late samples inside the deadband all move at 1.0x speed.
+        let mid = advance_scroll(Some(9.0), 10, 0.05, 1_000.0, false);
+        assert!((mid - 9.05).abs() < 1e-6, "mid={mid}");
+        let early = advance_scroll(Some(9.4), 11, 0.05, 1_000.0, false);
+        assert!((early - 9.45).abs() < 1e-6, "early={early}");
+        let late = advance_scroll(Some(9.6), 10, 0.05, 1_000.0, false);
+        assert!((late - 9.65).abs() < 1e-6, "late={late}");
+        // Only outside the deadband does speed adjust gently.
+        let very_late = advance_scroll(Some(9.9), 10, 0.05, 1_000.0, false);
+        assert!(very_late > 9.9 && very_late < 9.95, "very_late={very_late}");
+        let behind = advance_scroll(Some(8.0), 10, 0.05, 1_000.0, false);
+        assert!(behind > 8.05 && behind < 8.1, "behind={behind}");
+        // Large gap after a pause snaps back to the center of the deadband.
+        assert_eq!(advance_scroll(Some(1.0), 10, 0.016, 1_000.0, false), 9.0);
+        // Reduced motion jumps straight to the newest sample.
+        assert_eq!(advance_scroll(Some(9.2), 10, 0.016, 1_000.0, true), 10.0);
     }
 
     #[test]
