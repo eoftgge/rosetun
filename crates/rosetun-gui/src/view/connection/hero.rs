@@ -773,26 +773,67 @@ pub(super) fn hero_card(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Acti
                                 )
                             });
                             let show_ip = |ui: &mut egui::Ui, actions: &mut Vec<Action>| {
+                                let reduced = state.config.interface.reduce_motion;
                                 metric_cell(ui, &tr!("external-ip"), |ui| {
                                     ui.horizontal(|ui| {
-                                        ui.spacing_mut().item_spacing.x = theme::space::S;
-                                        ui.add(
-                                            egui::Label::new(RichText::new(&ip).color(ip_color))
-                                                .selectable(state.exit_revealed)
-                                                .truncate(),
+                                        ui.spacing_mut().item_spacing.x = theme::space::XS;
+                                        let fade = widgets::appear_progress(
+                                            ui.ctx(),
+                                            egui::Id::unique("external_ip_appear"),
+                                            state.exit_revealed,
+                                            reduced,
                                         );
-                                        if let Some(toggle) = &toggle
-                                            && ui
-                                                .add(
-                                                    egui::Label::new(
-                                                        RichText::new(toggle)
-                                                            .color(theme::palette().accent_light),
-                                                    )
-                                                    .sense(egui::Sense::click()),
+                                        let label = widgets::appear(ui, fade, |ui| {
+                                            ui.add(
+                                                egui::Label::new(
+                                                    RichText::new(&ip).color(ip_color),
                                                 )
+                                                .selectable(state.exit_revealed)
+                                                .sense(
+                                                    if !state.exit_revealed && toggle.is_some() {
+                                                        egui::Sense::click()
+                                                    } else {
+                                                        egui::Sense::hover()
+                                                    },
+                                                )
+                                                .truncate(),
+                                            )
+                                        });
+                                        let label_clicked = if let Some(toggle) = &toggle
+                                            && !state.exit_revealed
+                                        {
+                                            label
+                                                .on_hover_text(toggle)
                                                 .on_hover_cursor(egui::CursorIcon::PointingHand)
                                                 .clicked()
-                                        {
+                                        } else {
+                                            false
+                                        };
+                                        let icon_clicked = if let Some(toggle) = &toggle {
+                                            let slash = ui.ctx().animate_bool_with_time_and_easing(
+                                                egui::Id::unique("external_ip_eye"),
+                                                state.exit_revealed,
+                                                motion::duration(motion::FAST, reduced),
+                                                motion::ease_out,
+                                            );
+                                            let button = icons::icon_button_sized(
+                                                ui,
+                                                Icon::Eye { slash },
+                                                true,
+                                                18.0,
+                                            );
+                                            button.widget_info(|| {
+                                                egui::WidgetInfo::labeled(
+                                                    egui::Role::Button,
+                                                    true,
+                                                    toggle,
+                                                )
+                                            });
+                                            button.on_hover_text(toggle).clicked()
+                                        } else {
+                                            false
+                                        };
+                                        if label_clicked || icon_clicked {
                                             actions.push(Action::Connection(
                                                 crate::state::ConnectionAction::ToggleExitReveal,
                                             ));
@@ -801,6 +842,7 @@ pub(super) fn hero_card(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Acti
                                 });
                             };
                             let show_delay = |ui: &mut egui::Ui, actions: &mut Vec<Action>| {
+                                let reduced = state.config.interface.reduce_motion;
                                 metric_cell(ui, &tr!("delay"), |ui| {
                                     ui.horizontal(|ui| {
                                         ui.spacing_mut().item_spacing.x = theme::space::XS;
@@ -817,34 +859,56 @@ pub(super) fn hero_card(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Acti
                                                 theme::palette().text_dim,
                                             ),
                                         };
-                                        let enabled =
-                                            !matches!(state.tunnel_delay, TunnelDelay::Measuring);
+                                        let measuring =
+                                            matches!(state.tunnel_delay, TunnelDelay::Measuring);
+                                        let enabled = !measuring;
                                         let hint = crate::view::settings::delay_mode_hint(
                                             state.config.interface.delay_mode,
                                         );
-                                        let response = ui
-                                            .add(
-                                                egui::Label::new(RichText::new(text).color(color))
+                                        let fade = widgets::appear_progress(
+                                            ui.ctx(),
+                                            egui::Id::unique("tunnel_delay_appear"),
+                                            (&text, measuring),
+                                            reduced,
+                                        );
+                                        let response = widgets::appear(ui, fade, |ui| {
+                                            ui.add(
+                                                egui::Label::new(RichText::new(&text).color(color))
                                                     .sense(if enabled {
                                                         egui::Sense::click()
                                                     } else {
                                                         egui::Sense::hover()
                                                     }),
                                             )
-                                            .on_hover_text(&hint);
-                                        let refresh =
-                                            if matches!(state.tunnel_delay, TunnelDelay::Done(_)) {
-                                                icons::icon_button_sized(
-                                                    ui,
-                                                    Icon::Refresh,
-                                                    enabled,
-                                                    18.0,
-                                                )
+                                        })
+                                        .on_hover_text(&hint);
+                                        let angle = if measuring
+                                            && motion::continuous_frames(
+                                                motion::WindowView::of(
+                                                    ui.ctx(),
+                                                    state.window_hidden(),
+                                                ),
+                                                reduced,
+                                            ) {
+                                            ui.ctx().request_repaint();
+                                            let now = ui.input(|input| input.time);
+                                            ((now * std::f64::consts::TAU / 0.9)
+                                                % std::f64::consts::TAU)
+                                                as f32
+                                        } else {
+                                            0.0
+                                        };
+                                        let show_refresh = matches!(
+                                            state.tunnel_delay,
+                                            TunnelDelay::Done(_) | TunnelDelay::Measuring
+                                        );
+                                        let refresh = if show_refresh {
+                                            icons::refresh_button_spinning(ui, enabled, 18.0, angle)
                                                 .on_hover_text(&hint)
                                                 .clicked()
-                                            } else {
-                                                false
-                                            };
+                                        } else {
+                                            false
+                                        };
                                         if response.clicked() || refresh {
                                             actions.push(Action::Connection(
                                                 crate::state::ConnectionAction::MeasureDelay,

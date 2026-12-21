@@ -33,6 +33,9 @@ pub(crate) enum Icon {
     Group,
     Close,
     Sparkle,
+    Eye {
+        slash: f32,
+    },
     Favorite {
         progress: f32,
     },
@@ -81,6 +84,45 @@ pub(crate) fn icon_button_sized(
         paint(ui.painter(), rect.center(), icon, color);
     }
     if enabled && !matches!(icon, Icon::Grip) {
+        response.on_hover_cursor(egui::CursorIcon::PointingHand)
+    } else {
+        response
+    }
+}
+
+pub(crate) fn refresh_button_spinning(
+    ui: &mut egui::Ui,
+    enabled: bool,
+    size: f32,
+    angle: f32,
+) -> egui::Response {
+    let enabled = enabled && ui.is_enabled();
+    let sense = if enabled {
+        egui::Sense::click()
+    } else {
+        egui::Sense::hover()
+    };
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(size, size), sense);
+    if ui.is_rect_visible(rect) {
+        if enabled {
+            if response.is_pointer_button_down_on() {
+                ui.painter()
+                    .rect_filled(rect, theme::RADIUS_INNER, theme::palette().accent_dark);
+            } else if response.hovered() {
+                ui.painter()
+                    .rect_filled(rect, theme::RADIUS_INNER, theme::palette().border);
+            }
+        }
+        let color = if !enabled {
+            theme::disabled()
+        } else if response.hovered() {
+            theme::palette().text
+        } else {
+            theme::palette().text_muted
+        };
+        paint_refresh(ui.painter(), rect.center(), color, angle);
+    }
+    if enabled {
         response.on_hover_cursor(egui::CursorIcon::PointingHand)
     } else {
         response
@@ -162,26 +204,7 @@ pub(crate) fn paint(painter: &egui::Painter, center: egui::Pos2, icon: Icon, col
             ];
             painter.add(egui::Shape::line(points.to_vec(), stroke));
         }
-        Icon::Refresh => {
-            let start = -2.4;
-            let end = start + FRAC_PI_2 * 3.0;
-            let points = (0..=16)
-                .map(|step| {
-                    let angle = start + (end - start) * step as f32 / 16.0;
-                    center + egui::vec2(angle.cos(), angle.sin()) * 6.0
-                })
-                .collect();
-            painter.add(egui::Shape::line(points, stroke));
-            let tip = center + egui::vec2(end.cos(), end.sin()) * 6.0;
-            let tangent = egui::vec2(-end.sin(), end.cos());
-            let base = tip - tangent * 4.0;
-            let normal = egui::vec2(-tangent.y, tangent.x) * 2.2;
-            painter.add(egui::Shape::convex_polygon(
-                vec![tip, base + normal, base - normal],
-                color,
-                egui::Stroke::NONE,
-            ));
-        }
+        Icon::Refresh => paint_refresh(painter, center, color, 0.0),
         Icon::Clock => {
             painter.circle_stroke(center, 6.5, stroke);
             painter.line_segment([center, center + egui::vec2(0.0, -4.0)], stroke);
@@ -435,6 +458,29 @@ pub(crate) fn paint(painter: &egui::Painter, center: egui::Pos2, icon: Icon, col
                 stroke,
             ));
         }
+        Icon::Eye { slash } => {
+            let mut lid = Vec::with_capacity(25);
+            for step in 0..=12 {
+                let t = step as f32 / 12.0;
+                let x = -6.5 + 13.0 * t;
+                let y = -4.2 * (t * std::f32::consts::PI).sin();
+                lid.push(center + egui::vec2(x, y));
+            }
+            for step in (0..=12).rev() {
+                let t = step as f32 / 12.0;
+                let x = -6.5 + 13.0 * t;
+                let y = 4.2 * (t * std::f32::consts::PI).sin();
+                lid.push(center + egui::vec2(x, y));
+            }
+            painter.add(egui::Shape::closed_line(lid, stroke));
+            painter.circle_stroke(center, 2.0, stroke);
+            let slash = slash.clamp(0.0, 1.0);
+            if slash > 0.0 {
+                let from = center + egui::vec2(-5.0, 5.0);
+                let to = from + egui::vec2(10.0, -10.0) * slash;
+                painter.line_segment([from, to], stroke);
+            }
+        }
     }
 }
 
@@ -456,6 +502,28 @@ pub(crate) fn paint_compact(
         ),
         _ => paint(painter, center, icon, color),
     }
+}
+
+fn paint_refresh(painter: &egui::Painter, center: egui::Pos2, color: Color32, turn: f32) {
+    let stroke = egui::Stroke::new(1.5, color);
+    let start = -2.4 + turn;
+    let end = start + FRAC_PI_2 * 3.0;
+    let points = (0..=16)
+        .map(|step| {
+            let angle = start + (end - start) * step as f32 / 16.0;
+            center + egui::vec2(angle.cos(), angle.sin()) * 6.0
+        })
+        .collect();
+    painter.add(egui::Shape::line(points, stroke));
+    let tip = center + egui::vec2(end.cos(), end.sin()) * 6.0;
+    let tangent = egui::vec2(-end.sin(), end.cos());
+    let base = tip - tangent * 4.0;
+    let normal = egui::vec2(-tangent.y, tangent.x) * 2.2;
+    painter.add(egui::Shape::convex_polygon(
+        vec![tip, base + normal, base - normal],
+        color,
+        egui::Stroke::NONE,
+    ));
 }
 
 fn paint_globe(
