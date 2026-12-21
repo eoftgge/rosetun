@@ -369,17 +369,6 @@ pub trait EngineBackend: Send + Sync + std::fmt::Debug {
         Err(EngineError::Unsupported("URL tests".to_owned()))
     }
 
-    /// Reads traffic from the control API that `render` enabled for `control`.
-    fn traffic_probe(&self, _control: &ControlEndpoint) -> Option<Box<dyn TrafficProbe>> {
-        None
-    }
-
-    /// Closes one connection by its [`EngineConnection::id`]. An id the engine
-    /// does not know is not an error: the connection may have closed itself.
-    fn close_connection(&self, _control: &ControlEndpoint, _id: &str) -> Result<(), EngineError> {
-        Err(EngineError::Unsupported("closing connections".to_owned()))
-    }
-
     fn spawn(
         &self,
         binary: &Path,

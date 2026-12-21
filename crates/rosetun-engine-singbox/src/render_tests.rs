@@ -376,26 +376,6 @@ fn process_names_match_complete_paths_in_their_own_case() {
 }
 
 #[test]
-fn the_exit_lookup_is_told_by_this_systems_program_name() {
-    let path = format!("/opt/rosetun/{GUI_PROCESS}");
-    assert!(is_exit_trace(Some(&path), EXIT_TRACE_IP, EXIT_TRACE_PORT));
-    assert!(!is_exit_trace(
-        Some("/opt/other"),
-        EXIT_TRACE_IP,
-        EXIT_TRACE_PORT
-    ));
-    assert!(!is_exit_trace(None, EXIT_TRACE_IP, EXIT_TRACE_PORT));
-    assert_eq!(
-        is_exit_trace(
-            Some(&GUI_PROCESS.to_uppercase()),
-            EXIT_TRACE_IP,
-            EXIT_TRACE_PORT
-        ),
-        cfg!(windows)
-    );
-}
-
-#[test]
 fn xhttp_is_refused_with_a_typed_error() {
     let node = Node {
         id: NodeId::new("example-xhttp"),

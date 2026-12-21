@@ -327,7 +327,7 @@ fn rates_handle_elapsed_time_resets_and_zero_interval() {
 
 #[test]
 fn the_owner_closes_a_connection_and_an_unknown_id_is_not_an_error() {
-    let (helper, _) = closing_helper();
+    let helper = owned_helper();
     let owner = Caller::fake(b"owner", false);
     let mut request = connect_request();
     request.settings.kill_switch = false;
@@ -344,7 +344,7 @@ fn the_owner_closes_a_connection_and_an_unknown_id_is_not_an_error() {
 
 #[test]
 fn session_inputs_belong_to_the_connected_account() {
-    let (helper, _) = closing_helper();
+    let helper = owned_helper();
     let owner = Caller::fake(b"owner", false);
     let mut request = connect_request();
     request.settings.kill_switch = false;
@@ -367,7 +367,7 @@ fn session_inputs_belong_to_the_connected_account() {
 
 #[test]
 fn only_the_session_owner_closes_connections() {
-    let (helper, closed) = closing_helper();
+    let helper = owned_helper();
     let owner = Caller::fake(b"owner", false);
     let mut request = connect_request();
     request.settings.kill_switch = false;
@@ -385,13 +385,12 @@ fn only_the_session_owner_closes_connections() {
             ErrorCode::AccessDenied
         );
     }
-    assert!(closed.lock().expect("closed").is_empty());
     helper.disconnect_as(&owner).expect("owner disconnects");
 }
 
 #[test]
-fn closing_without_a_session_reads_like_the_list_and_sends_nothing() {
-    let (helper, closed) = closing_helper();
+fn closing_without_a_session_reads_like_the_list() {
+    let helper = owned_helper();
     let owner = test_caller();
     assert_eq!(
         helper.connections_as(&owner).expect("no session"),
@@ -408,12 +407,11 @@ fn closing_without_a_session_reads_like_the_list_and_sends_nothing() {
     helper
         .close_connection_as(&owner, "connection")
         .expect("nothing to close after a disconnect");
-    assert!(closed.lock().expect("closed").is_empty());
 }
 
 #[test]
 fn an_empty_or_long_connection_id_is_refused() {
-    let (helper, _) = closing_helper();
+    let helper = owned_helper();
     let owner = test_caller();
     let mut request = connect_request();
     request.settings.kill_switch = false;
@@ -436,8 +434,7 @@ fn an_empty_or_long_connection_id_is_refused() {
 
 #[test]
 fn only_the_session_owner_reads_connections() {
-    let asked = Arc::new(AtomicUsize::new(0));
-    let helper = connections_helper(&asked);
+    let helper = owned_helper();
     let owner = Caller::fake(b"owner", false);
     let other = Caller::fake(b"other", false);
     let admin = Caller::fake(b"admin", true);
@@ -451,11 +448,6 @@ fn only_the_session_owner_reads_connections() {
             ErrorCode::AccessDenied
         );
     }
-    assert_eq!(
-        asked.load(Ordering::Acquire),
-        0,
-        "a denied read does not start collecting"
-    );
     assert!(helper.connections_as(&owner).is_ok());
     helper.disconnect_as(&owner).expect("owner disconnects");
 }

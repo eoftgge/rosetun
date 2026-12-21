@@ -5,8 +5,8 @@ use rosetun_config::{
 };
 use rosetun_engine::errors::EngineError;
 use rosetun_engine::{
-    DelayInbound, EngineRights, EngineRoute, ExtraOutbound, LocalProxyListen, PROXY_TAG,
-    ProbeRenderRequest, RenderRequest, RenderedConfig, RuleCapabilities, SocksProxy, exit_tag,
+    DelayInbound, EngineRights, ExtraOutbound, LocalProxyListen, PROXY_TAG, ProbeRenderRequest,
+    RenderRequest, RenderedConfig, RuleCapabilities, SocksProxy, exit_tag,
 };
 use serde_json::{Map, Value, json};
 
@@ -22,33 +22,6 @@ const DEFAULT_FINGERPRINT: &str = "chrome";
 pub(crate) const GUI_PROCESS: &str = "rosetun-gui.exe";
 #[cfg(not(windows))]
 pub(crate) const GUI_PROCESS: &str = "rosetun-gui";
-
-/// The route of a connection whose outbound chain ends with `tag`.
-pub(crate) fn route_of(tag: &str) -> EngineRoute {
-    match tag {
-        TAG_PROXY => EngineRoute::Proxy,
-        TAG_DIRECT => EngineRoute::Direct,
-        _ => match tag.strip_prefix("exit-").map(str::parse::<usize>) {
-            Some(Ok(index)) if exit_tag(index) == tag => EngineRoute::Exit(tag.to_owned()),
-            _ => EngineRoute::Other,
-        },
-    }
-}
-
-/// The GUI's exit-country lookup, matched exactly as its route rule matches it.
-pub(crate) fn is_exit_trace(process: Option<&str>, ip: &str, port: u16) -> bool {
-    port == EXIT_TRACE_PORT
-        && ip == EXIT_TRACE_IP
-        && process
-            .and_then(|path| path.rsplit(['\\', '/']).next())
-            .is_some_and(|name| {
-                if cfg!(windows) {
-                    name.eq_ignore_ascii_case(GUI_PROCESS)
-                } else {
-                    name == GUI_PROCESS
-                }
-            })
-}
 
 /// Rules by program too: the helper refuses them where it cannot give the engine
 /// the rights to read programs (`rosetun_engine::process::rights_unavailable`).

@@ -1,6 +1,5 @@
 #![deny(unsafe_code)]
 
-mod connections;
 #[cfg(windows)]
 #[expect(
     unsafe_code,
@@ -33,8 +32,8 @@ use readiness::Readiness;
 use rosetun_config::EngineKind;
 use rosetun_engine::{
     ControlEndpoint, EngineBackend, EngineCapabilities, EngineIntegration, EngineProcess,
-    EngineRights, ProbeRenderRequest, RenderRequest, RenderedConfig, TrafficProbe, TrafficSample,
-    UrlTestTarget, errors::EngineError,
+    EngineRights, ProbeRenderRequest, RenderRequest, RenderedConfig, UrlTestTarget,
+    errors::EngineError,
 };
 
 pub use render::{PrimaryViaOutbound, render, render_outbound_worker};
@@ -190,37 +189,6 @@ impl EngineBackend for SingBoxBackend {
         Ok(Duration::from_millis(delay.delay))
     }
 
-    fn traffic_probe(&self, control: &ControlEndpoint) -> Option<Box<dyn TrafficProbe>> {
-        Some(Box::new(ClashTrafficProbe::new(control)))
-    }
-
-    fn close_connection(&self, control: &ControlEndpoint, id: &str) -> Result<(), EngineError> {
-        if !rosetun_engine::valid_connection_id(id) {
-            return Err(EngineError::Stats("invalid connection id".to_owned()));
-        }
-        let agent = ureq::Agent::new_with_config(
-            ureq::Agent::config_builder()
-                .timeout_global(Some(Duration::from_secs(2)))
-                .http_status_as_error(false)
-                .proxy(None)
-                .build(),
-        );
-        // sing-box answers 204 whether or not it knew the id.
-        let response = agent
-            .delete(&format!(
-                "http://{}/connections/{}",
-                control.address,
-                path_segment(id)
-            ))
-            .header("Authorization", &format!("Bearer {}", control.secret))
-            .call()
-            .map_err(|_| EngineError::Stats("local close request failed".to_owned()))?;
-        match response.status().as_u16() {
-            200 | 204 => Ok(()),
-            status => Err(EngineError::Stats(format!("close HTTP status {status}"))),
-        }
-    }
-
     fn spawn(
         &self,
         binary: &Path,
@@ -314,91 +282,6 @@ impl EngineBackend for SingBoxBackend {
             failures,
             probe,
         }))
-    }
-}
-
-/// Percent-encodes everything but RFC 3986 unreserved characters, so an id
-/// cannot change the request path.
-fn path_segment(text: &str) -> String {
-    let mut encoded = String::with_capacity(text.len());
-    for byte in text.bytes() {
-        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
-            encoded.push(char::from(byte));
-        } else {
-            encoded.push_str(&format!("%{byte:02X}"));
-        }
-    }
-    encoded
-}
-
-/// Polls `GET /connections` on the sing-box Clash API.
-struct ClashTrafficProbe {
-    agent: ureq::Agent,
-    url: String,
-    authorization: String,
-}
-
-impl ClashTrafficProbe {
-    fn new(control: &ControlEndpoint) -> Self {
-        let config = ureq::Agent::config_builder()
-            .timeout_global(Some(Duration::from_secs(1)))
-            .http_status_as_error(false)
-            // Environment proxy settings must not intercept the local control request.
-            .proxy(None)
-            .build();
-        Self {
-            agent: ureq::Agent::new_with_config(config),
-            url: format!("http://{}/connections", control.address),
-            authorization: format!("Bearer {}", control.secret),
-        }
-    }
-}
-
-impl std::fmt::Debug for ClashTrafficProbe {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("ClashTrafficProbe")
-            .field("url", &self.url)
-            .field("authorization", &"<redacted>")
-            .finish()
-    }
-}
-
-impl TrafficProbe for ClashTrafficProbe {
-    fn sample(&mut self, connections: bool) -> Result<TrafficSample, EngineError> {
-        let mut response = self
-            .agent
-            .get(&self.url)
-            .header("Authorization", &self.authorization)
-            .call()
-            .map_err(|error| {
-                EngineError::Stats(format!("local control request failed: {error}"))
-            })?;
-        if response.status() != 200 {
-            return Err(EngineError::Stats(format!(
-                "HTTP status {}",
-                response.status().as_u16()
-            )));
-        }
-        let body = response
-            .body_mut()
-            .with_config()
-            .limit(16 * 1024 * 1024)
-            .read_to_vec()
-            .map_err(|_| EngineError::Stats("failed to read traffic response".to_owned()))?;
-        let invalid = |_| EngineError::Stats("invalid traffic response".to_owned());
-        if !connections {
-            let totals: connections::Totals = serde_json::from_slice(&body).map_err(invalid)?;
-            return Ok(TrafficSample {
-                totals: totals.totals(),
-                connections: None,
-            });
-        }
-        let snapshot: connections::WithConnections =
-            serde_json::from_slice(&body).map_err(invalid)?;
-        Ok(TrafficSample {
-            totals: snapshot.totals.totals(),
-            connections: Some(snapshot.connections()),
-        })
     }
 }
 
