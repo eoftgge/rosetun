@@ -35,8 +35,8 @@ mod watchdog;
 
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
 #[cfg(test)]
@@ -51,8 +51,9 @@ use rosetun_config::{
 };
 #[cfg(test)]
 use rosetun_dataplane::{TrafficProbe, TrafficTotals};
-use rosetun_engines::xray::{SocksEndpoint, XrayHelper};
-use rosetun_engines::{EngineProcess, EngineRegistry, RenderedConfig, errors::EngineError};
+use rosetun_engines::EngineRegistry;
+use rosetun_engines::workers::XrayRunner;
+use rosetun_engines::xray::XrayHelper;
 use rosetun_ipc::transport::{AccountIdentity, PeerIdentity};
 use rosetun_ipc::{ConnectRequest, ErrorCode, HelperError, ListFormat, SessionExit};
 #[cfg(test)]
@@ -74,11 +75,10 @@ use endpoints::{
 use session_lock::{Acquired, SESSION_POLL, SESSION_WAIT, SessionGuard, SessionHolder};
 use startup::{
     TUNNEL_READY_POLL_INTERVAL, TUNNEL_READY_TIMEOUT, check_cancelled, failure_kind,
-    sleep_cancellable, wait_for_engine_ready, wait_for_engine_ready_from,
-    wait_for_previous_adapter_cancellable,
+    sleep_cancellable, wait_for_engine_ready, wait_for_previous_adapter_cancellable,
 };
 #[cfg(test)]
-use startup::{startup_timeout, wait_for_previous_adapter};
+use startup::{startup_timeout, wait_for_engine_ready_from, wait_for_previous_adapter};
 use traffic::TrafficMonitor;
 #[cfg(test)]
 use traffic::{MONITOR_TICK, TRAFFIC_POLL_INTERVAL, rates};
@@ -225,69 +225,6 @@ struct Reconnect {
     failures: u32,
     next_at: Instant,
     cause: &'static str,
-}
-
-trait XrayRunner: Send + Sync + std::fmt::Debug {
-    fn binary_path(&self) -> Result<PathBuf, EngineError>;
-    fn locate_binary(&self) -> Result<PathBuf, EngineError>;
-    fn locate_outbound_worker(&self) -> Result<PathBuf, EngineError> {
-        self.locate_binary()
-    }
-    fn probe_config_path(&self) -> PathBuf;
-    fn spawn_outbound_worker(
-        &self,
-        binary: &Path,
-        config: &RenderedConfig,
-        endpoints: &[&SocksEndpoint],
-        verbose_until_unix: Arc<AtomicU64>,
-    ) -> Result<Box<dyn EngineProcess>, EngineError> {
-        self.spawn(binary, config, endpoints, verbose_until_unix)
-    }
-    fn spawn(
-        &self,
-        binary: &Path,
-        config: &RenderedConfig,
-        endpoints: &[&SocksEndpoint],
-        verbose_until_unix: Arc<AtomicU64>,
-    ) -> Result<Box<dyn EngineProcess>, EngineError>;
-}
-
-impl XrayRunner for XrayHelper {
-    fn binary_path(&self) -> Result<PathBuf, EngineError> {
-        XrayHelper::binary_path(self)
-    }
-
-    fn locate_binary(&self) -> Result<PathBuf, EngineError> {
-        XrayHelper::locate_binary(self)
-    }
-
-    fn locate_outbound_worker(&self) -> Result<PathBuf, EngineError> {
-        XrayHelper::locate_outbound_worker(self)
-    }
-
-    fn probe_config_path(&self) -> PathBuf {
-        XrayHelper::probe_config_path(self)
-    }
-
-    fn spawn_outbound_worker(
-        &self,
-        binary: &Path,
-        config: &RenderedConfig,
-        endpoints: &[&SocksEndpoint],
-        verbose_until_unix: Arc<AtomicU64>,
-    ) -> Result<Box<dyn EngineProcess>, EngineError> {
-        XrayHelper::spawn_outbound_worker(self, binary, config, endpoints, verbose_until_unix)
-    }
-
-    fn spawn(
-        &self,
-        binary: &Path,
-        config: &RenderedConfig,
-        endpoints: &[&SocksEndpoint],
-        verbose_until_unix: Arc<AtomicU64>,
-    ) -> Result<Box<dyn EngineProcess>, EngineError> {
-        XrayHelper::spawn(self, binary, config, endpoints, verbose_until_unix)
-    }
 }
 
 struct Session {

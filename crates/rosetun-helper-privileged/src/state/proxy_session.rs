@@ -1,29 +1,25 @@
 //! The local proxy and its outbound-only engine processes.
 
-use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::PoisonError;
 use std::time::Instant;
 
-use rosetun_config::{ConnectStage, EngineKind, ExitId, Settings, uses_xray};
+use rosetun_config::{ConnectStage, ExitId, Settings};
 use rosetun_dataplane::rules::{RuleEngine, RulePlan};
 use rosetun_dataplane::{
     Dataplane, DataplaneConfig, DelayInbound, ExitUpstream, OutboundEndpoints,
     SUBSCRIPTION_PROXY_USER, UpstreamProxy, load_list_files,
 };
-use rosetun_engines::xray::SocksEndpoint;
-use rosetun_engines::{
-    EngineProcess, EngineRights, ExtraOutbound, PROXY_TAG, RenderedConfig, exit_tag,
-};
+use rosetun_engines::PROXY_TAG;
+use rosetun_engines::workers::{WorkerError, WorkerLauncher, WorkerPlan, WorkerUpdate, Workers};
 use rosetun_ipc::{ConnectRequest, ErrorCode, HelperError};
 use rosetun_policy::RoutingPlan;
 use rosetun_policy::lan::LanAccess;
 
 use super::{
     NameLookup, ResolvedNodeEndpoints, Session, StartMode, StartOptions, check_cancelled, dns,
-    exits::{self, ExtraNodes, socks_proxy},
+    exits::{self, ExtraNodes},
     lan, local_proxy, lockdown, node_with_endpoints, now_unix, protected_endpoints, protection,
-    wait_for_engine_ready_from,
 };
 
 type ExitTags = Vec<(ExitId, Option<String>)>;
@@ -42,197 +38,14 @@ pub(super) struct ProxySession {
     native: Option<super::native_tun::NativeTun>,
 }
 
-#[derive(Default)]
-struct Workers {
-    singbox: Option<Worker>,
-    xray: Option<Worker>,
-}
-
-struct Worker {
-    process: Option<Box<dyn EngineProcess>>,
-    binary: PathBuf,
-    config: RenderedConfig,
-    sockets: HashMap<String, SocksEndpoint>,
-}
-
-impl Worker {
-    fn prepare(
-        previous: Option<&Self>,
-        tags: &[String],
-        binary: impl FnOnce() -> Result<PathBuf, HelperError>,
-        render: impl Fn(&HashMap<String, SocksEndpoint>) -> Result<RenderedConfig, HelperError>,
-    ) -> Result<WorkerChange, HelperError> {
-        if tags.is_empty() {
-            return Ok(if previous.is_some() {
-                WorkerChange::Replace(None)
-            } else {
-                WorkerChange::Keep
-            });
-        }
-        if let Some(previous) = previous
-            && tags.len() == previous.sockets.len()
-            && tags.iter().all(|tag| previous.sockets.contains_key(tag))
-            && render(&previous.sockets)?.body == previous.config.body
-        {
-            return Ok(WorkerChange::Keep);
-        }
-        let sockets = tags
-            .iter()
-            .map(|tag| {
-                SocksEndpoint::local()
-                    .map(|endpoint| (tag.clone(), endpoint))
-                    .map_err(|_| {
-                        HelperError::new(
-                            ErrorCode::EngineFailed,
-                            "cannot allocate a worker endpoint",
-                        )
-                    })
-            })
-            .collect::<Result<HashMap<_, _>, _>>()?;
-        let mut config = render(&sockets)?;
-        config.file_name =
-            if previous.is_some_and(|worker| worker.config.file_name == "worker-a.json") {
-                "worker-b.json"
-            } else {
-                "worker-a.json"
-            }
-            .to_owned();
-        Ok(WorkerChange::Replace(Some(Self {
-            process: None,
-            binary: previous.map_or_else(binary, |worker| Ok(worker.binary.clone()))?,
-            config,
-            sockets,
-        })))
-    }
-
-    fn stopped(&mut self) -> bool {
-        !self
-            .process
-            .as_mut()
-            .is_some_and(|process| matches!(process.is_running(), Ok(true)))
-    }
-
-    fn stop(&mut self) -> Result<(), HelperError> {
-        if let Some(process) = &mut self.process {
-            process
-                .stop()
-                .map_err(|error| HelperError::new(ErrorCode::EngineFailed, error.to_string()))?;
-        }
-        self.process = None;
-        Ok(())
-    }
-}
-
-impl Drop for Worker {
-    fn drop(&mut self) {
-        if let Err(error) = self.stop() {
-            tracing::error!(code = ?error.code, "failed to stop an outbound worker");
-        }
-    }
-}
-
-enum WorkerChange {
-    Keep,
-    Replace(Option<Worker>),
-}
-
-impl WorkerChange {
-    fn candidate<'a>(&'a self, previous: &'a Option<Worker>) -> Option<&'a Worker> {
-        match self {
-            Self::Keep => previous.as_ref(),
-            Self::Replace(worker) => worker.as_ref(),
-        }
-    }
-
-    fn commit(self, current: &mut Option<Worker>) {
-        if let Self::Replace(worker) = self {
-            *current = worker;
-        }
-    }
-}
-
-struct WorkerUpdate {
-    singbox: WorkerChange,
-    xray: WorkerChange,
-}
-
-impl WorkerUpdate {
-    fn keeping() -> Self {
-        Self {
-            singbox: WorkerChange::Keep,
-            xray: WorkerChange::Keep,
-        }
-    }
-
-    fn binaries<'a>(&'a self, previous: &'a Workers) -> Vec<&'a std::path::Path> {
-        self.singbox
-            .candidate(&previous.singbox)
-            .into_iter()
-            .chain(self.xray.candidate(&previous.xray))
-            .map(|worker| worker.binary.as_path())
-            .collect()
-    }
-
-    fn outbounds(&self, previous: &Workers, tags: &ExitTags) -> OutboundEndpoints {
-        let singbox = self.singbox.candidate(&previous.singbox);
-        let xray = self.xray.candidate(&previous.xray);
-        let upstream = |tag: &str| {
-            singbox
-                .and_then(|worker| worker.sockets.get(tag))
-                .or_else(|| xray.and_then(|worker| worker.sockets.get(tag)))
-                .map(|endpoint| UpstreamProxy {
-                    address: endpoint.address(),
-                    username: endpoint.username().to_owned(),
-                    password: endpoint.password().to_owned(),
-                })
-        };
-        OutboundEndpoints {
-            proxy: upstream(PROXY_TAG),
-            exits: tags
-                .iter()
-                .filter_map(|(exit, tag)| {
-                    let tag = tag.as_ref()?;
-                    Some(ExitUpstream {
-                        exit: exit.clone(),
-                        tag: tag.clone(),
-                        upstream: upstream(tag)?,
-                    })
-                })
-                .collect(),
-        }
-    }
-
-    fn commit(self, workers: &mut Workers) {
-        self.singbox.commit(&mut workers.singbox);
-        self.xray.commit(&mut workers.xray);
-    }
-}
-
 impl ProxySession {
     pub(super) fn main_uses_xray(&self) -> bool {
-        self.workers
-            .xray
-            .as_ref()
-            .is_some_and(|worker| worker.sockets.contains_key(PROXY_TAG))
-    }
-
-    fn outbound_failures(&self) -> rosetun_engines::OutboundFailures {
-        let mut totals = rosetun_engines::OutboundFailures::default();
-        for process in [&self.workers.singbox, &self.workers.xray]
-            .into_iter()
-            .filter_map(|worker| worker.as_ref()?.process.as_deref())
-        {
-            let failures = process.outbound_failures();
-            totals.unreachable = totals.unreachable.saturating_add(failures.unreachable);
-            totals.rejected = totals.rejected.saturating_add(failures.rejected);
-            totals.closed = totals.closed.saturating_add(failures.closed);
-        }
-        totals
+        self.workers.main_uses_xray()
     }
 
     pub(super) fn exited(&mut self) -> (bool, Option<String>) {
-        let xray = self.workers.xray.as_mut().is_some_and(Worker::stopped);
-        let singbox = self.workers.singbox.as_mut().is_some_and(Worker::stopped);
+        let xray = self.workers.xray_stopped();
+        let singbox = self.workers.singbox_stopped();
         (
             xray,
             if xray {
@@ -271,13 +84,9 @@ impl ProxySession {
         if let Some(native) = self.native.as_mut() {
             native.close()?;
         }
-        for worker in [&mut self.workers.singbox, &mut self.workers.xray]
-            .into_iter()
-            .flatten()
-        {
-            worker.stop()?;
-        }
-        Ok(())
+        self.workers
+            .stop()
+            .map_err(|error| HelperError::new(ErrorCode::EngineFailed, error.to_string()))
     }
 }
 
@@ -435,7 +244,7 @@ impl Session {
                 .unwrap_or_else(PoisonError::into_inner) = Some(actual_name);
             self.authorize_native_tunnel(&settings.tun, options.mode)?;
         }
-        let outbounds = update.outbounds(&workers, &tags);
+        let outbounds = outbound_endpoints(&update, &workers, &tags);
         let config = || DataplaneConfig {
             listen: listen.clone(),
             dns: settings.dns.clone(),
@@ -475,7 +284,7 @@ impl Session {
         let dataplane =
             local_proxy::start(settings.local_proxy.port, &self.cancelled, || start(None))?;
         self.stage(ConnectStage::StartingEngine)?;
-        self.spawn_workers(settings.engine, &mut update)?;
+        self.start_workers(settings, &mut update)?;
         update.commit(&mut workers);
         #[cfg(any(
             target_os = "linux",
@@ -490,8 +299,7 @@ impl Session {
             };
             #[cfg(windows)]
             {
-                let workers_kept = WorkerUpdate::keeping();
-                let mut binaries = workers_kept.binaries(&workers);
+                let mut binaries = workers.binaries();
                 binaries.extend(plan.proxy_application.as_deref());
                 native.capture(&bypass, &servers, settings.tun.auto_route, &binaries)?;
             }
@@ -656,8 +464,7 @@ impl Session {
                 shared_proxy,
                 ..proxy.plan.clone()
             };
-            let previous = WorkerUpdate::keeping();
-            let previous_binaries = previous.binaries(&proxy.workers);
+            let previous_binaries = proxy.workers.binaries();
             let next_binaries = update.binaries(&proxy.workers);
             let binaries_changed = previous_binaries != next_binaries;
             let scope_changed = sync_protection && previous_scope != desired_scope;
@@ -668,7 +475,7 @@ impl Session {
                 self.follow_servers_in_lockdown(&servers)?;
             }
             self.protection.permit_binaries(&next_binaries);
-            let outbounds = update.outbounds(&proxy.workers, &tags);
+            let outbounds = outbound_endpoints(&update, &proxy.workers, &tags);
             let result = (|| {
                 if replace_guard {
                     if sync_protection {
@@ -705,7 +512,7 @@ impl Session {
                     binaries.extend(plan.proxy_application.as_deref());
                     native.permit_workers(&binaries)?;
                 }
-                self.spawn_workers(request.settings.engine, &mut update)?;
+                self.start_workers(&request.settings, &mut update)?;
                 check_cancelled(&self.cancelled)?;
                 let dns = (force_restart_workers
                     || request.settings.dns != current.settings.dns
@@ -787,7 +594,7 @@ impl Session {
             }
             #[cfg(all(windows, any(target_arch = "x86_64", target_arch = "aarch64")))]
             if binaries_changed && let Some(native) = proxy.native.as_mut() {
-                let mut binaries = previous.binaries(&proxy.workers);
+                let mut binaries = proxy.workers.binaries();
                 binaries.extend(plan.proxy_application.as_deref());
                 if let Err(error) = native.permit_workers(&binaries) {
                     tracing::error!(code = ?error.code, "failed to retire old native TUN worker permits");
@@ -917,7 +724,7 @@ impl Session {
         force_restart: bool,
     ) -> Result<WorkerUpdate, HelperError> {
         let settings = &request.settings;
-        let (main, primary_via_node) = match &request.primary_via {
+        let (main, primary_via) = match &request.primary_via {
             Some(via) => (
                 request.node.clone(),
                 Some(node_with_endpoints(via, endpoint)),
@@ -927,196 +734,44 @@ impl Session {
         let rules = request.effective_rule_set();
         let extra = ExtraNodes::new(&request.extra_nodes, endpoints, &rules);
         let extra = extra.slots();
-        let primary_xray = match &primary_via_node {
-            Some(via) => ("hop-proxy".to_owned(), via),
-            None => (PROXY_TAG.to_owned(), &main),
-        };
-        let mut xray_nodes = std::iter::once(primary_xray)
-            .chain(
-                extra
-                    .iter()
-                    .map(|entry| (exit_tag(entry.index), entry.node)),
-            )
-            .filter(|(_, node)| uses_xray(node, settings))
-            .collect::<Vec<_>>();
-        let xray_error = |error: rosetun_engines::errors::EngineError| {
-            HelperError::new(ErrorCode::XrayStartFailed, error.to_string())
-        };
-        let prev_xray = (!force_restart).then_some(previous.xray.as_ref()).flatten();
-        let mut located_xray = if xray_nodes.is_empty() || prev_xray.is_some() {
-            None
-        } else {
-            let located = self
-                .xray
-                .as_ref()
-                .ok_or_else(|| {
-                    HelperError::new(ErrorCode::XrayStartFailed, "Xray helper is unavailable")
-                })
-                .and_then(|runner| runner.locate_outbound_worker().map_err(xray_error));
-            match located {
-                Ok(binary) => Some(binary),
-                Err(error) => {
-                    if xray_nodes
-                        .iter()
-                        .any(|(_, node)| xray_worker_required(node, settings))
-                    {
-                        return Err(error);
-                    }
-                    // Optional native-dataplane Xray preference in `auto` mode
-                    // (Shadowsocks, Trojan, VMess): fall back to sing-box when
-                    // no Xray binary is installed.
-                    xray_nodes.clear();
-                    None
-                }
-            }
-        };
-        let xray_tags = xray_nodes
-            .iter()
-            .map(|(tag, _)| tag.clone())
-            .collect::<Vec<_>>();
-        let xray = Worker::prepare(
-            prev_xray,
-            &xray_tags,
-            || {
-                if let Some(binary) = located_xray.take() {
-                    return Ok(binary);
-                }
-                self.xray
-                    .as_ref()
-                    .ok_or_else(|| {
-                        HelperError::new(ErrorCode::XrayStartFailed, "Xray helper is unavailable")
-                    })?
-                    .locate_outbound_worker()
-                    .map_err(xray_error)
-            },
-            |sockets| {
-                let nodes = xray_nodes
-                    .iter()
-                    .map(|(tag, node)| (tag.as_str(), *node, &sockets[tag]))
-                    .collect::<Vec<_>>();
-                rosetun_engines::xray::render_outbound_worker(
-                    &nodes,
-                    &settings.tls_fragment,
+        self.worker_launcher()
+            .prepare(
+                previous,
+                &WorkerPlan {
+                    main: &main,
+                    primary_via: primary_via.as_ref(),
+                    extra: &extra,
+                    settings,
                     verbose,
-                    settings.log_level,
-                )
-                .map_err(xray_error)
-            },
-        )?;
-        let xray_sockets = xray.candidate(&previous.xray).map(|worker| &worker.sockets);
-        let xray_main = xray_nodes.iter().any(|(tag, _)| tag == PROXY_TAG);
-        let singbox_main = (!xray_main).then_some(&main);
-        let primary_via = primary_via_node.as_ref().map(|node| {
-            let socks = xray_sockets.and_then(|sockets| sockets.get("hop-proxy"));
-            rosetun_engines::singbox::PrimaryViaOutbound {
-                node,
-                socks: socks.map(socks_proxy),
-            }
-        });
-        let sb_extra = extra
-            .iter()
-            .filter_map(|entry| {
-                let socks = xray_sockets.and_then(|sockets| sockets.get(&exit_tag(entry.index)));
-                let needed_for_chain = extra.iter().any(|child| child.via == Some(entry.exit));
-                (socks.is_none() || needed_for_chain).then(|| ExtraOutbound {
-                    socks: socks.map(socks_proxy),
-                    ..*entry
-                })
-            })
-            .collect::<Vec<_>>();
-        let singbox_tags = singbox_main
-            .iter()
-            .map(|_| PROXY_TAG.to_owned())
-            .chain(
-                sb_extra
-                    .iter()
-                    .filter(|entry| entry.socks.is_none())
-                    .map(|entry| exit_tag(entry.index)),
+                    force_restart,
+                },
             )
-            .collect::<Vec<_>>();
-        let prev_singbox = (!force_restart)
-            .then_some(previous.singbox.as_ref())
-            .flatten();
-        let singbox = Worker::prepare(
-            prev_singbox,
-            &singbox_tags,
-            || {
-                self.engines
-                    .get(settings.engine)
-                    .ok_or_else(|| {
-                        HelperError::new(ErrorCode::EngineFailed, "sing-box backend is unavailable")
-                    })?
-                    .locate_outbound_worker()
-                    .map_err(|error| HelperError::new(ErrorCode::EngineFailed, error.to_string()))
-            },
-            |sockets| {
-                let listeners = singbox_tags
-                    .iter()
-                    .map(|tag| (tag.as_str(), socks_proxy(&sockets[tag])))
-                    .collect::<Vec<_>>();
-                rosetun_engines::singbox::render_outbound_worker(
-                    singbox_main,
-                    primary_via,
-                    &sb_extra,
-                    &listeners,
-                    verbose,
-                    settings.log_level,
-                )
-                .map_err(|error| HelperError::new(ErrorCode::EngineFailed, error.to_string()))
-            },
-        )?;
-        Ok(WorkerUpdate { singbox, xray })
+            .map_err(worker_error)
     }
 
-    fn spawn_workers(
+    /// Runs the prepared workers. Their binaries are permitted by now.
+    fn start_workers(
         &mut self,
-        kind: EngineKind,
+        settings: &Settings,
         update: &mut WorkerUpdate,
     ) -> Result<(), HelperError> {
-        let cold_start = self.cold_start;
-        for (change, code) in [
-            (&mut update.xray, ErrorCode::XrayStartFailed),
-            (&mut update.singbox, ErrorCode::EngineFailed),
-        ] {
-            let WorkerChange::Replace(Some(worker)) = change else {
-                continue;
-            };
-            check_cancelled(&self.cancelled)?;
-            let started = Instant::now();
-            let deadline = self.gate.deadline();
-            self.cold_start = false;
-            let process = if code == ErrorCode::XrayStartFailed {
-                let xray = self
-                    .xray
-                    .as_ref()
-                    .ok_or_else(|| HelperError::new(code, "Xray helper is unavailable"))?;
-                let sockets = worker.sockets.values().collect::<Vec<_>>();
-                xray.spawn_outbound_worker(&worker.binary, &worker.config, &sockets, deadline)
-            } else {
-                let backend = self
-                    .engines
-                    .get(kind)
-                    .ok_or_else(|| HelperError::new(code, "sing-box backend is unavailable"))?;
-                backend.spawn_with_log_gate(
-                    &worker.binary,
-                    &worker.config,
-                    deadline,
-                    EngineRights::OutboundWorker,
-                )
-            };
-            let process = worker
-                .process
-                .insert(process.map_err(|error| HelperError::new(code, error.to_string()))?);
-            wait_for_engine_ready_from(process.as_mut(), started, cold_start, &self.cancelled)
-                .map_err(|error| {
-                    if error.code == ErrorCode::Cancelled {
-                        error
-                    } else {
-                        HelperError::new(code, error.message)
-                    }
-                })?;
+        let mut cold_start = self.cold_start;
+        let result = self.worker_launcher().start(
+            settings,
+            update,
+            &self.gate.deadline(),
+            &mut cold_start,
+            &self.cancelled,
+        );
+        self.cold_start = cold_start;
+        result.map_err(worker_error)
+    }
+
+    fn worker_launcher(&self) -> WorkerLauncher<'_> {
+        WorkerLauncher {
+            engines: &self.engines,
+            xray: self.xray.as_deref(),
         }
-        Ok(())
     }
 
     fn proxy_lan(
@@ -1165,7 +820,12 @@ impl Session {
             self.dns_timeout.min(timeout),
             self.dns_attempt_timeout.min(timeout),
             None,
-            || Ok((proxy.exited().1.is_none(), proxy.outbound_failures())),
+            || {
+                Ok((
+                    proxy.exited().1.is_none(),
+                    proxy.workers.outbound_failures(),
+                ))
+            },
             || self.cancelled.load(std::sync::atomic::Ordering::Acquire),
         )
     }
@@ -1208,15 +868,43 @@ fn delay_entry(
     Ok(entry)
 }
 
-fn xray_worker_required(node: &rosetun_config::Node, settings: &Settings) -> bool {
-    settings.xray == rosetun_config::XrayUse::Always
-        || node.requires_xray()
-        || settings.tls_fragment.applies_to(node)
-        || matches!(
-            node.stream.transport,
-            rosetun_config::Transport::Xhttp { .. }
-        )
-        || matches!(&node.outbound, rosetun_config::Outbound::Vless(_))
+fn outbound_endpoints(
+    update: &WorkerUpdate,
+    previous: &Workers,
+    tags: &ExitTags,
+) -> OutboundEndpoints {
+    let upstream = |tag: &str| {
+        update
+            .endpoint(previous, tag)
+            .map(|endpoint| UpstreamProxy {
+                address: endpoint.address(),
+                username: endpoint.username().to_owned(),
+                password: endpoint.password().to_owned(),
+            })
+    };
+    OutboundEndpoints {
+        proxy: upstream(PROXY_TAG),
+        exits: tags
+            .iter()
+            .filter_map(|(exit, tag)| {
+                let tag = tag.as_ref()?;
+                Some(ExitUpstream {
+                    exit: exit.clone(),
+                    tag: tag.clone(),
+                    upstream: upstream(tag)?,
+                })
+            })
+            .collect(),
+    }
+}
+
+pub(super) fn worker_error(error: WorkerError) -> HelperError {
+    let code = match &error {
+        WorkerError::Cancelled => ErrorCode::Cancelled,
+        WorkerError::Engine(_) => ErrorCode::EngineFailed,
+        WorkerError::Xray(_) => ErrorCode::XrayStartFailed,
+    };
+    HelperError::new(code, error.to_string())
 }
 
 fn rule_error(error: rosetun_dataplane::rules::RulesError) -> HelperError {

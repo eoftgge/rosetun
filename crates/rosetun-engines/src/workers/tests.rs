@@ -1,0 +1,379 @@
+use std::sync::Mutex;
+use std::sync::atomic::AtomicUsize;
+
+use rosetun_config::{EngineKind, ExitId, NodeId, ShadowsocksParams, StreamSettings, VlessParams};
+
+use super::*;
+use crate::EngineBackend;
+
+#[derive(Debug, Default)]
+struct Log {
+    events: Mutex<Vec<String>>,
+    never_ready: AtomicBool,
+    spawned: AtomicUsize,
+}
+
+impl Log {
+    fn push(&self, event: String) {
+        self.events.lock().unwrap().push(event);
+    }
+
+    fn take(&self) -> Vec<String> {
+        std::mem::take(&mut *self.events.lock().unwrap())
+    }
+
+    fn spawn(self: &Arc<Self>, name: &str, config: &RenderedConfig) -> Box<dyn EngineProcess> {
+        let name = format!("{name}:{}", config.file_name);
+        self.push(format!("start {name}"));
+        self.spawned.fetch_add(1, Ordering::AcqRel);
+        Box::new(FakeProcess {
+            log: Arc::clone(self),
+            name,
+        })
+    }
+}
+
+#[derive(Debug)]
+struct FakeProcess {
+    log: Arc<Log>,
+    name: String,
+}
+
+impl EngineProcess for FakeProcess {
+    fn is_running(&mut self) -> Result<bool, EngineError> {
+        Ok(!self.log.never_ready.load(Ordering::Acquire))
+    }
+
+    fn stop(&mut self) -> Result<(), EngineError> {
+        self.log.push(format!("stop {}", self.name));
+        Ok(())
+    }
+
+    fn outbound_failures(&self) -> OutboundFailures {
+        OutboundFailures {
+            unreachable: u64::MAX,
+            rejected: 1,
+            closed: 0,
+        }
+    }
+}
+
+#[derive(Debug)]
+struct FakeSingBox(Arc<Log>);
+
+impl EngineBackend for FakeSingBox {
+    fn kind(&self) -> EngineKind {
+        EngineKind::SingBox
+    }
+
+    fn locate_binary(&self) -> Result<PathBuf, EngineError> {
+        Ok("sing-box".into())
+    }
+
+    fn spawn(
+        &self,
+        _: &Path,
+        config: &RenderedConfig,
+    ) -> Result<Box<dyn EngineProcess>, EngineError> {
+        Ok(self.0.spawn("sing-box", config))
+    }
+
+    fn spawn_with_log_gate(
+        &self,
+        binary: &Path,
+        config: &RenderedConfig,
+        _: Arc<AtomicU64>,
+        rights: EngineRights,
+    ) -> Result<Box<dyn EngineProcess>, EngineError> {
+        assert_eq!(rights, EngineRights::OutboundWorker);
+        self.spawn(binary, config)
+    }
+}
+
+#[derive(Debug)]
+struct FakeXray {
+    log: Arc<Log>,
+    installed: bool,
+}
+
+impl XrayRunner for FakeXray {
+    fn binary_path(&self) -> Result<PathBuf, EngineError> {
+        Ok("xray".into())
+    }
+
+    fn locate_binary(&self) -> Result<PathBuf, EngineError> {
+        if self.installed {
+            self.binary_path()
+        } else {
+            Err(EngineError::BinaryNotFound("xray".into()))
+        }
+    }
+
+    fn probe_config_path(&self) -> PathBuf {
+        "probe.json".into()
+    }
+
+    fn spawn(
+        &self,
+        _: &Path,
+        config: &RenderedConfig,
+        endpoints: &[&SocksEndpoint],
+        _: Arc<AtomicU64>,
+    ) -> Result<Box<dyn EngineProcess>, EngineError> {
+        assert!(!endpoints.is_empty());
+        Ok(self.log.spawn("xray", config))
+    }
+}
+
+struct Fixture {
+    log: Arc<Log>,
+    engines: EngineRegistry,
+    xray: FakeXray,
+    settings: Settings,
+    workers: Workers,
+}
+
+impl Fixture {
+    fn new(xray_installed: bool) -> Self {
+        let log = Arc::new(Log::default());
+        let mut engines = EngineRegistry::new();
+        engines.register(Box::new(FakeSingBox(Arc::clone(&log))));
+        Self {
+            engines,
+            xray: FakeXray {
+                log: Arc::clone(&log),
+                installed: xray_installed,
+            },
+            log,
+            settings: Settings::default(),
+            workers: Workers::default(),
+        }
+    }
+
+    fn launcher(&self) -> WorkerLauncher<'_> {
+        WorkerLauncher {
+            engines: &self.engines,
+            xray: Some(&self.xray),
+        }
+    }
+
+    fn prepare(
+        &self,
+        main: &Node,
+        extra: &[ExtraOutbound<'_>],
+        force_restart: bool,
+    ) -> Result<WorkerUpdate, WorkerError> {
+        self.launcher().prepare(
+            &self.workers,
+            &WorkerPlan {
+                main,
+                primary_via: None,
+                extra,
+                settings: &self.settings,
+                verbose: false,
+                force_restart,
+            },
+        )
+    }
+
+    fn start(&self, update: &mut WorkerUpdate, cancelled: bool) -> (Result<(), WorkerError>, bool) {
+        let mut cold_start = true;
+        let result = self.launcher().start(
+            &self.settings,
+            update,
+            &Arc::new(AtomicU64::new(0)),
+            &mut cold_start,
+            &AtomicBool::new(cancelled),
+        );
+        (result, cold_start)
+    }
+
+    fn apply(&mut self, main: &Node, extra: &[ExtraOutbound<'_>], force_restart: bool) {
+        let mut update = self.prepare(main, extra, force_restart).unwrap();
+        self.start(&mut update, false).0.unwrap();
+        update.commit(&mut self.workers);
+    }
+}
+
+fn node(id: &str, outbound: Outbound) -> Node {
+    Node {
+        id: NodeId::new(id),
+        name: id.to_owned(),
+        server: "203.0.113.1".into(),
+        port: 443,
+        outbound,
+        stream: StreamSettings::default(),
+        raw: None,
+    }
+}
+
+fn shadowsocks(id: &str) -> Node {
+    node(
+        id,
+        Outbound::Shadowsocks(ShadowsocksParams {
+            method: "aes-128-gcm".into(),
+            password: "test-secret".into(),
+        }),
+    )
+}
+
+fn vless(id: &str) -> Node {
+    node(
+        id,
+        Outbound::Vless(VlessParams {
+            uuid: "00000000-0000-4000-8000-000000000001".into(),
+            flow: None,
+        }),
+    )
+}
+
+fn extra<'a>(exit: &'a ExitId, node: &'a Node) -> ExtraOutbound<'a> {
+    ExtraOutbound {
+        index: 0,
+        via: None,
+        exit,
+        node,
+        socks: None,
+    }
+}
+
+#[test]
+fn preparing_starts_nothing_and_names_the_binaries_to_permit() {
+    let mut fixture = Fixture::new(true);
+    fixture.settings.xray = XrayUse::Off;
+    let update = fixture.prepare(&shadowsocks("main"), &[], false).unwrap();
+    assert!(fixture.log.take().is_empty());
+    assert!(fixture.workers.binaries().is_empty());
+    assert_eq!(update.binaries(&fixture.workers), [Path::new("sing-box")]);
+    assert!(update.endpoint(&fixture.workers, PROXY_TAG).is_some());
+    assert!(update.endpoint(&fixture.workers, "exit-0").is_none());
+}
+
+#[test]
+fn an_unchanged_worker_keeps_running_with_its_endpoint() {
+    let mut fixture = Fixture::new(true);
+    fixture.settings.xray = XrayUse::Off;
+    let main = shadowsocks("main");
+    fixture.apply(&main, &[], false);
+    assert_eq!(fixture.log.take(), ["start sing-box:worker-a.json"]);
+
+    let mut update = fixture.prepare(&main, &[], false).unwrap();
+    fixture.start(&mut update, false).0.unwrap();
+    let kept = update.endpoint(&fixture.workers, PROXY_TAG).unwrap();
+    assert_eq!(
+        kept,
+        &fixture.workers.singbox.as_ref().unwrap().sockets[PROXY_TAG]
+    );
+    update.commit(&mut fixture.workers);
+    assert!(fixture.log.take().is_empty());
+
+    fixture.apply(&main, &[], true);
+    assert_eq!(
+        fixture.log.take(),
+        [
+            "start sing-box:worker-a.json",
+            "stop sing-box:worker-a.json"
+        ]
+    );
+}
+
+#[test]
+fn the_old_worker_runs_until_commit_and_survives_a_dropped_update() {
+    let mut fixture = Fixture::new(true);
+    fixture.settings.xray = XrayUse::Off;
+    fixture.apply(&shadowsocks("main"), &[], false);
+    fixture.log.take();
+    let mut next = shadowsocks("next");
+    next.port = 8443;
+
+    let mut update = fixture.prepare(&next, &[], false).unwrap();
+    fixture.start(&mut update, false).0.unwrap();
+    drop(update);
+    assert_eq!(
+        fixture.log.take(),
+        [
+            "start sing-box:worker-b.json",
+            "stop sing-box:worker-b.json"
+        ]
+    );
+    assert!(!fixture.workers.singbox_stopped());
+
+    fixture.apply(&next, &[], false);
+    assert_eq!(
+        fixture.log.take(),
+        [
+            "start sing-box:worker-b.json",
+            "stop sing-box:worker-a.json"
+        ]
+    );
+}
+
+#[test]
+fn both_engines_share_a_session_and_xray_starts_first() {
+    let mut fixture = Fixture::new(true);
+    let (main, exit, other) = (vless("main"), ExitId::new("exit"), shadowsocks("exit"));
+    let mut other = other;
+    other.outbound = Outbound::Http(rosetun_config::ProxyCredentials {
+        username: "user".into(),
+        password: "pass".into(),
+    });
+    fixture.apply(&main, &[extra(&exit, &other)], false);
+    assert_eq!(
+        fixture.log.take(),
+        ["start xray:worker-a.json", "start sing-box:worker-a.json"]
+    );
+    assert!(fixture.workers.main_uses_xray());
+    assert_eq!(
+        fixture.workers.binaries(),
+        [Path::new("sing-box"), Path::new("xray")]
+    );
+    let failures = fixture.workers.outbound_failures();
+    assert_eq!((failures.unreachable, failures.rejected), (u64::MAX, 2));
+
+    fixture.apply(&main, &[], false);
+    assert_eq!(fixture.log.take(), ["stop sing-box:worker-a.json"]);
+    assert_eq!(fixture.workers.binaries(), [Path::new("xray")]);
+    fixture.workers.stop().unwrap();
+    assert!(fixture.workers.xray_stopped());
+}
+
+#[test]
+fn only_nodes_that_can_do_without_xray_fall_back_to_singbox() {
+    let fixture = Fixture::new(false);
+    let update = fixture.prepare(&shadowsocks("main"), &[], false).unwrap();
+    assert_eq!(update.binaries(&fixture.workers), [Path::new("sing-box")]);
+    assert!(matches!(
+        fixture.prepare(&vless("main"), &[], false),
+        Err(WorkerError::Xray(_))
+    ));
+
+    let mut always = Fixture::new(false);
+    always.settings.xray = XrayUse::Always;
+    assert!(matches!(
+        always.prepare(&shadowsocks("main"), &[], false),
+        Err(WorkerError::Xray(_))
+    ));
+}
+
+#[test]
+fn a_cancelled_start_runs_nothing_and_a_failed_one_names_the_engine() {
+    let fixture = Fixture::new(true);
+    let mut update = fixture.prepare(&vless("main"), &[], false).unwrap();
+    let (result, cold_start) = fixture.start(&mut update, true);
+    assert!(matches!(result, Err(WorkerError::Cancelled)));
+    assert!(cold_start);
+    assert_eq!(fixture.log.spawned.load(Ordering::Acquire), 0);
+
+    fixture.log.never_ready.store(true, Ordering::Release);
+    let (result, cold_start) = fixture.start(&mut update, false);
+    assert!(matches!(
+        result,
+        Err(WorkerError::Xray(message)) if message == "engine exited before startup readiness"
+    ));
+    assert!(!cold_start);
+    drop(update);
+    assert_eq!(
+        fixture.log.take(),
+        ["start xray:worker-a.json", "stop xray:worker-a.json"]
+    );
+}

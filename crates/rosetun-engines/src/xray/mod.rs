@@ -71,6 +71,15 @@ impl SocksEndpoint {
     pub fn password(&self) -> &str {
         &self.password
     }
+
+    /// The endpoint as an upstream for another engine or as its listener.
+    pub fn proxy(&self) -> crate::SocksProxy<'_> {
+        crate::SocksProxy {
+            address: self.address,
+            username: &self.username,
+            password: &self.password,
+        }
+    }
 }
 
 impl std::fmt::Debug for SocksEndpoint {

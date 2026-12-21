@@ -8,8 +8,7 @@ use std::collections::{HashMap, HashSet};
 use std::net::IpAddr;
 
 use rosetun_config::{ExitId, Node, RuleSet, RuleTarget};
-use rosetun_engines::xray::SocksEndpoint;
-use rosetun_engines::{ExtraOutbound, SocksProxy, exit_tag};
+use rosetun_engines::{ExtraOutbound, exit_tag};
 use rosetun_ipc::ExtraNode;
 
 use super::{
@@ -245,13 +244,5 @@ impl<'a> ExtraNodes<'a> {
                 socks: None,
             })
             .collect()
-    }
-}
-
-pub(super) fn socks_proxy(socks: &SocksEndpoint) -> SocksProxy<'_> {
-    SocksProxy {
-        address: socks.address(),
-        username: socks.username(),
-        password: socks.password(),
     }
 }

@@ -9,7 +9,7 @@ mod session;
 use std::collections::VecDeque;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 
@@ -21,7 +21,10 @@ use rosetun_config::{
 };
 use rosetun_dataplane::{ConnectionInfo, FlowRoute, TrafficSample};
 use rosetun_engines::errors::EngineError;
-use rosetun_engines::{ControlEndpoint, EngineBackend, EngineRights, RenderedConfig};
+use rosetun_engines::xray::SocksEndpoint;
+use rosetun_engines::{
+    ControlEndpoint, EngineBackend, EngineProcess, EngineRights, RenderedConfig,
+};
 use rosetun_ipc::ExtraNode;
 use rosetun_policy::errors::RoutingError;
 use rosetun_policy::{RoutingBackend, RoutingGuard, TunnelInterface};
