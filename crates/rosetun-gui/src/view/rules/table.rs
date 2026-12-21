@@ -271,6 +271,8 @@ fn target_picker(
             let trigger_inner = (rect.width() - ui.spacing().menu_margin.sum().x).max(0.0);
             let font = egui::TextStyle::Button.resolve(ui.style());
             let section_font = egui::TextStyle::Small.resolve(ui.style());
+            let badge_text_x =
+                theme::space::M + theme::country_badge::ROW_SIZE[0] + theme::space::S;
             let mut needed = trigger_inner;
             for choice in choices {
                 let label_w = ui
@@ -278,7 +280,12 @@ fn target_picker(
                     .layout_no_wrap(choice.label.clone(), font.clone(), choice.color)
                     .size()
                     .x;
-                needed = needed.max(TARGET_TEXT_X + label_w + 34.0);
+                let text_x = if matches!(choice.destination, RuleDestination::Exit(_)) {
+                    badge_text_x
+                } else {
+                    TARGET_TEXT_X
+                };
+                needed = needed.max(text_x + label_w + 34.0);
                 if let Some(section) = &choice.section {
                     let section_w = ui
                         .painter()
@@ -307,12 +314,22 @@ fn target_picker(
                             .color(theme::palette().text_dim),
                     );
                 }
+                let marker = if let Some((code, flags)) = choice.country.as_ref() {
+                    widgets::MenuMarker::Country {
+                        code: code.as_str(),
+                        show_flag: *flags,
+                    }
+                } else if matches!(choice.destination, RuleDestination::Exit(_)) {
+                    widgets::MenuMarker::Globe
+                } else {
+                    widgets::MenuMarker::Dot(choice.color)
+                };
                 let item = ui
                     .scope(|ui| {
                         ui.set_min_width(width);
                         ui.spacing_mut().button_padding.x = TARGET_TEXT_X;
                         ui.visuals_mut().override_text_color = Some(choice.color);
-                        widgets::menu_item_with_country(
+                        widgets::menu_item_with_marker(
                             ui,
                             widgets::MenuItem {
                                 label: &choice.label,
@@ -321,20 +338,10 @@ fn target_picker(
                                 danger: false,
                                 note: None,
                             },
-                            choice
-                                .country
-                                .as_ref()
-                                .map(|(code, flags)| (code.as_str(), *flags)),
+                            Some(marker),
                         )
                     })
                     .inner;
-                if choice.country.is_none() && ui.is_rect_visible(item.rect) {
-                    ui.painter().circle_filled(
-                        egui::pos2(item.rect.left() + TARGET_DOT_X, item.rect.center().y),
-                        3.5,
-                        choice.color,
-                    );
-                }
                 if item.clicked() {
                     selected = (choice.destination != current.destination)
                         .then(|| choice.destination.clone());

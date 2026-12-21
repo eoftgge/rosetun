@@ -76,6 +76,20 @@ pub(super) fn destination_picker(
             );
             widgets::country_badge(ui, badge, code, config.interface.show_country_flags, false);
             badge.right() + theme::space::S
+        } else if matches!(
+            dialog.target,
+            RuleDestination::Exit(_) | RuleDestination::NewExit(_)
+        ) {
+            let size = egui::Vec2::from(theme::country_badge::ROW_SIZE);
+            let badge = egui::Rect::from_min_size(
+                egui::pos2(
+                    rect.left() + theme::space::M,
+                    rect.center().y - size.y / 2.0,
+                ),
+                size,
+            );
+            widgets::globe_badge(ui, badge);
+            badge.right() + theme::space::S
         } else {
             painter.circle_filled(egui::pos2(rect.left() + 14.0, rect.center().y), 3.5, color);
             rect.left() + 26.0
@@ -115,17 +129,19 @@ pub(super) fn destination_picker(
     let screen = ui.ctx().content_rect();
     let room = (screen.bottom() - rect.bottom()).max(rect.top() - screen.top());
     let mut chosen = None;
+    let popup_inner_width =
+        (rect.width() - 2.0 * (theme::space::XS + theme::stroke::HAIRLINE)).max(0.0);
     widgets::menu_popup(&response)
         .id(destination_popup_id())
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
         .width(rect.width())
         .show(|ui| {
-            ui.set_min_width(rect.width());
+            ui.set_min_width(popup_inner_width);
             egui::ScrollArea::vertical()
                 .max_height((room - DESTINATION_POPUP_MARGIN).max(MIN_DESTINATION_POPUP))
                 .show(ui, |ui| {
                     // As in `list_picker`: `menu_item` takes the width the ui already spans.
-                    ui.set_min_width(ui.available_width());
+                    ui.set_min_width(popup_inner_width);
                     chosen = destination_menu(ui, dialog, config);
                 });
         });
@@ -141,47 +157,41 @@ pub(crate) fn destination_popup_id() -> egui::Id {
     egui::Id::unique("rule_destination")
 }
 
-fn destination_item(
-    ui: &mut egui::Ui,
-    label: &str,
+struct DestinationItem<'a> {
+    label: &'a str,
     color: Color32,
     enabled: bool,
     selected: bool,
-    hint: Option<&str>,
-    country: Option<(&str, bool)>,
-) -> bool {
+    hint: Option<&'a str>,
+    marker: widgets::MenuMarker<'a>,
+}
+
+fn destination_item(ui: &mut egui::Ui, item: DestinationItem<'_>) -> bool {
     // `menu_item` takes the width its ui already spans, and a scope starts empty.
     let width = ui.min_rect().width().max(ui.available_width());
-    let item = ui
+    let response = ui
         .scope(|ui| {
             ui.set_min_width(width);
             ui.spacing_mut().button_padding.x = 26.0;
-            ui.visuals_mut().override_text_color = Some(color);
-            widgets::menu_item_with_country(
+            ui.visuals_mut().override_text_color = Some(item.color);
+            widgets::menu_item_with_marker(
                 ui,
                 widgets::MenuItem {
-                    label,
-                    enabled,
-                    selected,
+                    label: item.label,
+                    enabled: item.enabled,
+                    selected: item.selected,
                     danger: false,
                     note: None,
                 },
-                country,
+                Some(item.marker),
             )
         })
         .inner;
-    if country.is_none() && ui.is_rect_visible(item.rect) {
-        ui.painter().circle_filled(
-            egui::pos2(item.rect.left() + 14.0, item.rect.center().y),
-            3.5,
-            if enabled { color } else { theme::disabled() },
-        );
-    }
-    let item = match hint {
-        Some(hint) => item.on_hover_text(hint),
-        None => item,
+    let response = match item.hint {
+        Some(hint) => response.on_hover_text(hint),
+        None => response,
     };
-    if item.clicked() {
+    if response.clicked() {
         ui.close();
         return true;
     }
@@ -191,11 +201,28 @@ fn destination_item(
 fn destination_section(ui: &mut egui::Ui, title: String) {
     ui.add_space(theme::space::XS);
     ui.separator();
-    ui.label(
-        RichText::new(title)
-            .small()
-            .color(theme::palette().text_dim),
-    );
+    ui.add_space(theme::space::XXS);
+    ui.horizontal(|ui| {
+        ui.add_space(theme::space::M);
+        ui.label(
+            RichText::new(title)
+                .small()
+                .color(theme::palette().text_dim),
+        );
+    });
+}
+
+fn destination_search(ui: &mut egui::Ui, value: &mut String, hint: &str, enabled: bool) {
+    let inset = theme::space::M;
+    let width = (ui.available_width() - 2.0 * inset).max(0.0);
+    ui.add_space(theme::space::XXS);
+    ui.horizontal(|ui| {
+        ui.add_space(inset);
+        ui.add_enabled_ui(enabled, |ui| {
+            widgets::search_field(ui, value, hint, width);
+        });
+    });
+    ui.add_space(theme::space::XXS);
 }
 
 pub(super) fn destination_note(ui: &mut egui::Ui, note: String) {
@@ -233,14 +260,17 @@ fn destination_menu(
         let destination = RuleDestination::from(target);
         let selected = dialog.target == destination;
         let hint = (target == RuleTarget::Proxy).then(|| tr!("where-proxy-hint"));
+        let color = target_color(target);
         if destination_item(
             ui,
-            &target_label(target),
-            target_color(target),
-            true,
-            selected,
-            hint.as_deref(),
-            None,
+            DestinationItem {
+                label: &target_label(target),
+                color,
+                enabled: true,
+                selected,
+                hint: hint.as_deref(),
+                marker: widgets::MenuMarker::Dot(color),
+            },
         ) {
             chosen = Some(destination);
         }
@@ -249,13 +279,7 @@ fn destination_menu(
         destination_section(ui, tr!("where-section-exits"));
         let show_search = config.exits.len() > 6;
         if show_search {
-            let width = ui.available_width();
-            widgets::search_field(
-                ui,
-                &mut dialog.node_search,
-                &tr!("where-exit-search"),
-                width,
-            );
+            destination_search(ui, &mut dialog.node_search, &tr!("where-exit-search"), true);
         }
         let needle = dialog.node_search.trim().to_lowercase();
         let mut shown = 0;
@@ -268,14 +292,24 @@ fn destination_menu(
             let country = destinations::exit_display_country(config, exit);
             let destination = RuleDestination::Exit(exit.id.clone());
             let selected = dialog.target == destination;
+            let marker = country
+                .as_deref()
+                .map_or(widgets::MenuMarker::Globe, |code| {
+                    widgets::MenuMarker::Country {
+                        code,
+                        show_flag: flags,
+                    }
+                });
             if destination_item(
                 ui,
-                &name,
-                theme::exit(),
-                true,
-                selected,
-                None,
-                country.as_deref().map(|code| (code, flags)),
+                DestinationItem {
+                    label: &name,
+                    color: theme::exit(),
+                    enabled: true,
+                    selected,
+                    hint: None,
+                    marker,
+                },
             ) {
                 chosen = Some(destination);
             }
@@ -292,6 +326,7 @@ fn destination_menu(
         let full = destinations::exits_full(config);
         ui.add_space(theme::space::XS);
         ui.separator();
+        ui.add_space(theme::space::XXS);
         let full_hint = full.then(|| {
             tr!(
                 "where-exits-full",
@@ -377,12 +412,17 @@ fn new_exit_menu(
             );
             if destination_item(
                 ui,
-                &name,
-                theme::exit(),
-                !full,
-                selected,
-                None,
-                Some((code.as_str(), flags)),
+                DestinationItem {
+                    label: &name,
+                    color: theme::exit(),
+                    enabled: !full,
+                    selected,
+                    hint: None,
+                    marker: widgets::MenuMarker::Country {
+                        code: code.as_str(),
+                        show_flag: flags,
+                    },
+                },
             ) {
                 chosen = Some(RuleDestination::NewExit(NewExit::Country { code, name }));
             }
@@ -397,15 +437,12 @@ fn new_exit_menu(
         if full {
             exits_full_note(ui);
         }
-        let width = ui.available_width();
-        ui.add_enabled_ui(!full, |ui| {
-            widgets::search_field(
-                ui,
-                &mut dialog.node_search,
-                &tr!("where-node-search"),
-                width,
-            )
-        });
+        destination_search(
+            ui,
+            &mut dialog.node_search,
+            &tr!("where-node-search"),
+            !full,
+        );
         let nodes = destinations::matching_nodes(config, &dialog.node_search);
         if nodes.is_empty() {
             destination_note(ui, tr!("where-node-none"));
@@ -421,14 +458,24 @@ fn new_exit_menu(
             let enabled = !full || node.exit.is_some();
             let (country, name) = display::leading_flag(node.name);
             let label = display::safe_text(name);
+            let marker = country
+                .as_deref()
+                .map_or(widgets::MenuMarker::Globe, |code| {
+                    widgets::MenuMarker::Country {
+                        code,
+                        show_flag: flags,
+                    }
+                });
             if destination_item(
                 ui,
-                &label,
-                theme::exit(),
-                enabled,
-                selected,
-                None,
-                country.as_deref().map(|code| (code, flags)),
+                DestinationItem {
+                    label: &label,
+                    color: theme::exit(),
+                    enabled,
+                    selected,
+                    hint: None,
+                    marker,
+                },
             ) {
                 chosen = Some(match node.exit {
                     Some(exit) => RuleDestination::Exit(exit.clone()),

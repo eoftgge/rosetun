@@ -1,12 +1,22 @@
 use eframe::egui;
 
-use super::country_badge;
+use super::{country_badge, globe_badge};
 use crate::icons::{self, Icon};
 use crate::theme;
 
 const ITEM_RADIUS_PX: f32 = theme::RADIUS_INNER as f32;
 const ITEM_SIDE_PADDING: f32 = theme::space::M;
 const CHECK_SPACE: f32 = 24.0;
+const DOT_X: f32 = 14.0;
+
+pub(crate) enum MenuMarker<'a> {
+    /// A small status dot in the given colour.
+    Dot(egui::Color32),
+    /// A flag or country code badge occupying `country_badge::ROW_SIZE`.
+    Country { code: &'a str, show_flag: bool },
+    /// A neutral globe badge occupying `country_badge::ROW_SIZE` for an exit without a country.
+    Globe,
+}
 
 pub(crate) struct MenuItem<'a> {
     pub label: &'a str,
@@ -18,13 +28,13 @@ pub(crate) struct MenuItem<'a> {
 }
 
 pub(crate) fn menu_item(ui: &mut egui::Ui, item: MenuItem<'_>) -> egui::Response {
-    menu_item_with_country(ui, item, None)
+    menu_item_with_marker(ui, item, None)
 }
 
-pub(crate) fn menu_item_with_country(
+pub(crate) fn menu_item_with_marker(
     ui: &mut egui::Ui,
     item: MenuItem<'_>,
-    country: Option<(&str, bool)>,
+    marker: Option<MenuMarker<'_>>,
 ) -> egui::Response {
     let enabled = item.enabled && ui.is_enabled();
     let sense = if enabled {
@@ -34,6 +44,10 @@ pub(crate) fn menu_item_with_country(
     };
     // Popup max rects span the viewport; the caller's minimum width is the menu width.
     let (rect, response) = ui.allocate_exact_size(egui::vec2(ui.min_rect().width(), 30.0), sense);
+    let country_code = match marker {
+        Some(MenuMarker::Country { code, .. }) => Some(code),
+        _ => None,
+    };
     if ui.is_rect_visible(rect) {
         let radius = item_radius(ui.ctx().pixels_per_point());
         let selected_fill = theme::palette()
@@ -95,23 +109,48 @@ pub(crate) fn menu_item_with_country(
             right -= width + 10.0;
         }
         let mut left = rect.left() + ui.spacing().button_padding.x.max(ITEM_SIDE_PADDING);
-        if let Some((code, show_flag)) = country {
-            let size = egui::Vec2::from(theme::country_badge::ROW_SIZE);
+        if let Some(marker) = marker {
+            let badge_size = egui::Vec2::from(theme::country_badge::ROW_SIZE);
             let badge = egui::Rect::from_min_size(
                 egui::pos2(
                     rect.left() + ITEM_SIDE_PADDING,
-                    rect.center().y - size.y / 2.0,
+                    rect.center().y - badge_size.y / 2.0,
                 ),
-                size,
+                badge_size,
             );
-            if enabled {
-                country_badge(ui, badge, code, show_flag, false);
-            } else {
-                let mut faded = ui.new_child(egui::UiBuilder::new().max_rect(badge));
-                faded.multiply_opacity(theme::alpha::DISABLED);
-                country_badge(&faded, badge, code, show_flag, false);
+            match marker {
+                MenuMarker::Country { code, show_flag } => {
+                    if enabled {
+                        country_badge(ui, badge, code, show_flag, false);
+                    } else {
+                        let mut faded = ui.new_child(egui::UiBuilder::new().max_rect(badge));
+                        faded.multiply_opacity(theme::alpha::DISABLED);
+                        country_badge(&faded, badge, code, show_flag, false);
+                    }
+                    left = left.max(badge.right() + theme::space::S);
+                }
+                MenuMarker::Globe => {
+                    if enabled {
+                        globe_badge(ui, badge);
+                    } else {
+                        let mut faded = ui.new_child(egui::UiBuilder::new().max_rect(badge));
+                        faded.multiply_opacity(theme::alpha::DISABLED);
+                        globe_badge(&faded, badge);
+                    }
+                    left = left.max(badge.right() + theme::space::S);
+                }
+                MenuMarker::Dot(dot_color) => {
+                    ui.painter().circle_filled(
+                        egui::pos2(rect.left() + DOT_X, rect.center().y),
+                        theme::radio::DOT,
+                        if enabled {
+                            dot_color
+                        } else {
+                            theme::disabled()
+                        },
+                    );
+                }
             }
-            left = left.max(badge.right() + theme::space::S);
         }
         let galley = egui::WidgetText::from(egui::RichText::new(item.label).color(color))
             .into_galley(
@@ -126,7 +165,7 @@ pub(crate) fn menu_item_with_country(
             color,
         );
     }
-    let spoken = country_badge::spoken_with_country(item.label, country.map(|(code, _)| code));
+    let spoken = country_badge::spoken_with_country(item.label, country_code);
     response.widget_info(|| {
         egui::WidgetInfo::selected(egui::Role::Button, enabled, item.selected, &spoken)
     });
