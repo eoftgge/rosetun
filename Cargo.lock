@@ -3201,7 +3201,7 @@ dependencies = [
  "rosetun-dns",
  "rosetun-engines",
  "rosetun-ipc",
- "rosetun-routing",
+ "rosetun-policy",
  "serde",
  "serde_json",
  "sha2",
@@ -3245,21 +3245,21 @@ dependencies = [
 ]
 
 [[package]]
-name = "rosetun-processes"
-version = "0.10.0"
-dependencies = [
- "thiserror 2.0.21",
- "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "rosetun-routing"
+name = "rosetun-policy"
 version = "0.10.0"
 dependencies = [
  "libc",
  "rosetun-config",
  "thiserror 2.0.21",
  "tracing",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "rosetun-processes"
+version = "0.10.0"
+dependencies = [
+ "thiserror 2.0.21",
  "windows-sys 0.61.2",
 ]
 

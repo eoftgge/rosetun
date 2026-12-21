@@ -3,7 +3,7 @@
 //! while it runs, so it keeps a copy instead of asking BFE on every request.
 //!
 //! The installer's upgrade hold is the same objects with a marker
-//! (`rosetun_routing::upgrade_hold`). The service treats it as Lockdown, so a
+//! (`rosetun_policy::upgrade_hold`). The service treats it as Lockdown, so a
 //! connect goes above its block, and lifts it like turning Lockdown off: once
 //! a session is connected, on a disconnect, or on `OpenNetwork`. It has no
 //! timer: until then the network stays closed.
@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, TryLockError};
 
 use rosetun_ipc::{ErrorCode, HelperError};
-use rosetun_routing::{LockdownApps, RoutingBackend, RoutingError, RoutingGuard};
+use rosetun_policy::{LockdownApps, RoutingBackend, RoutingError, RoutingGuard};
 
 use super::{Acquired, Caller, Helper, SESSION_WAIT, Session, SessionHolder};
 
@@ -120,7 +120,7 @@ impl Helper {
             .as_ref()
             .filter(|r| super::native_tun_requested(r) && r.settings.tun.auto_route)
             .ok_or_else(invalid)?;
-        let tunnel = rosetun_routing::TunnelInterface::try_from(&request.settings.tun)
+        let tunnel = rosetun_policy::TunnelInterface::try_from(&request.settings.tun)
             .map_err(routing_failed)?;
         session.guest_permit = Some(
             session
@@ -501,7 +501,7 @@ impl Session {
                 self.close_virtual_networks();
                 return;
             }
-            let restored = rosetun_routing::TunnelInterface::try_from(&request.settings.tun)
+            let restored = rosetun_policy::TunnelInterface::try_from(&request.settings.tun)
                 .and_then(|tunnel| self.routing.permit_virtual_networks(&tunnel));
             match restored {
                 Ok(permit) => {
@@ -658,7 +658,7 @@ pub(super) fn sync_lan(
     shared: &SharedLockdown,
     apps: &LockdownApps,
     caller: &Caller,
-    lan: Option<&rosetun_routing::lan::LanAccess>,
+    lan: Option<&rosetun_policy::lan::LanAccess>,
 ) -> Result<(), HelperError> {
     let allow_lan = lan.is_some();
     let private_networks = lan.is_some_and(|lan| lan.private_networks);
@@ -702,7 +702,7 @@ mod tests {
     use rosetun_engines::EngineRegistry;
     use rosetun_ipc::ErrorCode;
     use rosetun_ipc::transport::AccountIdentity;
-    use rosetun_routing::{
+    use rosetun_policy::{
         LockdownApps, LockdownStatus, ProtectionCapabilities, ProtectionScope, RoutingBackend,
         RoutingError, RoutingGuard, RoutingPlan,
     };
@@ -831,7 +831,7 @@ mod tests {
 
         fn enable_lockdown(
             &self,
-            lan: Option<&rosetun_routing::lan::LanAccess>,
+            lan: Option<&rosetun_policy::lan::LanAccess>,
             apps: &LockdownApps,
         ) -> Result<LockdownStatus, RoutingError> {
             self.0.events.lock().unwrap().push("enable_lockdown");
@@ -1103,11 +1103,11 @@ mod tests {
     }
 
     fn segment_around_servers(
-        query: &rosetun_routing::lan::SegmentQuery<'_>,
-    ) -> std::io::Result<rosetun_routing::lan::SegmentScan> {
+        query: &rosetun_policy::lan::SegmentQuery<'_>,
+    ) -> std::io::Result<rosetun_policy::lan::SegmentScan> {
         let prefix = rosetun_config::IpPrefix::new("192.0.2.0".parse().unwrap(), 24).unwrap();
-        Ok(rosetun_routing::lan::SegmentScan {
-            segment: rosetun_routing::lan::LanSegment::for_tests(&[prefix])
+        Ok(rosetun_policy::lan::SegmentScan {
+            segment: rosetun_policy::lan::LanSegment::for_tests(&[prefix])
                 .leaving_out(query.servers),
             skipped: Vec::new(),
         })
@@ -1324,7 +1324,7 @@ mod tests {
             &shared,
             &apps,
             &Caller::fake(b"user", false),
-            Some(&rosetun_routing::lan::LanAccess::default()),
+            Some(&rosetun_policy::lan::LanAccess::default()),
         )
         .unwrap();
         assert!(calls.enabled.lock().unwrap().is_empty());
@@ -1335,7 +1335,7 @@ mod tests {
             &shared,
             &apps,
             &Caller::fake(b"admin", true),
-            Some(&rosetun_routing::lan::LanAccess::default()),
+            Some(&rosetun_policy::lan::LanAccess::default()),
         )
         .unwrap();
         assert_eq!(*calls.enabled.lock().unwrap(), [true]);

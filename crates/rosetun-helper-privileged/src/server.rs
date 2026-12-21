@@ -570,7 +570,7 @@ mod tests {
     fn shutdown_requires_the_platform_policy() {
         let helper = Helper::new(
             rosetun_engines::EngineRegistry::new(),
-            rosetun_routing::backend(),
+            rosetun_policy::backend(),
             crate::log_gate::VerboseGate::default(),
         );
         let mut greeted = true;
@@ -607,7 +607,7 @@ mod tests {
     fn unix_shutdown_rejects_an_authenticated_non_administrator() {
         let helper = Helper::new(
             rosetun_engines::EngineRegistry::new(),
-            rosetun_routing::backend(),
+            rosetun_policy::backend(),
             crate::log_gate::VerboseGate::default(),
         );
         let caller = Caller::fake(b"ordinary", false);
@@ -631,7 +631,7 @@ mod tests {
     fn unidentified_caller_can_only_hello_and_read_status() {
         let helper = Helper::new(
             rosetun_engines::EngineRegistry::new(),
-            rosetun_routing::backend(),
+            rosetun_policy::backend(),
             crate::log_gate::VerboseGate::default(),
         );
         let mut greeted = false;
@@ -714,7 +714,7 @@ mod tests {
     fn identified_account_can_use_public_list_and_probe_requests() {
         let helper = Helper::new(
             rosetun_engines::EngineRegistry::new(),
-            rosetun_routing::backend(),
+            rosetun_policy::backend(),
             crate::log_gate::VerboseGate::default(),
         );
         let caller = Caller::fake(b"other", false);
@@ -749,7 +749,7 @@ mod tests {
     fn server_check_and_delay_dispatch_return_helper_errors() {
         let helper = Helper::new(
             rosetun_engines::EngineRegistry::new(),
-            rosetun_routing::backend(),
+            rosetun_policy::backend(),
             crate::log_gate::VerboseGate::default(),
         );
         let mut greeted = true;

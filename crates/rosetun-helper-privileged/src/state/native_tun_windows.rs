@@ -11,7 +11,7 @@ use rosetun_dataplane::tun::{
     WindowsProcessLookup, WindowsRoutes,
 };
 use rosetun_ipc::{ErrorCode, HelperError};
-use rosetun_routing::platform::NativeTunGuard;
+use rosetun_policy::platform::NativeTunGuard;
 use std::path::Path;
 
 #[cfg(target_arch = "x86_64")]

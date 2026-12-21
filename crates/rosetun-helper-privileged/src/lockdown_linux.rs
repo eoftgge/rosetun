@@ -4,7 +4,7 @@
 
 use std::process::{Command, ExitCode, Stdio};
 
-use rosetun_routing::{BootRestore, RoutingError};
+use rosetun_policy::{BootRestore, RoutingError};
 
 const SYSTEMCTL: &str = "/usr/bin/systemctl";
 const SERVICE_UNIT: &str = "rosetun-helper.service";
@@ -37,7 +37,7 @@ pub(crate) fn restore_at_boot() -> ExitCode {
         eprintln!("restoring Lockdown needs root");
         return ExitCode::from(restore_exit::NOT_ROOT);
     }
-    exit_for_restore(&rosetun_routing::lockdown::restore_at_boot())
+    exit_for_restore(&rosetun_policy::lockdown::restore_at_boot())
 }
 
 fn exit_for_restore(result: &Result<BootRestore, RoutingError>) -> ExitCode {
@@ -89,7 +89,7 @@ pub(crate) fn reset_firewall() -> ExitCode {
             }
         }
     }
-    let code = match rosetun_routing::lockdown::reset_firewall() {
+    let code = match rosetun_policy::lockdown::reset_firewall() {
         Ok(reset) if reset.table || reset.record => {
             println!("Lockdown removed");
             ExitCode::SUCCESS

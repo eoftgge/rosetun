@@ -14,7 +14,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
 use rosetun_engines::process::{self, Placement};
-use rosetun_routing::cgroup::{self, CgroupPath, Leaves};
+use rosetun_policy::cgroup::{self, CgroupPath, Leaves};
 
 /// The extended attributes systemd sets on a delegated cgroup: `trusted.`
 /// since v251, `user.` since v252.

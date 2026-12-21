@@ -249,7 +249,7 @@ fn a_shared_proxy_reads_the_networks_without_local_network_and_follows_them() {
         let mut session = helper.session().unwrap();
         session.lan.scan = |_| {
             SCANS.fetch_add(1, Ordering::SeqCst);
-            Ok(rosetun_routing::lan::SegmentScan::default())
+            Ok(rosetun_policy::lan::SegmentScan::default())
         };
     }
     let mut request = local_proxy_request(true);
@@ -297,7 +297,7 @@ fn a_shared_proxy_follows_the_addresses_it_listens_on() {
 #[test]
 fn the_scope_of_the_proxy_mode_follows_the_kill_switch_and_sharing() {
     use crate::state::protection::protection_scope;
-    use rosetun_routing::ProtectionScope;
+    use rosetun_policy::ProtectionScope;
 
     let scope = |kill_switch, lockdown, shared| {
         protection_scope(

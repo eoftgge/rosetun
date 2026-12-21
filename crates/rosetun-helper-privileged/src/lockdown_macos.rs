@@ -6,7 +6,7 @@ use std::process::{Command, ExitCode, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use rosetun_routing::{BootRestore, RoutingError};
+use rosetun_policy::{BootRestore, RoutingError};
 
 const LAUNCHCTL: &str = "/bin/launchctl";
 const SERVICE_LABEL: &str = "io.github.eoftgge.rosetun.helper";
@@ -41,7 +41,7 @@ pub(crate) fn restore_at_boot() -> ExitCode {
         eprintln!("restoring Lockdown needs root");
         return ExitCode::from(restore_exit::NOT_ROOT);
     }
-    exit_for_restore(&rosetun_routing::lockdown::restore_at_boot())
+    exit_for_restore(&rosetun_policy::lockdown::restore_at_boot())
 }
 
 fn exit_for_restore(result: &Result<BootRestore, RoutingError>) -> ExitCode {
@@ -96,7 +96,7 @@ pub(crate) fn reset_firewall() -> ExitCode {
             return ExitCode::from(reset_exit::SERVICE_DID_NOT_STOP);
         }
     }
-    let code = match rosetun_routing::lockdown::reset_firewall() {
+    let code = match rosetun_policy::lockdown::reset_firewall() {
         Ok(reset) if reset.table || reset.record => {
             println!("Lockdown removed");
             ExitCode::SUCCESS

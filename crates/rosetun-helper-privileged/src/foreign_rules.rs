@@ -22,7 +22,7 @@ const MAX_TABLES: usize = 8;
 pub(crate) fn interceptors() -> Vec<String> {
     #[cfg(target_os = "linux")]
     {
-        match rosetun_routing::ruleset_json() {
+        match rosetun_policy::ruleset_json() {
             Ok(json) => tables_with_redirects(&json),
             Err(error) => {
                 tracing::debug!(%error, "could not read the firewall rules");

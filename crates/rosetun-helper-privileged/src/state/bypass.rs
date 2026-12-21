@@ -21,7 +21,7 @@ impl Default for BypassWatch {
     fn default() -> Self {
         Self {
             #[cfg(not(test))]
-            lookup: rosetun_routing::route_interface,
+            lookup: rosetun_policy::route_interface,
             #[cfg(test)]
             lookup: |_| Err(std::io::ErrorKind::Unsupported.into()),
             next: None,

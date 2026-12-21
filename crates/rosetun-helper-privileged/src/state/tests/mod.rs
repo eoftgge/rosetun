@@ -23,8 +23,8 @@ use rosetun_dataplane::{ConnectionInfo, FlowRoute, TrafficSample};
 use rosetun_engines::errors::EngineError;
 use rosetun_engines::{ControlEndpoint, EngineBackend, EngineRights, RenderedConfig};
 use rosetun_ipc::ExtraNode;
-use rosetun_routing::errors::RoutingError;
-use rosetun_routing::{RoutingBackend, RoutingGuard, TunnelInterface};
+use rosetun_policy::errors::RoutingError;
+use rosetun_policy::{RoutingBackend, RoutingGuard, TunnelInterface};
 
 use super::*;
 
@@ -1717,8 +1717,8 @@ impl RoutingBackend for LockdownSessionRouting {
         Ok(RoutingGuard::noop())
     }
 
-    fn lockdown_status(&self) -> Result<rosetun_routing::LockdownStatus, RoutingError> {
-        Ok(rosetun_routing::LockdownStatus {
+    fn lockdown_status(&self) -> Result<rosetun_policy::LockdownStatus, RoutingError> {
+        Ok(rosetun_policy::LockdownStatus {
             enabled: true,
             complete: true,
             allow_lan: false,
@@ -1731,12 +1731,12 @@ impl RoutingBackend for LockdownSessionRouting {
 
     fn enable_lockdown(
         &self,
-        lan: Option<&rosetun_routing::lan::LanAccess>,
+        lan: Option<&rosetun_policy::lan::LanAccess>,
         apps: &LockdownApps,
-    ) -> Result<rosetun_routing::LockdownStatus, RoutingError> {
+    ) -> Result<rosetun_policy::LockdownStatus, RoutingError> {
         let allow_lan = lan.is_some();
         self.enabled.lock().unwrap().push(apps.clone());
-        Ok(rosetun_routing::LockdownStatus {
+        Ok(rosetun_policy::LockdownStatus {
             allow_lan,
             private_networks: false,
             ..self.lockdown_status()?
@@ -1752,9 +1752,9 @@ struct HoldRouting {
 }
 
 impl HoldRouting {
-    fn status(&self) -> rosetun_routing::LockdownStatus {
+    fn status(&self) -> rosetun_policy::LockdownStatus {
         let held = self.held.load(Ordering::Acquire);
-        rosetun_routing::LockdownStatus {
+        rosetun_policy::LockdownStatus {
             enabled: held,
             complete: held,
             allow_lan: false,
@@ -1798,18 +1798,18 @@ impl RoutingBackend for HoldRouting {
         }))
     }
 
-    fn lockdown_status(&self) -> Result<rosetun_routing::LockdownStatus, RoutingError> {
+    fn lockdown_status(&self) -> Result<rosetun_policy::LockdownStatus, RoutingError> {
         Ok(self.status())
     }
 
     fn enable_lockdown(
         &self,
-        lan: Option<&rosetun_routing::lan::LanAccess>,
+        lan: Option<&rosetun_policy::lan::LanAccess>,
         _apps: &LockdownApps,
-    ) -> Result<rosetun_routing::LockdownStatus, RoutingError> {
+    ) -> Result<rosetun_policy::LockdownStatus, RoutingError> {
         let allow_lan = lan.is_some();
         self.events.lock().unwrap().push("block written".to_owned());
-        Ok(rosetun_routing::LockdownStatus {
+        Ok(rosetun_policy::LockdownStatus {
             allow_lan,
             private_networks: false,
             ..self.status()
@@ -1920,16 +1920,16 @@ fn connected_helper_with_a_metadata_change() -> (Arc<Helper>, ConnectRequest) {
 static LAN_VARIANT: AtomicUsize = AtomicUsize::new(0);
 
 fn switching_scan(
-    _: &rosetun_routing::lan::SegmentQuery<'_>,
-) -> std::io::Result<rosetun_routing::lan::SegmentScan> {
+    _: &rosetun_policy::lan::SegmentQuery<'_>,
+) -> std::io::Result<rosetun_policy::lan::SegmentScan> {
     let network = if LAN_VARIANT.load(Ordering::Acquire) == 0 {
         "192.0.2.0"
     } else {
         "198.51.100.0"
     };
     let prefix = rosetun_config::IpPrefix::new(network.parse().unwrap(), 24).unwrap();
-    Ok(rosetun_routing::lan::SegmentScan {
-        segment: rosetun_routing::lan::LanSegment::for_tests(&[prefix]),
+    Ok(rosetun_policy::lan::SegmentScan {
+        segment: rosetun_policy::lan::LanSegment::for_tests(&[prefix]),
         skipped: Vec::new(),
     })
 }
@@ -2004,11 +2004,11 @@ impl RoutingBackend for LanRouting {
 /// The segment 192.0.2.0/24, without the session's servers, as `select`
 /// leaves them out.
 fn segment_around_servers(
-    query: &rosetun_routing::lan::SegmentQuery<'_>,
-) -> std::io::Result<rosetun_routing::lan::SegmentScan> {
+    query: &rosetun_policy::lan::SegmentQuery<'_>,
+) -> std::io::Result<rosetun_policy::lan::SegmentScan> {
     let prefix = rosetun_config::IpPrefix::new("192.0.2.0".parse().unwrap(), 24).unwrap();
-    Ok(rosetun_routing::lan::SegmentScan {
-        segment: rosetun_routing::lan::LanSegment::for_tests(&[prefix]).leaving_out(query.servers),
+    Ok(rosetun_policy::lan::SegmentScan {
+        segment: rosetun_policy::lan::LanSegment::for_tests(&[prefix]).leaving_out(query.servers),
         skipped: Vec::new(),
     })
 }
@@ -2108,7 +2108,7 @@ impl RoutingBackend for UnusedLockBackend {
 #[derive(Debug)]
 struct CheckedRouting {
     checks: Arc<AtomicUsize>,
-    answers: Arc<Mutex<VecDeque<Option<rosetun_routing::ProtectionCheck>>>>,
+    answers: Arc<Mutex<VecDeque<Option<rosetun_policy::ProtectionCheck>>>>,
 }
 
 impl RoutingBackend for CheckedRouting {
@@ -2124,7 +2124,7 @@ impl RoutingBackend for CheckedRouting {
         Ok(())
     }
 
-    fn verify_protection(&self) -> Result<rosetun_routing::ProtectionCheck, RoutingError> {
+    fn verify_protection(&self) -> Result<rosetun_policy::ProtectionCheck, RoutingError> {
         self.checks.fetch_add(1, Ordering::SeqCst);
         match self.answers.lock().unwrap().pop_front().flatten() {
             Some(answer) => Ok(answer),
@@ -2142,7 +2142,7 @@ impl RoutingBackend for CheckedRouting {
 }
 
 fn checked_helper(
-    answers: &[Option<rosetun_routing::ProtectionCheck>],
+    answers: &[Option<rosetun_policy::ProtectionCheck>],
 ) -> (Helper, Arc<AtomicUsize>) {
     let checks = Arc::new(AtomicUsize::new(0));
     let helper = Helper::new(
@@ -2181,16 +2181,16 @@ impl RoutingBackend for WholeLockdownRouting {
         Ok(RoutingGuard::noop())
     }
 
-    fn lockdown_status(&self) -> Result<rosetun_routing::LockdownStatus, RoutingError> {
-        Ok(rosetun_routing::LockdownStatus::default())
+    fn lockdown_status(&self) -> Result<rosetun_policy::LockdownStatus, RoutingError> {
+        Ok(rosetun_policy::LockdownStatus::default())
     }
 
     fn enable_lockdown(
         &self,
-        _lan: Option<&rosetun_routing::lan::LanAccess>,
+        _lan: Option<&rosetun_policy::lan::LanAccess>,
         _apps: &LockdownApps,
-    ) -> Result<rosetun_routing::LockdownStatus, RoutingError> {
-        Ok(rosetun_routing::LockdownStatus {
+    ) -> Result<rosetun_policy::LockdownStatus, RoutingError> {
+        Ok(rosetun_policy::LockdownStatus {
             enabled: true,
             complete: true,
             ..Default::default()

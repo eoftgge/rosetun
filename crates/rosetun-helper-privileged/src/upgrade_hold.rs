@@ -5,8 +5,8 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use rosetun_routing::upgrade_hold::{self, HoldDecision};
-use rosetun_routing::{LockdownApps, RoutingError};
+use rosetun_policy::upgrade_hold::{self, HoldDecision};
+use rosetun_policy::{LockdownApps, RoutingError};
 
 /// Exit codes of `--hold-for-upgrade`; the installer reads them.
 pub(crate) mod hold_exit {
@@ -33,7 +33,7 @@ pub(crate) fn hold_for_upgrade(install_dir: &Path) -> ExitCode {
 }
 
 fn decide() -> Result<HoldDecision, RoutingError> {
-    let lockdown = rosetun_routing::lockdown::status()?;
+    let lockdown = rosetun_policy::lockdown::status()?;
     let kill_switch = if lockdown.enabled {
         None
     } else {
@@ -45,7 +45,7 @@ fn decide() -> Result<HoldDecision, RoutingError> {
 /// The segment the hold keeps open: the computer's own, as a session with
 /// the default tunnel would see it. Private networks behind the router stay
 /// closed; the hold lasts an upgrade.
-fn hold_lan() -> rosetun_routing::lan::LanAccess {
+fn hold_lan() -> rosetun_policy::lan::LanAccess {
     let tun = rosetun_config::TunSettings::default();
     let tunnel = tun
         .ipv4
@@ -55,19 +55,19 @@ fn hold_lan() -> rosetun_routing::lan::LanAccess {
         })
         .into_iter()
         .collect::<Vec<_>>();
-    let query = rosetun_routing::lan::SegmentQuery {
+    let query = rosetun_policy::lan::SegmentQuery {
         tunnel_alias: &tun.name,
         tunnel_networks: &tunnel,
         servers: &[],
     };
-    let segment = match rosetun_routing::lan_segment(&query) {
+    let segment = match rosetun_policy::lan_segment(&query) {
         Ok(scan) => scan.segment,
         Err(error) => {
             eprintln!("could not read the local networks, they stay closed: {error}");
-            rosetun_routing::lan::LanSegment::default()
+            rosetun_policy::lan::LanSegment::default()
         }
     };
-    rosetun_routing::lan::LanAccess {
+    rosetun_policy::lan::LanAccess {
         segment,
         private_networks: false,
         ipv6_multicast: false,

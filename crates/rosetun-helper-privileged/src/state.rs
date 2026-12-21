@@ -57,7 +57,7 @@ use rosetun_ipc::transport::{AccountIdentity, PeerIdentity};
 use rosetun_ipc::{ConnectRequest, ErrorCode, HelperError, ListFormat, SessionExit};
 #[cfg(test)]
 use rosetun_ipc::{MAX_EXTRA_NODES, MAX_TEMPORARY_RULES};
-use rosetun_routing::{LockdownApps, ProtectionScope, RoutingBackend, RoutingPlan};
+use rosetun_policy::{LockdownApps, ProtectionScope, RoutingBackend, RoutingPlan};
 
 use crate::list_store::{ListChunk, ListStore, valid_tag};
 use crate::log_gate::VerboseGate;
@@ -291,8 +291,8 @@ impl XrayRunner for XrayHelper {
 }
 
 struct Session {
-    guest_permit: Option<rosetun_routing::RoutingGuard>,
-    server_permit: Option<rosetun_routing::RoutingGuard>,
+    guest_permit: Option<rosetun_policy::RoutingGuard>,
+    server_permit: Option<rosetun_policy::RoutingGuard>,
     requested_virtual_networks: bool,
     requested_server_ports: Vec<u16>,
     engines: Arc<EngineRegistry>,
@@ -402,7 +402,7 @@ impl Helper {
             engines: Arc::clone(&engines),
             xray: None,
             #[cfg(not(test))]
-            physical_interface: rosetun_routing::physical_default_interface,
+            physical_interface: rosetun_policy::physical_default_interface,
             #[cfg(test)]
             physical_interface: test_physical_interface,
             active_tun: Arc::clone(&active_tun),
@@ -424,7 +424,7 @@ impl Helper {
                 status,
                 xray: None,
                 #[cfg(not(test))]
-                physical_interface: rosetun_routing::physical_default_interface,
+                physical_interface: rosetun_policy::physical_default_interface,
                 #[cfg(test)]
                 physical_interface: test_physical_interface,
                 tunnel_egress: None,
@@ -459,7 +459,7 @@ impl Helper {
                 lockdown_apps: lockdown::test_apps,
                 cold_start: true,
                 #[cfg(not(test))]
-                shared_proxy_addresses: rosetun_routing::shared_proxy_addresses,
+                shared_proxy_addresses: rosetun_policy::shared_proxy_addresses,
                 #[cfg(test)]
                 shared_proxy_addresses: Vec::new,
                 shared_addresses: Vec::new(),
@@ -472,7 +472,7 @@ impl Helper {
                 #[cfg(test)]
                 test_tun_name: None,
                 #[cfg(not(test))]
-                adapter_lookup: rosetun_routing::tunnel_adapter_present,
+                adapter_lookup: rosetun_policy::tunnel_adapter_present,
                 #[cfg(test)]
                 adapter_lookup: |_| Ok(false),
                 name_lookup: lookup_name,

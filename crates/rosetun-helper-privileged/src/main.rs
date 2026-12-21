@@ -335,7 +335,7 @@ fn run_console() -> std::process::ExitCode {
     #[cfg(not(windows))]
     let run_dir = std::path::PathBuf::from("/run/rosetun");
 
-    let (listener, helper) = match start(&run_dir, gate, rosetun_routing::backend()) {
+    let (listener, helper) = match start(&run_dir, gate, rosetun_policy::backend()) {
         Ok(result) => result,
         Err(error) => {
             tracing::error!(%error, "failed to start helper");
@@ -374,7 +374,7 @@ fn run_macos(signals: signals::Blocked, service: bool) -> std::process::ExitCode
     let (listener, helper) = match start(
         Path::new("/private/var/run/rosetun"),
         gate,
-        rosetun_routing::backend(),
+        rosetun_policy::backend(),
     ) {
         Ok(result) => result,
         Err(error) => {
@@ -492,9 +492,9 @@ fn run_linux(signals: signals::Blocked, service: bool) -> std::process::ExitCode
     // Before anything else starts: the helper moves into its own leaf and
     // engines go into theirs, or protection stays off with the reason.
     let routing = if service {
-        rosetun_routing::backend_with_cgroups(cgroup::prepare())
+        rosetun_policy::backend_with_cgroups(cgroup::prepare())
     } else {
-        rosetun_routing::backend()
+        rosetun_policy::backend()
     };
     let (listener, helper) = match start(Path::new("/run/rosetun"), gate, routing) {
         Ok(result) => result,
@@ -649,7 +649,7 @@ fn prepare_start(run_dir: &Path) -> Result<PreparedStart, StartError> {
 fn start(
     run_dir: &Path,
     gate: VerboseGate,
-    routing: Box<dyn rosetun_routing::RoutingBackend>,
+    routing: Box<dyn rosetun_policy::RoutingBackend>,
 ) -> Result<(Listener, Arc<Helper>), StartError> {
     start_prepared(prepare_start(run_dir), |prepared| {
         initialize(prepared, gate, routing)
@@ -668,7 +668,7 @@ fn start_prepared<T>(
 fn initialize(
     prepared: PreparedStart,
     gate: VerboseGate,
-    routing: Box<dyn rosetun_routing::RoutingBackend>,
+    routing: Box<dyn rosetun_policy::RoutingBackend>,
 ) -> Result<(Listener, Arc<Helper>), StartError> {
     let PreparedStart {
         listener,

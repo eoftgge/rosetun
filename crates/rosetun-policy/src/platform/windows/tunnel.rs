@@ -66,7 +66,7 @@ fn oper_status_name(status: i32) -> &'static str {
 /// `FWPM_CONDITION_IP_LOCAL_INTERFACE`.
 ///
 /// A LUID remains stable while an adapter exists, unlike an interface index.
-/// It intentionally does not cross the `rosetun-routing` public boundary.
+/// It intentionally does not cross the `rosetun-policy` public boundary.
 #[derive(Clone, Copy)]
 pub(super) struct TunnelLuid(pub(super) NET_LUID_LH);
 

@@ -16,8 +16,8 @@ use rosetun_engines::{
     EngineProcess, EngineRights, ExtraOutbound, PROXY_TAG, RenderedConfig, exit_tag,
 };
 use rosetun_ipc::{ConnectRequest, ErrorCode, HelperError};
-use rosetun_routing::RoutingPlan;
-use rosetun_routing::lan::LanAccess;
+use rosetun_policy::RoutingPlan;
+use rosetun_policy::lan::LanAccess;
 
 use super::{
     NameLookup, ResolvedNodeEndpoints, Session, StartMode, StartOptions, check_cancelled, dns,
@@ -353,7 +353,7 @@ impl Session {
         );
         let plan = RoutingPlan {
             proxy_application: Some(local_proxy::application()?),
-            scope: scope.unwrap_or(rosetun_routing::ProtectionScope::SharedProxy),
+            scope: scope.unwrap_or(rosetun_policy::ProtectionScope::SharedProxy),
             allow_lan: settings.allow_lan,
             lan: lan.clone(),
             lockdown: state.enabled,
@@ -384,7 +384,7 @@ impl Session {
                     Ok(()) => {}
                     Err(error)
                         if native_requested
-                            && requested_scope == rosetun_routing::ProtectionScope::DnsOnly =>
+                            && requested_scope == rosetun_policy::ProtectionScope::DnsOnly =>
                     {
                         tracing::warn!(
                             %error,
@@ -549,7 +549,7 @@ impl Session {
             return Ok(());
         }
         let deadline = Instant::now() + super::TUNNEL_READY_TIMEOUT;
-        let tun = rosetun_routing::TunnelInterface::try_from(settings)
+        let tun = rosetun_policy::TunnelInterface::try_from(settings)
             .map_err(super::native_tun::route_error)?;
         loop {
             match self.protection.authorize_tunnel(&tun) {
@@ -560,7 +560,7 @@ impl Session {
                 Err(error)
                     if mode == StartMode::Fresh
                         && self.protection.scope()
-                            == Some(rosetun_routing::ProtectionScope::DnsOnly) =>
+                            == Some(rosetun_policy::ProtectionScope::DnsOnly) =>
                 {
                     tracing::warn!(%error, "DNS lock cannot authorize native TUN; connecting without it");
                     self.protection.release("failed to roll back DNS lock");
@@ -823,11 +823,11 @@ impl Session {
         _dataplane: &Dataplane,
     ) -> Result<(), HelperError> {
         if super::native_tun_requested(request) {
-            let error = |error: rosetun_routing::RoutingError| {
+            let error = |error: rosetun_policy::RoutingError| {
                 HelperError::new(ErrorCode::RoutingFailed, error.to_string())
             };
             let tunnel =
-                rosetun_routing::TunnelInterface::try_from(&request.settings.tun).map_err(error)?;
+                rosetun_policy::TunnelInterface::try_from(&request.settings.tun).map_err(error)?;
             self.protection.authorize_tunnel(&tunnel).map_err(error)?;
             #[cfg(all(windows, any(target_arch = "x86_64", target_arch = "aarch64")))]
             if !cfg!(test) {

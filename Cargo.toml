@@ -22,7 +22,7 @@ rosetun-i18n = { path = "crates/rosetun-i18n" }
 rosetun-ipc = { path = "crates/rosetun-ipc" }
 rosetun-shell = { path = "crates/rosetun-shell" }
 rosetun-processes = { path = "crates/rosetun-processes" }
-rosetun-routing = { path = "crates/rosetun-routing" }
+rosetun-policy = { path = "crates/rosetun-policy" }
 rosetun-subscription = { path = "crates/rosetun-subscription" }
 
 serde = { version = "1", features = ["derive"] }

@@ -48,7 +48,7 @@ $targetUrl = 'https://' + [string]$plan.addresses.target4 + '/'
 $baselineDns = [string]$plan.baseline.dns_name
 $recoveryDns = 'after.' + $baselineDns
 
-# Fixed WFP GUIDs in crates/rosetun-routing/src/platform/windows/lockdown.rs and session.rs.
+# Fixed WFP GUIDs in crates/rosetun-policy/src/platform/windows/lockdown.rs and session.rs.
 $lockdownKeys = [ordered]@{
     Provider      = 'f12dbedd-f3c7-4a72-b0f8-20559c88b112'
     Sublayer      = 'f829a64d-c373-4d92-9d66-e1c680f3794f'

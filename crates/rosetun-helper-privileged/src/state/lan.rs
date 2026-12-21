@@ -5,7 +5,7 @@ use std::net::IpAddr;
 
 use rosetun_config::{ConnectionMode, IpPrefix, Settings, TunSettings};
 use rosetun_ipc::{ErrorCode, HelperError};
-use rosetun_routing::{
+use rosetun_policy::{
     RouteRelease, TunnelInterface,
     lan::{LanAccess, LanSegment, SegmentQuery, SegmentScan, SkipReason, canonical_servers},
 };
@@ -165,14 +165,14 @@ impl Default for LanRuntime {
     fn default() -> Self {
         Self {
             #[cfg(not(test))]
-            scan: rosetun_routing::lan_segment,
+            scan: rosetun_policy::lan_segment,
             #[cfg(test)]
             scan: test_scan,
             access: LanAccess::default(),
             servers: Vec::new(),
             watch: LanWatch::default(),
             #[cfg(not(test))]
-            broadcast_route_release: rosetun_routing::release_broadcast_route,
+            broadcast_route_release: rosetun_policy::release_broadcast_route,
             #[cfg(test)]
             broadcast_route_release: test_release,
             broadcast_route_failure: None,

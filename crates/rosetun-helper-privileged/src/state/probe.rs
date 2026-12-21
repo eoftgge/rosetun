@@ -17,7 +17,7 @@ use rosetun_ipc::{
     ErrorCode, ExitDelay, ExitOutcome, HelperError, MAX_PROBE_NODES, ProbeOutcome, ProbeRequest,
     ProbeResult, TunnelDelays,
 };
-use rosetun_routing::RoutingGuard;
+use rosetun_policy::RoutingGuard;
 
 use super::repeated::repeated_delay_any;
 use super::{

@@ -119,7 +119,7 @@ impl TestServer {
         let shutdown = server.shutdown_handle();
         let helper = Arc::new(Helper::new(
             rosetun_engines::EngineRegistry::new(),
-            rosetun_routing::backend(),
+            rosetun_policy::backend(),
             crate::log_gate::VerboseGate::default(),
         ));
         #[cfg(unix)]

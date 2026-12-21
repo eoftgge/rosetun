@@ -11,8 +11,8 @@ use rosetun_config::{
     RequestedProtection, Settings,
 };
 use rosetun_ipc::{ConnectRequest, ErrorCode, HelperError};
-use rosetun_routing::lan::LanAccess;
-use rosetun_routing::{
+use rosetun_policy::lan::LanAccess;
+use rosetun_policy::{
     ProtectionCheck, ProtectionScope, RoutingBackend, RoutingError, RoutingGuard, RoutingPlan,
     TunnelInterface,
 };

@@ -329,7 +329,7 @@ fn without_cgroup_leaves_engines_run_and_only_the_kill_switch_is_refused() {
     }));
     let helper = Helper::new(
         engines,
-        rosetun_routing::backend_with_cgroups(Err(reason.to_owned())),
+        rosetun_policy::backend_with_cgroups(Err(reason.to_owned())),
         VerboseGate::default(),
     );
     assert_eq!(
@@ -660,7 +660,7 @@ fn another_server_address_moves_the_hole_in_the_segment_by_a_protected_reconnect
 #[test]
 fn the_tunnels_routes_skip_the_server_and_the_log_list_does_not() {
     let prefix = rosetun_config::IpPrefix::new("192.0.2.0".parse().unwrap(), 24).unwrap();
-    let segment = rosetun_routing::lan::LanSegment::for_tests(&[prefix])
+    let segment = rosetun_policy::lan::LanSegment::for_tests(&[prefix])
         .leaving_out(&["192.0.2.128".parse().unwrap()]);
     assert_eq!(segment.prefixes(), [prefix]);
     let routes = segment
@@ -680,7 +680,7 @@ fn local_network_keeps_the_broadcast_route_off_the_tunnel_at_connect_and_on_ever
     let helper = helper.with_broadcast_route_release(|tunnel| {
         assert_eq!(tunnel.alias, rosetun_config::TunSettings::default().name);
         RELEASES.fetch_add(1, Ordering::AcqRel);
-        rosetun_routing::RouteRelease::default()
+        rosetun_policy::RouteRelease::default()
     });
     let mut request = connect_request();
     request.settings.kill_switch = true;
@@ -695,7 +695,7 @@ fn local_network_keeps_the_broadcast_route_off_the_tunnel_at_connect_and_on_ever
 #[test]
 fn a_failure_to_release_the_broadcast_route_does_not_fail_the_connect() {
     let (helper, controls, _, _) = supervised_helper(true);
-    let helper = helper.with_broadcast_route_release(|_| rosetun_routing::RouteRelease {
+    let helper = helper.with_broadcast_route_release(|_| rosetun_policy::RouteRelease {
         removed: 0,
         failure: Some(5),
     });

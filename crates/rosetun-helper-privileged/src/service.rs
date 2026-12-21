@@ -180,7 +180,7 @@ unsafe extern "system" fn service_main(_argc: u32, _argv: *mut *mut u16) {
                 .get()
                 .expect("service log gate configured")
                 .clone();
-            crate::start(&run_dir, gate, rosetun_routing::backend())
+            crate::start(&run_dir, gate, rosetun_policy::backend())
                 .map_err(|error| error.to_string())
         });
     let (listener, helper) = match started {
@@ -569,7 +569,7 @@ pub(crate) fn reset_firewall() -> ExitCode {
         println!("Rosetun service stopped");
     }
 
-    let removal = rosetun_routing::lockdown::disable();
+    let removal = rosetun_policy::lockdown::disable();
     let restarted = match service.as_ref().filter(|_| was_running) {
         // SAFETY: The service handle is live and no start arguments are supplied.
         Some(service) if unsafe { StartServiceW(service.0, 0, ptr::null()) } == 0 => {
@@ -586,7 +586,7 @@ pub(crate) fn reset_firewall() -> ExitCode {
             println!("Lockdown was not on; nothing to remove");
             ExitCode::SUCCESS
         }
-        Err(rosetun_routing::RoutingError::Wfp { code, .. }) if code == ERROR_ACCESS_DENIED => {
+        Err(rosetun_policy::RoutingError::Wfp { code, .. }) if code == ERROR_ACCESS_DENIED => {
             return not_administrator();
         }
         Err(error) if error.is_in_use() => {

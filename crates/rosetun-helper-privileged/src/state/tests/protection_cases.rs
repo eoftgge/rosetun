@@ -129,7 +129,7 @@ fn the_proxy_mode_with_a_kill_switch_reports_it() {
 
 #[test]
 fn the_rules_are_checked_at_most_every_two_seconds_also_without_a_session() {
-    let intact = Some(rosetun_routing::ProtectionCheck::Intact);
+    let intact = Some(rosetun_policy::ProtectionCheck::Intact);
     let (helper, checks) = checked_helper(&[intact, intact, intact]);
     let start = Instant::now();
     helper.supervise(start);
@@ -143,8 +143,8 @@ fn the_rules_are_checked_at_most_every_two_seconds_also_without_a_session() {
 #[test]
 fn restored_rules_show_in_the_status_and_stay_there() {
     let (helper, _checks) = checked_helper(&[
-        Some(rosetun_routing::ProtectionCheck::Restored),
-        Some(rosetun_routing::ProtectionCheck::Intact),
+        Some(rosetun_policy::ProtectionCheck::Restored),
+        Some(rosetun_policy::ProtectionCheck::Intact),
     ]);
     assert_eq!(helper.status().protection.restored_unix, None);
     let start = Instant::now();
@@ -158,7 +158,7 @@ fn restored_rules_show_in_the_status_and_stay_there() {
 
 #[test]
 fn rules_that_cannot_be_checked_show_in_the_status_until_they_can() {
-    let (helper, _checks) = checked_helper(&[None, Some(rosetun_routing::ProtectionCheck::Intact)]);
+    let (helper, _checks) = checked_helper(&[None, Some(rosetun_policy::ProtectionCheck::Intact)]);
     let start = Instant::now();
     helper.supervise(start);
     assert!(helper.status().protection.check_failed);
@@ -423,16 +423,16 @@ impl RoutingBackend for PermitTrackingLockdownRouting {
         Ok(RoutingGuard::noop())
     }
 
-    fn lockdown_status(&self) -> Result<rosetun_routing::LockdownStatus, RoutingError> {
-        Ok(rosetun_routing::LockdownStatus::default())
+    fn lockdown_status(&self) -> Result<rosetun_policy::LockdownStatus, RoutingError> {
+        Ok(rosetun_policy::LockdownStatus::default())
     }
 
     fn enable_lockdown(
         &self,
-        _lan: Option<&rosetun_routing::lan::LanAccess>,
+        _lan: Option<&rosetun_policy::lan::LanAccess>,
         _apps: &LockdownApps,
-    ) -> Result<rosetun_routing::LockdownStatus, RoutingError> {
-        Ok(rosetun_routing::LockdownStatus {
+    ) -> Result<rosetun_policy::LockdownStatus, RoutingError> {
+        Ok(rosetun_policy::LockdownStatus {
             enabled: true,
             complete: true,
             ..Default::default()
