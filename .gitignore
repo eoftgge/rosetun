@@ -11,6 +11,7 @@
 /tools/vm/linux/logs/
 /tools/vm/linux/stand.local.psd1
 /tools/docs/
+/tools/binaries/
 AGENTS.md
 
 # Binary
@@ -18,6 +19,7 @@ AGENTS.md
 
 # Python bytecode
 __pycache__/
+/.venv/
 
 # Temporary directory
 /temp
@@ -25,9 +27,6 @@ __pycache__/
 
 # The installer script copy with a BOM that installer/windows/build.ps1 gives to ISCC
 /installer/windows/rosetun.build.iss
-
-# Caches
-__pycache__
 
 # Release data written by tools/site/release.py
 /site/data/release.json
