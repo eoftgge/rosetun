@@ -1,11 +1,16 @@
 [package]
-name = "rosetun"
+name = "rosetun-cli"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 repository.workspace = true
 license.workspace = true
 publish.workspace = true
+
+# The installed command keeps its short name.
+[[bin]]
+name = "rosetun"
+path = "src/main.rs"
 
 [dependencies]
 rosetun-config.workspace = true

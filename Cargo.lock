@@ -3053,7 +3053,15 @@ dependencies = [
 ]
 
 [[package]]
-name = "rosetun"
+name = "rosetun-adapters"
+version = "0.10.0"
+dependencies = [
+ "windows-sys 0.61.2",
+ "zbus",
+]
+
+[[package]]
+name = "rosetun-cli"
 version = "0.10.0"
 dependencies = [
  "rosetun-config",
@@ -3062,14 +3070,6 @@ dependencies = [
  "serde_json",
  "tracing",
  "tracing-subscriber",
-]
-
-[[package]]
-name = "rosetun-adapters"
-version = "0.10.0"
-dependencies = [
- "windows-sys 0.61.2",
- "zbus",
 ]
 
 [[package]]

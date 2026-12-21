@@ -551,7 +551,7 @@ def build_and_stage(suite: str, stand: dict[str, Any], repo_root: Path) -> None:
     if suite in LINUX_LAB_SUITES:
         print('stand.py: building Linux release binaries...', file=sys.stderr, flush=True)
         subprocess.run(
-            ['cargo', 'build', '--release', '-p', 'rosetun-helper-privileged', '-p', 'rosetun'],
+            ['cargo', 'build', '--release', '-p', 'rosetun-helper-privileged', '-p', 'rosetun-cli'],
             cwd=repo_root,
             check=True,
         )
@@ -572,7 +572,7 @@ def build_and_stage(suite: str, stand: dict[str, Any], repo_root: Path) -> None:
     print('stand.py: building Windows release binaries via cargo.exe...', file=sys.stderr, flush=True)
     build = subprocess.run(
         [cargo_win, 'build', '--release', '--target-dir', 'target', '--message-format=json-render-diagnostics',
-         '-p', 'rosetun-helper-privileged', '-p', 'rosetun'],
+         '-p', 'rosetun-helper-privileged', '-p', 'rosetun-cli'],
         cwd=repo_root,
         check=True,
         stdout=subprocess.PIPE,

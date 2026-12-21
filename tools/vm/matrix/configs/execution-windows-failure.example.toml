@@ -39,7 +39,7 @@ poll_seconds = 20
 shutdown_wait_seconds = 240
 # The tool that makes the disc the guest reads (the binaries and the runner come on it, the guest has no network).
 xorriso = "/usr/bin/xorriso"
-# The Windows build of the checkout (`cargo build --release -p rosetun -p rosetun-helper-privileged` with a target
+# The Windows build of the checkout (`cargo build --release -p rosetun-cli -p rosetun-helper-privileged` with a target
 # directory off the system drive) and its hashes, which the disc carries and the guest checks again.
 rosetun = "/mnt/e/rosetun-target-win/release/rosetun.exe"
 rosetun_sha256 = "0000000000000000000000000000000000000000000000000000000000000000"

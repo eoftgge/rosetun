@@ -459,7 +459,7 @@ def sync_and_build_in_guest(
     build_cmd = (
         'set -euo pipefail; '
         'cd ~/rosetun; '
-        '"$HOME/.cargo/bin/cargo" build --release --locked -p rosetun-helper-privileged -p rosetun; '
+        '"$HOME/.cargo/bin/cargo" build --release --locked -p rosetun-helper-privileged -p rosetun-cli; '
         'sudo /bin/launchctl bootout system/io.github.eoftgge.rosetun.helper >/dev/null 2>&1 || true; '
         'for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do '
         '  sudo /bin/launchctl print system/io.github.eoftgge.rosetun.helper >/dev/null 2>&1 || break; '

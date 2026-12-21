@@ -104,7 +104,7 @@ elif [ "$stage" = l5 ]; then
     build_deb rosetun-new.deb
     provenance rosetun-old.deb rosetun-new.deb >"$out/provenance.json"
 elif [ "$stage" = proxy ]; then
-    cargo +1.99.1 build -q --locked --release -p rosetun-helper-privileged -p rosetun
+    cargo +1.99.1 build -q --locked --release -p rosetun-helper-privileged -p rosetun-cli
     cargo +1.99.1 build -q --locked --release -p rosetun-shell --example desktop_proxy
     for name in rosetun-helper-privileged rosetun examples/desktop_proxy; do
         [ -f "$target_dir/release/$name" ] || { echo "build-artifacts.sh: a build product was not found" >&2; exit 1; }
@@ -115,7 +115,7 @@ elif [ "$stage" = proxy ]; then
     install -m 0755 -- "$target_dir/release/examples/desktop_proxy" "$out/desktop_proxy"
     provenance rosetun-helper-privileged rosetun desktop_proxy >"$out/provenance.json"
 elif [ "$stage" = l3 ] || [ "$stage" = l4 ]; then
-    cargo +1.99.1 build -q --locked --release -p rosetun-helper-privileged -p rosetun
+    cargo +1.99.1 build -q --locked --release -p rosetun-helper-privileged -p rosetun-cli
     for name in rosetun-helper-privileged rosetun; do
         [ -f "$target_dir/release/$name" ] || { echo "build-artifacts.sh: a build product was not found" >&2; exit 1; }
     done

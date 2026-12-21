@@ -149,7 +149,7 @@ def build(suite: str, directory: Path, configuration: dict[str, Any]) -> None:
             target = checkout / 'target/stand-windows'
             target_windows = subprocess.check_output(['wslpath', '-w', target], text=True).strip()
             command = [cargo, '+1.99.1', 'build', '--locked', '--release', '--target-dir', target_windows]
-            subprocess.run([*command, '-p', 'rosetun', '-p', 'rosetun-helper-privileged'],
+            subprocess.run([*command, '-p', 'rosetun-cli', '-p', 'rosetun-helper-privileged'],
                            cwd=checkout, check=True, stdout=2)
             for name in ('rosetun.exe', 'rosetun-helper-privileged.exe'):
                 shutil.copyfile(target / 'release' / name, staging / name)

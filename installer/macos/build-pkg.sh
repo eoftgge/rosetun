@@ -186,7 +186,7 @@ export CARGO_PROFILE_RELEASE_STRIP=symbols
 export RUSTFLAGS="--remap-path-prefix=$repo=/rosetun --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo --remap-path-prefix=$target=/target"
 # Build the CLI separately so it does not inherit GUI crate features.
 cargo build -q --release --locked --target "$rust_target" -p rosetun-gui -p rosetun-helper-privileged
-cargo build -q --release --locked --target "$rust_target" -p rosetun
+cargo build -q --release --locked --target "$rust_target" -p rosetun-cli
 release_dir=$target/$rust_target/release
 
 work=$(mktemp -d "$out/stage.XXXXXXXX")

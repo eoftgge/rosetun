@@ -92,7 +92,7 @@ try {
     if ($LASTEXITCODE -ne 0) {
         throw "Building release binaries failed with cargo exit code $LASTEXITCODE."
     }
-    & cargo build -q --release --locked @targetArgs -p rosetun
+    & cargo build -q --release --locked @targetArgs -p rosetun-cli
     if ($LASTEXITCODE -ne 0) {
         throw "Building release binaries failed with cargo exit code $LASTEXITCODE."
     }

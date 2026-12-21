@@ -170,7 +170,7 @@ export CARGO_PROFILE_RELEASE_STRIP=symbols
 export RUSTFLAGS="--remap-path-prefix=$repo=/rosetun --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo --remap-path-prefix=$target=/target"
 # The CLI in a run of its own: one run would give it the GUI's features.
 cargo build -q --release --locked -p rosetun-gui -p rosetun-helper-privileged
-cargo build -q --release --locked -p rosetun
+cargo build -q --release --locked -p rosetun-cli
 python3 installer/linux/check-abi.py --baseline "$baseline" \
     "$target/release/rosetun-helper-privileged" "$target/release/rosetun" "$target/release/rosetun-gui"
 
