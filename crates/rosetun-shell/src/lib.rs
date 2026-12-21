@@ -129,6 +129,14 @@ mod window;
 #[cfg(windows)]
 #[expect(
     unsafe_code,
+    reason = "Win32 event and message queue for the tray thread"
+)]
+mod window_wait;
+#[cfg(windows)]
+pub use window_wait::TrayWake;
+#[cfg(windows)]
+#[expect(
+    unsafe_code,
     reason = "Win32 FFI; every unsafe block carries a SAFETY comment"
 )]
 mod wininet;

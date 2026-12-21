@@ -10,11 +10,13 @@ toc_labels = { "debian-13" = "Debian 13", "macos" = "macOS" }
 {%- set r = load_data(path="data/release.json", required=false) -%}
 ## Requirements {#requirements}
 
-**Windows:** Windows 11, x64. Windows 10 works on one tester's computer; failure tests have not run there.
+**Windows:** Windows 11 (x64 or ARM64). Windows 10 works on one tester's computer; failure tests have not run there.
 
-**Linux:** amd64 with systemd, nftables and cgroup v2. Tested on Debian 13. With polkit (`pkexec`, `polkitd`) you can change Lockdown in the app; without it use `sudo rosetun lockdown on` or `sudo rosetun lockdown off`.
+**Linux:** amd64 or arm64 with systemd, nftables and cgroup v2. Tested on Debian 13. With polkit (`pkexec`, `polkitd`) you can change Lockdown in the app; without it use `sudo rosetun lockdown on` or `sudo rosetun lockdown off`.
 
 **macOS · experimental builds:** macOS 14 Sonoma or later on Apple Silicon (`arm64`) or Intel (`x86_64`). Kill switch and Lockdown work through `pf` and a boot-time `LaunchDaemon`.
+
+**Graphics for the desktop app.** Starting with Rosetun 1.0, the window requires Direct3D 12 on Windows, Vulkan on Linux or Metal on macOS. On Linux, install both the Vulkan loader and a compatible driver. The `.deb` package lists the loader as a dependency. The CLI and helper can run without a graphical desktop.
 
 ## Windows {#windows}
 

@@ -1,9 +1,9 @@
-//! Waking the GUI from another thread. On Linux a window comes and goes
+//! Waking the GUI from another thread. On Windows and Linux the window comes and goes
 //! while workers run on, so a wake goes to whichever window is open now, or
 //! to the loop that runs without one.
 
-use std::sync::{Arc, Condvar, Mutex, PoisonError};
-#[cfg(target_os = "linux")]
+use std::sync::{Arc, Mutex, PoisonError};
+#[cfg(any(windows, target_os = "linux"))]
 use std::time::Duration;
 
 use eframe::egui;
@@ -16,12 +16,16 @@ pub(crate) struct Repaint {
 #[derive(Default)]
 struct Shared {
     window: Mutex<Option<egui::Context>>,
+    #[cfg(windows)]
+    tray: Option<rosetun_shell::TrayWake>,
+    #[cfg(target_os = "linux")]
     woken: Mutex<bool>,
-    wake: Condvar,
+    #[cfg(target_os = "linux")]
+    wake: std::sync::Condvar,
 }
 
 impl Repaint {
-    #[cfg(any(not(target_os = "linux"), test))]
+    #[cfg(any(not(any(windows, target_os = "linux")), test))]
     pub(crate) fn of(ctx: egui::Context) -> Self {
         let repaint = Self::default();
         repaint.attach(ctx);
@@ -36,7 +40,7 @@ impl Repaint {
             .unwrap_or_else(PoisonError::into_inner) = Some(ctx);
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(windows, target_os = "linux"))]
     pub(crate) fn detach(&self) {
         *self
             .shared
@@ -54,12 +58,39 @@ impl Repaint {
         {
             ctx.request_repaint();
         }
-        *self
+        #[cfg(windows)]
+        if let Some(wake) = &self.shared.tray {
+            wake.signal();
+        }
+        #[cfg(target_os = "linux")]
+        {
+            *self
+                .shared
+                .woken
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner) = true;
+            self.shared.wake.notify_all();
+        }
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn for_tray() -> std::io::Result<Self> {
+        Ok(Self {
+            shared: Arc::new(Shared {
+                tray: Some(rosetun_shell::TrayWake::initialize()?),
+                ..Shared::default()
+            }),
+        })
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn wait(&self, timeout: Duration) -> std::io::Result<bool> {
+        let wake = self
             .shared
-            .woken
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = true;
-        self.shared.wake.notify_all();
+            .tray
+            .as_ref()
+            .ok_or_else(|| std::io::Error::other("missing tray event"))?;
+        wake.wait(timeout)
     }
 
     /// Blocks until a wake since the last call, or for `timeout`.

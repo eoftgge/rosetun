@@ -1,4 +1,4 @@
-#[cfg(target_os = "linux")]
+#[cfg(any(windows, target_os = "linux"))]
 pub(crate) mod host;
 
 use std::sync::mpsc::{self, Receiver};
@@ -25,10 +25,6 @@ use crate::window_memory::WindowMemory;
 use crate::worker::{self, WorkerDispatcher, WorkerEvent};
 use crate::{brand, display, i18n, motion, system_fonts, theme, view};
 
-#[cfg(windows)]
-/// Far outside every monitor: the first frame of a hidden start is drawn here.
-pub(crate) const OFFSCREEN: egui::Pos2 = egui::pos2(-32000.0, -32000.0);
-
 /// How the window goes away.
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,16 +42,6 @@ fn send_leaving(ctx: &egui::Context, how: Leave, cloak: impl FnOnce()) {
         Leave::Hide => egui::ViewportCommand::Visible(false),
         Leave::Close => egui::ViewportCommand::Close,
     });
-}
-
-#[cfg(windows)]
-fn centered_position(monitor: Option<egui::Vec2>, window: egui::Vec2) -> egui::Pos2 {
-    monitor.map_or(egui::pos2(80.0, 80.0), |monitor| {
-        egui::pos2(
-            ((monitor.x - window.x) / 2.0).max(0.0),
-            ((monitor.y - window.y) / 2.0).max(0.0),
-        )
-    })
 }
 
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
@@ -85,23 +71,16 @@ pub(crate) struct App {
     system_language: Option<i18n::Language>,
     /// Set only with `ROSETUN_REPAINT_TRACE`.
     repaint_trace: Option<RepaintTrace>,
-    #[cfg(target_os = "linux")]
+    #[cfg(any(windows, target_os = "linux"))]
     life: host::WindowLife,
     #[cfg(windows)]
     frame_stats: crate::frame_stats::FrameStats,
-    /// Frames reach the screen through DirectComposition, above the window's own surface.
-    #[cfg(windows)]
-    composited: bool,
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     shell_events: Option<Receiver<ShellEvent>>,
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     tray: Option<tray::Tray>,
     #[cfg(any(windows, target_os = "linux"))]
     notices: Notices,
-    #[cfg(windows)]
-    hide_on_start: bool,
-    #[cfg(windows)]
-    place_on_show: bool,
     #[cfg(windows)]
     window: Option<WindowMemory>,
     /// The size of the last frame painted while the window was cloaked to appear.
@@ -117,7 +96,7 @@ pub(crate) struct App {
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     window_hidden: bool,
     /// Where the window's shape is kept between runs.
-    #[cfg(target_os = "linux")]
+    #[cfg(any(windows, target_os = "linux"))]
     window_file: Option<std::path::PathBuf>,
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     quitting: bool,
@@ -129,18 +108,13 @@ pub(crate) struct App {
 }
 
 impl App {
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(windows, target_os = "linux")))]
     pub(crate) fn new(cc: &eframe::CreationContext<'_>, store: Store) -> Self {
         Self::prepare_context(&cc.egui_ctx);
         let app = Self::without_window(store, Repaint::of(cc.egui_ctx.clone()));
         if let Some(percent) = app.applied_scale {
             cc.egui_ctx.set_zoom_factor(f32::from(percent) / 100.0);
         }
-        #[cfg(windows)]
-        let app = Self {
-            composited: cc.wgpu_render_state.is_some(),
-            ..app
-        };
         app
     }
 
@@ -186,24 +160,18 @@ impl App {
             applied_scale: Some(applied_scale),
             system_language,
             repaint_trace,
-            #[cfg(target_os = "linux")]
+            #[cfg(any(windows, target_os = "linux"))]
             life: host::WindowLife::new(repaint),
-            #[cfg(target_os = "linux")]
+            #[cfg(any(windows, target_os = "linux"))]
             window_file: None,
             #[cfg(windows)]
             frame_stats: crate::frame_stats::FrameStats::default(),
-            #[cfg(windows)]
-            composited: false,
             #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
             shell_events: None,
             #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
             tray: None,
             #[cfg(any(windows, target_os = "linux"))]
             notices: Notices::default(),
-            #[cfg(windows)]
-            hide_on_start: false,
-            #[cfg(windows)]
-            place_on_show: false,
             #[cfg(windows)]
             window: None,
             #[cfg(windows)]
@@ -244,24 +212,64 @@ impl App {
     #[cfg(windows)]
     pub(crate) fn with_shell(
         mut self,
-        ctx: &egui::Context,
         activation: Option<rosetun_shell::Activation>,
         links: Option<rosetun_shell::LinkListener>,
         open_link: Option<String>,
         start_hidden: bool,
-        window: Option<WindowMemory>,
+        window_file: std::path::PathBuf,
     ) -> Self {
         let (sender, events) = mpsc::channel();
         self.shell_events = Some(events);
-        self.tray = match tray::Tray::new(sender.clone(), ctx.clone()) {
+        self.tray = match tray::Tray::new(sender.clone(), self.life.repaint.clone()) {
             Ok(tray) => Some(tray),
             Err(error) => {
                 tracing::warn!(%error, "could not create tray icon");
                 None
             }
         };
-        self.hide_on_start = start_hidden && self.tray.is_some();
-        self.place_on_show = start_hidden;
+        self.window_hidden = start_hidden && self.tray.is_some();
+        self.window_file = Some(window_file);
+        if let Some(link) = open_link {
+            let _ = sender.send(ShellEvent::OpenLink(OpenedLink(link)));
+        }
+        if let Some(links) = links {
+            let sender = sender.clone();
+            let repaint = self.life.repaint.clone();
+            std::thread::spawn(move || {
+                let served = links.serve(|link| {
+                    let _ = sender.send(ShellEvent::OpenLink(OpenedLink(link)));
+                    let _ = sender.send(ShellEvent::Show);
+                    repaint.request();
+                });
+                if let Err(error) = served {
+                    tracing::warn!(%error, "link pipe stopped");
+                }
+            });
+        }
+        if let Some(activation) = activation {
+            let repaint = self.life.repaint.clone();
+            std::thread::spawn(move || {
+                loop {
+                    if let Err(error) = activation.wait() {
+                        tracing::warn!(%error, "could not wait for GUI activation");
+                        break;
+                    }
+                    if sender.send(ShellEvent::Show).is_err() {
+                        break;
+                    }
+                    repaint.request();
+                }
+            });
+        }
+        self
+    }
+
+    #[cfg(windows)]
+    fn attach_window(&mut self, cc: &eframe::CreationContext<'_>) {
+        let window = self
+            .window_file
+            .as_ref()
+            .and_then(|file| WindowMemory::new(cc, file.clone()));
         if let Some(window) = &window
             && let Err(error) = rosetun_shell::cloak_on_show(window.hwnd())
         {
@@ -278,54 +286,17 @@ impl App {
         }
         self.window = window;
         self.paint_window_surface();
-        if !start_hidden
-            && let Some(window) = &mut self.window
+        if let Some(window) = &mut self.window
             && window.place()
         {
             self.maximize_in = Some(1);
         }
-        if start_hidden && self.tray.is_none() {
-            let _ = sender.send(ShellEvent::Show);
-        }
-        if let Some(link) = open_link {
-            let _ = sender.send(ShellEvent::OpenLink(OpenedLink(link)));
-        }
-        if let Some(links) = links {
-            let sender = sender.clone();
-            let ctx = ctx.clone();
-            std::thread::spawn(move || {
-                let served = links.serve(|link| {
-                    let _ = sender.send(ShellEvent::OpenLink(OpenedLink(link)));
-                    let _ = sender.send(ShellEvent::Show);
-                    ctx.request_repaint();
-                });
-                if let Err(error) = served {
-                    tracing::warn!(%error, "link pipe stopped");
-                }
-            });
-        }
-        if let Some(activation) = activation {
-            let ctx = ctx.clone();
-            std::thread::spawn(move || {
-                loop {
-                    if let Err(error) = activation.wait() {
-                        tracing::warn!(%error, "could not wait for GUI activation");
-                        break;
-                    }
-                    if sender.send(ShellEvent::Show).is_err() {
-                        break;
-                    }
-                    ctx.request_repaint();
-                }
-            });
-        }
-        self
     }
 
     #[cfg(target_os = "macos")]
     pub(crate) fn with_menu_bar(mut self, ctx: &egui::Context) -> Self {
         let (sender, events) = mpsc::channel();
-        match tray::Tray::new(sender, ctx.clone()) {
+        match tray::Tray::new(sender, Repaint::of(ctx.clone())) {
             Ok(tray) => {
                 self.tray = Some(tray);
                 self.shell_events = Some(events);
@@ -352,25 +323,8 @@ impl App {
     #[cfg(any(windows, target_os = "macos"))]
     fn show_window(&mut self, ctx: &egui::Context) {
         #[cfg(windows)]
-        if std::mem::take(&mut self.place_on_show) {
-            if let Some(window) = &mut self.window {
-                if window.place() {
-                    self.maximize_in = Some(1);
-                }
-            } else {
-                let (monitor, size) = ctx.input(|input| {
-                    let viewport = input.viewport();
-                    (
-                        viewport.monitor_size,
-                        viewport
-                            .outer_rect
-                            .map_or(egui::vec2(1200.0, 780.0), |rect| rect.size()),
-                    )
-                });
-                ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(centered_position(
-                    monitor, size,
-                )));
-            }
+        if self.life.request_show() {
+            return;
         }
         self.window_hidden = false;
         ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
@@ -389,6 +343,8 @@ impl App {
         let _ = self
             .state
             .act(Action::Quit(crate::state::QuitUiAction::Cancel));
+        #[cfg(windows)]
+        self.life.schedule_release(ctx, Instant::now());
         self.window_hidden = true;
         self.leave_window(ctx, Leave::Hide);
     }
@@ -397,8 +353,15 @@ impl App {
     /// empty surface behind the composited picture never shows while it goes. Minimizing is
     /// left alone: the cloak would take its animation away.
     #[cfg(windows)]
-    fn leave_window(&self, ctx: &egui::Context, how: Leave) {
-        send_leaving(ctx, how, || self.cloak_before_leaving());
+    fn leave_window(&mut self, ctx: &egui::Context, how: Leave) {
+        if how == Leave::Close {
+            self.life.begin_exit();
+            if self.life.has_window {
+                send_leaving(ctx, how, || self.closing_for_good());
+            }
+        } else if self.life.has_window {
+            send_leaving(ctx, how, || self.cloak_before_leaving());
+        }
     }
 
     #[cfg(target_os = "macos")]
@@ -454,7 +417,7 @@ impl App {
 
     #[cfg(windows)]
     fn paint_window_surface(&self) {
-        let Some(window) = self.window.as_ref().filter(|_| self.composited) else {
+        let Some(window) = self.window.as_ref() else {
             return;
         };
         let color = theme::surface_color(theme::palette());
@@ -1078,13 +1041,9 @@ impl App {
         }
         #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
         {
-            #[cfg(windows)]
-            if std::mem::take(&mut self.hide_on_start) && !self.quitting {
-                self.hide_window(ctx);
-            }
             #[cfg(target_os = "linux")]
             self.wait_for_host(ctx);
-            #[cfg(target_os = "linux")]
+            #[cfg(any(windows, target_os = "linux"))]
             self.open_pending_web_link(ctx);
             while let Some(event) = self
                 .shell_events
@@ -1144,9 +1103,9 @@ impl App {
                         #[cfg(target_os = "macos")]
                         self.show_window(ctx);
                         if let Some(release) = self.state.available_update() {
-                            #[cfg(any(windows, target_os = "macos"))]
+                            #[cfg(target_os = "macos")]
                             display::open_web_link(ctx, &release.url);
-                            #[cfg(target_os = "linux")]
+                            #[cfg(any(windows, target_os = "linux"))]
                             {
                                 let url = release.url.clone();
                                 self.open_web_link(ctx, url);
@@ -1247,8 +1206,12 @@ impl App {
             self.refresh_autostart_on_focus(focused);
             self.window_minimized = minimized;
         }
+        #[cfg(windows)]
+        if self.window_hidden && !self.quitting && self.life.release_due(ctx, Instant::now()) {
+            send_leaving(ctx, Leave::Close, || self.cloak_before_leaving());
+        }
         if ctx.input(|input| input.viewport().close_requested()) {
-            #[cfg(target_os = "linux")]
+            #[cfg(any(windows, target_os = "linux"))]
             if self.life.leaving() {
                 return;
             }
@@ -1329,8 +1292,6 @@ fn macos_bundle_licenses_folder(exe: &std::path::Path) -> Option<std::path::Path
 
 #[cfg(test)]
 mod tests {
-    #[cfg(windows)]
-    use super::centered_position;
     use super::{
         find_licenses_folder, initial_accent, initial_scale, macos_bundle_licenses_folder,
         next_scale,
@@ -1394,34 +1355,6 @@ mod tests",
         assert_eq!(source.matches("ViewportCommand::Close,").count(), 1);
         assert_eq!(source.matches("ViewportCommand::Close)").count(), 0);
     }
-
-    #[cfg(windows)]
-    #[test]
-    fn window_is_centered_on_monitor() {
-        assert_eq!(
-            centered_position(Some(egui::vec2(1920.0, 1080.0)), egui::vec2(1200.0, 780.0)),
-            egui::pos2(360.0, 150.0),
-        );
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn window_does_not_start_above_or_left_of_a_small_monitor() {
-        assert_eq!(
-            centered_position(Some(egui::vec2(800.0, 600.0)), egui::vec2(1200.0, 780.0)),
-            egui::pos2(0.0, 0.0),
-        );
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn window_uses_fallback_position_without_monitor_size() {
-        assert_eq!(
-            centered_position(None, egui::vec2(1200.0, 780.0)),
-            egui::pos2(80.0, 80.0),
-        );
-    }
-
     #[test]
     fn scale_applies_on_first_config_and_on_change_only() {
         assert_eq!(next_scale(None, 100), Some(100));

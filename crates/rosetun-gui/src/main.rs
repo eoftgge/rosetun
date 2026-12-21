@@ -196,33 +196,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .with_shell(activation, open_link, start_hidden)
             .after_upgrade(after_upgrade)
             .after_relaunch(std::env::args_os().any(|arg| arg == relaunch::RELAUNCHED_ARG)),
-        window_viewport,
     )?;
-    #[cfg(not(target_os = "linux"))]
-    let viewport = base_viewport();
     #[cfg(windows)]
-    let viewport = if start_hidden {
-        // eframe shows the window after its first frame; keep that frame off every screen.
-        viewport.with_position(app::OFFSCREEN).with_active(false)
-    } else {
-        viewport
-    };
-    #[cfg(not(target_os = "linux"))]
+    {
+        let repaint = repaint::Repaint::for_tray()?;
+        app::host::run(
+            app::App::without_window(store, repaint)
+                .with_shell(activation, links, open_link, start_hidden, window_file)
+                .after_upgrade(after_upgrade),
+        )?;
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
     renderer::run(
-        viewport,
+        base_viewport(),
         Box::new(move |cc| {
             let app = app::App::new(cc, store);
-            #[cfg(windows)]
-            let app = app.with_shell(
-                &cc.egui_ctx,
-                activation,
-                links,
-                open_link,
-                start_hidden,
-                window_memory::WindowMemory::new(cc, window_file),
-            );
-            #[cfg(windows)]
-            let app = app.after_upgrade(after_upgrade);
             #[cfg(target_os = "macos")]
             let app = app.with_menu_bar(&cc.egui_ctx);
             Ok(Box::new(app))

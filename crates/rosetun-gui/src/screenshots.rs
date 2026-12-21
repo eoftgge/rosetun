@@ -338,6 +338,7 @@ fn demo_state(language: i18n::Language) -> State {
     let mut rule_set = RuleSet::new(rule_set_id.clone(), "Default", RuleTarget::Proxy);
     rule_set.rules = vec![
         Rule {
+            priority: Default::default(),
             id: RuleId::new("r1"),
             enabled: true,
             matcher: RuleMatcher::List {
@@ -348,6 +349,7 @@ fn demo_state(language: i18n::Language) -> State {
             exit: None,
         },
         Rule {
+            priority: Default::default(),
             id: RuleId::new("r2"),
             enabled: true,
             matcher: RuleMatcher::Group {
@@ -361,6 +363,7 @@ fn demo_state(language: i18n::Language) -> State {
             exit: Some(exit_de_id.clone()),
         },
         Rule {
+            priority: Default::default(),
             id: RuleId::new("r3"),
             enabled: true,
             matcher: RuleMatcher::Domain(DomainMatch::Suffix("stream.example.com".to_owned())),
@@ -368,6 +371,7 @@ fn demo_state(language: i18n::Language) -> State {
             exit: Some(exit_sg_id.clone()),
         },
         Rule {
+            priority: Default::default(),
             id: RuleId::new("r4"),
             enabled: true,
             matcher: RuleMatcher::Group {
@@ -381,6 +385,7 @@ fn demo_state(language: i18n::Language) -> State {
             exit: None,
         },
         Rule {
+            priority: Default::default(),
             id: RuleId::new("r5"),
             enabled: true,
             matcher: RuleMatcher::IpCidr("198.51.100.0/24".to_owned()),
@@ -388,6 +393,7 @@ fn demo_state(language: i18n::Language) -> State {
             exit: None,
         },
         Rule {
+            priority: Default::default(),
             id: RuleId::new("r6"),
             enabled: true,
             matcher: RuleMatcher::Domain(DomainMatch::Suffix("ads.example.com".to_owned())),

@@ -45,13 +45,14 @@ rosetun-i18n = { workspace = true, features = ["test-support"] }
 qrcode.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
+wgpu = { workspace = true, features = ["vulkan", "wgsl"] }
 x11rb.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
+wgpu = { workspace = true, features = ["metal", "wgsl"] }
 tray-icon.workspace = true
 
 [target.'cfg(windows)'.dependencies]
-eframe = { workspace = true, features = ["wgpu_no_default_features"] }
 wgpu = { workspace = true, features = ["dx12", "wgsl"] }
 raw-window-handle.workspace = true
 tray-icon.workspace = true

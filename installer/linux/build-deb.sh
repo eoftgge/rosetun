@@ -31,10 +31,10 @@ CARGO_ABOUT_VERSION=0.9.2
 ICON_SIZES=(16 22 24 32 48 64 96 128 256 512)
 MAINTAINER='eoftgge <eoftgge@users.noreply.github.com>'
 # Loaded with dlopen, so dpkg-shlibdeps cannot see them: the window on Wayland
-# and on X11, and OpenGL through EGL or GLX.
+# and on X11, and the Vulkan loader.
 # Conservative floors for dlopen libraries: the upstream versions in Debian 12.
 # These package names also exist on amd64 Ubuntu 24.04 after its t64 transition.
-GUI_LIBRARIES='libegl1 (>= 1.6.0), libgl1 (>= 1.6.0), libwayland-client0 (>= 1.21.0), libwayland-egl1 (>= 1.21.0), libx11-6 (>= 2:1.8.4), libx11-xcb1 (>= 2:1.8.4), libxcb1 (>= 1.15), libxcursor1 (>= 1:1.2.1), libxi6 (>= 2:1.8), libxkbcommon-x11-0 (>= 1.5.0), libxkbcommon0 (>= 1.5.0), libxrender1 (>= 1:0.9.10)'
+GUI_LIBRARIES='libvulkan1 (>= 1.3.239), libwayland-client0 (>= 1.21.0), libx11-6 (>= 2:1.8.4), libx11-xcb1 (>= 2:1.8.4), libxcb1 (>= 1.15), libxcursor1 (>= 1:1.2.1), libxi6 (>= 2:1.8), libxkbcommon-x11-0 (>= 1.5.0), libxkbcommon0 (>= 1.5.0), libxrender1 (>= 1:0.9.10)'
 
 die() {
     printf 'build-deb.sh: %s\n' "$1" >&2

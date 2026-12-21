@@ -65,7 +65,7 @@ base64 = "0.23.1"
 percent-encoding = "2.3.2"
 polling = "3.11.0"
 eframe = { version = "0.37", default-features = false, features = [
-    "glow",
+    "wgpu_no_default_features",
     "default_fonts",
     "accesskit",
     "clipboard",

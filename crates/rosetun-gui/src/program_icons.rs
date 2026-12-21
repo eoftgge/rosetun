@@ -108,20 +108,22 @@ impl<T> IconCache<T> {
 }
 
 struct Loader {
-    requests: Sender<(IconKey, PathBuf)>,
+    requests: Sender<(IconKey, PathBuf, egui::Context)>,
     results: Receiver<(IconKey, Option<egui::ColorImage>)>,
 }
 
 impl Loader {
-    fn spawn(ctx: egui::Context) -> Option<Self> {
-        let (requests, queue) = mpsc::channel::<(IconKey, PathBuf)>();
+    fn spawn() -> Option<Self> {
+        let (requests, queue) = mpsc::channel::<(IconKey, PathBuf, egui::Context)>();
         let (answers, results) = mpsc::channel();
         let spawned = std::thread::Builder::new()
             .name("rosetun-program-icons".to_owned())
             .spawn(move || {
                 #[cfg(windows)]
                 let apartment = rosetun_shell::ComApartment::enter();
-                for (key, path) in queue {
+                // The context owns the sender. Keep it only while processing a request,
+                // so an idle thread cannot keep a closed window alive.
+                for (key, path, ctx) in queue {
                     #[cfg(windows)]
                     let image = apartment
                         .as_ref()
@@ -188,13 +190,15 @@ impl ProgramIcons {
 
     fn request(&mut self, ctx: &egui::Context, key: IconKey, path: &Path) {
         if self.loader.is_none() && !self.failed {
-            self.loader = Loader::spawn(ctx.clone());
+            self.loader = Loader::spawn();
             self.failed = self.loader.is_none();
         }
-        let sent = self
-            .loader
-            .as_ref()
-            .is_some_and(|loader| loader.requests.send((key.clone(), path.to_owned())).is_ok());
+        let sent = self.loader.as_ref().is_some_and(|loader| {
+            loader
+                .requests
+                .send((key.clone(), path.to_owned(), ctx.clone()))
+                .is_ok()
+        });
         if !sent {
             self.cache.finish(&key, None);
         }
@@ -265,6 +269,30 @@ mod tests {
 
     fn key(path: &str, size_px: u32) -> IconKey {
         IconKey::new(Path::new(path), size_px)
+    }
+
+    #[test]
+    fn idle_loader_releases_the_window_context() {
+        let ctx = egui::Context::default();
+        let (marker, dropped) = mpsc::channel::<()>();
+        ctx.data_mut(|data| data.insert_temp(egui::Id::unique("lifetime"), marker));
+        let mut icons = ProgramIcons::default();
+        icons.request(&ctx, key("invalid", 0), Path::new("invalid"));
+        drop(ctx);
+        // Keep the sender alive. Even with another handle to the loader, no
+        // context should remain once the single request has finished.
+        let timeout = std::time::Duration::from_secs(5);
+        icons
+            .loader
+            .as_ref()
+            .unwrap()
+            .results
+            .recv_timeout(timeout)
+            .unwrap();
+        assert_eq!(
+            dropped.recv_timeout(timeout),
+            Err(mpsc::RecvTimeoutError::Disconnected)
+        );
     }
 
     #[test]

@@ -1,5 +1,4 @@
 use std::io::Read;
-use std::sync::LazyLock;
 use std::sync::atomic::{AtomicU8, Ordering};
 
 use eframe::egui::{
@@ -17,38 +16,40 @@ pub(crate) mod country_badge {
     pub(crate) const SERVER_SIZE: [f32; 2] = [36.0, 26.0];
 }
 
-fn inflate_font(compressed: &[u8]) -> std::sync::Arc<egui::FontData> {
-    let mut decoder = flate2::read::ZlibDecoder::new(compressed);
-    let mut bytes = Vec::new();
-    decoder
-        .read_to_end(&mut bytes)
-        .expect("bundled font should inflate cleanly");
+macro_rules! bundled_font {
+    ($file:literal) => {{
+        // Only the length of the original file is needed at compile time.
+        const SIZE: usize = include_bytes!(concat!("../assets/fonts/", $file)).len();
+        inflate_font(
+            include_bytes!(concat!(env!("OUT_DIR"), "/", $file, ".zlib")),
+            SIZE,
+        )
+    }};
+}
+
+fn inflate_font(compressed: &[u8], size: usize) -> std::sync::Arc<egui::FontData> {
+    let mut bytes = vec![0; size];
+    // build.rs compresses the same bundled file used to determine the output size.
+    flate2::read::ZlibDecoder::new(compressed)
+        .read_exact(&mut bytes)
+        .expect("bundled font should inflate to its original length");
     std::sync::Arc::new(egui::FontData::from_owned(bytes))
 }
 
-static FONTS: LazyLock<egui::FontDefinitions> = LazyLock::new(|| {
+fn fonts() -> egui::FontDefinitions {
     let mut fonts = egui::FontDefinitions::default();
     fonts.font_data.insert(
         "manrope-regular".to_owned(),
-        inflate_font(include_bytes!(concat!(
-            env!("OUT_DIR"),
-            "/Manrope-Regular.ttf.zlib"
-        ))),
+        bundled_font!("Manrope-Regular.ttf"),
     );
     fonts.font_data.insert(
         "manrope-semibold".to_owned(),
-        inflate_font(include_bytes!(concat!(
-            env!("OUT_DIR"),
-            "/Manrope-SemiBold.ttf.zlib"
-        ))),
+        bundled_font!("Manrope-SemiBold.ttf"),
     );
     fonts.font_data.insert(
         EMOJI_FONT.to_owned(),
         // The pinned OFL font keeps emoji independent of the installed system fonts.
-        inflate_font(include_bytes!(concat!(
-            env!("OUT_DIR"),
-            "/Noto-COLRv1.ttf.zlib"
-        ))),
+        bundled_font!("Noto-COLRv1.ttf"),
     );
     let proportional = fonts
         .families
@@ -68,20 +69,13 @@ static FONTS: LazyLock<egui::FontDefinitions> = LazyLock::new(|| {
         .insert(FontFamily::Name(UI_SEMIBOLD.into()), semibold);
     fonts.font_data.insert(
         "cormorant-garamond-semibold".to_owned(),
-        inflate_font(include_bytes!(concat!(
-            env!("OUT_DIR"),
-            "/CormorantGaramond-SemiBold.ttf.zlib"
-        ))),
+        bundled_font!("CormorantGaramond-SemiBold.ttf"),
     );
     fonts.families.insert(
         FontFamily::Name(BRAND_FONT.into()),
         vec!["cormorant-garamond-semibold".to_owned()],
     );
     fonts
-});
-
-fn fonts() -> egui::FontDefinitions {
-    FONTS.clone()
 }
 
 /// The colours an accent preset changes: the accent family and the surfaces
@@ -718,6 +712,17 @@ pub(crate) fn apply_style(ctx: &egui::Context) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bundled_fonts_are_released_with_the_window() {
+        let ctx = egui::Context::default();
+        let definitions = fonts();
+        let emoji = std::sync::Arc::downgrade(&definitions.font_data[EMOJI_FONT]);
+        ctx.set_fonts(definitions);
+        assert!(emoji.upgrade().is_some());
+        drop(ctx);
+        assert!(emoji.upgrade().is_none());
+    }
 
     #[test]
     fn the_window_surface_takes_the_background_of_each_palette() {

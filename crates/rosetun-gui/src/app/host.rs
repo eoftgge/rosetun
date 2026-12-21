@@ -1,25 +1,33 @@
-//! The window's life on Linux.
-//!
-//! Wayland lets no program hide or raise its own window: winit's
-//! `set_visible` and `focus_window` do nothing there. So a window "in the
-//! tray" does not exist at all: eframe runs until the window closes, the
-//! `App` lives on and runs `tick` without a window, and showing it again
-//! runs eframe anew. X11 takes the same path, so there is one path to get
-//! right, and a start from autostart never flashes a window.
+//! The application outlives its windows. Linux closes immediately because Wayland
+//! cannot hide a window. Windows keeps a hidden window briefly for quick restores.
 
 use std::cell::RefCell;
 use std::rc::Rc;
+#[cfg(target_os = "linux")]
 use std::sync::mpsc::{self, Sender};
 use std::time::{Duration, Instant};
 
 use eframe::egui;
+#[cfg(target_os = "linux")]
 use rosetun_shell::{Activation, InstanceMessage};
 
-use super::{App, Leave, ShellEvent};
+use super::App;
+#[cfg(target_os = "linux")]
+use super::{Leave, ShellEvent};
 use crate::repaint::Repaint;
+#[cfg(target_os = "linux")]
 use crate::state::OpenedLink;
-use crate::{display, relaunch, renderer, tray};
+use crate::{display, renderer};
+#[cfg(target_os = "linux")]
+use crate::{relaunch, tray};
 
+#[cfg(windows)]
+const RELEASE_DELAY: Duration = Duration::from_secs(15);
+// The graphics driver releases allocations for several seconds after teardown.
+#[cfg(windows)]
+const HEAP_IDLE_DELAY: Duration = Duration::from_secs(8);
+
+#[cfg(target_os = "linux")]
 /// How long a start from autostart waits for the panel before it shows the
 /// window after all: at sign-in the panel can come up after this program.
 const HOST_WAIT: Duration = Duration::from_secs(10);
@@ -27,6 +35,7 @@ const HOST_WAIT: Duration = Duration::from_secs(10);
 const IDLE_WAKE: Duration = Duration::from_secs(30);
 const DEADLINE_WAKE: Duration = Duration::from_millis(100);
 
+#[cfg(target_os = "linux")]
 /// The window to bring back: its size in logical pixels, whether it was maximized and,
 /// on X11 only, where it was (Wayland leaves the place to the compositor). `scale` is the
 /// pixels per point it was seen at, to tell later which monitor the place is on.
@@ -39,8 +48,12 @@ pub(crate) struct WindowShape {
 }
 
 pub(super) struct WindowLife {
-    repaint: Repaint,
-    has_window: bool,
+    pub(super) repaint: Repaint,
+    pub(super) has_window: bool,
+    #[cfg(windows)]
+    release_at: Option<Instant>,
+    #[cfg(windows)]
+    optimize_at: Option<Instant>,
     /// The window's next close request is ours, not the user's.
     leaving: bool,
     /// Open a new window once this one is gone.
@@ -49,10 +62,13 @@ pub(super) struct WindowLife {
     wanted: bool,
     /// The program ends with the window.
     exit: bool,
+    #[cfg(target_os = "linux")]
     shape: WindowShape,
+    #[cfg(target_os = "linux")]
     host_wait_until: Option<Instant>,
     /// Waiting for a window that can open it.
     pending_web_link: Option<String>,
+    #[cfg(target_os = "linux")]
     logged_no_tray: bool,
 }
 
@@ -61,20 +77,77 @@ impl WindowLife {
         Self {
             repaint,
             has_window: false,
+            #[cfg(windows)]
+            release_at: None,
+            #[cfg(windows)]
+            optimize_at: None,
             leaving: false,
             reopen: false,
             wanted: false,
             exit: false,
+            #[cfg(target_os = "linux")]
             shape: WindowShape {
                 size: None,
                 maximized: false,
                 position: None,
                 scale: 1.0,
             },
+            #[cfg(target_os = "linux")]
             host_wait_until: None,
             pending_web_link: None,
+            #[cfg(target_os = "linux")]
             logged_no_tray: false,
         }
+    }
+
+    #[cfg(windows)]
+    pub(super) fn schedule_release(&mut self, ctx: &egui::Context, now: Instant) {
+        if self.has_window && !self.leaving {
+            let deadline = self.release_at.get_or_insert(now + RELEASE_DELAY);
+            ctx.request_repaint_after(deadline.saturating_duration_since(now));
+        }
+    }
+
+    #[cfg(windows)]
+    pub(super) fn begin_exit(&mut self) {
+        self.exit = true;
+        self.release_at = None;
+        self.leaving = self.has_window;
+    }
+
+    #[cfg(windows)]
+    pub(super) fn release_due(&mut self, ctx: &egui::Context, now: Instant) -> bool {
+        let Some(deadline) = self.release_at else {
+            return false;
+        };
+        if now < deadline {
+            ctx.request_repaint_after(deadline - now);
+            return false;
+        }
+        self.release_at = None;
+        self.leaving = true;
+        true
+    }
+
+    #[cfg(windows)]
+    fn take_heap_optimization(&mut self, now: Instant) -> bool {
+        self.optimize_at.take_if(|due| *due <= now).is_some()
+    }
+
+    pub(super) fn request_show(&mut self) -> bool {
+        #[cfg(windows)]
+        {
+            self.release_at = None;
+            self.optimize_at = None;
+        }
+        if self.leaving {
+            self.reopen = true;
+        } else if !self.has_window {
+            self.wanted = true;
+        } else {
+            return false;
+        }
+        true
     }
 
     /// The close request is one this program asked for.
@@ -83,20 +156,17 @@ impl WindowLife {
     }
 }
 
+#[cfg(target_os = "linux")]
 /// What to do when the window should come to the front. A focused window is
 /// there already; only Wayland needs a new window for it.
 fn raise_needs_new_window(wayland: bool, focused: bool) -> bool {
     wayland && !focused
 }
 
-/// Ends with the program. `shape` makes the viewport of each new window.
-pub(crate) fn run(
-    app: App,
-    viewport: impl Fn(WindowShape) -> egui::ViewportBuilder,
-) -> eframe::Result {
+pub(crate) fn run(app: App) -> eframe::Result {
     let home = Rc::new(RefCell::new(Some(app)));
     loop {
-        let shape = {
+        let viewport = {
             let mut slot = home.borrow_mut();
             let Some(app) = slot.as_mut() else {
                 return Ok(());
@@ -104,11 +174,18 @@ pub(crate) fn run(
             if app.window_hidden && !app.run_windowless() {
                 return Ok(());
             }
-            app.life.shape
+            #[cfg(target_os = "linux")]
+            {
+                crate::window_viewport(app.life.shape)
+            }
+            #[cfg(windows)]
+            {
+                crate::base_viewport()
+            }
         };
         let creator_home = Rc::clone(&home);
         renderer::run(
-            viewport(shape),
+            viewport,
             Box::new(move |cc| {
                 let mut app = creator_home
                     .borrow_mut()
@@ -147,6 +224,7 @@ impl eframe::App for Hosted {
 
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         if let Some(app) = &mut self.app {
+            #[cfg(target_os = "linux")]
             app.observe_shape(ctx);
             eframe::App::logic(app, ctx, frame);
         }
@@ -158,11 +236,12 @@ impl eframe::App for Hosted {
         }
     }
 
-    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+    fn on_exit(&mut self) {
         *self.home.borrow_mut() = self.app.take();
     }
 }
 
+#[cfg(target_os = "linux")]
 impl App {
     /// Serves later runs of the GUI and puts up the tray. `open_link` is what
     /// this run was started for.
@@ -203,7 +282,9 @@ impl App {
             tracing::warn!(%error, "could not start the upgraded GUI");
         }
     }
+}
 
+impl App {
     /// A new window: eframe made a new context, so everything kept in the
     /// old one is set again.
     fn attach(&mut self, cc: &eframe::CreationContext<'_>) {
@@ -215,9 +296,19 @@ impl App {
         self.life.has_window = true;
         self.window_hidden = false;
         self.window_minimized = false;
+        #[cfg(windows)]
+        self.attach_window(cc);
     }
 
     fn window_closed(&mut self) {
+        #[cfg(windows)]
+        {
+            self.window = None;
+            self.maximize_in = None;
+            self.cloaked_frame = None;
+            self.frame_stats = crate::frame_stats::FrameStats::default();
+            self.life.release_at = None;
+        }
         self.life.repaint.detach();
         self.life.has_window = false;
         if !std::mem::take(&mut self.life.leaving) {
@@ -225,6 +316,10 @@ impl App {
             self.life.exit = true;
         }
         self.window_hidden = !std::mem::take(&mut self.life.reopen);
+        #[cfg(windows)]
+        if self.window_hidden && !self.life.exit {
+            self.life.optimize_at = Some(Instant::now() + HEAP_IDLE_DELAY);
+        }
     }
 
     /// Runs `tick` until a window is wanted (`true`) or the program ends.
@@ -241,15 +336,40 @@ impl App {
                 self.window_hidden = false;
                 return true;
             }
+            #[cfg(target_os = "linux")]
             self.life.repaint.wait(self.windowless_wait());
+            #[cfg(windows)]
+            if !self.quitting
+                && self.life.take_heap_optimization(Instant::now())
+                && let Err(error) = rosetun_shell::TrayWake::optimize_heap()
+            {
+                tracing::debug!(%error, "could not optimize the process heap");
+            }
+            #[cfg(windows)]
+            match self.life.repaint.wait(self.windowless_wait()) {
+                Ok(true) => {}
+                Ok(false) => return false,
+                Err(error) => {
+                    tracing::warn!(%error, "tray wait failed, reopening the window");
+                    self.window_hidden = false;
+                    return true;
+                }
+            }
         }
     }
 
     fn windowless_wait(&self) -> Duration {
-        let deadline = (self.quit_apply_deadline.is_some() || self.life.host_wait_until.is_some())
-            .then_some(DEADLINE_WAKE);
+        let waiting = self.quit_apply_deadline.is_some();
+        #[cfg(target_os = "linux")]
+        let waiting = waiting || self.life.host_wait_until.is_some();
+        let deadline = waiting.then_some(DEADLINE_WAKE);
         [
             deadline,
+            #[cfg(windows)]
+            self.life
+                .optimize_at
+                .filter(|_| !self.quitting)
+                .map(|due| due.saturating_duration_since(Instant::now())),
             self.state.next_wake(display::now_unix()),
             self.state.settings_busy_wake(),
         ]
@@ -258,7 +378,10 @@ impl App {
         .min()
         .unwrap_or(IDLE_WAKE)
     }
+}
 
+#[cfg(target_os = "linux")]
+impl App {
     /// A start from autostart stays out of sight only if the tray can bring it back.
     pub(super) fn wait_for_host(&mut self, ctx: &egui::Context) {
         let Some(until) = self.life.host_wait_until else {
@@ -276,12 +399,7 @@ impl App {
     pub(super) fn show_window(&mut self, ctx: &egui::Context) {
         self.life.host_wait_until = None;
         self.window_hidden = false;
-        if !self.life.has_window {
-            self.life.wanted = true;
-            return;
-        }
-        if self.life.leaving {
-            self.life.reopen = true;
+        if self.life.request_show() {
             return;
         }
         ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
@@ -361,7 +479,9 @@ impl App {
             .unwrap_or_else(|| "the tray has not answered yet".to_owned());
         tracing::warn!(reason, "no tray: closing the window closes the program");
     }
+}
 
+impl App {
     /// The release page opens through the window's context, so it may have to wait for one.
     pub(super) fn open_web_link(&mut self, ctx: &egui::Context, url: String) {
         if self.life.has_window {
@@ -381,6 +501,7 @@ impl App {
     }
 }
 
+#[cfg(target_os = "linux")]
 fn serve_later_runs(activation: Activation, sender: Sender<ShellEvent>, repaint: Repaint) {
     std::thread::spawn(move || {
         let served = activation.serve(|message| {
@@ -395,6 +516,7 @@ fn serve_later_runs(activation: Activation, sender: Sender<ShellEvent>, repaint:
     });
 }
 
+#[cfg(target_os = "linux")]
 fn instance_events(message: InstanceMessage) -> Vec<ShellEvent> {
     match message {
         InstanceMessage::Show => vec![ShellEvent::Show],
@@ -405,7 +527,70 @@ fn instance_events(message: InstanceMessage) -> Vec<ShellEvent> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use super::*;
+
+    #[test]
+    fn heap_optimization_is_once_per_release_and_cancelled_on_show() {
+        let mut life = WindowLife::new(Repaint::default());
+        let now = Instant::now();
+        assert!(!life.take_heap_optimization(now));
+        let deadline = now + HEAP_IDLE_DELAY;
+        life.optimize_at = Some(deadline);
+        assert!(!life.take_heap_optimization(now));
+        assert!(life.take_heap_optimization(deadline));
+        assert!(!life.take_heap_optimization(deadline));
+
+        life.optimize_at = Some(deadline);
+        assert!(life.request_show());
+        assert!(!life.take_heap_optimization(deadline));
+    }
+
+    #[test]
+    fn quick_restore_cancels_release_and_later_hide_gets_a_full_delay() {
+        let ctx = egui::Context::default();
+        let mut life = WindowLife::new(Repaint::default());
+        life.has_window = true;
+        let start = Instant::now();
+        life.schedule_release(&ctx, start);
+        assert!(!life.request_show());
+        assert!(!life.release_due(&ctx, start + RELEASE_DELAY));
+        let hidden = start + RELEASE_DELAY;
+        life.schedule_release(&ctx, hidden);
+        assert!(!life.release_due(&ctx, hidden + RELEASE_DELAY - Duration::from_millis(1)));
+        assert!(life.release_due(&ctx, hidden + RELEASE_DELAY));
+        assert!(!life.release_due(&ctx, hidden + RELEASE_DELAY));
+        assert!(life.leaving());
+        assert!(!life.exit);
+        assert!(life.request_show());
+        assert!(life.reopen);
+    }
+
+    #[test]
+    fn hidden_start_and_quit_need_no_viewport() {
+        let mut life = WindowLife::new(Repaint::default());
+        assert!(life.request_show());
+        assert!(life.wanted);
+        life.begin_exit();
+        assert!(life.exit);
+        assert!(!life.leaving());
+    }
+
+    #[test]
+    fn explicit_quit_supersedes_a_pending_release() {
+        let mut life = WindowLife::new(Repaint::default());
+        life.has_window = true;
+        let ctx = egui::Context::default();
+        let now = Instant::now();
+        life.schedule_release(&ctx, now);
+        life.begin_exit();
+        assert!(life.exit && life.leaving());
+        assert!(!life.release_due(&ctx, now + RELEASE_DELAY));
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
     use rosetun_core::Store;

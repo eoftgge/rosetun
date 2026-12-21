@@ -4,7 +4,7 @@ use std::sync::mpsc::Sender;
 use std::sync::{Mutex, PoisonError};
 use std::time::Instant;
 
-use eframe::egui;
+use crate::repaint::Repaint;
 use rosetun_config::Selection;
 use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
 use tray_icon::{Icon, TrayIconBuilder};
@@ -100,7 +100,7 @@ pub(crate) struct Tray {
 }
 
 impl Tray {
-    pub(crate) fn new(events: Sender<ShellEvent>, ctx: egui::Context) -> Result<Self, TrayError> {
+    pub(crate) fn new(events: Sender<ShellEvent>, repaint: Repaint) -> Result<Self, TrayError> {
         let status = MenuItem::with_id(STATUS_ID, constants::TITLE, false, None);
         let window = MenuItem::with_id(WINDOW_ID, tr!("tray-open"), true, None);
         let primary = MenuItem::with_id(PRIMARY_ID, tr!("connect"), false, None);
@@ -135,7 +135,7 @@ impl Tray {
         #[cfg(windows)]
         let click_events = events.clone();
         #[cfg(windows)]
-        let click_ctx = ctx.clone();
+        let click_repaint = repaint.clone();
         #[cfg(windows)]
         TrayIconEvent::set_event_handler(Some(move |event| {
             if matches!(
@@ -147,7 +147,7 @@ impl Tray {
                 }
             ) {
                 let _ = click_events.send(ShellEvent::Show);
-                click_ctx.request_repaint();
+                click_repaint.request();
             }
         }));
         let window_shown = Arc::new(AtomicBool::new(false));
@@ -180,7 +180,7 @@ impl Tray {
             };
             if let Some(shell_event) = shell_event {
                 let _ = events.send(shell_event);
-                ctx.request_repaint();
+                repaint.request();
             }
         }));
         Ok(Self {
