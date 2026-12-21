@@ -3097,8 +3097,6 @@ dependencies = [
  "rosetun-adapters",
  "rosetun-config",
  "rosetun-dns",
- "rosetun-engine",
- "rosetun-engine-singbox",
  "rosetun-hwid",
  "rosetun-ipc",
  "rosetun-processes",

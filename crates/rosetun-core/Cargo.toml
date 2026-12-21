@@ -34,10 +34,6 @@ sha2.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 
-[dev-dependencies]
-rosetun-engine.workspace = true
-rosetun-engine-singbox.workspace = true
-
 [target.'cfg(any(windows, target_os = "linux"))'.dependencies]
 rosetun-shell = { workspace = true, optional = true }
 
