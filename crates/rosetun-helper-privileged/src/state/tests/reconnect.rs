@@ -652,7 +652,6 @@ fn dns_stall_reconnect_starts_a_fresh_watchdog_and_disconnect_cleans_up() {
 
     let server = Server::new(Behavior::Noerror);
     let (helper, controls, _, _) = supervised_helper_with_dns(false, Some(server.address()));
-    shorten_dns_timeouts(&helper);
     let mut request = connect_request();
     request.settings.kill_switch = false;
     helper.connect(&request).expect("first DNS-checked connect");
@@ -693,7 +692,6 @@ fn dns_lock_survives_engine_restarts() {
     let server = Server::new(Behavior::Noerror);
     let (helper, controls, prepared, reverted) =
         supervised_helper_with_dns(false, Some(server.address()));
-    shorten_dns_timeouts(&helper);
     let mut request = connect_request();
     request.settings.kill_switch = false;
     helper
@@ -723,7 +721,6 @@ fn dns_lock_is_released_when_reconnects_are_exhausted() {
     let server = Server::new(Behavior::Noerror);
     let (helper, controls, prepared, reverted) =
         supervised_helper_with_dns(false, Some(server.address()));
-    shorten_dns_timeouts(&helper);
     let mut request = connect_request();
     request.settings.kill_switch = false;
     helper
@@ -764,7 +761,6 @@ fn dns_lock_is_released_when_auto_reconnect_is_off() {
 
     let server = Server::new(Behavior::Noerror);
     let (helper, controls, _, reverted) = supervised_helper_with_dns(false, Some(server.address()));
-    shorten_dns_timeouts(&helper);
     let mut request = connect_request();
     request.settings.kill_switch = false;
     request.settings.auto_reconnect = false;
@@ -792,7 +788,6 @@ fn disconnect_releases_dns_lock() {
 
     let server = Server::new(Behavior::Noerror);
     let (helper, _, _, reverted) = supervised_helper_with_dns(false, Some(server.address()));
-    shorten_dns_timeouts(&helper);
     let mut request = connect_request();
     request.settings.kill_switch = false;
     helper.connect(&request).expect("connect with DNS lock");
