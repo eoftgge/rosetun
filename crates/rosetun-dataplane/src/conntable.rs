@@ -17,7 +17,6 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rosetun_config::ConnectionNetwork;
-use rosetun_engine::errors::EngineError;
 use rosetun_engine::{EngineConnection, EngineRoute, TrafficProbe, TrafficSample, TrafficTotals};
 
 /// Most connections the table holds at once.
@@ -271,7 +270,7 @@ impl ConnectionTable {
     }
 }
 
-/// [`TrafficProbe`] over a [`ConnectionTable`]; it cannot fail.
+/// [`TrafficProbe`] over a [`ConnectionTable`].
 #[derive(Clone)]
 pub struct TableProbe {
     table: ConnectionTable,
@@ -284,11 +283,11 @@ impl fmt::Debug for TableProbe {
 }
 
 impl TrafficProbe for TableProbe {
-    fn sample(&mut self, connections: bool) -> Result<TrafficSample, EngineError> {
-        Ok(TrafficSample {
+    fn sample(&mut self, connections: bool) -> TrafficSample {
+        TrafficSample {
             totals: self.table.totals(),
             connections: connections.then(|| self.table.active()),
-        })
+        }
     }
 }
 
@@ -581,10 +580,10 @@ mod tests {
         let registration = table.register(meta("a")).unwrap();
         registration.add_up(3);
         let mut probe = table.probe();
-        let bare = probe.sample(false).unwrap();
+        let bare = probe.sample(false);
         assert_eq!(bare.totals.up, 3);
         assert!(bare.connections.is_none());
-        let full = probe.sample(true).unwrap();
+        let full = probe.sample(true);
         assert_eq!(full.connections.unwrap().len(), 1);
     }
 

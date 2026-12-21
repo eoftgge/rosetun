@@ -139,10 +139,7 @@ impl EngineBackend for SingBoxBackend {
             delay: u64,
         }
 
-        let tag = match target {
-            UrlTestTarget::Session => render::TAG_PROXY,
-            UrlTestTarget::SessionExit(tag) | UrlTestTarget::Probe(tag) => tag,
-        };
+        let tag = target.tag();
         let agent = ureq::Agent::new_with_config(
             ureq::Agent::config_builder()
                 .timeout_global(Some(timeout.saturating_add(Duration::from_secs(2))))

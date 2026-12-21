@@ -43,7 +43,6 @@ impl TrafficMonitor {
             .name("engine-traffic".to_owned())
             .spawn(move || {
                 let mut window: VecDeque<(TrafficTotals, Instant)> = VecDeque::with_capacity(8);
-                let mut failed = false;
                 let mut next_poll = Instant::now();
                 loop {
                     let watched = loop {
@@ -69,69 +68,46 @@ impl TrafficMonitor {
                         thread::sleep(MONITOR_TICK.min(next_poll.saturating_duration_since(now)));
                     };
 
-                    match probe.sample(watched) {
-                        Ok(sample) => {
-                            let totals = sample.totals;
-                            let mut book = worker_connections
-                                .lock()
-                                .unwrap_or_else(std::sync::PoisonError::into_inner);
-                            match sample.connections {
-                                Some(list) if book.watched(Instant::now()) => book.record(
-                                    translation.translate(list),
-                                    connections::now_unix_ms(),
-                                ),
-                                _ if !book.is_empty() => book.forget(),
-                                _ => {}
-                            }
-                            drop(book);
-                            if failed {
-                                tracing::info!("engine traffic polling recovered");
-                                failed = false;
-                            }
-                            let now = Instant::now();
-                            window.push_back((totals, now));
-                            while window.len() > 2
-                                && now.saturating_duration_since(window[1].1) >= RATE_WINDOW
-                            {
-                                window.pop_front();
-                            }
-                            let (up_bps, down_bps, direct_up_bps, direct_down_bps) =
-                                if window.len() >= 2 {
-                                    let first = window[0];
-                                    let last = (totals, now);
-                                    let (up, down) = rates(first, last);
-                                    let (direct_up, direct_down) = direct_rates(first, last);
-                                    (up, down, direct_up, direct_down)
-                                } else {
-                                    (0, 0, 0, 0)
-                                };
-                            let mut status = worker_status
-                                .lock()
-                                .unwrap_or_else(std::sync::PoisonError::into_inner);
-                            status.traffic.up_bps = up_bps;
-                            status.traffic.down_bps = down_bps;
-                            status.traffic.up_total = totals.up;
-                            status.traffic.down_total = totals.down;
-                            status.traffic.direct_up_bps = direct_up_bps;
-                            status.traffic.direct_down_bps = direct_down_bps;
-                            status.traffic.direct_up_total = totals.direct_up;
-                            status.traffic.direct_down_total = totals.direct_down;
+                    let sample = probe.sample(watched);
+                    let totals = sample.totals;
+                    let mut book = worker_connections
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    match sample.connections {
+                        Some(list) if book.watched(Instant::now()) => {
+                            book.record(translation.translate(list), connections::now_unix_ms())
                         }
-                        Err(error) => {
-                            if !failed {
-                                tracing::warn!(%error, "engine traffic polling failed");
-                                failed = true;
-                            }
-                            window.clear();
-                            let mut status = worker_status
-                                .lock()
-                                .unwrap_or_else(std::sync::PoisonError::into_inner);
-                            status.traffic.up_bps = 0;
-                            status.traffic.down_bps = 0;
-                            status.traffic.direct_up_bps = 0;
-                            status.traffic.direct_down_bps = 0;
-                        }
+                        _ if !book.is_empty() => book.forget(),
+                        _ => {}
                     }
+                    drop(book);
+                    let now = Instant::now();
+                    window.push_back((totals, now));
+                    while window.len() > 2
+                        && now.saturating_duration_since(window[1].1) >= RATE_WINDOW
+                    {
+                        window.pop_front();
+                    }
+                    let (up_bps, down_bps, direct_up_bps, direct_down_bps) = if window.len() >= 2 {
+                        let first = window[0];
+                        let last = (totals, now);
+                        let (up, down) = rates(first, last);
+                        let (direct_up, direct_down) = direct_rates(first, last);
+                        (up, down, direct_up, direct_down)
+                    } else {
+                        (0, 0, 0, 0)
+                    };
+                    let mut status = worker_status
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    status.traffic.up_bps = up_bps;
+                    status.traffic.down_bps = down_bps;
+                    status.traffic.up_total = totals.up;
+                    status.traffic.down_total = totals.down;
+                    status.traffic.direct_up_bps = direct_up_bps;
+                    status.traffic.direct_down_bps = direct_down_bps;
+                    status.traffic.direct_up_total = totals.direct_up;
+                    status.traffic.direct_down_total = totals.direct_down;
                 }
             })?;
         Ok(Self {

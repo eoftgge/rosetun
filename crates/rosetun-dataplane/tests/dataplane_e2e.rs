@@ -772,7 +772,7 @@ fn full_dataplane_stack_routes_dns_sniffing_rules_exits_and_delay_entry() {
 
     // 7. Traffic probe reports accumulated totals and closed connections captured routes accurately.
     let mut probe = dataplane.traffic_probe();
-    let sample = probe.sample(true).unwrap();
+    let sample = probe.sample(true);
     assert!(sample.totals.up > 0);
     assert!(sample.totals.down > 0);
     thread::sleep(Duration::from_millis(50));

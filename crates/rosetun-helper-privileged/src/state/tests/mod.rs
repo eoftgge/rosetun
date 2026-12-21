@@ -721,11 +721,11 @@ struct PollRecorder {
 type Polls = Mutex<Vec<(Instant, bool)>>;
 
 impl TrafficProbe for PollRecorder {
-    fn sample(&mut self, connections: bool) -> Result<TrafficSample, EngineError> {
+    fn sample(&mut self, connections: bool) -> TrafficSample {
         let mut polls = self.polls.lock().expect("test polls mutex");
         polls.push((Instant::now(), connections));
         let first = polls.iter().filter(|(_, connections)| *connections).count() == 1;
-        Ok(TrafficSample {
+        TrafficSample {
             totals: TrafficTotals::default(),
             connections: connections.then(|| {
                 first
@@ -744,7 +744,7 @@ impl TrafficProbe for PollRecorder {
                     .into_iter()
                     .collect()
             }),
-        })
+        }
     }
 }
 

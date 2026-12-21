@@ -687,7 +687,7 @@ impl Helper {
         let exit_tags = session.exit_tags.clone();
         drop(session);
         let measure = |target: UrlTestTarget<'_>| {
-            let Some(account) = entry.account(target) else {
+            let Some(account) = entry.account(target.tag()) else {
                 return repeated_outcome(Some(&entry), target);
             };
             probe_outcome(match mode {
@@ -761,7 +761,8 @@ impl Helper {
 /// A repeated check of `target` through the session's entry. A session with no
 /// entry, or an entry with no account for `target`, has nothing to time.
 fn repeated_outcome(entry: Option<&DelayInbound>, target: UrlTestTarget<'_>) -> ProbeOutcome {
-    let Some((entry, account)) = entry.and_then(|entry| Some((entry, entry.account(target)?)))
+    let Some((entry, account)) =
+        entry.and_then(|entry| Some((entry, entry.account(target.tag())?)))
     else {
         tracing::debug!("repeated delay: no entry for the target");
         return ProbeOutcome::Fails;

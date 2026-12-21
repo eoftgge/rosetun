@@ -124,7 +124,7 @@ impl DnsWatchdog {
             move |stopped| {
                 !stopped()
                     && entry
-                        .account(rosetun_engine::UrlTestTarget::Session)
+                        .account(rosetun_engine::PROXY_TAG)
                         .is_some_and(|account| {
                             super::repeated::full_delay_any(
                                 entry.address,

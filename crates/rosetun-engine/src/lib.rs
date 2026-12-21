@@ -132,12 +132,8 @@ impl DelayInbound {
         Ok(Self { address, accounts })
     }
 
-    /// The account that reaches `target`'s outbound.
-    pub fn account(&self, target: UrlTestTarget<'_>) -> Option<&DelayAccount> {
-        let tag = match target {
-            UrlTestTarget::Session => PROXY_TAG,
-            UrlTestTarget::SessionExit(tag) | UrlTestTarget::Probe(tag) => tag,
-        };
+    /// The account that reaches the outbound tagged `tag`.
+    pub fn account(&self, tag: &str) -> Option<&DelayAccount> {
         self.accounts.iter().find(|account| account.tag == tag)
     }
 }
@@ -236,7 +232,7 @@ impl std::fmt::Debug for TrafficSample {
 pub trait TrafficProbe: Send + std::fmt::Debug {
     /// Reads the totals and, with `connections`, the connections the engine
     /// carries now; without it the connection list is not parsed at all.
-    fn sample(&mut self, connections: bool) -> Result<TrafficSample, EngineError>;
+    fn sample(&mut self, connections: bool) -> TrafficSample;
 }
 
 pub trait EngineBackend: Send + Sync + std::fmt::Debug {
@@ -403,6 +399,16 @@ pub enum UrlTestTarget<'a> {
     SessionExit(&'a str),
     /// An outbound of a probe config, by tag.
     Probe(&'a str),
+}
+
+impl<'a> UrlTestTarget<'a> {
+    /// The tag of the outbound to test.
+    pub fn tag(self) -> &'a str {
+        match self {
+            Self::Session => PROXY_TAG,
+            Self::SessionExit(tag) | Self::Probe(tag) => tag,
+        }
+    }
 }
 
 /// Tests `target` against every URL in `urls` at once and returns the first
@@ -636,18 +642,12 @@ mod tests {
     #[test]
     fn a_target_reaches_the_account_of_its_own_outbound() {
         let inbound = DelayInbound::local([PROXY_TAG.to_owned(), exit_tag(1)]).unwrap();
-        let main = inbound.account(UrlTestTarget::Session).unwrap();
+        let main = inbound.account(UrlTestTarget::Session.tag()).unwrap();
         assert_eq!(main.tag, PROXY_TAG);
-        let exit = inbound
-            .account(UrlTestTarget::SessionExit("exit-1"))
-            .unwrap();
+        let exit = inbound.account("exit-1").unwrap();
         assert_eq!(exit.tag, "exit-1");
         assert_ne!(main.password, exit.password);
-        assert!(
-            inbound
-                .account(UrlTestTarget::SessionExit("exit-0"))
-                .is_none()
-        );
+        assert!(inbound.account("exit-0").is_none());
     }
 
     #[test]
