@@ -494,6 +494,8 @@ def _sync_linux_stage(suite: str, stand: dict[str, Any], repo_root: Path, releas
     for name in ('rosetun', 'rosetun-helper-privileged'):
         if name in profile.binaries:
             shutil.copy2(release_dir / name, artifacts_dir / name)
+    if 'desktop_proxy' in profile.binaries:
+        shutil.copy2(release_dir / 'examples' / 'desktop_proxy', artifacts_dir / 'desktop_proxy')
 
     if 'sing-box' in profile.binaries and not (artifacts_dir / 'sing-box').is_file():
         l3_dir = stand.get('linux_l3_content')
@@ -553,6 +555,12 @@ def build_and_stage(suite: str, stand: dict[str, Any], repo_root: Path) -> None:
             cwd=repo_root,
             check=True,
         )
+        if suite == 'linux-proxy':
+            subprocess.run(
+                ['cargo', 'build', '--release', '-p', 'rosetun-shell', '--example', 'desktop_proxy'],
+                cwd=repo_root,
+                check=True,
+            )
         _sync_linux_stage(suite, stand, repo_root, repo_root / 'target' / 'release')
         stand['linux_source'] = str(repo_root)
         return
@@ -585,6 +593,26 @@ def build_and_stage(suite: str, stand: dict[str, Any], repo_root: Path) -> None:
     win_bin.mkdir(parents=True, exist_ok=True)
     for name in binaries:
         shutil.copy2(release_dir / name, win_bin / name)
+    if suite == 'windows-proxy':
+        desktop_build = subprocess.run(
+            [cargo_win, 'build', '--release', '--target-dir', 'target', '--message-format=json-render-diagnostics',
+             '-p', 'rosetun-shell', '--example', 'desktop_proxy'],
+            cwd=repo_root,
+            check=True,
+            stdout=subprocess.PIPE,
+            encoding='utf-8',
+        )
+        desktop_produced = {
+            Path(item['executable'].replace('\\', '/')).name
+            for item in map(json.loads, desktop_build.stdout.splitlines())
+            if item.get('reason') == 'compiler-artifact' and item.get('executable')
+            and 'example' in item['target']['kind']
+            and item['executable'].replace('\\', '/').endswith('/target/release/examples/' + item['target']['name'] + '.exe')
+        }
+        desktop_exe = release_dir / 'examples' / 'desktop_proxy.exe'
+        if 'desktop_proxy.exe' not in desktop_produced or not desktop_exe.is_file():
+            raise SystemExit('stand.py: Windows build did not produce desktop_proxy.exe')
+        shutil.copy2(desktop_exe, win_bin / 'desktop_proxy.exe')
 
 
 def qualification_steps(*, platform: str = 'all', windows_runs: int = 3) -> list[tuple[str, str | None, int]]:
@@ -695,13 +723,14 @@ def run_qualification(
 
     if build and not dry_run:
         if platform in ('all', 'linux'):
-            build_and_stage('linux-l3', stand, repo_root)
+            initial_linux = 'linux-proxy' if LINUX_CONTENT_KEYS['linux-proxy'] in stand else 'linux-l3'
+            build_and_stage(initial_linux, stand, repo_root)
             release_dir = repo_root / 'target' / 'release'
-            for extra_suite in ('linux-l4', 'linux-l5', 'linux-proxy'):
-                if LINUX_CONTENT_KEYS[extra_suite] in stand:
+            for extra_suite in ('linux-l3', 'linux-l4', 'linux-l5', 'linux-proxy'):
+                if extra_suite != initial_linux and LINUX_CONTENT_KEYS[extra_suite] in stand:
                     _sync_linux_stage(extra_suite, stand, repo_root, release_dir)
         if platform in ('all', 'windows'):
-            build_and_stage('windows-list', stand, repo_root)
+            build_and_stage('windows-proxy', stand, repo_root)
 
     collected_runs: list[str] = []
     dry_run_failures: list[str] = []

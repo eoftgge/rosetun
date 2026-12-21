@@ -126,7 +126,8 @@ def build(suite: str, directory: Path, configuration: dict[str, Any]) -> None:
             profile = profile_of(stage)
             artifacts = staging / 'artifacts'
             env = dict(os.environ, CARGO_TARGET_DIR=str(build_root / 'cargo-linux'))
-            subprocess.run(['bash', checkout / 'tools/vm/linux/build-artifacts.sh', f'--{stage}', artifacts],
+            stage_flag = '--deb' if stage == 'l5' else f'--{stage}'
+            subprocess.run(['bash', checkout / 'tools/vm/linux/build-artifacts.sh', stage_flag, artifacts],
                            cwd=checkout, env=env, check=True, stdout=2)
             for name in profile.sources:
                 target = staging / name

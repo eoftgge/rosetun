@@ -342,6 +342,75 @@ class StandLauncherTests(unittest.TestCase):
             })),
         )
 
+    def test_prepare_stand_build_passes_deb_flag_for_linux_l5(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            checkout = root / 'checkout'
+            for name in prepare_stand.profile_of('l5').sources:
+                _write_file(checkout / 'tools/vm/linux' / name, b'#!/bin/sh\n')
+            config: dict[str, Any] = {'lab': {'sing_box_sha256': HEX_A}}
+            captured: list[list[Any]] = []
+
+            def fake_run(cmd: list[Any], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+                captured.append(list(cmd))
+                return subprocess.CompletedProcess(cmd, 0, '', '')
+
+            with (
+                patch.object(prepare_stand.subprocess, 'run', side_effect=fake_run),
+                patch.object(prepare_stand, 'validate_package'),
+                patch.object(prepare_stand.shutil, 'copyfile'),
+            ):
+                prepare_stand.build('linux-l5', root, config)
+
+            self.assertEqual(1, len(captured))
+            self.assertEqual('--deb', captured[0][2])
+
+    def test_build_and_stage_builds_desktop_proxy_for_proxy_suites(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            win_bin = root / 'win-bin'
+            release_dir = root / 'target/release'
+            examples_dir = release_dir / 'examples'
+            release_dir.mkdir(parents=True)
+            examples_dir.mkdir(parents=True)
+            rosetun = release_dir / 'rosetun.exe'
+            helper = release_dir / 'rosetun-helper-privileged.exe'
+            desktop = examples_dir / 'desktop_proxy.exe'
+            rosetun.write_bytes(b'rosetun')
+            helper.write_bytes(b'helper')
+            desktop.write_bytes(b'desktop')
+            stand_cfg: dict[str, Any] = {'win_bin': str(win_bin)}
+            captured: list[list[str]] = []
+
+            def fake_run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+                captured.append(list(cmd))
+                if 'desktop_proxy' in cmd:
+                    out = json.dumps({
+                        'reason': 'compiler-artifact',
+                        'executable': 'D:/repo/target/release/examples/desktop_proxy.exe',
+                        'target': {'kind': ['example'], 'name': 'desktop_proxy'},
+                    }) + '\n'
+                else:
+                    out = '\n'.join(
+                        json.dumps({
+                            'reason': 'compiler-artifact',
+                            'executable': f'D:/repo/target/release/{name}.exe',
+                            'target': {'kind': ['bin'], 'name': name},
+                        })
+                        for name in ('rosetun', 'rosetun-helper-privileged')
+                    ) + '\n'
+                return subprocess.CompletedProcess(cmd, 0, out, '')
+
+            with (
+                patch.object(stand.shutil, 'which', return_value='cargo.exe'),
+                patch.object(stand.subprocess, 'run', side_effect=fake_run),
+            ):
+                stand.build_and_stage('windows-proxy', stand_cfg, root)
+
+            self.assertEqual(2, len(captured))
+            self.assertIn('desktop_proxy', captured[1])
+            self.assertEqual(b'desktop', (win_bin / 'desktop_proxy.exe').read_bytes())
+
 
 if __name__ == '__main__':
     unittest.main()
