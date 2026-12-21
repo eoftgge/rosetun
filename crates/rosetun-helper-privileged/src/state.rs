@@ -52,9 +52,7 @@ use rosetun_config::{
 #[cfg(test)]
 use rosetun_dataplane::{TrafficProbe, TrafficTotals};
 use rosetun_engines::xray::{SocksEndpoint, XrayHelper};
-use rosetun_engines::{
-    EngineProcess, EngineRegistry, EngineRights, RenderedConfig, errors::EngineError,
-};
+use rosetun_engines::{EngineProcess, EngineRegistry, RenderedConfig, errors::EngineError};
 use rosetun_ipc::transport::{AccountIdentity, PeerIdentity};
 use rosetun_ipc::{ConnectRequest, ErrorCode, HelperError, ListFormat, SessionExit};
 #[cfg(test)]
@@ -84,7 +82,7 @@ use startup::{startup_timeout, wait_for_previous_adapter};
 use traffic::TrafficMonitor;
 #[cfg(test)]
 use traffic::{MONITOR_TICK, TRAFFIC_POLL_INTERVAL, rates};
-use validate::{native_tun_requested, validate_request, validate_tun_name};
+use validate::{looks_at_programs, native_tun_requested, validate_request, validate_tun_name};
 use watchdog::{DnsWatchdog, WatchdogTiming};
 
 const TUNNEL_DNS_TIMEOUT: Duration = Duration::from_secs(60);
@@ -622,13 +620,12 @@ impl Helper {
         Ok(())
     }
 
-    /// Refuses rules by program where the engine cannot be given what they need,
+    /// Refuses rules by program where nothing can tell which program connects,
     /// before anything of the session is touched: a rule that never matches sends
     /// the program's traffic another way without a word.
-    fn require_engine_rights(&self, request: &ConnectRequest) -> Result<(), HelperError> {
+    fn require_program_lookup(&self, request: &ConnectRequest) -> Result<(), HelperError> {
         if request.settings.connection_mode == rosetun_config::ConnectionMode::SystemProxy
-            && EngineRights::for_rules(&request.effective_rule_set())
-                == EngineRights::NetworkAndProcesses
+            && looks_at_programs(&request.effective_rule_set())
         {
             return Err(HelperError::new(
                 ErrorCode::UnsupportedRules,
@@ -1233,7 +1230,7 @@ impl Helper {
         self.check_owner(caller)?;
         validate_request(request)?;
         self.require_protection(request)?;
-        self.require_engine_rights(request)?;
+        self.require_program_lookup(request)?;
         let state = self.with_status(|status| status.state.clone());
 
         let mode = match state {

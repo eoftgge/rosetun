@@ -20,7 +20,7 @@ impl Helper {
         self.check_owner(caller)?;
         validate_request(request)?;
         self.require_protection(request)?;
-        self.require_engine_rights(request)?;
+        self.require_program_lookup(request)?;
         if !matches!(
             self.with_status(|status| status.state.clone()),
             ConnectionState::Connected
@@ -234,7 +234,7 @@ impl Helper {
         if let Some(request) = next {
             validate_request(request)?;
             self.require_protection(request)?;
-            self.require_engine_rights(request)?;
+            self.require_program_lookup(request)?;
         }
         if !matches!(
             self.with_status(|status| status.state.clone()),

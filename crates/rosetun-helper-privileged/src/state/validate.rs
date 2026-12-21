@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
 use rosetun_config::{
-    ConnectionMode, EngineKind, LocalProxySettings, RuleMatcher, RuleTarget, list_tag,
+    ConnectionMode, EngineKind, LocalProxySettings, RuleMatcher, RuleSet, RuleTarget, list_tag,
 };
 use rosetun_ipc::{ConnectRequest, ErrorCode, HelperError, MAX_EXTRA_NODES, MAX_TEMPORARY_RULES};
 
@@ -23,6 +23,13 @@ pub(super) fn validate_tun_name(name: &str) -> Result<(), HelperError> {
 
 pub(super) fn native_tun_requested(request: &ConnectRequest) -> bool {
     request.settings.connection_mode == ConnectionMode::Tun
+}
+
+/// Whether an enabled rule needs to know which program owns a connection.
+pub(super) fn looks_at_programs(rules: &RuleSet) -> bool {
+    rules
+        .enabled()
+        .any(|rule| matches!(rule.matcher, RuleMatcher::Process(_)))
 }
 
 pub(super) fn validate_request(request: &ConnectRequest) -> Result<(), HelperError> {
@@ -162,4 +169,46 @@ pub(super) fn validate_request(request: &ConnectRequest) -> Result<(), HelperErr
         ));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use rosetun_config::{
+        DomainMatch, ExitId, FlowPriority, ProcessMatch, Rule, RuleId, RuleSetId,
+    };
+
+    use super::*;
+
+    fn looks(rules: Vec<Rule>) -> bool {
+        let mut set = RuleSet::new(RuleSetId::new("rules"), "rules", RuleTarget::Proxy);
+        set.rules = rules;
+        looks_at_programs(&set)
+    }
+
+    fn rule(enabled: bool, matcher: RuleMatcher) -> Rule {
+        Rule {
+            id: RuleId::new("rule"),
+            enabled,
+            matcher,
+            target: RuleTarget::Direct,
+            exit: None,
+            priority: FlowPriority::Normal,
+        }
+    }
+
+    #[test]
+    fn only_enabled_rules_by_program_look_at_programs() {
+        let name = || RuleMatcher::Process(ProcessMatch::Name("app".to_owned()));
+        let path = RuleMatcher::Process(ProcessMatch::Path("/opt/example/app".into()));
+        let site = RuleMatcher::Domain(DomainMatch::Exact("example.com".to_owned()));
+        assert!(!looks(Vec::new()));
+        assert!(!looks(vec![rule(true, site)]));
+        assert!(!looks(vec![rule(false, name())]));
+        assert!(looks(vec![rule(true, name())]));
+        assert!(looks(vec![rule(true, path)]));
+        let mut exit = rule(true, name());
+        exit.target = RuleTarget::Exit;
+        exit.exit = Some(ExitId::new("exit"));
+        assert!(looks(vec![exit]));
+    }
 }

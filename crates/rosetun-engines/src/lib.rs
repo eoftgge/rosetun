@@ -34,7 +34,7 @@ pub mod xray;
 pub const ENGINE_OUTPUT_TARGET: &str = "engine_output";
 
 use errors::EngineError;
-use rosetun_config::{EngineKind, ExitId, Node, RuleSet};
+use rosetun_config::{EngineKind, ExitId, Node};
 use std::net::{SocketAddr, TcpListener};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, atomic::AtomicU64, mpsc};
@@ -159,21 +159,6 @@ pub enum EngineRights {
     Network,
     /// Also finds which program owns a connection, whichever account it runs as.
     NetworkAndProcesses,
-}
-
-impl EngineRights {
-    /// A rule set whose enabled rules look at programs needs them read. Whatever
-    /// such a rule does with the connection, an exit included, it asks the same.
-    pub fn for_rules(rules: &RuleSet) -> Self {
-        if rules
-            .enabled()
-            .any(|rule| matches!(rule.matcher, rosetun_config::RuleMatcher::Process(_)))
-        {
-            Self::NetworkAndProcesses
-        } else {
-            Self::Network
-        }
-    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -450,66 +435,7 @@ impl EngineRegistry {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rosetun_config::{
-        DomainMatch, ExitId, ProcessMatch, Rule, RuleId, RuleMatcher, RuleSet, RuleSetId,
-        RuleTarget,
-    };
     use std::time::Instant;
-
-    fn rule(id: &str, enabled: bool, matcher: RuleMatcher) -> Rule {
-        Rule {
-            id: RuleId::new(id),
-            enabled,
-            matcher,
-            target: RuleTarget::Direct,
-            exit: None,
-            priority: rosetun_config::FlowPriority::Normal,
-        }
-    }
-
-    fn rights(rules: Vec<Rule>) -> EngineRights {
-        let mut set = RuleSet::new(RuleSetId::new("rules"), "rules", RuleTarget::Proxy);
-        set.rules = rules;
-        EngineRights::for_rules(&set)
-    }
-
-    fn program(name: &str) -> RuleMatcher {
-        RuleMatcher::Process(ProcessMatch::Name(name.to_owned()))
-    }
-
-    #[test]
-    fn without_rules_by_program_an_engine_keeps_to_the_network() {
-        assert_eq!(rights(Vec::new()), EngineRights::Network);
-        let site = RuleMatcher::Domain(DomainMatch::Exact("example.com".to_owned()));
-        assert_eq!(rights(vec![rule("a", true, site)]), EngineRights::Network);
-    }
-
-    #[test]
-    fn a_rule_by_program_by_name_or_path_needs_programs_read() {
-        let path = RuleMatcher::Process(ProcessMatch::Path("/opt/example/app".into()));
-        for matcher in [program("app"), path] {
-            assert_eq!(
-                rights(vec![rule("a", true, matcher)]),
-                EngineRights::NetworkAndProcesses
-            );
-        }
-    }
-
-    #[test]
-    fn a_disabled_rule_by_program_needs_nothing() {
-        assert_eq!(
-            rights(vec![rule("a", false, program("app"))]),
-            EngineRights::Network
-        );
-    }
-
-    #[test]
-    fn a_rule_by_program_that_sends_to_an_exit_needs_programs_read() {
-        let mut exit = rule("a", true, program("app"));
-        exit.target = RuleTarget::Exit;
-        exit.exit = Some(ExitId::new("exit"));
-        assert_eq!(rights(vec![exit]), EngineRights::NetworkAndProcesses);
-    }
 
     #[test]
     fn local_control_endpoint_uses_loopback_and_a_redacted_hex_secret() {

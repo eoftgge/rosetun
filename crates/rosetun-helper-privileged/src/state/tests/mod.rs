@@ -21,7 +21,7 @@ use rosetun_config::{
 };
 use rosetun_dataplane::{ConnectionInfo, FlowRoute, TrafficSample};
 use rosetun_engines::errors::EngineError;
-use rosetun_engines::{ControlEndpoint, EngineBackend, RenderedConfig};
+use rosetun_engines::{ControlEndpoint, EngineBackend, EngineRights, RenderedConfig};
 use rosetun_ipc::ExtraNode;
 use rosetun_routing::errors::RoutingError;
 use rosetun_routing::{RoutingBackend, RoutingGuard, TunnelInterface};
