@@ -30,7 +30,7 @@ use windows_sys::Win32::System::SystemServices::{
 };
 use windows_sys::Win32::System::WindowsProgramming::DRIVE_FIXED;
 
-use crate::data_dir;
+use crate::host::data_dir;
 
 const TRUSTED_INSTALLER_SID: &str =
     "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464";

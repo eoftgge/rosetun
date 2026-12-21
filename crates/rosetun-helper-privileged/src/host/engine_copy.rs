@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 
-use crate::data_dir;
+use crate::host::data_dir;
 
 const DIR: &str = "engines";
 

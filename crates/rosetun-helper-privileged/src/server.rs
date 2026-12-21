@@ -418,7 +418,7 @@ fn dispatch(
             Err(error) => Response::Error(error),
         },
         Request::ForeignRules => Response::ForeignRules {
-            tables: crate::foreign_rules::interceptors(),
+            tables: crate::host::foreign_rules::interceptors(),
         },
         Request::Connections => match helper.connections_as(caller.expect("caller checked")) {
             Ok((active, closed)) => Response::Connections { active, closed },
@@ -571,7 +571,7 @@ mod tests {
         let helper = Helper::new(
             rosetun_engines::EngineRegistry::new(),
             rosetun_policy::backend(),
-            crate::log_gate::VerboseGate::default(),
+            crate::host::log_gate::VerboseGate::default(),
         );
         let mut greeted = true;
         let caller = Caller::fake(b"owner", true);
@@ -608,7 +608,7 @@ mod tests {
         let helper = Helper::new(
             rosetun_engines::EngineRegistry::new(),
             rosetun_policy::backend(),
-            crate::log_gate::VerboseGate::default(),
+            crate::host::log_gate::VerboseGate::default(),
         );
         let caller = Caller::fake(b"ordinary", false);
         assert!(matches!(
@@ -632,7 +632,7 @@ mod tests {
         let helper = Helper::new(
             rosetun_engines::EngineRegistry::new(),
             rosetun_policy::backend(),
-            crate::log_gate::VerboseGate::default(),
+            crate::host::log_gate::VerboseGate::default(),
         );
         let mut greeted = false;
         let Response::Hello {
@@ -715,7 +715,7 @@ mod tests {
         let helper = Helper::new(
             rosetun_engines::EngineRegistry::new(),
             rosetun_policy::backend(),
-            crate::log_gate::VerboseGate::default(),
+            crate::host::log_gate::VerboseGate::default(),
         );
         let caller = Caller::fake(b"other", false);
         let mut greeted = true;
@@ -750,7 +750,7 @@ mod tests {
         let helper = Helper::new(
             rosetun_engines::EngineRegistry::new(),
             rosetun_policy::backend(),
-            crate::log_gate::VerboseGate::default(),
+            crate::host::log_gate::VerboseGate::default(),
         );
         let mut greeted = true;
         let caller = Caller::fake(b"owner", false);

@@ -117,7 +117,7 @@ pub(crate) fn valid_tag(tag: &str) -> bool {
 impl ListStore {
     pub(crate) fn open(directory: PathBuf) -> io::Result<Self> {
         #[cfg(windows)]
-        crate::data_dir::secure(&directory)?;
+        crate::host::data_dir::secure(&directory)?;
         #[cfg(not(windows))]
         fs::create_dir_all(&directory)?;
         Self::load(directory)

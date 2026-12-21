@@ -708,7 +708,7 @@ mod tests {
     };
 
     use super::super::protection::protection_scope;
-    use crate::log_gate::VerboseGate;
+    use crate::host::log_gate::VerboseGate;
     use crate::session::{Caller, Helper, SessionHolder, StartMode};
 
     #[test]

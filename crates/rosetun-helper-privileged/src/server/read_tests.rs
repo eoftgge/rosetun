@@ -120,7 +120,7 @@ impl TestServer {
         let helper = Arc::new(Helper::new(
             rosetun_engines::EngineRegistry::new(),
             rosetun_policy::backend(),
-            crate::log_gate::VerboseGate::default(),
+            crate::host::log_gate::VerboseGate::default(),
         ));
         #[cfg(unix)]
         let protection = helper.protection_capabilities();
@@ -559,8 +559,8 @@ fn a_termination_signal_stops_the_server_and_removes_its_socket() {
     let mut client = server.connect();
     hello(&mut client);
     let shutdown = server.shutdown.clone();
-    let blocked = crate::signals::block().expect("block termination signals in this thread");
-    let waiter = crate::signals::spawn_waiter(blocked, move |_| shutdown.request())
+    let blocked = crate::host::signals::block().expect("block termination signals in this thread");
+    let waiter = crate::host::signals::spawn_waiter(blocked, move |_| shutdown.request())
         .expect("start the signal waiter");
     // SAFETY: The waiter never returns on its own, so its thread is alive; a
     // thread-directed signal reaches only that thread, where it is blocked.

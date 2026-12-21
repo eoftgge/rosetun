@@ -5,7 +5,7 @@
 //! starts, which the test harness cannot give, hence `harness = false`.
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-#[path = "../src/signals.rs"]
+#[path = "../src/host/signals.rs"]
 mod signals;
 
 fn main() {

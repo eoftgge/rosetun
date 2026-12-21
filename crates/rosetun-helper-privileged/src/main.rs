@@ -3,37 +3,10 @@
     reason = "a binary has no public API; `pub` only shares items between its modules"
 )]
 
-#[cfg(target_os = "linux")]
-mod cgroup;
-#[cfg(windows)]
-mod data_dir;
-#[cfg(windows)]
-mod engine_copy;
-mod foreign_rules;
-#[cfg(windows)]
-mod install_dir;
+mod host;
 mod list_store;
-#[cfg(target_os = "linux")]
-mod lockdown_linux;
-#[cfg(target_os = "macos")]
-mod lockdown_macos;
-#[cfg(windows)]
-mod log_file;
-mod log_gate;
-#[cfg(windows)]
-mod process_job;
-#[cfg(target_os = "linux")]
-mod restart_linux;
-#[cfg(target_os = "linux")]
-mod sd_notify;
 mod server;
-#[cfg(windows)]
-mod service;
 mod session;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-mod signals;
-#[cfg(windows)]
-mod upgrade_hold;
 
 use std::ffi::OsString;
 use std::path::Path;
@@ -46,11 +19,22 @@ use rosetun_engines::{EngineBackend, EngineRegistry};
 use rosetun_ipc::Listener;
 use tracing_subscriber::prelude::*;
 
-use crate::log_gate::VerboseGate;
+#[cfg(target_os = "macos")]
+use crate::host::lockdown_macos;
+use crate::host::log_gate::VerboseGate;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use crate::host::signals;
+#[cfg(target_os = "linux")]
+use crate::host::{cgroup, lockdown_linux, restart_linux, sd_notify};
+#[cfg(windows)]
+use crate::host::{
+    data_dir, engine_copy, install_dir, log_file, process_job, service, upgrade_hold,
+};
 use crate::server::{Helper, Server};
 
 #[cfg(target_os = "linux")]
-use crate::restart_linux::UPGRADE_MARKER;
+use crate::host::restart_linux::UPGRADE_MARKER;
+
 const USAGE: &str = "usage: rosetun-helper-privileged [--service | --install-service | --uninstall-service | --reset-firewall | --verify-install-dir <path> | --secure-install-dir <path> | --finalize-install-dir <path> | --hold-for-upgrade <path> | --restore-lockdown | --restart-for-upgrade]";
 
 #[derive(Debug, Clone, PartialEq, Eq)]

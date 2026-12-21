@@ -471,7 +471,7 @@ mod tests {
         fs::create_dir(dir.join("data")).unwrap();
         let source = dir.join("app").join("sing-box.exe");
         fs::write(&source, "engine").unwrap();
-        let copy = crate::engine_copy::prepare(&source, &dir.join("data")).unwrap();
+        let copy = crate::host::engine_copy::prepare(&source, &dir.join("data")).unwrap();
         check_acl(copy.parent().unwrap(), false, true);
         check_acl(&copy, false, true);
         fs::remove_dir_all(&dir).unwrap();

@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
-use crate::log_gate::VerboseGate;
+use crate::host::log_gate::VerboseGate;
 use crate::server::{Server, ShutdownHandle};
 use crate::session::Helper;
 use rosetun_ipc::SERVICE_NAME;
@@ -172,7 +172,7 @@ unsafe extern "system" fn service_main(_argc: u32, _argv: *mut *mut u16) {
     }
     report_status(SERVICE_START_PENDING, 0, NO_ERROR, 0, WAIT_HINT_MS);
 
-    let started = crate::data_dir::data_dir()
+    let started = crate::host::data_dir::data_dir()
         .map(|dir| dir.join("run"))
         .map_err(|error| error.to_string())
         .and_then(|run_dir| {

@@ -60,8 +60,8 @@ use rosetun_ipc::{ConnectRequest, ErrorCode, HelperError, ListFormat, SessionExi
 use rosetun_ipc::{MAX_EXTRA_NODES, MAX_TEMPORARY_RULES};
 use rosetun_policy::{LockdownApps, ProtectionScope, RoutingBackend, RoutingPlan};
 
+use crate::host::log_gate::VerboseGate;
 use crate::list_store::{ListChunk, ListStore, valid_tag};
-use crate::log_gate::VerboseGate;
 use connections::{ConnectionBook, Translation};
 #[cfg(not(test))]
 use endpoints::network_down;
@@ -713,8 +713,8 @@ impl Helper {
         self.check_diagnostic_owner(caller)?;
         #[cfg(windows)]
         let text = {
-            let dir = crate::data_dir::data_dir().map_err(report_log_error)?;
-            crate::log_file::report_tail(&dir.join("logs")).map_err(report_log_error)?
+            let dir = crate::host::data_dir::data_dir().map_err(report_log_error)?;
+            crate::host::log_file::report_tail(&dir.join("logs")).map_err(report_log_error)?
         };
         #[cfg(not(windows))]
         let text = String::new();
