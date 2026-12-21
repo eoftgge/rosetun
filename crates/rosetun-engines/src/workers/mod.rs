@@ -9,6 +9,7 @@
 //! The previous workers keep running until [`WorkerUpdate::commit`], so dropping
 //! an update that failed leaves the session as it was.
 
+mod probe;
 mod readiness;
 #[cfg(test)]
 mod tests;
@@ -28,6 +29,7 @@ use crate::{
     EngineProcess, EngineRegistry, EngineRights, ExtraOutbound, OutboundFailures, PROXY_TAG,
     RenderedConfig, exit_tag,
 };
+pub use probe::{PreparedProbe, ProbeNode, ProbePlan, ProbeTester, RunningProbe};
 use readiness::{ReadinessError, wait_until_ready};
 
 /// Xray's own outbound for the first hop of the main node.

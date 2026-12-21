@@ -4,7 +4,7 @@ use std::sync::atomic::AtomicUsize;
 use rosetun_config::{EngineKind, ExitId, NodeId, ShadowsocksParams, StreamSettings, VlessParams};
 
 use super::*;
-use crate::EngineBackend;
+use crate::{EngineBackend, ProbeRenderRequest};
 
 #[derive(Debug, Default)]
 struct Log {
@@ -70,6 +70,32 @@ impl EngineBackend for FakeSingBox {
         Ok("sing-box".into())
     }
 
+    fn render_probe(
+        &self,
+        request: &ProbeRenderRequest<'_>,
+    ) -> Result<RenderedConfig, EngineError> {
+        assert!(
+            request
+                .socks
+                .iter()
+                .all(|(tag, _)| request.nodes.iter().any(|(name, _)| name == tag))
+        );
+        Ok(RenderedConfig {
+            file_name: "probe.json".into(),
+            body: Vec::new(),
+            unsupported_probes: request
+                .nodes
+                .iter()
+                .filter(|(_, node)| matches!(node.outbound, Outbound::Unknown { .. }))
+                .map(|(tag, _)| tag.clone())
+                .collect(),
+        })
+    }
+
+    fn probe_config_path(&self, _: &RenderedConfig) -> Option<PathBuf> {
+        Some(std::env::temp_dir().join("rosetun-no-such-probe.json"))
+    }
+
     fn spawn(
         &self,
         _: &Path,
@@ -110,7 +136,7 @@ impl XrayRunner for FakeXray {
     }
 
     fn probe_config_path(&self) -> PathBuf {
-        "probe.json".into()
+        std::env::temp_dir().join("rosetun-no-such-xray-probe.json")
     }
 
     fn spawn(
@@ -418,5 +444,98 @@ fn a_forced_restart_does_not_overwrite_the_running_configuration() {
             "start sing-box:worker-b.json",
             "stop sing-box:worker-a.json"
         ]
+    );
+}
+
+fn probe(
+    fixture: &Fixture,
+    nodes: Vec<Node>,
+    via: Option<&Node>,
+) -> Result<PreparedProbe, WorkerError> {
+    let nodes = nodes
+        .into_iter()
+        .enumerate()
+        .map(|(index, node)| ProbeNode {
+            tag: format!("probe-{index}"),
+            node,
+            force_xray: false,
+        })
+        .collect::<Vec<_>>();
+    PreparedProbe::new(
+        Arc::new(FakeSingBox(Arc::clone(&fixture.log))),
+        Some(Arc::new(FakeXray {
+            log: Arc::clone(&fixture.log),
+            installed: fixture.xray.installed,
+        })),
+        &ProbePlan {
+            nodes: &nodes,
+            via,
+            settings: &fixture.settings,
+            interface: Some("Ethernet"),
+        },
+    )
+}
+
+fn unknown(id: &str) -> Node {
+    node(
+        id,
+        Outbound::Unknown {
+            scheme: "other".into(),
+            params: Default::default(),
+        },
+    )
+}
+
+#[test]
+fn a_check_starts_xray_first_and_stops_it_last() {
+    let fixture = Fixture::new(true);
+    let prepared = probe(&fixture, vec![vless("a"), socks5("b"), unknown("c")], None).unwrap();
+    assert!(
+        fixture.log.take().is_empty(),
+        "nothing runs before the permits"
+    );
+    assert_eq!(prepared.engine_binary(), Path::new("sing-box"));
+    assert_eq!(prepared.xray_binary(), Some(Path::new("xray")));
+    assert!(prepared.supports("probe-0") && prepared.supports("probe-1"));
+    assert!(!prepared.supports("probe-2"));
+
+    let running = prepared.start().unwrap();
+    drop(running);
+    assert_eq!(
+        fixture.log.take(),
+        [
+            "start xray:probe.json",
+            "start sing-box:probe.json",
+            "stop sing-box:probe.json",
+            "stop xray:probe.json"
+        ]
+    );
+}
+
+#[test]
+fn a_check_without_supported_nodes_does_not_look_for_xray() {
+    let fixture = Fixture::new(false);
+    let prepared = probe(&fixture, vec![unknown("a")], None).unwrap();
+    assert!(prepared.xray_binary().is_none());
+    assert!(matches!(
+        probe(&fixture, vec![vless("a")], None),
+        Err(WorkerError::Xray(_))
+    ));
+    let prepared = probe(&fixture, vec![socks5("a")], Some(&unknown("hop"))).unwrap();
+    assert!(
+        !prepared.supports("probe-0"),
+        "no check goes around its first hop"
+    );
+}
+
+#[test]
+fn a_check_that_does_not_become_ready_stops_what_it_started() {
+    let fixture = Fixture::new(true);
+    let prepared = probe(&fixture, vec![vless("a")], None).unwrap();
+    fixture.log.never_ready.store(true, Ordering::Release);
+    assert!(matches!(prepared.start(), Err(WorkerError::Xray(_))));
+    assert_eq!(
+        fixture.log.take(),
+        ["start xray:probe.json", "stop xray:probe.json"]
     );
 }

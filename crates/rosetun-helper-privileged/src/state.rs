@@ -73,12 +73,12 @@ use endpoints::{
     select_endpoint,
 };
 use session_lock::{Acquired, SESSION_POLL, SESSION_WAIT, SessionGuard, SessionHolder};
+#[cfg(test)]
+use startup::wait_for_previous_adapter;
 use startup::{
     TUNNEL_READY_POLL_INTERVAL, TUNNEL_READY_TIMEOUT, check_cancelled, failure_kind,
-    sleep_cancellable, wait_for_engine_ready, wait_for_previous_adapter_cancellable,
+    sleep_cancellable, wait_for_previous_adapter_cancellable,
 };
-#[cfg(test)]
-use startup::{startup_timeout, wait_for_engine_ready_from, wait_for_previous_adapter};
 use traffic::TrafficMonitor;
 #[cfg(test)]
 use traffic::{MONITOR_TICK, TRAFFIC_POLL_INTERVAL, rates};

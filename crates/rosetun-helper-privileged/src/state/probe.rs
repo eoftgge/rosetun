@@ -8,22 +8,20 @@ use std::time::{Duration, Instant};
 
 use rosetun_config::{ConnectionState, DelayMode, EngineKind, Node, Outbound, uses_xray};
 use rosetun_dataplane::DelayInbound;
-use rosetun_engines::xray::SocksEndpoint;
-use rosetun_engines::{
-    ControlEndpoint, EngineBackend, EngineProcess, PROBE_TIMEOUT, PROBE_URLS, ProbeRenderRequest,
-    SocksProxy, UrlTestTarget, url_test_any_of,
-};
+use rosetun_engines::workers::{PreparedProbe, ProbeNode, ProbePlan};
+use rosetun_engines::{EngineBackend, PROBE_TIMEOUT, PROBE_URLS, UrlTestTarget};
 use rosetun_ipc::{
     ErrorCode, ExitDelay, ExitOutcome, HelperError, MAX_PROBE_NODES, ProbeOutcome, ProbeRequest,
     ProbeResult, TunnelDelays,
 };
 use rosetun_policy::RoutingGuard;
 
+use super::proxy_session::worker_error;
 use super::repeated::repeated_delay_any;
 use super::{
     Acquired, Caller, Helper, NameLookup, ResolvedNodeEndpoints, SESSION_WAIT, SessionHolder,
     SuccessfulEndpoint, lockdown, node_with_endpoint, normalize_server, resolve_quiet,
-    select_endpoint, validate_tun_name, wait_for_engine_ready,
+    select_endpoint, validate_tun_name,
 };
 
 struct ProbeItem {
@@ -38,7 +36,6 @@ const RESOLVE_TIMEOUT: Duration = Duration::from_secs(10);
 const APPLY_DNS_SLOT_POLL: Duration = Duration::from_millis(25);
 pub(super) const RESOLVE_WORKERS: usize = 8;
 const URL_TEST_WORKERS: usize = 16;
-const TAG_HOP_PROBE: &str = "hop-probe";
 static DNS_WORKERS: AtomicUsize = AtomicUsize::new(0);
 static APPLY_DNS_WORKER: AtomicBool = AtomicBool::new(false);
 
@@ -108,26 +105,6 @@ impl Drop for ProbeBinaryPermit {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Err(error) = guard.remove_probe_binary(&self.binary) {
             tracing::error!(%error, "failed to remove temporary Xray probe authorization");
-        }
-    }
-}
-
-struct ProbeProcess {
-    process: Option<Box<dyn EngineProcess>>,
-    config_path: PathBuf,
-}
-
-impl Drop for ProbeProcess {
-    fn drop(&mut self) {
-        if let Some(process) = self.process.as_mut()
-            && process.stop().is_err()
-        {
-            tracing::warn!("failed to stop server check engine");
-        }
-        if let Err(error) = std::fs::remove_file(&self.config_path)
-            && error.kind() != std::io::ErrorKind::NotFound
-        {
-            tracing::warn!("failed to remove server check configuration");
         }
     }
 }
@@ -337,43 +314,25 @@ impl Helper {
             .collect::<Vec<_>>();
         let endpoints = resolve_nodes(&item_nodes, lookup);
         let mut item_outcomes = vec![ProbeOutcome::Unresolved; items.len()];
-        let resolved_items = items
+        let (item_indexes, nodes) = items
             .iter()
             .enumerate()
             .filter_map(|(item_index, item)| {
                 endpoints[item_index].map(|address| {
                     (
                         item_index,
-                        item.force_xray,
-                        item.tag.clone(),
-                        node_with_endpoint(&item.node, address),
+                        ProbeNode {
+                            tag: item.tag.clone(),
+                            node: node_with_endpoint(&item.node, address),
+                            force_xray: item.force_xray,
+                        },
                     )
                 })
             })
-            .collect::<Vec<_>>();
-        if resolved_items.is_empty() {
+            .unzip::<_, _, Vec<_>, Vec<_>>();
+        if nodes.is_empty() {
             return Ok(results);
         }
-        let mut nodes = resolved_items
-            .iter()
-            .map(|(_, _, tag, node)| (tag.clone(), node.clone()))
-            .collect::<Vec<_>>();
-        let detours = if let Some(via) = &resolved_via {
-            nodes.push((TAG_HOP_PROBE.to_owned(), via.clone()));
-            resolved_items
-                .iter()
-                .map(|(_, _, tag, _)| (tag.clone(), TAG_HOP_PROBE.to_owned()))
-                .collect::<Vec<_>>()
-        } else {
-            Vec::new()
-        };
-
-        let control = ControlEndpoint::local().map_err(|_| {
-            HelperError::new(
-                ErrorCode::EngineFailed,
-                "server check control API is unavailable",
-            )
-        })?;
         let active_tun = self.effective_tun_name(&request.settings.tun);
         let interface = (self.physical_interface)(&active_tun);
         // A concurrent connect could raise its TUN after this lookup, so on Windows
@@ -384,157 +343,33 @@ impl Helper {
                 "physical interface is unavailable for server checks",
             ));
         }
-        let mut xray_nodes = resolved_items
-            .iter()
-            .filter(|(_, force_xray, _, node)| *force_xray || uses_xray(node, &request.settings))
-            .map(|(_, _, tag, node)| {
-                SocksEndpoint::local()
-                    .map(|socks| (tag.clone(), node.clone(), socks))
-                    .map_err(|_| {
-                        HelperError::new(
-                            ErrorCode::XrayStartFailed,
-                            "Xray SOCKS endpoint is unavailable",
-                        )
-                    })
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        if let Some(via) = &resolved_via
-            && uses_xray(via, &request.settings)
-        {
-            let socks = SocksEndpoint::local().map_err(|_| {
-                HelperError::new(
-                    ErrorCode::XrayStartFailed,
-                    "Xray SOCKS endpoint is unavailable",
-                )
-            })?;
-            xray_nodes.push((TAG_HOP_PROBE.to_owned(), via.clone(), socks));
-        }
-        let xray_config = if xray_nodes.is_empty() {
-            None
-        } else {
-            let physical = interface.as_deref().ok_or_else(|| {
-                HelperError::new(
-                    ErrorCode::XrayStartFailed,
-                    "physical interface is unavailable for Xray checks",
-                )
-            })?;
-            Some(
-                rosetun_engines::xray::render_probe(
-                    &xray_nodes,
-                    physical,
-                    &request.settings.tls_fragment,
-                )
-                .map_err(|_| {
-                    HelperError::new(
-                        ErrorCode::XrayStartFailed,
-                        "failed to render Xray server check",
-                    )
-                })?,
-            )
-        };
-        let socks = xray_nodes
-            .iter()
-            .filter(|(tag, _, _)| {
-                xray_config
-                    .as_ref()
-                    .is_some_and(|config| !config.unsupported_probes.contains(tag))
-            })
-            .map(|(tag, _, endpoint)| {
-                (
-                    tag.clone(),
-                    SocksProxy {
-                        address: endpoint.address(),
-                        username: endpoint.username(),
-                        password: endpoint.password(),
-                    },
-                )
-            })
-            .collect::<Vec<_>>();
-        let mut config = backend
-            .render_probe(&ProbeRenderRequest {
+        let probe = PreparedProbe::new(
+            backend,
+            self.xray.clone(),
+            &ProbePlan {
                 nodes: &nodes,
-                socks: &socks,
-                detours: &detours,
-                control: &control,
+                via: resolved_via.as_ref(),
+                settings: &request.settings,
                 interface: interface.as_deref(),
-            })
-            .map_err(|_| {
-                HelperError::new(ErrorCode::EngineFailed, "failed to render server check")
-            })?;
-        if let Some(xray_config) = &xray_config {
-            config
-                .unsupported_probes
-                .extend(xray_config.unsupported_probes.iter().cloned());
-        }
-        if resolved_via.is_some()
-            && config
-                .unsupported_probes
-                .iter()
-                .any(|tag| tag == TAG_HOP_PROBE)
-        {
-            for (_, _, tag, _) in &resolved_items {
-                config.unsupported_probes.push(tag.clone());
-            }
-        }
-        let config_path = backend.probe_config_path(&config).ok_or_else(|| {
-            HelperError::new(
-                ErrorCode::EngineFailed,
-                "server check configuration cleanup is unavailable",
-            )
-        })?;
-        let engine_binary = backend.locate_binary().map_err(|_| {
-            HelperError::new(
-                ErrorCode::EngineFailed,
-                "server check engine is unavailable",
-            )
-        })?;
+            },
+        )
+        .map_err(worker_error)?;
         // Without a session nothing permits the check under Lockdown's block.
-        let lockdown_routing = self.lockdown_probe_routing(&engine_binary)?;
-        let mut _permit: Option<ProbeBinaryPermit> = None;
-        let mut _xray_process: Option<ProbeProcess> = None;
-        let mut process = ProbeProcess {
-            process: None,
-            config_path,
-        };
-        for &(item_index, _, ref tag, _) in &resolved_items {
-            if config.unsupported_probes.contains(tag) {
+        let lockdown_routing = self.lockdown_probe_routing(probe.engine_binary())?;
+        let mut supported = Vec::with_capacity(nodes.len());
+        for (&item_index, entry) in item_indexes.iter().zip(&nodes) {
+            if probe.supports(&entry.tag) {
+                supported.push((item_index, entry.tag.as_str()));
+            } else {
                 item_outcomes[item_index] = ProbeOutcome::Unsupported;
             }
         }
-        let supported = resolved_items
-            .iter()
-            .filter(|(_, _, tag, _)| !config.unsupported_probes.contains(tag))
-            .map(|(item_index, _, tag, _)| (*item_index, tag.as_str()))
-            .collect::<Vec<_>>();
         if supported.is_empty() {
             aggregate_probe_outcomes(&items, &item_outcomes, &mut results);
             return Ok(results);
         }
-        if !socks.is_empty() {
-            let xray = self.xray.as_ref().ok_or_else(|| {
-                HelperError::new(
-                    ErrorCode::XrayStartFailed,
-                    "Xray helper is unavailable for server checks",
-                )
-            })?;
-            let xray_config = xray_config
-                .as_ref()
-                .expect("SOCKS endpoints require Xray config");
-            let mut probe = ProbeProcess {
-                process: None,
-                config_path: xray.probe_config_path(),
-            };
-            let binary = xray.locate_binary().map_err(|_| {
-                HelperError::new(
-                    ErrorCode::XrayStartFailed,
-                    "Xray is unavailable for server checks",
-                )
-            })?;
-            let endpoints = xray_nodes
-                .iter()
-                .filter(|(tag, _, _)| !xray_config.unsupported_probes.contains(tag))
-                .map(|(_, _, socks)| socks)
-                .collect::<Vec<_>>();
+        let mut _permit: Option<ProbeBinaryPermit> = None;
+        if let Some(binary) = probe.xray_binary() {
             let routing = match &lockdown_routing {
                 Some(routing) => Some(Arc::clone(routing)),
                 None => match self.acquire_session(SessionHolder::Probe, SESSION_WAIT) {
@@ -554,56 +389,12 @@ impl Helper {
                 },
             };
             _permit = routing
-                .map(|routing| ProbeBinaryPermit::new(routing, &binary))
+                .map(|routing| ProbeBinaryPermit::new(routing, binary))
                 .transpose()?;
-            probe.process = Some(
-                xray.spawn(
-                    &binary,
-                    xray_config,
-                    &endpoints,
-                    Arc::new(std::sync::atomic::AtomicU64::new(0)),
-                )
-                .map_err(|_| {
-                    HelperError::new(
-                        ErrorCode::XrayStartFailed,
-                        "failed to start Xray server check",
-                    )
-                })?,
-            );
-            wait_for_engine_ready(
-                probe
-                    .process
-                    .as_mut()
-                    .expect("Xray probe process was just spawned")
-                    .as_mut(),
-            )
-            .map_err(|_| {
-                HelperError::new(
-                    ErrorCode::XrayStartFailed,
-                    "Xray server check did not become ready",
-                )
-            })?;
-            _xray_process = Some(probe);
         }
-        process.process = Some(backend.spawn(&engine_binary, &config).map_err(|_| {
-            HelperError::new(
-                ErrorCode::EngineFailed,
-                "failed to start server check engine",
-            )
-        })?);
-        wait_for_engine_ready(
-            process
-                .process
-                .as_mut()
-                .expect("server check engine was just spawned")
-                .as_mut(),
-        )
-        .map_err(|_| {
-            HelperError::new(
-                ErrorCode::EngineFailed,
-                "server check engine did not become ready",
-            )
-        })?;
+        // Declared after the permits, so the engines stop before they go.
+        let running = probe.start().map_err(worker_error)?;
+        let tester = running.tester();
 
         let custom_url = resolve_custom_delay_url(request.url.as_deref())?;
         let probe_urls: Vec<&str> = match custom_url.as_deref() {
@@ -619,21 +410,14 @@ impl Helper {
                 .map(|_| {
                     let next = &next;
                     let supported = &supported;
-                    let control = &control;
                     let probe_urls = &probe_urls;
-                    let backend = Arc::clone(&backend);
                     scope.spawn(move || {
                         let mut outcomes = Vec::new();
                         while let Some(&(item_index, tag)) =
                             supported.get(next.fetch_add(1, Ordering::Relaxed))
                         {
-                            let outcome = probe_outcome(url_test_any_of(
-                                Arc::clone(&backend),
-                                control,
-                                UrlTestTarget::Probe(tag),
-                                probe_urls,
-                                PROBE_TIMEOUT,
-                            ));
+                            let outcome =
+                                probe_outcome(tester.url_test(tag, probe_urls, PROBE_TIMEOUT));
                             outcomes.push((item_index, outcome));
                         }
                         outcomes
