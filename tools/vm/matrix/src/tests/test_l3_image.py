@@ -422,7 +422,7 @@ def deb(control: Any, compression: Any = 'xz') -> Any:
 
 
 CONTROL = ('Package: rosetun\nVersion: 0.5.1\nArchitecture: amd64\nDepends: nftables, systemd, '
-           'init-system-helpers (>= 1.65.2), libc6 (>= 2.34), libgcc-s1 (>= 4.2), libegl1 (>= 1.6.0)\n'
+           'init-system-helpers (>= 1.65.2), libc6 (>= 2.34), libgcc-s1 (>= 4.2), libvulkan1 (>= 1.3.239)\n'
            'Recommends: desktop-file-utils\nDescription: VPN client\n Two lines.\n')
 
 
@@ -482,9 +482,9 @@ class L5DependencyTests(unittest.TestCase):
             check(status(**absent))
         with self.assertRaisesRegex(ValueError, 'rosetun package is installed'):
             check(status(rosetun='0.5.1', **INSTALLED))
-        half = status(**INSTALLED).replace('Package: libgl1\nStatus: install ok installed',
-                                           'Package: libgl1\nStatus: install ok unpacked')
-        with self.assertRaisesRegex(ValueError, 'not installed: libgl1'):
+        half = status(**INSTALLED).replace('Package: libvulkan1\nStatus: install ok installed',
+                                           'Package: libvulkan1\nStatus: install ok unpacked')
+        with self.assertRaisesRegex(ValueError, 'not installed: libvulkan1'):
             check(half)
 
     def test_every_depends_of_the_built_package_must_be_met_at_its_version(self) -> None:

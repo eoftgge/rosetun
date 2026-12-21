@@ -79,8 +79,8 @@ UNIT_DIRECTORIES = ('etc', 'lib')
 # GUI_LIBRARIES, then desktop-file-utils, one of its `Recommends:`, which `install.desktop` of run-l5.sh needs for the
 # desktop database. The shared libraries `dpkg-shlibdeps` adds are known only from a built package:
 # `--check-package` reads them from it. The rosetun package itself is never in the image.
-L5_DEPENDS = ('nftables', 'systemd', 'init-system-helpers', 'libegl1', 'libgl1', 'libwayland-client0',
-              'libwayland-egl1', 'libx11-6', 'libx11-xcb1', 'libxcb1', 'libxcursor1', 'libxi6', 'libxkbcommon-x11-0',
+L5_DEPENDS = ('nftables', 'systemd', 'init-system-helpers', 'libvulkan1', 'libwayland-client0',
+              'libx11-6', 'libx11-xcb1', 'libxcb1', 'libxcursor1', 'libxi6', 'libxkbcommon-x11-0',
               'libxkbcommon0', 'libxrender1', 'desktop-file-utils')
 # The quiet image of contract v5: a unit that a dependency enables (a link in a `.wants`, `.requires` or `.upholds`
 # folder) could reach the network by itself, so any is refused unless it is named here. None is, so far.
