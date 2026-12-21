@@ -2,7 +2,7 @@ use rosetun_config::{
     FragmentPackets, LogLevel, Node, NodeId, Outbound, RealityParams, StreamSettings, TlsFragment,
     TlsMode, TlsParams, TrojanParams, VlessParams,
 };
-use rosetun_engine_xray::{SocksEndpoint, render, render_probe};
+use rosetun_engine_xray::{SocksEndpoint, render_outbound_worker, render_probe};
 use serde_json::{Value, json};
 
 const PLAIN: &str = include_str!("fixtures/config.json");
@@ -101,7 +101,7 @@ fn rendered(fragment: &TlsFragment) -> String {
         .iter()
         .map(|(tag, node, socks)| (*tag, node, socks))
         .collect::<Vec<_>>();
-    let config = render(&borrowed, "Ethernet", fragment, false, LogLevel::Info).unwrap();
+    let config = render_outbound_worker(&borrowed, fragment, false, LogLevel::Info).unwrap();
     pretty(&config.body)
 }
 

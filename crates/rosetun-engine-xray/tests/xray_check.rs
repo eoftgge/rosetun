@@ -8,7 +8,9 @@ use rosetun_config::{
     StreamSettings, TcpFinalMask, TlsFragment, TlsMode, TlsParams, Transport, VlessParams,
     XhttpExtra, XhttpMode, XhttpRange, XhttpXmux, XrayBalancer, XrayObservatory,
 };
-use rosetun_engine_xray::{SUPPORTED_XRAY_VERSION, SocksEndpoint, render, render_probe};
+use rosetun_engine_xray::{
+    SUPPORTED_XRAY_VERSION, SocksEndpoint, render_outbound_worker, render_probe,
+};
 
 fn xhttp_node(tls: TlsMode) -> Node {
     let range = |from, to| Some(XhttpRange { from, to });
@@ -187,9 +189,8 @@ fn xray_test_accepts_rendered_session_and_probe_configs() {
                 node.server = "127.0.0.1".into();
             }
             let socks = SocksEndpoint::local().unwrap();
-            let config = render(
+            let config = render_outbound_worker(
                 &[("proxy", &node, &socks)],
-                "Ethernet",
                 fragment,
                 false,
                 LogLevel::Info,
@@ -203,9 +204,8 @@ fn xray_test_accepts_rendered_session_and_probe_configs() {
         node.stream.transport = Transport::Tcp;
         for (mode, fragment) in &fragments {
             let socks = SocksEndpoint::local().unwrap();
-            let config = render(
+            let config = render_outbound_worker(
                 &[("proxy", &node, &socks)],
-                "Ethernet",
                 fragment,
                 false,
                 LogLevel::Info,
@@ -243,14 +243,9 @@ fn xray_test_accepts_rendered_session_and_probe_configs() {
     for (name, node) in [("balanced-burst", &burst), ("balanced-standard", &standard)] {
         for (mode, fragment) in &fragments {
             let socks = SocksEndpoint::local().unwrap();
-            let config = render(
-                &[("proxy", node, &socks)],
-                "Ethernet",
-                fragment,
-                false,
-                LogLevel::Info,
-            )
-            .unwrap();
+            let config =
+                render_outbound_worker(&[("proxy", node, &socks)], fragment, false, LogLevel::Info)
+                    .unwrap();
             check_config(&binary, &directory, &format!("{name}-{mode}"), config);
         }
     }
@@ -260,9 +255,8 @@ fn xray_test_accepts_rendered_session_and_probe_configs() {
     let exit = xhttp_node(reality);
     let a_socks = SocksEndpoint::local().unwrap();
     let exit_socks = SocksEndpoint::local().unwrap();
-    let config = render(
+    let config = render_outbound_worker(
         &[("proxy", &burst, &exit_socks), ("extra-A", &a, &a_socks)],
-        "Ethernet",
         &fragments[1].1,
         false,
         LogLevel::Info,
@@ -270,9 +264,8 @@ fn xray_test_accepts_rendered_session_and_probe_configs() {
     .unwrap();
     check_config(&binary, &directory, "multiple-with-balanced-and-a", config);
 
-    let config = render(
+    let config = render_outbound_worker(
         &[("proxy", &exit, &exit_socks), ("extra-A", &a, &a_socks)],
-        "Ethernet",
         &TlsFragment::default(),
         false,
         LogLevel::Info,

@@ -59,8 +59,7 @@
         },
         "security": "reality",
         "sockopt": {
-          "dialerProxy": "proxy-fragment",
-          "interface": "Ethernet"
+          "dialerProxy": "proxy-fragment"
         }
       },
       "tag": "proxy"
@@ -76,8 +75,7 @@
         "network": "tcp",
         "security": "tls",
         "sockopt": {
-          "dialerProxy": "exit-1-fragment",
-          "interface": "Ethernet"
+          "dialerProxy": "exit-1-fragment"
         },
         "tlsSettings": {
           "allowInsecure": false,
@@ -96,11 +94,6 @@
           "packets": "1-3"
         }
       },
-      "streamSettings": {
-        "sockopt": {
-          "interface": "Ethernet"
-        }
-      },
       "tag": "proxy-fragment"
     },
     {
@@ -110,11 +103,6 @@
           "interval": "10-20",
           "length": "50-100",
           "packets": "tlshello"
-        }
-      },
-      "streamSettings": {
-        "sockopt": {
-          "interface": "Ethernet"
         }
       },
       "tag": "exit-1-fragment"

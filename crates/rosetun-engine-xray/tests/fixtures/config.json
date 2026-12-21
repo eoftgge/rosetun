@@ -57,10 +57,7 @@
           "serverName": "example.com",
           "shortId": "01234567"
         },
-        "security": "reality",
-        "sockopt": {
-          "interface": "Ethernet"
-        }
+        "security": "reality"
       },
       "tag": "proxy"
     },
@@ -74,9 +71,6 @@
       "streamSettings": {
         "network": "tcp",
         "security": "tls",
-        "sockopt": {
-          "interface": "Ethernet"
-        },
         "tlsSettings": {
           "allowInsecure": false,
           "fingerprint": "chrome",

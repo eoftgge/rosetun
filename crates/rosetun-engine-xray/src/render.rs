@@ -13,33 +13,8 @@ use crate::SocksEndpoint;
 /// inbound `<tag>-in`. A node that `fragment` applies to dials its server through a `freedom`
 /// outbound `<tag>-fragment`, which is placed after every proxy outbound because Xray sends
 /// unrouted traffic to the first one.
-pub fn render(
-    nodes: &[(&str, &Node, &SocksEndpoint)],
-    interface: &str,
-    fragment: &TlsFragment,
-    verbose: bool,
-    log_level: LogLevel,
-) -> Result<RenderedConfig, EngineError> {
-    if interface.is_empty() {
-        return Err(EngineError::Render(
-            "physical interface is required for Xray".into(),
-        ));
-    }
-    render_session(nodes, Some(interface), fragment, verbose, log_level)
-}
-
 pub fn render_outbound_worker(
     nodes: &[(&str, &Node, &SocksEndpoint)],
-    fragment: &TlsFragment,
-    verbose: bool,
-    log_level: LogLevel,
-) -> Result<RenderedConfig, EngineError> {
-    render_session(nodes, None, fragment, verbose, log_level)
-}
-
-fn render_session(
-    nodes: &[(&str, &Node, &SocksEndpoint)],
-    interface: Option<&str>,
     fragment: &TlsFragment,
     verbose: bool,
     log_level: LogLevel,
@@ -61,7 +36,6 @@ fn render_session(
                     tag,
                     &inbound_tag,
                     balancer,
-                    interface,
                     fragment,
                     &mut outbounds,
                     &mut fragments,
@@ -78,14 +52,14 @@ fn render_session(
                     &node.outbound,
                     &node.stream,
                     tag,
-                    interface,
+                    None,
                     fragment,
                 )?);
                 fragments.extend(fragment_outbound_parts(
                     &node.outbound,
                     &node.stream,
                     tag,
-                    interface,
+                    None,
                     fragment,
                 ));
                 rules.push(json!({
@@ -127,7 +101,6 @@ fn render_balancer_entry(
     tag: &str,
     inbound_tag: &str,
     balancer: &XrayBalancer,
-    interface: Option<&str>,
     fragment: &TlsFragment,
     outbounds: &mut Vec<Value>,
     fragments: &mut Vec<Value>,
@@ -147,14 +120,14 @@ fn render_balancer_entry(
             &member.outbound,
             &member.stream,
             &member_tag,
-            interface,
+            None,
             fragment,
         )?);
         fragments.extend(fragment_outbound_parts(
             &member.outbound,
             &member.stream,
             &member_tag,
-            interface,
+            None,
             fragment,
         ));
     }
@@ -404,8 +377,8 @@ fn fragment_tag(tag: &str) -> String {
     format!("{tag}-fragment")
 }
 
-/// The `freedom` outbound that splits what the proxy outbound writes to its server. It carries
-/// the physical interface itself: Xray dials through it, so the proxy outbound's own
+/// The `freedom` outbound that splits what the proxy outbound writes to its server. In a probe
+/// it carries the physical interface itself: Xray dials through it, so the proxy outbound's own
 /// `sockopt` is not used and a missing one here sends the connection into the tunnel.
 fn fragment_outbound_parts(
     outbound: &Outbound,
@@ -777,11 +750,10 @@ mod tests {
     }
 
     #[test]
-    fn reality_config_uses_authenticated_loopback_and_bound_server() {
+    fn reality_config_uses_authenticated_loopback() {
         let socks = SocksEndpoint::local().unwrap();
-        let rendered = render(
+        let rendered = render_outbound_worker(
             &[("proxy", &reality_node(), &socks)],
-            "Ethernet",
             &TlsFragment::default(),
             false,
             LogLevel::Info,
@@ -804,10 +776,6 @@ mod tests {
             "xtls-rprx-vision"
         );
         assert_eq!(
-            value["outbounds"][0]["streamSettings"]["sockopt"]["interface"],
-            "Ethernet"
-        );
-        assert_eq!(
             value["outbounds"][0]["streamSettings"]["realitySettings"]["serverName"],
             "example.com"
         );
@@ -825,12 +793,11 @@ mod tests {
         let extra = SocksEndpoint::local().unwrap();
         let mut extra_node = reality_node();
         extra_node.server = "198.51.100.20".into();
-        let rendered = render(
+        let rendered = render_outbound_worker(
             &[
                 ("proxy", &reality_node(), &main),
                 ("exit-1", &extra_node, &extra),
             ],
-            "Ethernet",
             &TlsFragment::default(),
             false,
             LogLevel::Info,
@@ -893,9 +860,8 @@ mod tests {
 
     fn stream_of(node: &Node) -> Value {
         let socks = SocksEndpoint::local().unwrap();
-        let rendered = render(
+        let rendered = render_outbound_worker(
             &[("proxy", node, &socks)],
-            "Ethernet",
             &TlsFragment::default(),
             false,
             LogLevel::Info,
@@ -1000,14 +966,9 @@ mod tests {
 
     fn fragmented(node: &Node, fragment: &TlsFragment) -> Value {
         let socks = SocksEndpoint::local().unwrap();
-        let rendered = render(
-            &[("proxy", node, &socks)],
-            "Ethernet",
-            fragment,
-            false,
-            LogLevel::Info,
-        )
-        .unwrap();
+        let rendered =
+            render_outbound_worker(&[("proxy", node, &socks)], fragment, false, LogLevel::Info)
+                .unwrap();
         serde_json::from_slice(&rendered.body).unwrap()
     }
 
@@ -1019,7 +980,7 @@ mod tests {
     }
 
     #[test]
-    fn the_physical_interface_is_on_the_freedom_outbound_and_the_proxy_dials_through_it() {
+    fn the_proxy_dials_through_the_freedom_outbound() {
         let value = fragmented(&reality_node(), &on());
         let outbounds = value["outbounds"].as_array().unwrap();
         assert_eq!(outbounds.len(), 2);
@@ -1030,10 +991,6 @@ mod tests {
         );
         assert_eq!(outbounds[1]["tag"], "proxy-fragment");
         assert_eq!(outbounds[1]["protocol"], "freedom");
-        assert_eq!(
-            outbounds[1]["streamSettings"]["sockopt"]["interface"],
-            "Ethernet"
-        );
         assert!(value.get("routing").is_none());
     }
 
@@ -1081,12 +1038,11 @@ mod tests {
     fn extra_nodes_and_probes_get_their_own_freedom_outbound() {
         let main = SocksEndpoint::local().unwrap();
         let extra = SocksEndpoint::local().unwrap();
-        let rendered = render(
+        let rendered = render_outbound_worker(
             &[
                 ("proxy", &reality_node(), &main),
                 ("exit-1", &reality_node(), &extra),
             ],
-            "Ethernet",
             &on(),
             false,
             LogLevel::Info,
@@ -1165,52 +1121,17 @@ mod tests {
     }
 
     #[test]
-    fn bsd_interface_names_bind_proxy_and_fragment_outbounds_for_session_and_probe() {
-        let socks = SocksEndpoint::local().unwrap();
+    fn a_session_worker_names_no_interface() {
+        for node in [reality_node(), balanced_node_with_mask(None)] {
+            for fragment in [TlsFragment::default(), on()] {
+                let value = fragmented(&node, &fragment).to_string();
+                assert!(!value.contains("\"interface\""), "{value}");
+            }
+        }
+    }
 
-        let plain: Value = serde_json::from_slice(
-            &render(
-                &[("proxy", &reality_node(), &socks)],
-                "en0",
-                &TlsFragment::default(),
-                false,
-                LogLevel::Info,
-            )
-            .unwrap()
-            .body,
-        )
-        .unwrap();
-        assert_eq!(
-            plain["outbounds"][0]["streamSettings"]["sockopt"]["interface"],
-            "en0"
-        );
-
-        let fragmented: Value = serde_json::from_slice(
-            &render(
-                &[("proxy", &reality_node(), &socks)],
-                "en5",
-                &on(),
-                false,
-                LogLevel::Info,
-            )
-            .unwrap()
-            .body,
-        )
-        .unwrap();
-        assert_eq!(
-            fragmented["outbounds"][0]["streamSettings"]["sockopt"]["dialerProxy"],
-            "proxy-fragment"
-        );
-        assert_eq!(
-            fragmented["outbounds"][0]["streamSettings"]["sockopt"]["interface"],
-            "en5"
-        );
-        assert_eq!(fragmented["outbounds"][1]["tag"], "proxy-fragment");
-        assert_eq!(
-            fragmented["outbounds"][1]["streamSettings"]["sockopt"]["interface"],
-            "en5"
-        );
-
+    #[test]
+    fn a_probe_binds_proxy_and_fragment_outbounds_to_the_interface() {
         let probe_nodes = [(
             "probe-0".to_owned(),
             reality_node(),
@@ -1230,6 +1151,10 @@ mod tests {
         let probe_fragmented: Value =
             serde_json::from_slice(&render_probe(&probe_nodes, "en5", &on()).unwrap().body)
                 .unwrap();
+        assert_eq!(
+            probe_fragmented["outbounds"][0]["streamSettings"]["sockopt"],
+            json!({ "dialerProxy": "probe-0-fragment", "interface": "en5" })
+        );
         assert_eq!(probe_fragmented["outbounds"][1]["tag"], "probe-0-fragment");
         assert_eq!(
             probe_fragmented["outbounds"][1]["streamSettings"]["sockopt"]["interface"],
@@ -1313,15 +1238,9 @@ mod tests {
         })));
         let socks = SocksEndpoint::local().unwrap();
         let value: Value = serde_json::from_slice(
-            &render(
-                &[("proxy", &node, &socks)],
-                "Ethernet",
-                &on(),
-                false,
-                LogLevel::Info,
-            )
-            .unwrap()
-            .body,
+            &render_outbound_worker(&[("proxy", &node, &socks)], &on(), false, LogLevel::Info)
+                .unwrap()
+                .body,
         )
         .unwrap();
 
@@ -1414,12 +1333,11 @@ mod tests {
         let main_socks = SocksEndpoint::local().unwrap();
         let extra_socks = SocksEndpoint::local().unwrap();
         let value: Value = serde_json::from_slice(
-            &render(
+            &render_outbound_worker(
                 &[
                     ("proxy", &main, &main_socks),
                     ("exit-1", &extra, &extra_socks),
                 ],
-                "Ethernet",
                 &TlsFragment::default(),
                 false,
                 LogLevel::Info,

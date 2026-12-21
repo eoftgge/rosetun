@@ -18,7 +18,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use rosetun_engine::{EngineProcess, OutboundFailures, RenderedConfig, errors::EngineError};
 
-pub use render::{render, render_outbound_worker, render_probe};
+pub use render::{render_outbound_worker, render_probe};
 pub use version::SUPPORTED_XRAY_VERSION;
 
 const BINARY: &str = if cfg!(windows) { "xray.exe" } else { "xray" };

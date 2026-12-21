@@ -2,7 +2,7 @@ use rosetun_config::{
     LogLevel, Node, NodeId, Outbound, ProxyCredentials, StreamSettings, TlsFragment,
 };
 use rosetun_engine::errors::EngineError;
-use rosetun_engine_xray::{SocksEndpoint, render};
+use rosetun_engine_xray::{SocksEndpoint, render_outbound_worker};
 
 #[test]
 fn external_proxies_are_not_silently_rendered_by_the_xray_chain() {
@@ -21,9 +21,8 @@ fn external_proxies_are_not_silently_rendered_by_the_xray_chain() {
             raw: None,
         };
         assert!(matches!(
-            render(
+            render_outbound_worker(
                 &[("proxy", &node, &socks)],
-                "fixture-interface",
                 &TlsFragment::default(),
                 false,
                 LogLevel::Info
