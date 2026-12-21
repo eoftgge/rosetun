@@ -32,7 +32,7 @@ pub mod process;
 pub const ENGINE_OUTPUT_TARGET: &str = "engine_output";
 
 use errors::EngineError;
-use rosetun_config::{ConnectionNetwork, EngineKind, ExitId, Node, RuleId, RuleSet, Settings};
+use rosetun_config::{ConnectionNetwork, EngineKind, ExitId, Node, RuleSet};
 use std::net::{SocketAddr, TcpListener};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, atomic::AtomicU64, mpsc};
@@ -57,8 +57,6 @@ pub const SUBSCRIPTION_PROXY_USER: &str = "subscription";
 pub struct ControlEndpoint {
     pub address: SocketAddr,
     pub secret: String,
-    /// The entry that times a repeated request; see [`DelayInbound`].
-    pub delay: Option<DelayInbound>,
 }
 
 impl ControlEndpoint {
@@ -67,18 +65,7 @@ impl ControlEndpoint {
         Ok(Self {
             address: free_loopback_address()?,
             secret: random_secret()?,
-            delay: None,
         })
-    }
-
-    /// Adds [`DelayInbound`] accounts for the main node and for the outbounds
-    /// `tags` name.
-    pub fn with_delay_inbound(
-        mut self,
-        tags: impl IntoIterator<Item = String>,
-    ) -> std::io::Result<Self> {
-        self.delay = Some(DelayInbound::local(tags)?);
-        Ok(self)
     }
 }
 
@@ -87,7 +74,6 @@ impl std::fmt::Debug for ControlEndpoint {
         f.debug_struct("ControlEndpoint")
             .field("address", &self.address)
             .field("secret", &"<redacted>")
-            .field("delay", &self.delay)
             .finish()
     }
 }
@@ -253,91 +239,8 @@ pub trait TrafficProbe: Send + std::fmt::Debug {
     fn sample(&mut self, connections: bool) -> Result<TrafficSample, EngineError>;
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum EngineIntegration {
-    OutboundOnly,
-    /// The backend is a placeholder and cannot provide network integration.
-    Unavailable,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct RuleCapabilities {
-    pub domain_exact: bool,
-    pub domain_suffix: bool,
-    pub domain_keyword: bool,
-    pub process_name: bool,
-    pub process_path: bool,
-    pub ip_cidr: bool,
-    pub lists: bool,
-    /// Rules with [`rosetun_config::RuleTarget::Exit`] routed through extra nodes.
-    pub exits: bool,
-}
-
-impl RuleCapabilities {
-    pub const NONE: Self = Self {
-        domain_exact: false,
-        domain_suffix: false,
-        domain_keyword: false,
-        process_name: false,
-        process_path: false,
-        ip_cidr: false,
-        lists: false,
-        exits: false,
-    };
-
-    pub const ALL: Self = Self {
-        domain_exact: true,
-        domain_suffix: true,
-        domain_keyword: true,
-        process_name: true,
-        process_path: true,
-        ip_cidr: true,
-        lists: true,
-        exits: true,
-    };
-
-    pub fn supports_target(self, target: rosetun_config::RuleTarget) -> bool {
-        target != rosetun_config::RuleTarget::Exit || self.exits
-    }
-
-    pub fn supports(self, matcher: &rosetun_config::RuleMatcher) -> bool {
-        match matcher {
-            rosetun_config::RuleMatcher::Domain(rosetun_config::DomainMatch::Exact(_)) => {
-                self.domain_exact
-            }
-            rosetun_config::RuleMatcher::Domain(rosetun_config::DomainMatch::Suffix(_)) => {
-                self.domain_suffix
-            }
-            rosetun_config::RuleMatcher::Domain(rosetun_config::DomainMatch::Keyword(_)) => {
-                self.domain_keyword
-            }
-            rosetun_config::RuleMatcher::Process(rosetun_config::ProcessMatch::Name(_)) => {
-                self.process_name
-            }
-            rosetun_config::RuleMatcher::Process(rosetun_config::ProcessMatch::Path(_)) => {
-                self.process_path
-            }
-            rosetun_config::RuleMatcher::IpCidr(_) => self.ip_cidr,
-            rosetun_config::RuleMatcher::List { .. } => self.lists,
-            rosetun_config::RuleMatcher::Domain(rosetun_config::DomainMatch::Regex(_))
-            | rosetun_config::RuleMatcher::Process(
-                rosetun_config::ProcessMatch::Dir(_) | rosetun_config::ProcessMatch::PathRegex(_),
-            )
-            | rosetun_config::RuleMatcher::Port { .. }
-            | rosetun_config::RuleMatcher::Group { .. } => false,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct EngineCapabilities {
-    pub rules: RuleCapabilities,
-}
-
 pub trait EngineBackend: Send + Sync + std::fmt::Debug {
     fn kind(&self) -> EngineKind;
-    fn integration(&self) -> EngineIntegration;
-    fn capabilities(&self) -> EngineCapabilities;
     fn tunnel_dns_server(&self, _tun: &rosetun_config::TunSettings) -> Option<SocketAddr> {
         None
     }
@@ -345,7 +248,6 @@ pub trait EngineBackend: Send + Sync + std::fmt::Debug {
     fn locate_outbound_worker(&self) -> Result<PathBuf, EngineError> {
         self.locate_binary()
     }
-    fn render(&self, request: &RenderRequest<'_>) -> Result<RenderedConfig, EngineError>;
 
     fn render_probe(
         &self,
@@ -439,7 +341,7 @@ pub fn exit_tag(index: usize) -> String {
 }
 
 /// A node that `Exit` rules naming `exit` are routed through. Its outbound tag is
-/// [`exit_tag`] of its position in [`RenderRequest::extra`].
+/// [`exit_tag`] of its `index`.
 #[derive(Clone, Copy)]
 pub struct ExtraOutbound<'a> {
     /// Original request position, retained when unavailable nodes are omitted.
@@ -470,46 +372,6 @@ pub struct LocalProxyListen {
     /// Loopback DNS answered by the engine: with no adapter, it is how the
     /// service checks a session, and how it looks names up behind a kill switch.
     pub dns: SocketAddr,
-}
-
-#[derive(Clone, Copy)]
-pub struct RenderRequest<'a> {
-    /// In the proxy mode, what the engine listens on instead of its adapter.
-    pub local_proxy: Option<&'a LocalProxyListen>,
-    pub node: &'a Node,
-    pub socks: Option<SocksProxy<'a>>,
-    pub extra: &'a [ExtraOutbound<'a>],
-    pub rules: &'a RuleSet,
-    pub lists: &'a [rosetun_config::ListRef],
-    pub settings: &'a Settings,
-    /// The connected networks of the physical adapters, which "Local network"
-    /// sends around the tunnel. Empty when it is off or none qualifies.
-    pub lan_segment: &'a [rosetun_config::IpPrefix],
-    /// VPN servers that "Private networks behind the router" does not send
-    /// direct: traffic of other programs to them follows the rules, as to any
-    /// address outside.
-    pub lan_servers: &'a [std::net::IpAddr],
-    pub control: Option<&'a ControlEndpoint>,
-    pub verbose_log: bool,
-}
-
-impl std::fmt::Debug for RenderRequest<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("RenderRequest")
-            .field("node_id", &self.node.id)
-            .field("socks", &self.socks)
-            .field("extra", &self.extra)
-            .field("engine", &self.settings.engine)
-            .field("kill_switch", &self.settings.kill_switch)
-            .field("rule_set_id", &self.rules.id)
-            .field("rule_count", &self.rules.rules.len())
-            .field("list_count", &self.lists.len())
-            .field("lan_prefixes", &self.lan_segment.len())
-            .field("control", &self.control)
-            .field("verbose_log", &self.verbose_log)
-            .field("local_proxy", &self.local_proxy)
-            .finish_non_exhaustive()
-    }
 }
 
 #[derive(Clone, Copy)]
@@ -546,21 +408,9 @@ pub enum UrlTestTarget<'a> {
     Probe(&'a str),
 }
 
-/// Tests independent providers without waiting for a slower request after success.
-/// The backend's URL test timeout bounds any worker left after the result returns.
-/// Tests `target` against every default URL in [`PROBE_URLS`] at once and
-/// returns the first delay that comes back.
-pub fn url_test_any(
-    backend: Arc<dyn EngineBackend>,
-    control: &ControlEndpoint,
-    target: UrlTestTarget<'_>,
-    timeout: Duration,
-) -> Result<Duration, EngineError> {
-    url_test_any_of(backend, control, target, &PROBE_URLS, timeout)
-}
-
 /// Tests `target` against every URL in `urls` at once and returns the first
-/// delay that comes back.
+/// delay that comes back, without waiting for a slower request after success.
+/// The backend's URL test timeout bounds any worker left after the result returns.
 pub fn url_test_any_of(
     backend: Arc<dyn EngineBackend>,
     control: &ControlEndpoint,
@@ -607,8 +457,6 @@ pub fn url_test_any_of(
 pub struct RenderedConfig {
     pub file_name: String,
     pub body: Vec<u8>,
-    /// Enabled rules that the backend cannot represent in its configuration.
-    pub unsupported: Vec<RuleId>,
     /// Probe outbound tags whose nodes the backend cannot represent.
     pub unsupported_probes: Vec<String>,
 }
@@ -618,7 +466,6 @@ impl std::fmt::Debug for RenderedConfig {
         f.debug_struct("RenderedConfig")
             .field("file_name", &self.file_name)
             .field("body_len", &self.body.len())
-            .field("unsupported", &self.unsupported)
             .field("unsupported_probes", &self.unsupported_probes)
             .finish()
     }
@@ -747,7 +594,7 @@ impl EngineRegistry {
 mod tests {
     use super::*;
     use rosetun_config::{
-        DomainMatch, ExitId, ListId, ProcessMatch, Rule, RuleId, RuleMatcher, RuleSet, RuleSetId,
+        DomainMatch, ExitId, ProcessMatch, Rule, RuleId, RuleMatcher, RuleSet, RuleSetId,
         RuleTarget,
     };
     use std::time::Instant;
@@ -808,14 +655,9 @@ mod tests {
 
     #[test]
     fn the_delay_passwords_stay_out_of_debug_output() {
-        let control = ControlEndpoint::local()
-            .unwrap()
-            .with_delay_inbound([PROXY_TAG.to_owned()])
-            .unwrap();
-        let password = control.delay.as_ref().unwrap().accounts[0].password.clone();
-        let shown = format!("{control:?} {:?}", control.delay);
-        assert!(!shown.contains(&password));
-        assert!(!shown.contains(&control.secret));
+        let inbound = DelayInbound::local([PROXY_TAG.to_owned()]).unwrap();
+        let shown = format!("{inbound:?} {:?}", inbound.accounts[0]);
+        assert!(!shown.contains(&inbound.accounts[0].password));
         assert!(shown.contains("<redacted>"));
     }
 
@@ -854,16 +696,6 @@ mod tests {
     }
 
     #[test]
-    fn list_rules_require_an_explicit_backend_capability() {
-        let matcher = RuleMatcher::List {
-            list: ListId::new("1"),
-            category: None,
-        };
-        assert!(!RuleCapabilities::NONE.supports(&matcher));
-        assert!(RuleCapabilities::ALL.supports(&matcher));
-    }
-
-    #[test]
     fn local_control_endpoint_uses_loopback_and_a_redacted_hex_secret() {
         let endpoint = ControlEndpoint::local().expect("local endpoint");
         assert!(endpoint.address.ip().is_loopback());
@@ -898,25 +730,11 @@ mod tests {
             EngineKind::SingBox
         }
 
-        fn integration(&self) -> EngineIntegration {
-            EngineIntegration::Unavailable
-        }
-
-        fn capabilities(&self) -> EngineCapabilities {
-            EngineCapabilities {
-                rules: RuleCapabilities::NONE,
-            }
-        }
-
         fn tunnel_dns_server(&self, _: &rosetun_config::TunSettings) -> Option<SocketAddr> {
             None
         }
 
         fn locate_binary(&self) -> Result<PathBuf, EngineError> {
-            Err(EngineError::Unsupported("test".to_owned()))
-        }
-
-        fn render(&self, _: &RenderRequest<'_>) -> Result<RenderedConfig, EngineError> {
             Err(EngineError::Unsupported("test".to_owned()))
         }
 
@@ -958,12 +776,12 @@ mod tests {
         let control = ControlEndpoint {
             address: "127.0.0.1:12345".parse().unwrap(),
             secret: "test-secret".to_owned(),
-            delay: None,
         };
-        url_test_any(
+        url_test_any_of(
             backend,
             &control,
             UrlTestTarget::Probe("probe-0"),
+            &PROBE_URLS,
             PROBE_TIMEOUT,
         )
     }

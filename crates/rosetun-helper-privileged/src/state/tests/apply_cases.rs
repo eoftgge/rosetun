@@ -368,23 +368,6 @@ fn invalid_extra_nodes_are_rejected_before_connect_and_apply() {
     assert_eq!(unresolved.blocked_rules(), 1);
     assert_eq!(safe.rules[0].target, RuleTarget::Block);
     assert_eq!(missing.rule_set.rules[0].target, RuleTarget::Exit);
-    let rendered = rosetun_engine_singbox::render(&RenderRequest {
-        extra: &[],
-        node: &missing.node,
-        socks: None,
-        rules: safe,
-        lists: &[],
-        settings: &missing.settings,
-        lan_segment: &[],
-        lan_servers: &[],
-        control: None,
-        verbose_log: false,
-        local_proxy: None,
-    })
-    .expect("render blocked exit rule");
-    assert!(rendered.unsupported.is_empty());
-    let body = String::from_utf8(rendered.body).unwrap();
-    assert!(body.contains("\"action\": \"reject\""));
 }
 
 #[test]

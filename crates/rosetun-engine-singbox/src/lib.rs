@@ -31,12 +31,11 @@ use output::LineLevel;
 use readiness::Readiness;
 use rosetun_config::EngineKind;
 use rosetun_engine::{
-    ControlEndpoint, EngineBackend, EngineCapabilities, EngineIntegration, EngineProcess,
-    EngineRights, ProbeRenderRequest, RenderRequest, RenderedConfig, UrlTestTarget,
-    errors::EngineError,
+    ControlEndpoint, EngineBackend, EngineProcess, EngineRights, ProbeRenderRequest,
+    RenderedConfig, UrlTestTarget, errors::EngineError,
 };
 
-pub use render::{PrimaryViaOutbound, render, render_outbound_worker};
+pub use render::{PrimaryViaOutbound, render_outbound_worker};
 pub use version::SUPPORTED_SING_BOX_VERSION;
 
 const BINARY: &str = if cfg!(windows) {
@@ -110,25 +109,11 @@ impl EngineBackend for SingBoxBackend {
         EngineKind::SingBox
     }
 
-    fn integration(&self) -> EngineIntegration {
-        EngineIntegration::OutboundOnly
-    }
-
-    fn capabilities(&self) -> EngineCapabilities {
-        EngineCapabilities {
-            rules: render::RULE_CAPABILITIES,
-        }
-    }
-
     fn locate_binary(&self) -> Result<PathBuf, EngineError> {
         self.locate_with_rights(EngineRights::OutboundWorker)
     }
     fn locate_outbound_worker(&self) -> Result<PathBuf, EngineError> {
         self.locate_with_rights(EngineRights::OutboundWorker)
-    }
-
-    fn render(&self, request: &RenderRequest<'_>) -> Result<RenderedConfig, EngineError> {
-        render(request)
     }
 
     fn render_probe(

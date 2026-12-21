@@ -21,8 +21,7 @@ use rosetun_config::{
 };
 use rosetun_engine::errors::EngineError;
 use rosetun_engine::{
-    ControlEndpoint, EngineBackend, EngineCapabilities, EngineConnection, EngineIntegration,
-    EngineRoute, RenderRequest, RenderedConfig, RuleCapabilities, TrafficSample,
+    ControlEndpoint, EngineBackend, EngineConnection, EngineRoute, RenderedConfig, TrafficSample,
 };
 use rosetun_ipc::ExtraNode;
 use rosetun_routing::errors::RoutingError;
@@ -221,31 +220,12 @@ impl EngineBackend for UnsupportedRuleEngine {
         EngineKind::SingBox
     }
 
-    fn integration(&self) -> EngineIntegration {
-        EngineIntegration::OutboundOnly
-    }
-
-    fn capabilities(&self) -> EngineCapabilities {
-        EngineCapabilities {
-            rules: RuleCapabilities::ALL,
-        }
-    }
-
     fn tunnel_dns_server(&self, _tun: &rosetun_config::TunSettings) -> Option<SocketAddr> {
         None
     }
 
     fn locate_binary(&self) -> Result<PathBuf, EngineError> {
         panic!("the helper must reject unsupported rules before locating the engine binary");
-    }
-
-    fn render(&self, _request: &RenderRequest<'_>) -> Result<RenderedConfig, EngineError> {
-        Ok(RenderedConfig {
-            file_name: "config.json".to_owned(),
-            body: Vec::new(),
-            unsupported: vec![RuleId::new("unsupported-rule")],
-            unsupported_probes: Vec::new(),
-        })
     }
 
     fn spawn(
@@ -262,31 +242,12 @@ impl EngineBackend for StubEngine {
         EngineKind::SingBox
     }
 
-    fn integration(&self) -> EngineIntegration {
-        EngineIntegration::OutboundOnly
-    }
-
-    fn capabilities(&self) -> EngineCapabilities {
-        EngineCapabilities {
-            rules: RuleCapabilities::ALL,
-        }
-    }
-
     fn tunnel_dns_server(&self, _tun: &rosetun_config::TunSettings) -> Option<SocketAddr> {
         None
     }
 
     fn locate_binary(&self) -> Result<PathBuf, EngineError> {
         Ok(PathBuf::from("sing-box"))
-    }
-
-    fn render(&self, _request: &RenderRequest<'_>) -> Result<RenderedConfig, EngineError> {
-        Ok(RenderedConfig {
-            file_name: "config.json".to_owned(),
-            body: Vec::new(),
-            unsupported: Vec::new(),
-            unsupported_probes: Vec::new(),
-        })
     }
 
     fn spawn(
@@ -321,31 +282,12 @@ impl EngineBackend for SpawnSignalingEngine {
         EngineKind::SingBox
     }
 
-    fn integration(&self) -> EngineIntegration {
-        EngineIntegration::OutboundOnly
-    }
-
-    fn capabilities(&self) -> EngineCapabilities {
-        EngineCapabilities {
-            rules: RuleCapabilities::ALL,
-        }
-    }
-
     fn tunnel_dns_server(&self, _tun: &rosetun_config::TunSettings) -> Option<SocketAddr> {
         None
     }
 
     fn locate_binary(&self) -> Result<PathBuf, EngineError> {
         Ok(PathBuf::from("sing-box"))
-    }
-
-    fn render(&self, _request: &RenderRequest<'_>) -> Result<RenderedConfig, EngineError> {
-        Ok(RenderedConfig {
-            file_name: "config.json".to_owned(),
-            body: Vec::new(),
-            unsupported: Vec::new(),
-            unsupported_probes: Vec::new(),
-        })
     }
 
     fn spawn(
@@ -381,31 +323,12 @@ impl EngineBackend for ExitedEngine {
         EngineKind::SingBox
     }
 
-    fn integration(&self) -> EngineIntegration {
-        EngineIntegration::OutboundOnly
-    }
-
-    fn capabilities(&self) -> EngineCapabilities {
-        EngineCapabilities {
-            rules: RuleCapabilities::ALL,
-        }
-    }
-
     fn tunnel_dns_server(&self, _tun: &rosetun_config::TunSettings) -> Option<SocketAddr> {
         None
     }
 
     fn locate_binary(&self) -> Result<PathBuf, EngineError> {
         Ok(PathBuf::from("sing-box"))
-    }
-
-    fn render(&self, _request: &RenderRequest<'_>) -> Result<RenderedConfig, EngineError> {
-        Ok(RenderedConfig {
-            file_name: "config.json".to_owned(),
-            body: Vec::new(),
-            unsupported: Vec::new(),
-            unsupported_probes: Vec::new(),
-        })
     }
 
     fn spawn(
@@ -442,31 +365,12 @@ impl EngineBackend for RunningThenExitedEngine {
         EngineKind::SingBox
     }
 
-    fn integration(&self) -> EngineIntegration {
-        EngineIntegration::OutboundOnly
-    }
-
-    fn capabilities(&self) -> EngineCapabilities {
-        EngineCapabilities {
-            rules: RuleCapabilities::ALL,
-        }
-    }
-
     fn tunnel_dns_server(&self, _tun: &rosetun_config::TunSettings) -> Option<SocketAddr> {
         None
     }
 
     fn locate_binary(&self) -> Result<PathBuf, EngineError> {
         Ok(PathBuf::from("sing-box"))
-    }
-
-    fn render(&self, _request: &RenderRequest<'_>) -> Result<RenderedConfig, EngineError> {
-        Ok(RenderedConfig {
-            file_name: "config.json".to_owned(),
-            body: Vec::new(),
-            unsupported: Vec::new(),
-            unsupported_probes: Vec::new(),
-        })
     }
 
     fn spawn(
@@ -488,11 +392,6 @@ struct EngineControls {
     running: Mutex<Option<Arc<AtomicBool>>>,
     outcomes: Mutex<VecDeque<bool>>,
     readiness: Mutex<VecDeque<bool>>,
-
-    rendered_rules: Mutex<Vec<RuleSet>>,
-    /// Server addresses of the extra nodes in each render.
-    rendered_extra: Mutex<Vec<Vec<String>>>,
-    render_block: Mutex<Option<(Sender<()>, Receiver<()>)>>,
 }
 
 impl EngineControls {
@@ -535,53 +434,12 @@ impl EngineBackend for ControlledEngine {
         EngineKind::SingBox
     }
 
-    fn integration(&self) -> EngineIntegration {
-        EngineIntegration::OutboundOnly
-    }
-
-    fn capabilities(&self) -> EngineCapabilities {
-        EngineCapabilities {
-            rules: RuleCapabilities::ALL,
-        }
-    }
-
     fn tunnel_dns_server(&self, _tun: &rosetun_config::TunSettings) -> Option<SocketAddr> {
         self.dns_server
     }
 
     fn locate_binary(&self) -> Result<PathBuf, EngineError> {
         Ok(PathBuf::from("sing-box"))
-    }
-
-    fn render(&self, request: &RenderRequest<'_>) -> Result<RenderedConfig, EngineError> {
-        if let Some((entered, release)) = self.controls.render_block.lock().unwrap().take() {
-            entered.send(()).unwrap();
-            release.recv().unwrap();
-        }
-        self.controls
-            .rendered_rules
-            .lock()
-            .expect("test rendered rules mutex")
-            .push(request.rules.clone());
-        self.controls.rendered_extra.lock().unwrap().push(
-            request
-                .extra
-                .iter()
-                .map(|extra| extra.node.server.clone())
-                .collect(),
-        );
-        Ok(RenderedConfig {
-            file_name: "config.json".to_owned(),
-            body: Vec::new(),
-            unsupported: request
-                .rules
-                .rules
-                .iter()
-                .filter(|rule| rule.id == RuleId::new("unsupported-rule"))
-                .map(|rule| rule.id.clone())
-                .collect(),
-            unsupported_probes: Vec::new(),
-        })
     }
 
     fn spawn(
@@ -853,31 +711,12 @@ impl EngineBackend for DnsEngine {
         EngineKind::SingBox
     }
 
-    fn integration(&self) -> EngineIntegration {
-        EngineIntegration::OutboundOnly
-    }
-
-    fn capabilities(&self) -> EngineCapabilities {
-        EngineCapabilities {
-            rules: RuleCapabilities::ALL,
-        }
-    }
-
     fn tunnel_dns_server(&self, _tun: &rosetun_config::TunSettings) -> Option<SocketAddr> {
         self.server
     }
 
     fn locate_binary(&self) -> Result<PathBuf, EngineError> {
         Ok(PathBuf::from("sing-box"))
-    }
-
-    fn render(&self, _request: &RenderRequest<'_>) -> Result<RenderedConfig, EngineError> {
-        Ok(RenderedConfig {
-            file_name: "config.json".to_owned(),
-            body: Vec::new(),
-            unsupported: Vec::new(),
-            unsupported_probes: Vec::new(),
-        })
     }
 
     fn spawn(
@@ -1447,31 +1286,12 @@ impl EngineBackend for ProbeEngine {
         EngineKind::SingBox
     }
 
-    fn integration(&self) -> EngineIntegration {
-        EngineIntegration::OutboundOnly
-    }
-
-    fn capabilities(&self) -> EngineCapabilities {
-        EngineCapabilities {
-            rules: RuleCapabilities::ALL,
-        }
-    }
-
     fn tunnel_dns_server(&self, _: &rosetun_config::TunSettings) -> Option<SocketAddr> {
         None
     }
 
     fn locate_binary(&self) -> Result<PathBuf, EngineError> {
         Ok(PathBuf::from("sing-box"))
-    }
-
-    fn render(&self, _request: &RenderRequest<'_>) -> Result<RenderedConfig, EngineError> {
-        Ok(RenderedConfig {
-            file_name: "config.json".to_owned(),
-            body: Vec::new(),
-            unsupported: Vec::new(),
-            unsupported_probes: Vec::new(),
-        })
     }
 
     fn render_probe(
@@ -1485,7 +1305,6 @@ impl EngineBackend for ProbeEngine {
         Ok(RenderedConfig {
             file_name: "probe.json".to_owned(),
             body: Vec::new(),
-            unsupported: Vec::new(),
             unsupported_probes: request
                 .nodes
                 .iter()
@@ -1690,20 +1509,11 @@ impl EngineBackend for CancellableEngine {
     fn kind(&self) -> EngineKind {
         EngineKind::SingBox
     }
-    fn integration(&self) -> EngineIntegration {
-        EngineIntegration::OutboundOnly
-    }
-    fn capabilities(&self) -> EngineCapabilities {
-        StubEngine.capabilities()
-    }
     fn tunnel_dns_server(&self, _: &rosetun_config::TunSettings) -> Option<SocketAddr> {
         self.dns
     }
     fn locate_binary(&self) -> Result<PathBuf, EngineError> {
         StubEngine.locate_binary()
-    }
-    fn render(&self, request: &RenderRequest<'_>) -> Result<RenderedConfig, EngineError> {
-        StubEngine.render(request)
     }
     fn spawn(&self, _: &Path, _: &RenderedConfig) -> Result<Box<dyn EngineProcess>, EngineError> {
         if let Some(spawned) = &self.spawned {
@@ -1903,12 +1713,6 @@ impl EngineBackend for SlowCheckEngine {
     fn kind(&self) -> EngineKind {
         EngineKind::SingBox
     }
-    fn integration(&self) -> EngineIntegration {
-        EngineIntegration::OutboundOnly
-    }
-    fn capabilities(&self) -> EngineCapabilities {
-        StubEngine.capabilities()
-    }
     fn tunnel_dns_server(&self, _: &rosetun_config::TunSettings) -> Option<SocketAddr> {
         None
     }
@@ -1917,9 +1721,6 @@ impl EngineBackend for SlowCheckEngine {
             thread::sleep(Duration::from_millis(1));
         }
         StubEngine.locate_binary()
-    }
-    fn render(&self, request: &RenderRequest<'_>) -> Result<RenderedConfig, EngineError> {
-        StubEngine.render(request)
     }
     fn spawn(
         &self,

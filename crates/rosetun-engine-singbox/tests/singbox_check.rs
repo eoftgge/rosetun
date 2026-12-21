@@ -1,16 +1,10 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use rosetun_config::{
-    DnsSettings, ExitId, ListId, ListRef, Node, NodeId, Outbound, Rule, RuleId, RuleMatcher,
-    RuleSet, RuleSetId, RuleTarget, Settings, ShadowsocksParams, StreamSettings,
-    UploadedListFormat, list_tag,
-};
-use rosetun_engine::{
-    ControlEndpoint, EngineBackend, ExtraOutbound, PROXY_TAG, RenderRequest, SocksProxy, exit_tag,
-};
-use rosetun_engine_singbox::SingBoxBackend;
+use rosetun_config::{ExitId, LogLevel, Node, NodeId, Outbound, ShadowsocksParams, StreamSettings};
+use rosetun_engine::{ControlEndpoint, EngineBackend, ExtraOutbound, SocksProxy, exit_tag};
+use rosetun_engine_singbox::{PrimaryViaOutbound, SingBoxBackend, render_outbound_worker};
 
 static NEXT_TEST_DIR: AtomicU64 = AtomicU64::new(0);
 
@@ -67,215 +61,52 @@ fn example_node() -> Node {
     }
 }
 
-#[test]
-#[ignore = "requires the pinned sing-box 1.14.3 binary"]
-fn sing_box_check_accepts_the_delay_entry_and_its_rules() {
-    let Some(binary) = pinned_binary() else {
-        return;
-    };
-    let directory = TestDirectory::new();
-    let node = example_node();
-    let (first, last) = (ExitId::new("first"), ExitId::new("last"));
-    let mut second = example_node();
-    second.server = "198.51.100.2".into();
-    second.outbound = Outbound::Http(rosetun_config::ProxyCredentials::default());
-    let extra = [
-        ExtraOutbound {
-            index: 0,
-            via: None,
-            exit: &first,
-            node: &node,
-            socks: None,
-        },
-        ExtraOutbound {
-            index: 1,
-            via: Some(&first),
-            exit: &last,
-            node: &second,
-            socks: None,
-        },
-    ];
-    let control = ControlEndpoint::local()
-        .unwrap()
-        .with_delay_inbound([PROXY_TAG.to_owned(), exit_tag(0), exit_tag(1)])
+fn check(binary: &Path, directory: &Path, name: &str, body: &[u8]) {
+    let path = directory.join(format!("{name}.json"));
+    std::fs::write(&path, body).unwrap();
+    let output = Command::new(binary)
+        .arg("check")
+        .arg("-c")
+        .arg(&path)
+        .current_dir(directory)
+        .output()
         .unwrap();
-    let mut rules = RuleSet::new(
-        RuleSetId::new("example-rules"),
-        "Example",
-        RuleTarget::Proxy,
+    assert!(
+        output.status.success(),
+        "sing-box check rejected {name}: {}",
+        String::from_utf8_lossy(&output.stderr)
     );
-    rules.rules.push(Rule {
-        id: RuleId::new("example-rule"),
-        enabled: true,
-        matcher: RuleMatcher::Domain(rosetun_config::DomainMatch::Suffix("example.com".into())),
-        target: RuleTarget::Exit,
-        exit: Some(last.clone()),
-        priority: rosetun_config::FlowPriority::Normal,
-    });
-    let mut settings = Settings {
-        dns: DnsSettings {
-            server: "192.0.2.53".parse().unwrap(),
-            server_name: "dns.example.com".into(),
-            port: None,
-            path: Some("/dns-query".into()),
-        },
-        kill_switch: true,
-        ..Settings::default()
-    };
-    settings.tun.ipv4 = "198.51.100.1/30".into();
-    for (name, listen) in [
-        ("tunnel", None),
-        (
-            "proxy",
-            Some(rosetun_engine::LocalProxyListen {
-                addresses: vec!["127.0.0.1:10808".parse().unwrap()],
-                dns: "127.0.0.1:53535".parse().unwrap(),
-            }),
-        ),
-    ] {
-        let config = SingBoxBackend::new(&directory.0)
-            .render(&RenderRequest {
-                extra: &extra,
-                node: &node,
-                socks: None,
-                rules: &rules,
-                lists: &[],
-                settings: &settings,
-                lan_segment: &[],
-                lan_servers: &[],
-                control: Some(&control),
-                verbose_log: false,
-                local_proxy: listen.as_ref(),
-            })
-            .unwrap();
-        assert!(config.unsupported.is_empty());
-        let path = directory.0.join(format!("delay-{name}.json"));
-        std::fs::write(&path, config.body).unwrap();
-        let output = Command::new(&binary)
-            .arg("check")
-            .arg("-c")
-            .arg(&path)
-            .current_dir(&directory.0)
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "the {name} configuration with the delay entry was rejected: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+}
+
+fn listener(port: u16) -> SocksProxy<'static> {
+    SocksProxy {
+        address: std::net::SocketAddr::from(([127, 0, 0, 1], port)),
+        username: "fixture-user",
+        password: "fixture-password",
     }
 }
 
 #[test]
 #[ignore = "requires the pinned sing-box 1.14.3 binary"]
-fn sing_box_check_validates_local_rule_set_config() {
+fn sing_box_check_accepts_worker_and_probe_configs() {
     let Some(binary) = pinned_binary() else {
         return;
     };
-
     let directory = TestDirectory::new();
-    let list = ListId::new("example-list");
-    let tag = list_tag(&list, None);
-    let source = br#"{"rules":[{"domain_suffix":["example.com"]}],"version":3}"#;
-    let source = rosetun_config::normalize_source(source).unwrap();
-    std::fs::write(directory.0.join(format!("{tag}.json")), source).unwrap();
-    let mut rules = RuleSet::new(
-        RuleSetId::new("example-rules"),
-        "Example",
-        RuleTarget::Proxy,
-    );
-    rules.rules.push(Rule {
-        id: RuleId::new("example-list-rule"),
-        enabled: true,
-        matcher: RuleMatcher::List {
-            list,
-            category: None,
-        },
-        target: RuleTarget::Block,
-        exit: None,
-        priority: rosetun_config::FlowPriority::Normal,
-    });
     let node = example_node();
-    let mut settings = Settings {
-        dns: DnsSettings {
-            server: "192.0.2.53".parse().unwrap(),
-            server_name: "dns.example.com".into(),
-            port: None,
-            path: Some("/dns-query".into()),
-        },
-        kill_switch: true,
-        ..Settings::default()
+    let credentials = || rosetun_config::ProxyCredentials {
+        username: "fixture-user".into(),
+        password: "fixture-password:@/%".into(),
     };
-    settings.tun.ipv4 = "198.51.100.1/30".into();
-    let lists = [ListRef {
-        tag,
-        sha256: "a".repeat(64),
-        format: UploadedListFormat::Source,
-    }];
-    let config = SingBoxBackend::new(&directory.0)
-        .render(&RenderRequest {
-            extra: &[],
-            node: &node,
-            socks: None,
-            rules: &rules,
-            lists: &lists,
-            settings: &settings,
-            lan_segment: &[],
-            lan_servers: &[],
-            control: None,
-            verbose_log: false,
-            local_proxy: None,
-        })
-        .unwrap();
-    assert!(config.unsupported.is_empty());
-    let config_path = directory.0.join("config.json");
-    std::fs::write(&config_path, config.body).unwrap();
-    for protocol in ["http", "https", "socks5"] {
-        let mut proxy = node.clone();
-        let credentials = rosetun_config::ProxyCredentials {
-            username: "fixture-user".into(),
-            password: "fixture-password:@/%".into(),
-        };
-        proxy.outbound = if protocol == "socks5" {
-            Outbound::Socks5(credentials)
-        } else {
-            Outbound::Http(credentials)
-        };
-        if protocol == "https" {
-            proxy.stream.tls = rosetun_config::TlsMode::Tls(rosetun_config::TlsParams {
-                sni: Some("proxy.example.com".into()),
-                ..Default::default()
-            });
-        }
-        let rendered = SingBoxBackend::new(&directory.0)
-            .render(&RenderRequest {
-                node: &proxy,
-                socks: None,
-                extra: &[],
-                rules: &rules,
-                lists: &lists,
-                settings: &settings,
-                lan_segment: &[],
-                lan_servers: &[],
-                control: None,
-                verbose_log: false,
-                local_proxy: None,
-            })
-            .unwrap();
-        let path = directory.0.join(format!("{protocol}.json"));
-        std::fs::write(&path, rendered.body).unwrap();
-        assert!(
-            Command::new(&binary)
-                .arg("check")
-                .arg("-c")
-                .arg(&path)
-                .current_dir(&directory.0)
-                .status()
-                .unwrap()
-                .success(),
-            "proxy configuration rejected: {protocol}"
-        );
-    }
+    let mut http = node.clone();
+    http.outbound = Outbound::Http(credentials());
+    let mut https = http.clone();
+    https.stream.tls = rosetun_config::TlsMode::Tls(rosetun_config::TlsParams {
+        sni: Some("proxy.example.com".into()),
+        ..Default::default()
+    });
+    let mut socks5 = node.clone();
+    socks5.outbound = Outbound::Socks5(credentials());
     let mut tuic = node.clone();
     tuic.port = 8444;
     tuic.outbound = Outbound::Tuic(rosetun_config::TuicParams {
@@ -328,193 +159,102 @@ fn sing_box_check_validates_local_rule_set_config() {
         persistent_keepalive: Some(25),
     });
     wireguard.stream = StreamSettings::default();
-    for (name, protocol_node) in [
+    let main_listener = [("proxy", listener(10801))];
+    for (name, main) in [
+        ("shadowsocks", &node),
+        ("http", &http),
+        ("https", &https),
+        ("socks5", &socks5),
         ("tuic", &tuic),
         ("anytls", &anytls),
         ("anytls-reality", &anytls_reality),
         ("wireguard", &wireguard),
     ] {
-        let rendered = SingBoxBackend::new(&directory.0)
-            .render(&RenderRequest {
-                node: protocol_node,
-                socks: None,
-                extra: &[],
-                rules: &rules,
-                lists: &lists,
-                settings: &settings,
-                lan_segment: &[],
-                lan_servers: &[],
-                control: None,
-                verbose_log: false,
-                local_proxy: None,
-            })
+        for verbose in [false, true] {
+            let worker = render_outbound_worker(
+                Some(main),
+                None,
+                &[],
+                &main_listener,
+                verbose,
+                LogLevel::Trace,
+            )
             .unwrap();
-        let path = directory.0.join(format!("{name}.json"));
-        std::fs::write(&path, rendered.body).unwrap();
-        let output = Command::new(&binary)
-            .arg("check")
-            .arg("-c")
-            .arg(&path)
-            .current_dir(&directory.0)
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "sing-box check rejected {name}: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+            check(&binary, &directory.0, name, &worker.body);
+        }
     }
-    // Two-hop WireGuard -> SOCKS5 and probe config with WireGuard endpoint.
-    let (wg_exit, socks_exit) = (ExitId::new("wg"), ExitId::new("socks"));
+
     let mut second_hop = node.clone();
     second_hop.server = "198.51.100.2".into();
     second_hop.port = 1080;
     second_hop.outbound = Outbound::Socks5(rosetun_config::ProxyCredentials::default());
-    let wg_extra = [
-        ExtraOutbound {
-            index: 0,
-            via: None,
-            exit: &wg_exit,
-            node: &wireguard,
-            socks: None,
-        },
-        ExtraOutbound {
-            index: 1,
-            via: Some(&wg_exit),
-            exit: &socks_exit,
-            node: &second_hop,
-            socks: None,
-        },
-    ];
-    let wg_chain = SingBoxBackend::new(&directory.0)
-        .render(&RenderRequest {
-            node: &wireguard,
-            socks: None,
-            extra: &wg_extra,
-            rules: &rules,
-            lists: &lists,
-            settings: &settings,
-            lan_segment: &[],
-            lan_servers: &[],
-            control: None,
-            verbose_log: false,
-            local_proxy: None,
-        })
+    let (first, last) = (ExitId::new("first"), ExitId::new("last"));
+    let (first_tag, last_tag) = (exit_tag(0), exit_tag(1));
+    for (name, hop, socks) in [
+        ("shadowsocks", &node, None),
+        ("wireguard", &wireguard, None),
+        ("xray", &node, Some(listener(10900))),
+    ] {
+        let worker = render_outbound_worker(
+            Some(&second_hop),
+            Some(PrimaryViaOutbound { node: hop, socks }),
+            &[],
+            &main_listener,
+            false,
+            LogLevel::Info,
+        )
         .unwrap();
-    let wg_chain_path = directory.0.join("wireguard-chain.json");
-    std::fs::write(&wg_chain_path, wg_chain.body).unwrap();
-    let output = Command::new(&binary)
-        .arg("check")
-        .arg("-c")
-        .arg(&wg_chain_path)
-        .current_dir(&directory.0)
-        .output()
+        check(
+            &binary,
+            &directory.0,
+            &format!("primary-via-{name}"),
+            &worker.body,
+        );
+        let extra = [
+            ExtraOutbound {
+                index: 0,
+                via: None,
+                exit: &first,
+                node: hop,
+                socks,
+            },
+            ExtraOutbound {
+                index: 1,
+                via: Some(&first),
+                exit: &last,
+                node: &second_hop,
+                socks: None,
+            },
+        ];
+        let worker = render_outbound_worker(
+            Some(&wireguard),
+            None,
+            &extra,
+            &[
+                main_listener[0],
+                (&first_tag, listener(10802)),
+                (&last_tag, listener(10803)),
+            ],
+            false,
+            LogLevel::Info,
+        )
         .unwrap();
-    assert!(
-        output.status.success(),
-        "sing-box check rejected wireguard two-hop chain: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+        check(
+            &binary,
+            &directory.0,
+            &format!("exit-via-{name}"),
+            &worker.body,
+        );
+    }
 
-    let probe_control = ControlEndpoint::local().unwrap();
-    let wg_probe_nodes = [("probe-0".to_owned(), wireguard.clone())];
-    let wg_probe = SingBoxBackend::new(&directory.0)
+    let probe = SingBoxBackend::new(&directory.0)
         .render_probe(&rosetun_engine::ProbeRenderRequest {
-            nodes: &wg_probe_nodes,
+            nodes: &[("probe-0".to_owned(), wireguard.clone())],
             socks: &[],
             detours: &[],
             interface: None,
-            control: &probe_control,
+            control: &ControlEndpoint::local().unwrap(),
         })
         .unwrap();
-    let wg_probe_path = directory.0.join("wireguard-probe.json");
-    std::fs::write(&wg_probe_path, wg_probe.body).unwrap();
-    let output = Command::new(&binary)
-        .arg("check")
-        .arg("-c")
-        .arg(&wg_probe_path)
-        .current_dir(&directory.0)
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "sing-box check rejected wireguard probe config: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    for address in ["127.0.0.1:10808", "[::]:10808"] {
-        let config = SingBoxBackend::new(&directory.0)
-            .render(&RenderRequest {
-                extra: &[],
-                node: &node,
-                socks: None,
-                rules: &rules,
-                lists: &lists,
-                settings: &settings,
-                lan_segment: &[],
-                lan_servers: &[],
-                control: None,
-                verbose_log: false,
-                local_proxy: Some(&rosetun_engine::LocalProxyListen {
-                    addresses: vec![address.parse().unwrap()],
-                    dns: "127.0.0.1:53535".parse().unwrap(),
-                }),
-            })
-            .unwrap();
-        let path = directory.0.join("local-proxy.json");
-        std::fs::write(&path, config.body).unwrap();
-        assert!(
-            Command::new(&binary)
-                .arg("check")
-                .arg("-c")
-                .arg(&path)
-                .current_dir(&directory.0)
-                .status()
-                .unwrap()
-                .success(),
-            "local proxy configuration rejected: {address}"
-        );
-    }
-    for (path, body) in [
-        (config_path, None),
-        (
-            directory.0.join("xray-chain.json"),
-            Some(SocksProxy {
-                address: "127.0.0.1:10801".parse().unwrap(),
-                username: "fixture-user",
-                password: "fixture-password",
-            }),
-        ),
-    ] {
-        if let Some(socks) = body {
-            let chain = SingBoxBackend::new(&directory.0)
-                .render(&RenderRequest {
-                    extra: &[],
-                    node: &node,
-                    socks: Some(socks),
-                    rules: &rules,
-                    lists: &lists,
-                    settings: &settings,
-                    lan_segment: &[],
-                    lan_servers: &[],
-                    control: None,
-                    verbose_log: false,
-                    local_proxy: None,
-                })
-                .unwrap();
-            std::fs::write(&path, chain.body).unwrap();
-        }
-        let status = Command::new(&binary)
-            .arg("check")
-            .arg("-c")
-            .arg(&path)
-            .current_dir(&directory.0)
-            .status()
-            .unwrap();
-        assert!(
-            status.success(),
-            "sing-box check failed for {} with exit code {:?}",
-            path.display(),
-            status.code()
-        );
-    }
+    check(&binary, &directory.0, "wireguard-probe", &probe.body);
 }

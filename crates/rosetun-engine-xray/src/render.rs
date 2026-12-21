@@ -348,7 +348,6 @@ fn rendered(file_name: &str, config: Value) -> Result<RenderedConfig, EngineErro
         file_name: file_name.to_owned(),
         body: serde_json::to_vec_pretty(&config)
             .map_err(|error| EngineError::Render(error.to_string()))?,
-        unsupported: Vec::new(),
         unsupported_probes: Vec::new(),
     })
 }
@@ -959,7 +958,7 @@ mod tests {
         let node = xhttp_node(reality_node().stream.tls, XhttpExtra::default());
         let nodes = [("probe-0".to_owned(), node, SocksEndpoint::local().unwrap())];
         let rendered = render_probe(&nodes, "Ethernet", &TlsFragment::default()).unwrap();
-        assert!(rendered.unsupported.is_empty());
+        assert!(rendered.unsupported_probes.is_empty());
         let value: Value = serde_json::from_slice(&rendered.body).unwrap();
         assert_eq!(value["outbounds"][0]["streamSettings"]["network"], "xhttp");
     }

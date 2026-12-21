@@ -10,11 +10,9 @@ fn proxy_credentials_are_hidden_with_detailed_logging_on_or_off() {
 }
 use super::*;
 use rosetun_config::{
-    DomainMatch, IpPrefix, LogLevel, Node, NodeId, Outbound, ProcessMatch, RealityParams, Rule,
-    RuleId, RuleMatcher, RuleSet, RuleSetId, RuleTarget, Settings, StreamSettings, TlsMode,
-    VlessParams,
+    LogLevel, Node, NodeId, Outbound, RealityParams, StreamSettings, TlsMode, VlessParams,
 };
-use rosetun_engine::{PROBE_TIMEOUT, PROBE_URLS, RuleCapabilities};
+use rosetun_engine::{PROBE_TIMEOUT, PROBE_URLS};
 use serde_json::Value;
 
 fn node() -> Node {
@@ -39,6 +37,10 @@ fn node() -> Node {
         },
         raw: None,
     }
+}
+
+fn worker(node: &Node, verbose: bool, log_level: LogLevel) -> Result<RenderedConfig, EngineError> {
+    render_outbound_worker(Some(node), None, &[], &[], verbose, log_level)
 }
 
 #[test]
@@ -93,27 +95,11 @@ fn outbound_failure_is_counted_before_its_destination_is_hidden() {
 #[test]
 fn render_debug_omits_node_credentials_and_config_body() {
     let node = node();
-    let rules = rules();
-    let settings = Settings::default();
     let control = ControlEndpoint {
         address: "127.0.0.1:12345".parse().unwrap(),
         secret: "private-secret".to_owned(),
-        delay: None,
     };
-    let request = RenderRequest {
-        extra: &[],
-        node: &node,
-        socks: None,
-        rules: &rules,
-        lists: &[],
-        settings: &settings,
-        lan_segment: &[],
-        lan_servers: &[],
-        control: Some(&control),
-        verbose_log: false,
-        local_proxy: None,
-    };
-    let config = render(&request).unwrap();
+    let config = worker(&node, false, LogLevel::Info).unwrap();
     let nodes = vec![("probe-0".to_owned(), node.clone())];
     let probe = ProbeRenderRequest {
         nodes: &nodes,
@@ -124,7 +110,6 @@ fn render_debug_omits_node_credentials_and_config_body() {
     };
     let probe_config = render::render_probe(&probe).unwrap();
     for printed in [
-        format!("{request:?}"),
         format!("{probe:?}"),
         format!("{config:?}"),
         format!("{probe_config:?}"),
@@ -143,96 +128,9 @@ fn render_debug_omits_node_credentials_and_config_body() {
     assert!(format!("{probe_config:?}").contains("body_len"));
 }
 
-fn rules() -> RuleSet {
-    RuleSet {
-        id: RuleSetId::new("base"),
-        name: "Base".to_owned(),
-        rules: vec![
-            Rule {
-                id: RuleId::new("r1"),
-                enabled: true,
-                matcher: RuleMatcher::Domain(DomainMatch::Suffix("google.com".to_owned())),
-                target: RuleTarget::Proxy,
-                exit: None,
-
-                priority: rosetun_config::FlowPriority::Normal,
-            },
-            Rule {
-                id: RuleId::new("r2"),
-                enabled: true,
-                matcher: RuleMatcher::Process(ProcessMatch::Name("steam.exe".to_owned())),
-                target: RuleTarget::Direct,
-                exit: None,
-
-                priority: rosetun_config::FlowPriority::Normal,
-            },
-            Rule {
-                id: RuleId::new("r3"),
-                enabled: false,
-                matcher: RuleMatcher::Domain(DomainMatch::Exact("blocked.test".to_owned())),
-                target: RuleTarget::Block,
-                exit: None,
-
-                priority: rosetun_config::FlowPriority::Normal,
-            },
-        ],
-        default_target: RuleTarget::Proxy,
-    }
-}
-
-fn rendered() -> Value {
-    let node = node();
-    let rules = rules();
-    let settings = Settings {
-        allow_lan: true,
-        private_networks: true,
-        ..Settings::default()
-    };
-    let request = RenderRequest {
-        extra: &[],
-        node: &node,
-        socks: None,
-        rules: &rules,
-        lists: &[],
-        settings: &settings,
-        lan_segment: &[],
-        lan_servers: &[],
-        control: None,
-        verbose_log: false,
-        local_proxy: None,
-    };
-    let config = render(&request).expect("config built");
-    serde_json::from_slice(&config.body).expect("config is valid json")
-}
-
-fn render_with_dns(dns: rosetun_config::DnsSettings) -> Result<Value, EngineError> {
-    let node = node();
-    let rules = rules();
-    let settings = Settings {
-        dns,
-        ..Settings::default()
-    };
-    let config = render(&RenderRequest {
-        extra: &[],
-        node: &node,
-        socks: None,
-        rules: &rules,
-        lists: &[],
-        settings: &settings,
-        lan_segment: &[],
-        lan_servers: &[],
-        control: None,
-        verbose_log: false,
-        local_proxy: None,
-    })?;
-    Ok(serde_json::from_slice(&config.body).expect("valid JSON"))
-}
-
 #[test]
 fn log_level_depends_on_verbose_log() {
     let node = node();
-    let rules = rules();
-    let mut settings = Settings::default();
     for (verbose_log, log_level, expected) in [
         (false, LogLevel::Trace, "info"),
         (true, LogLevel::Error, "debug"),
@@ -241,62 +139,10 @@ fn log_level_depends_on_verbose_log() {
         (true, LogLevel::Debug, "debug"),
         (true, LogLevel::Trace, "trace"),
     ] {
-        settings.log_level = log_level;
-        let config = render(&RenderRequest {
-            extra: &[],
-            node: &node,
-            socks: None,
-            rules: &rules,
-            lists: &[],
-            settings: &settings,
-            lan_segment: &[],
-            lan_servers: &[],
-            control: None,
-            verbose_log,
-            local_proxy: None,
-        })
-        .expect("config rendered");
+        let config = worker(&node, verbose_log, log_level).expect("config rendered");
         let config: Value = serde_json::from_slice(&config.body).expect("valid JSON");
         assert_eq!(config["log"]["level"], expected);
     }
-}
-
-#[test]
-fn clash_api_is_rendered_only_with_control() {
-    assert!(rendered().get("experimental").is_none());
-
-    let node = node();
-    let rules = rules();
-    let settings = Settings::default();
-    let control = ControlEndpoint {
-        address: "127.0.0.1:12345".parse().expect("loopback address"),
-        secret: "private-secret".to_owned(),
-        delay: None,
-    };
-    let config = render(&RenderRequest {
-        extra: &[],
-        node: &node,
-        socks: None,
-        rules: &rules,
-        lists: &[],
-        settings: &settings,
-        lan_segment: &[],
-        lan_servers: &[],
-        control: Some(&control),
-        verbose_log: false,
-        local_proxy: None,
-    })
-    .expect("config rendered");
-    let config: Value = serde_json::from_slice(&config.body).expect("valid JSON");
-    assert_eq!(
-        config["experimental"],
-        serde_json::json!({
-            "clash_api": {
-                "external_controller": "127.0.0.1:12345",
-                "secret": "private-secret",
-            }
-        })
-    );
 }
 
 #[test]
@@ -304,7 +150,6 @@ fn probe_config_contains_only_outbounds_route_and_control() {
     let control = ControlEndpoint {
         address: "127.0.0.1:12345".parse().unwrap(),
         secret: "private-secret".to_owned(),
-        delay: None,
     };
     let mut unsupported = node();
     unsupported.outbound = Outbound::Unknown {
@@ -326,7 +171,6 @@ fn probe_config_contains_only_outbounds_route_and_control() {
         })
         .unwrap();
         assert_eq!(config.file_name, "probe.json");
-        assert!(config.unsupported.is_empty());
         assert_eq!(config.unsupported_probes, ["probe-2"]);
         let value: Value = serde_json::from_slice(&config.body).unwrap();
         assert!(value.get("dns").is_none());
@@ -369,7 +213,6 @@ fn delay_against_server(
     let control = ControlEndpoint {
         address: listener.local_addr()?,
         secret: "test-secret".to_owned(),
-        delay: None,
     };
     let expected_tag = match target {
         UrlTestTarget::Session => "proxy",
@@ -458,7 +301,6 @@ fn url_test_any_falls_back_through_the_clash_api() {
     let control = ControlEndpoint {
         address: listener.local_addr().unwrap(),
         secret: "test-secret".to_owned(),
-        delay: None,
     };
     let server = thread::spawn(move || {
         let mut seen = [false; 2];
@@ -498,127 +340,16 @@ fn url_test_any_falls_back_through_the_clash_api() {
         }
         assert!(seen.into_iter().all(|seen| seen));
     });
-    let delay = rosetun_engine::url_test_any(
+    let delay = rosetun_engine::url_test_any_of(
         Arc::new(SingBoxBackend::new("unused")),
         &control,
         UrlTestTarget::Probe("probe-0"),
+        &PROBE_URLS,
         PROBE_TIMEOUT,
     )
     .unwrap();
     assert_eq!(delay, Duration::from_millis(73));
     server.join().unwrap();
-}
-
-#[test]
-fn dns_uses_one_typed_public_server_through_proxy() {
-    let config = rendered();
-    let servers = config["dns"]["servers"].as_array().expect("DNS servers");
-
-    assert_eq!(servers.len(), 1);
-    assert_eq!(
-        servers[0],
-        serde_json::json!({
-            "type": "https",
-            "detour": "proxy",
-            "tag": "dns-proxy",
-            "server": "1.1.1.1",
-            "tls": {
-                "server_name": "cloudflare-dns.com",
-            }
-        })
-    );
-    assert!(servers[0].get("server_port").is_none());
-    assert!(servers[0].get("path").is_none());
-    assert!(config["dns"].get("rules").is_none());
-}
-
-#[test]
-fn configured_dns_resolver_reaches_the_config() {
-    let dns = rosetun_config::DnsSettings {
-        server: "77.88.8.8".parse().expect("DNS IP"),
-        server_name: "common.dot.dns.yandex.net".to_owned(),
-        ..Default::default()
-    };
-    let config = render_with_dns(dns).expect("rendered");
-    assert_eq!(
-        config["dns"]["servers"],
-        serde_json::json!([{
-            "type": "https",
-            "tag": "dns-proxy",
-            "server": "77.88.8.8",
-            "tls": { "server_name": "common.dot.dns.yandex.net" },
-            "detour": "proxy"
-        }])
-    );
-}
-
-#[test]
-fn configured_dns_port_and_path_reach_the_config() {
-    let dns = rosetun_config::DnsSettings {
-        port: Some(8443),
-        path: Some("/custom-dns-query".to_owned()),
-        ..Default::default()
-    };
-    let config = render_with_dns(dns).expect("rendered");
-    let server = &config["dns"]["servers"][0];
-    assert_eq!(server["server_port"], 8443);
-    assert_eq!(server["path"], "/custom-dns-query");
-}
-
-#[test]
-fn ipv6_dns_server_is_rendered_without_brackets() {
-    let dns = rosetun_config::DnsSettings {
-        server: "2001:4860:4860::8888".parse().expect("DNS IPv6"),
-        ..Default::default()
-    };
-    let config = render_with_dns(dns).expect("rendered");
-    assert_eq!(
-        config["dns"]["servers"][0]["server"],
-        "2001:4860:4860::8888"
-    );
-}
-
-#[test]
-fn invalid_dns_server_names_are_rejected() {
-    for server_name in ["", "dns google", " dns.google", "dns.google\t"] {
-        let dns = rosetun_config::DnsSettings {
-            server_name: server_name.to_owned(),
-            ..Default::default()
-        };
-        assert!(matches!(
-            render_with_dns(dns),
-            Err(EngineError::Render(message))
-                if message.contains("server_name")
-        ));
-    }
-}
-
-#[test]
-fn invalid_dns_paths_are_rejected() {
-    for path in ["", "dns-query"] {
-        let dns = rosetun_config::DnsSettings {
-            path: Some(path.to_owned()),
-            ..Default::default()
-        };
-        assert!(matches!(
-            render_with_dns(dns),
-            Err(EngineError::Render(message))
-                if message.contains("path")
-        ));
-    }
-}
-
-#[test]
-fn zero_dns_port_is_rejected() {
-    let dns = rosetun_config::DnsSettings {
-        port: Some(0),
-        ..Default::default()
-    };
-    assert!(matches!(
-        render_with_dns(dns),
-        Err(EngineError::Render(message))
-            if message.contains("port")
-    ));
 }
 
 #[test]
@@ -631,411 +362,13 @@ fn an_unavailable_backend_never_falls_back_to_a_neighbour_binary() {
 
 #[test]
 fn reality_lands_inside_tls() {
-    let config = rendered();
+    let config = worker(&node(), false, LogLevel::Info).unwrap();
+    let config: Value = serde_json::from_slice(&config.body).unwrap();
     let tls = &config["outbounds"][0]["tls"];
     assert_eq!(tls["server_name"], "www.example.com");
     assert_eq!(tls["reality"]["enabled"], true);
     assert_eq!(tls["reality"]["public_key"], "PUBKEY");
     assert_eq!(tls["utls"]["fingerprint"], "chrome");
-}
-
-#[test]
-fn disabled_rules_are_dropped() {
-    let config = rendered();
-    let rules = config["route"]["rules"].as_array().expect("rules array");
-    assert_eq!(
-        rules.len(),
-        7,
-        "sniff, DNS hijack, exit lookup, local network, two enabled user rules, and private networks"
-    );
-    assert!(
-        rules.iter().all(|rule| rule.get("domain").is_none()),
-        "the disabled exact-domain rule must be absent"
-    );
-}
-
-#[test]
-fn unsupported_enabled_rules_are_reported_and_omitted() {
-    let rendered = render::route_section(
-        &rules(),
-        RuleCapabilities {
-            domain_exact: true,
-            domain_suffix: true,
-            domain_keyword: true,
-            process_name: false,
-            process_path: false,
-            ip_cidr: true,
-            lists: false,
-            exits: false,
-        },
-        true,
-    );
-
-    assert_eq!(rendered.1, vec![RuleId::new("r2")]);
-    let rules = rendered.0["rules"].as_array().expect("rules array");
-    assert_eq!(
-        rules.len(),
-        6,
-        "sniff, DNS hijack, exit lookup, local network, one supported user rule, and private networks"
-    );
-    assert_eq!(rules[0]["action"], "sniff");
-    assert_eq!(rules[1]["action"], "hijack-dns");
-    assert_eq!(rules[2]["outbound"], "proxy");
-    assert!(rules[3]["ip_cidr"].is_array());
-    assert_eq!(rules[4]["domain_suffix"][0], "google.com");
-    assert_eq!(rules[5]["ip_is_private"], true);
-    assert_eq!(
-        rules
-            .iter()
-            .filter(|rule| rule.get("process_path_regex").is_some())
-            .count(),
-        1,
-        "only the exit lookup looks at a program: the set still names one, so the \
-         session reads them, and the rule it cannot render is refused"
-    );
-}
-
-#[test]
-fn rule_order_is_preserved() {
-    let config = rendered();
-    let rules = config["route"]["rules"].as_array().expect("rules array");
-
-    assert_eq!(rules.len(), 7);
-    assert_eq!(rules[0]["action"], "sniff");
-    assert_eq!(rules[1]["action"], "hijack-dns");
-    assert_eq!(rules[2]["outbound"], "proxy");
-    assert!(rules[3]["ip_cidr"].is_array());
-    assert_eq!(rules[3]["outbound"], "direct");
-    assert_eq!(rules[4]["domain_suffix"][0], "google.com");
-    assert_eq!(rules[4]["outbound"], "proxy");
-    assert_eq!(
-        rules[5]["process_path_regex"][0],
-        render::process_name_regex("steam.exe")
-    );
-    assert_eq!(rules[5]["outbound"], "direct");
-    assert_eq!(rules[6]["ip_is_private"], true);
-    assert_eq!(rules[6]["outbound"], "direct");
-}
-
-#[test]
-fn every_advertised_matcher_is_rendered_after_sniff() {
-    let app_regex = render::process_name_regex("app.exe");
-    let cases = [
-        (
-            RuleMatcher::Domain(DomainMatch::Exact("exact.test".into())),
-            "domain",
-            "exact.test",
-        ),
-        (
-            RuleMatcher::Domain(DomainMatch::Suffix("suffix.test".into())),
-            "domain_suffix",
-            "suffix.test",
-        ),
-        (
-            RuleMatcher::Domain(DomainMatch::Keyword("keyword".into())),
-            "domain_keyword",
-            "keyword",
-        ),
-        (
-            RuleMatcher::Process(ProcessMatch::Name("app.exe".into())),
-            "process_path_regex",
-            app_regex.as_str(),
-        ),
-        (
-            RuleMatcher::Process(ProcessMatch::Path(PathBuf::from("app.exe"))),
-            "process_path",
-            "app.exe",
-        ),
-        (
-            RuleMatcher::IpCidr("192.0.2.0/24".into()),
-            "ip_cidr",
-            "192.0.2.0/24",
-        ),
-    ];
-
-    let mut rule_set = rules();
-    rule_set.rules = cases
-        .iter()
-        .enumerate()
-        .map(|(index, (matcher, _, _))| Rule {
-            id: RuleId::new(format!("cap-{index}")),
-            enabled: true,
-            matcher: matcher.clone(),
-            target: RuleTarget::Direct,
-            exit: None,
-
-            priority: rosetun_config::FlowPriority::Normal,
-        })
-        .collect();
-
-    let backend = SingBoxBackend::new("unused");
-    assert_eq!(backend.capabilities().rules, render::RULE_CAPABILITIES);
-
-    let node = node();
-    let settings = Settings {
-        allow_lan: true,
-        private_networks: true,
-        ..Settings::default()
-    };
-    let config = render(&RenderRequest {
-        extra: &[],
-        node: &node,
-        socks: None,
-        rules: &rule_set,
-        lists: &[],
-        settings: &settings,
-        lan_segment: &[],
-        lan_servers: &[],
-        control: None,
-        verbose_log: false,
-        local_proxy: None,
-    })
-    .expect("rendered");
-
-    assert!(config.unsupported.is_empty());
-    let config: Value = serde_json::from_slice(&config.body).expect("json");
-    let route = config["route"]["rules"].as_array().expect("rules");
-    assert_eq!(route.len(), cases.len() + 5);
-    assert_eq!(route[0]["action"], "sniff");
-    assert_eq!(route[1]["action"], "hijack-dns");
-    assert_eq!(route[2]["outbound"], "proxy");
-    assert!(route[3]["ip_cidr"].is_array());
-
-    for (index, (matcher, field, expected)) in cases.iter().enumerate() {
-        assert!(backend.capabilities().rules.supports(matcher));
-        assert_eq!(route[index + 4][*field][0], *expected);
-        assert_eq!(route[index + 4]["action"], "route");
-        assert_eq!(route[index + 4]["outbound"], "direct");
-    }
-
-    let lan = route.last().expect("LAN rule");
-    assert_eq!(lan["ip_is_private"], true);
-    assert_eq!(lan["action"], "route");
-    assert_eq!(lan["outbound"], "direct");
-}
-
-#[test]
-fn block_uses_reject_for_rule_and_default() {
-    let mut rule_set = rules();
-    rule_set.rules[0].target = RuleTarget::Block;
-    rule_set.default_target = RuleTarget::Block;
-
-    let (route, unsupported) = render::route_section(&rule_set, render::RULE_CAPABILITIES, true);
-
-    assert!(unsupported.is_empty());
-    let rules = route["rules"].as_array().expect("rules");
-    assert_eq!(rules.len(), 8);
-
-    assert_eq!(rules[0]["action"], "sniff");
-    assert_eq!(rules[1]["action"], "hijack-dns");
-    assert_eq!(rules[2]["outbound"], "proxy");
-    assert_eq!(rules[3]["outbound"], "direct");
-
-    assert_eq!(rules[4]["domain_suffix"][0], "google.com");
-    assert_eq!(rules[4]["action"], "reject");
-    assert!(rules[4].get("outbound").is_none());
-
-    assert_eq!(
-        rules[5]["process_path_regex"][0],
-        render::process_name_regex("steam.exe")
-    );
-    assert_eq!(rules[5]["outbound"], "direct");
-
-    assert_eq!(rules[6]["ip_is_private"], true);
-    assert_eq!(rules[6]["outbound"], "direct");
-
-    let fallback = rules.last().expect("fallback");
-    assert_eq!(fallback["action"], "reject");
-    assert!(fallback.get("outbound").is_none());
-}
-
-fn exit_lookup_rule(with_rules_by_program: bool) -> Value {
-    let mut rule = serde_json::json!({
-        "ip_cidr": ["1.1.1.1/32"],
-        "port": [443],
-        "action": "route",
-        "outbound": "proxy",
-    });
-    // Linux reads programs only for a session with rules by program.
-    if cfg!(any(windows, target_os = "macos")) || with_rules_by_program {
-        rule["process_path_regex"] =
-            serde_json::json!([render::process_name_regex(render::GUI_PROCESS)]);
-    }
-    rule
-}
-
-#[test]
-fn exit_lookup_precedes_user_rules_and_all_default_targets() {
-    let mut rule_set = rules();
-    rule_set.rules.push(Rule {
-        id: RuleId::new("gui-direct"),
-        enabled: true,
-        matcher: RuleMatcher::Process(ProcessMatch::Name(render::GUI_PROCESS.into())),
-        target: RuleTarget::Direct,
-        exit: None,
-
-        priority: rosetun_config::FlowPriority::Normal,
-    });
-    for target in [RuleTarget::Proxy, RuleTarget::Direct, RuleTarget::Block] {
-        rule_set.default_target = target;
-        let (route, unsupported) =
-            render::route_section(&rule_set, render::RULE_CAPABILITIES, false);
-        assert!(unsupported.is_empty());
-        let rules = route["rules"].as_array().expect("rules");
-        assert_eq!(rules[0]["action"], "sniff");
-        assert_eq!(rules[1]["action"], "hijack-dns");
-        assert_eq!(rules[2], exit_lookup_rule(true));
-        assert_eq!(rules[3]["domain_suffix"][0], "google.com");
-        assert_eq!(rules[5]["outbound"], "direct");
-        assert_eq!(
-            rules[5]["process_path_regex"],
-            serde_json::json!([render::process_name_regex(render::GUI_PROCESS)])
-        );
-        assert_eq!(
-            rules.last().unwrap()["action"] == "reject",
-            target == RuleTarget::Block
-        );
-    }
-}
-
-/// sing-box looks up the program of every connection only when a route rule
-/// matches on one; the live connection list relies on that `processPath`. On
-/// Linux an engine without a rule by program has no right to look, so nothing
-/// may turn the search on there.
-#[test]
-fn process_lookup_without_process_rules_is_off_only_on_linux() {
-    let rule_set = RuleSet {
-        rules: Vec::new(),
-        ..rules()
-    };
-    let (route, _) = render::route_section(&rule_set, render::RULE_CAPABILITIES, false);
-
-    assert_eq!(
-        route["rules"]
-            .as_array()
-            .expect("rules")
-            .iter()
-            .any(|rule| rule.get("process_path_regex").is_some()),
-        cfg!(any(windows, target_os = "macos"))
-    );
-    assert!(route.get("find_process").is_none());
-}
-
-#[test]
-fn sniff_precedes_every_domain_rule() {
-    let mut rule_set = rules();
-    rule_set.rules = vec![
-        Rule {
-            id: RuleId::new("exact"),
-            enabled: true,
-            matcher: RuleMatcher::Domain(DomainMatch::Exact("direct.example".to_owned())),
-            target: RuleTarget::Direct,
-            exit: None,
-
-            priority: rosetun_config::FlowPriority::Normal,
-        },
-        Rule {
-            id: RuleId::new("suffix"),
-            enabled: true,
-            matcher: RuleMatcher::Domain(DomainMatch::Suffix("proxy.example".to_owned())),
-            target: RuleTarget::Proxy,
-            exit: None,
-
-            priority: rosetun_config::FlowPriority::Normal,
-        },
-        Rule {
-            id: RuleId::new("keyword"),
-            enabled: true,
-            matcher: RuleMatcher::Domain(DomainMatch::Keyword("blocked".to_owned())),
-            target: RuleTarget::Block,
-            exit: None,
-
-            priority: rosetun_config::FlowPriority::Normal,
-        },
-    ];
-    rule_set.default_target = RuleTarget::Proxy;
-
-    let node = node();
-    let settings = Settings {
-        allow_lan: true,
-        private_networks: true,
-        ..Settings::default()
-    };
-    let rendered = render(&RenderRequest {
-        extra: &[],
-        node: &node,
-        socks: None,
-        rules: &rule_set,
-        lists: &[],
-        settings: &settings,
-        lan_segment: &[],
-        lan_servers: &[],
-        control: None,
-        verbose_log: false,
-        local_proxy: None,
-    })
-    .expect("config rendered");
-
-    assert!(rendered.unsupported.is_empty());
-
-    let config: Value = serde_json::from_slice(&rendered.body).expect("valid JSON");
-    let route_rules = config["route"]["rules"]
-        .as_array()
-        .expect("route rules array");
-
-    // Where it can name the GUI, the exit lookup comes after the service's two.
-    let exit_lookup = usize::from(cfg!(any(windows, target_os = "macos")));
-    assert_eq!(route_rules.len(), 7 + exit_lookup);
-    assert_eq!(route_rules[0]["action"], "sniff");
-    assert_eq!(route_rules[1]["action"], "hijack-dns");
-    if cfg!(any(windows, target_os = "macos")) {
-        assert_eq!(route_rules[2]["outbound"], "proxy");
-    }
-    assert_eq!(route_rules[2 + exit_lookup]["outbound"], "direct");
-
-    // User rules retain their order after the service rules.
-    assert_eq!(route_rules[3 + exit_lookup]["domain"][0], "direct.example");
-    assert_eq!(route_rules[3 + exit_lookup]["action"], "route");
-    assert_eq!(route_rules[3 + exit_lookup]["outbound"], "direct");
-
-    assert_eq!(
-        route_rules[4 + exit_lookup]["domain_suffix"][0],
-        "proxy.example"
-    );
-    assert_eq!(route_rules[4 + exit_lookup]["action"], "route");
-    assert_eq!(route_rules[4 + exit_lookup]["outbound"], "proxy");
-
-    assert_eq!(route_rules[5 + exit_lookup]["domain_keyword"][0], "blocked");
-    assert_eq!(route_rules[5 + exit_lookup]["action"], "reject");
-
-    assert_eq!(route_rules[6 + exit_lookup]["ip_is_private"], true);
-    assert_eq!(route_rules[6 + exit_lookup]["action"], "route");
-    assert_eq!(route_rules[6 + exit_lookup]["outbound"], "direct");
-
-    let domain_fields = ["domain", "domain_suffix", "domain_keyword"];
-    let domain_indices: Vec<usize> = route_rules
-        .iter()
-        .enumerate()
-        .filter_map(|(index, rule)| {
-            domain_fields
-                .iter()
-                .any(|field| rule.get(*field).is_some())
-                .then_some(index)
-        })
-        .collect();
-
-    assert_eq!(
-        domain_indices,
-        vec![3 + exit_lookup, 4 + exit_lookup, 5 + exit_lookup]
-    );
-    assert!(domain_indices.iter().all(|&index| index > 1));
-    assert_eq!(config["route"]["final"], "proxy");
-}
-
-#[test]
-fn default_target_becomes_final() {
-    let config = rendered();
-    assert_eq!(config["route"]["final"], "proxy");
 }
 
 #[test]
@@ -1045,317 +378,8 @@ fn unknown_protocol_is_rejected() {
         scheme: "hysteria2".to_owned(),
         params: Default::default(),
     };
-    let rules = rules();
-    let settings = Settings::default();
-    let request = RenderRequest {
-        extra: &[],
-        node: &node,
-        socks: None,
-        rules: &rules,
-        lists: &[],
-        settings: &settings,
-        lan_segment: &[],
-        lan_servers: &[],
-        control: None,
-        verbose_log: false,
-        local_proxy: None,
-    };
-    assert!(matches!(render(&request), Err(EngineError::Unsupported(_))));
-}
-
-#[test]
-fn dns_hijack_precedes_user_rules_and_block_fallback() {
-    let node = node();
-    let settings = Settings {
-        allow_lan: true,
-        private_networks: true,
-        ..Settings::default()
-    };
-    let mut rule_set = rules();
-    rule_set.default_target = RuleTarget::Block;
-
-    let rendered = render(&RenderRequest {
-        extra: &[],
-        node: &node,
-        socks: None,
-        rules: &rule_set,
-        lists: &[],
-        settings: &settings,
-        lan_segment: &[],
-        lan_servers: &[],
-        control: None,
-        verbose_log: false,
-        local_proxy: None,
-    })
-    .expect("config rendered");
-    assert!(rendered.unsupported.is_empty());
-
-    let config: Value = serde_json::from_slice(&rendered.body).expect("valid JSON");
-    let route_rules = config["route"]["rules"].as_array().expect("route rules");
-
-    assert_eq!(
-        route_rules,
-        &vec![
-            serde_json::json!({
-                "action": "sniff",
-                "sniffer": ["http", "tls", "quic", "dns"],
-            }),
-            serde_json::json!({
-                "protocol": "dns",
-                "action": "hijack-dns",
-            }),
-            exit_lookup_rule(true),
-            serde_json::json!({
-                "ip_cidr": [
-                    "169.254.0.0/16",
-                    "224.0.0.0/24",
-                    "239.255.255.250/32",
-                    "255.255.255.255/32",
-                    "fe80::/10",
-                    "ff02::/16",
-                ],
-                "action": "route",
-                "outbound": "direct",
-            }),
-            serde_json::json!({
-                "domain_suffix": ["google.com"],
-                "action": "route",
-                "outbound": "proxy",
-            }),
-            serde_json::json!({
-                "process_path_regex": [render::process_name_regex("steam.exe")],
-                "action": "route",
-                "outbound": "direct",
-            }),
-            serde_json::json!({
-                "ip_is_private": true,
-                "action": "route",
-                "outbound": "direct",
-            }),
-            serde_json::json!({
-                "action": "reject",
-            }),
-        ]
-    );
-}
-
-#[test]
-fn private_direct_is_opt_in_and_follows_dns_hijack() {
-    for allow_lan in [false, true] {
-        let settings = Settings {
-            allow_lan,
-            private_networks: true,
-            ..Settings::default()
-        };
-        let node = node();
-        let rules = rules();
-        let rendered = render(&RenderRequest {
-            extra: &[],
-            node: &node,
-            socks: None,
-            rules: &rules,
-            lists: &[],
-            settings: &settings,
-            lan_segment: &[],
-            lan_servers: &[],
-            control: None,
-            verbose_log: false,
-            local_proxy: None,
-        })
-        .expect("rendered");
-        let config: Value = serde_json::from_slice(&rendered.body).expect("JSON");
-        let route = config["route"]["rules"].as_array().expect("rules");
-
-        let dns = route
-            .iter()
-            .position(|rule| rule["action"] == "hijack-dns")
-            .expect("DNS hijack");
-        let private = route.iter().position(|rule| rule["ip_is_private"] == true);
-
-        assert_eq!(private.is_some(), allow_lan);
-        if let Some(private) = private {
-            assert!(dns < private);
-            assert_eq!(route[private]["outbound"], "direct");
-        }
-    }
-}
-
-#[test]
-fn private_networks_behind_the_router_are_a_separate_choice() {
-    let node = node();
-    let rules = rules();
-    for (allow_lan, private_networks, expected) in [
-        (true, false, false),
-        (true, true, true),
-        (false, true, false),
-    ] {
-        let settings = Settings {
-            allow_lan,
-            private_networks,
-            ..Settings::default()
-        };
-        let rendered = render(&RenderRequest {
-            extra: &[],
-            node: &node,
-            socks: None,
-            rules: &rules,
-            lists: &[],
-            settings: &settings,
-            lan_segment: &[],
-            lan_servers: &[],
-            control: None,
-            verbose_log: false,
-            local_proxy: None,
-        })
-        .expect("rendered");
-        let config: Value = serde_json::from_slice(&rendered.body).expect("JSON");
-        let route = config["route"]["rules"].as_array().expect("rules");
-        assert_eq!(
-            route.iter().any(|rule| rule["ip_is_private"] == true),
-            expected,
-            "local network {allow_lan}, private networks {private_networks}"
-        );
-    }
-}
-
-#[test]
-fn a_vpn_server_inside_the_local_network_stays_in_the_tunnel_and_off_the_direct_rule() {
-    let server: std::net::IpAddr = "192.0.2.10".parse().unwrap();
-    let segment = IpPrefix::new("192.0.2.0".parse().unwrap(), 24)
-        .unwrap()
-        .without(&[server]);
-    let node = node();
-    let rules = rules();
-    let settings = Settings {
-        allow_lan: true,
-        ..Settings::default()
-    };
-    let rendered = render(&RenderRequest {
-        extra: &[],
-        node: &node,
-        socks: None,
-        rules: &rules,
-        lists: &[],
-        settings: &settings,
-        lan_segment: &segment,
-        lan_servers: &[],
-        control: None,
-        verbose_log: false,
-        local_proxy: None,
-    })
-    .expect("rendered");
-    let config: Value = serde_json::from_slice(&rendered.body).expect("JSON");
-    assert!(config["inbounds"].as_array().unwrap().is_empty());
-}
-
-#[test]
-fn private_networks_go_direct_except_the_vpn_servers() {
-    let node = node();
-    let rules = rules();
-    let settings = Settings {
-        allow_lan: true,
-        private_networks: true,
-        ..Settings::default()
-    };
-    let route = |lan_servers: &[std::net::IpAddr]| {
-        let rendered = render(&RenderRequest {
-            extra: &[],
-            node: &node,
-            socks: None,
-            rules: &rules,
-            lists: &[],
-            settings: &settings,
-            lan_segment: &[],
-            lan_servers,
-            control: None,
-            verbose_log: false,
-            local_proxy: None,
-        })
-        .expect("rendered");
-        let config: Value = serde_json::from_slice(&rendered.body).expect("JSON");
-        config["route"]["rules"].as_array().expect("rules").clone()
-    };
-
-    assert!(
-        route(&[])
-            .iter()
-            .any(|rule| { rule["ip_is_private"] == true && rule["outbound"] == "direct" })
-    );
-
-    let servers = ["192.168.3.1".parse().unwrap(), "fd00::5".parse().unwrap()];
-    let rendered = route(&servers);
-    assert!(rendered.iter().all(|rule| rule["ip_is_private"].is_null()));
-    let private = rendered
-        .iter()
-        .find(|rule| rule["type"] == "logical")
-        .expect("the private networks' rule");
-    assert_eq!(private["mode"], "and");
-    assert_eq!(private["outbound"], "direct");
-    assert_eq!(private["action"], "route");
-    assert_eq!(
-        private["rules"],
-        serde_json::json!([
-            { "ip_is_private": true },
-            { "ip_cidr": ["192.168.3.1/32", "fd00::5/128"], "invert": true },
-        ])
-    );
-}
-
-#[test]
-fn the_local_network_goes_direct_before_a_users_rule_sends_its_address_to_the_vpn() {
-    let segment = [
-        IpPrefix::new("192.0.2.0".parse().unwrap(), 24).unwrap(),
-        IpPrefix::new("2001:db8:1::".parse().unwrap(), 64).unwrap(),
-    ];
-    let mut rules = rules();
-    rules.rules.insert(
-        0,
-        Rule {
-            id: RuleId::new("device-vpn"),
-            enabled: true,
-            matcher: RuleMatcher::IpCidr("192.0.2.10/32".into()),
-            target: RuleTarget::Proxy,
-            exit: None,
-
-            priority: rosetun_config::FlowPriority::Normal,
-        },
-    );
-    let node = node();
-    for allow_lan in [false, true] {
-        let settings = Settings {
-            allow_lan,
-            private_networks: true,
-            ..Settings::default()
-        };
-        let rendered = render(&RenderRequest {
-            extra: &[],
-            node: &node,
-            socks: None,
-            rules: &rules,
-            lists: &[],
-            settings: &settings,
-            lan_segment: &segment,
-            lan_servers: &[],
-            control: None,
-            verbose_log: false,
-            local_proxy: None,
-        })
-        .expect("rendered");
-        let config: Value = serde_json::from_slice(&rendered.body).expect("JSON");
-        let route = config["route"]["rules"].as_array().expect("rules");
-        let user = route
-            .iter()
-            .position(|rule| rule["ip_cidr"] == serde_json::json!(["192.0.2.10/32"]))
-            .expect("the user's rule");
-        let local = route
-            .iter()
-            .position(|rule| rule["ip_cidr"][0] == "192.0.2.0/24");
-        assert_eq!(local.is_some(), allow_lan);
-        if let Some(local) = local {
-            assert!(local < user);
-            assert_eq!(route[local]["outbound"], "direct");
-            assert_eq!(route[local]["ip_cidr"][1], "2001:db8:1::/64");
-            assert_eq!(route[local]["ip_cidr"][2], "169.254.0.0/16");
-        }
-    }
+    assert!(matches!(
+        worker(&node, false, LogLevel::Info),
+        Err(EngineError::Unsupported(_))
+    ));
 }
