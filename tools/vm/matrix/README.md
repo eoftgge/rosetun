@@ -42,6 +42,9 @@ resolves the links before recording paths in `stand.toml`.
 - `lab/ca.crt`, `lab/https.crt`, and `lab/doh.crt` for the certificates installed in the lab.
 - `artifacts/linux-source/`, `artifacts/linux-l3/`, `artifacts/linux-proxy/`,
   `artifacts/windows/`, `artifacts/sing-box`, and `artifacts/sing-box.exe`.
+- For the upgrade suites: `artifacts/upgrade-old.deb` and `artifacts/upgrade-old-setup.exe`, the
+  published packages of the release pinned in `src/artifacts.py`, and
+  `artifacts/upgrade-new-setup.exe`.
 
 ```sh
 uv run --locked -m tools.vm.prepare_stand ~/rosetun-qemu

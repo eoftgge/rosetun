@@ -73,6 +73,7 @@ def _write_complete_pack(
                 'summary_sha256': _sha256(summary_bytes),
                 'completion_verified': True,
                 'attached': False,
+                'artifacts_from_source': True,
                 'findings': [],
                 'unproven': [],
                 'pcap': None,
@@ -87,6 +88,7 @@ def _write_complete_pack(
             'runs': set_runs,
             'parity': parity_name,
             'run_count': len(set_runs),
+            'consecutive': True,
             'all_exit_zero': True,
             'all_windows_as_expected': True,
             'all_findings_empty': True,
@@ -173,6 +175,17 @@ class ReleaseGateTests(unittest.TestCase):
         self.assertTrue(result['unsigned_passed'])
         self.assertFalse(result['owner_signed'])
         self.assertEqual([], result['reasons'])
+
+    def test_a_pack_that_does_not_vouch_for_its_artifacts_or_its_row_fails(self) -> None:
+        def mutate(manifest: dict[str, Any], files: dict[str, bytes]) -> None:
+            del manifest['runs'][0]['artifacts_from_source']
+            del manifest['sets']['windows-list']['consecutive']
+
+        pack = _write_complete_pack(self.root / 'pack', overrides={'mutate': mutate})
+        result, code = release_gate.verify_pack(pack, public_key=self.pubkey, allow_unsigned=True)
+        self.assertEqual(1, code)
+        self.assertEqual(['set-failed:windows-list:consecutive', 'artifacts-not-from-source:linux-l3-run1'],
+                         result['reasons'])
 
     def test_signed_complete_pack_passes_release_gate(self) -> None:
         pack = _write_complete_pack(self.root / 'pack')

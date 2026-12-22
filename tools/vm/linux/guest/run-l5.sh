@@ -8,9 +8,9 @@
 #   run-l5.sh finalize RUN_DIR   clean up and close the report if `run` never got to
 #                                (ExecStopPost)
 #
-# Both packages come from one commit and differ in version: the first package
-# ever published has no predecessor to take the upgrade from, and dpkg runs the
-# outgoing package's prerm, which is the code under test. Lockdown stays on with
+# The first package is the published previous release, since dpkg runs the
+# outgoing package's prerm and its helper holds the network until the new one
+# takes over. The second comes from the commit under test. Lockdown stays on with
 # the local network, so the host's SSH keeps working on the Default Switch.
 
 set -u
@@ -38,7 +38,7 @@ PREFIX=/usr/lib/rosetun
 UNIT_FILE=/usr/lib/systemd/system/rosetun-helper.service
 CLI=$PREFIX/rosetun
 HELPER=$PREFIX/rosetun-helper
-# The helper's name up to 0.10, which the previous package may still have.
+# The helper's name up to 0.10, which the previous package still has.
 PREVIOUS_HELPER=$PREFIX/rosetun-helper-privileged
 NFT=/usr/sbin/nft
 RECORD=/var/lib/rosetun/lockdown

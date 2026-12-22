@@ -6,9 +6,11 @@ win_bin = "/home/user/win-bin"
 sing_box_win = "/mnt/d/Repositories/rosetun/tools/sing-box.exe"
 # Needed for windows-protocols and windows-twohop:
 xray_win = "/home/user/win-bin/xray.exe"
-# Needed for windows-upgrade (same Inno Setup AppId, distinct payloads):
+# Needed for windows-upgrade: the published previous release, and where --build puts the setup of this commit:
 upgrade_old_setup = "/home/user/win-bin/rosetun-old-setup.exe"
 upgrade_new_setup = "/home/user/win-bin/rosetun-new-setup.exe"
+# Needed for linux-l5 --build: the published package of the previous release.
+upgrade_old_deb = "/home/user/packages/rosetun_previous_amd64.deb"
 windows_image_descriptor = "/home/user/win-image/image.json"
 ovmf_bios = "/home/user/ovmf-nosmm/out/OVMF_CODE.fd"
 linux_l3_content = "/home/user/l3-content"

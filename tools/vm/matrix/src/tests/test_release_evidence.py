@@ -18,7 +18,7 @@ import unittest
 from unittest.mock import patch
 
 from tools.vm.matrix import REPOSITORY_ROOT
-from tools.vm.matrix import cli, orchestrator, release_evidence
+from tools.vm.matrix import artifacts, cli, orchestrator, release_evidence
 from tools.vm.matrix.resources import SCHEMA as RESOURCES_SCHEMA, read_manifest
 from tools.vm.matrix.tests import fake_controller
 from tools.vm.matrix.tests.posix_only import controller_only
@@ -42,7 +42,11 @@ def summary(*, suite: Any = 'linux-l5', results: Any = None, commit: Any = COMMI
     value = {
         'schema': 'rosetun.matrix.l5-summary.v1', 'suite': suite, 'mode': 'lab', 'exit_code': exit_code,
         'outcome': 'group-clean', 'release_gate': False, 'security_invariants': 'UNVERIFIED',
-        'preflight': {'controller_source': {'source_sha': commit, 'source_dirty': dirty, 'source_dirty_digest': '3' * 64}},
+        'preflight': {
+            'controller_source': {'source_sha': commit, 'source_dirty': dirty, 'source_dirty_digest': '3' * 64},
+            'package_source': {'source_sha': commit, 'source_dirty': dirty, 'source_dirty_digest': '3' * 64},
+            'content_hashes': {'artifacts/rosetun-old.deb': artifacts.PREVIOUS_DEB_SHA256},
+        },
         'configuration': {'image': IMAGE, 'lab': {'image': LAB_IMAGE}},
         'group': {'results': results, 'findings': [], 'unproven': [], 'passed': True},
         'legacy': {'scenarios': [{'id': name, 'result': result} for name, result in results.items()]},
@@ -220,6 +224,22 @@ class RefusalTests(Stand):
         self.lab_run('aaa', content=summary(preflight={}))
         self.assertEqual('source-unknown', self.refused('aaa'))
 
+    def test_a_package_of_another_commit_is_refused(self) -> None:
+        content = summary()
+        content['preflight']['package_source']['source_sha'] = 'b' * 40
+        self.lab_run('other', content=content)
+        self.assertEqual('artifacts-not-from-source', self.refused('other'))
+        content = summary()
+        del content['preflight']['package_source']
+        self.lab_run('silent', content=content)
+        self.assertEqual('artifacts-not-from-source', self.refused('silent'))
+
+    def test_an_upgrade_from_anything_but_the_published_package_is_refused(self) -> None:
+        content = summary()
+        content['preflight']['content_hashes']['artifacts/rosetun-old.deb'] = '0' * 64
+        self.lab_run('own-old', content=content)
+        self.assertEqual('not-the-previous-release', self.refused('own-old'))
+
     def test_a_diagnostic_run_is_refused(self) -> None:
         self.lab_run('aaa', content=summary(diagnostic=True))
         self.assertEqual('diagnostic-run', self.refused('aaa'))
@@ -379,6 +399,9 @@ def windows_summary(*, suite: Any = 'windows-protocols', case: Any = None, check
         'controller_source': {'source_sha': commit, 'source_dirty': dirty, 'source_dirty_digest': '3' * 64},
         'image': WIN_IMAGE,
         'checks': planned,
+        'files': [{'name': 'old-setup.exe', 'sha256': artifacts.PREVIOUS_SETUP_SHA256, 'size': 1}],
+        'artifact_sources': {name: {'source_sha': commit, 'source_dirty': dirty, 'source_dirty_digest': '3' * 64}
+                             for name in artifacts.WINDOWS_BUILT},
     }
     execution = {
         'accepted': accepted,
@@ -457,7 +480,7 @@ class WindowsParityTests(Stand):
         manifest = self.manifest()
         entry = manifest['sets']['windows-protocols']
         self.assertEqual({'commit': COMMIT, 'runs': ['w1', 'w2', 'w3'], 'parity': 'parity-windows-protocols.tsv',
-                          'run_count': 3, 'all_exit_zero': True, 'all_windows_as_expected': True,
+                          'run_count': 3, 'consecutive': True, 'all_exit_zero': True, 'all_windows_as_expected': True,
                           'all_findings_empty': True, 'all_unproven_empty': True}, entry)
         run0 = manifest['runs'][0]
         self.assertEqual(('windows-protocols', 'accepted', 0, [], [], 3, True),
@@ -554,6 +577,47 @@ class WindowsParityTests(Stand):
         self.assertEqual(['linux-l5', 'windows-protocols'], result['sets'])
         self.assertTrue((self.out / 'parity-l5.tsv').is_file())
         self.assertTrue((self.out / 'parity-windows-protocols.tsv').is_file())
+
+    def test_windows_files_of_another_commit_or_without_a_record_are_refused(self) -> None:
+        for suite, name in (('windows-list', 'rosetun.exe'), ('windows-list', 'rosetun-helper.exe'),
+                            ('windows-proxy', 'desktop_proxy.exe'), ('windows-upgrade', 'new-setup.exe')):
+            for label, recorded in (('none', None), ('other', {'source_sha': 'b' * 40, 'source_dirty': False,
+                                                              'source_dirty_digest': '3' * 64})):
+                with self.subTest(suite=suite, name=name, recorded=label):
+                    content = windows_summary(suite=suite)
+                    content['preflight']['artifact_sources'][name] = recorded
+                    base = f'{suite}-{name[:9]}-{label}'.replace('.', '-')
+                    self.win_run(base, content=content)
+                    self.assertEqual('artifacts-not-from-source', self.refused(base))
+        unrecorded = windows_summary()
+        del unrecorded['preflight']['artifact_sources']
+        self.win_run('unrecorded', content=unrecorded)
+        self.assertEqual('artifacts-not-from-source', self.refused('unrecorded'))
+
+    def test_an_upgrade_from_anything_but_the_published_setup_is_refused(self) -> None:
+        content = windows_summary(suite='windows-upgrade')
+        content['preflight']['files'][0]['sha256'] = '0' * 64
+        self.win_run('own-old', content=content)
+        self.assertEqual('not-the-previous-release', self.refused('own-old'))
+
+    def test_a_run_left_out_between_the_chosen_ones_is_refused(self) -> None:
+        for index, base in ((1, 'w1'), (3, 'w3'), (5, 'w5')):
+            self.win_run(base, start=index)
+        # Another set, another commit and a run before the first one do not break the row.
+        self.win_run('before', start=0, content=windows_summary(exit_code=1, accepted=False))
+        self.win_run('list', start=2, content=windows_summary(suite='windows-list', exit_code=1))
+        self.win_run('older', start=2, content=windows_summary(commit='b' * 40, exit_code=1))
+        self.assertTrue(self.build('w1', 'w3', 'w5', out=self.temp / 'clean')['built'])
+        self.win_run('failed', start=4, archived=True, content=windows_summary(exit_code=1, accepted=False))
+        self.assertEqual('runs-not-consecutive', self.refused('w1', 'w3', 'w5'))
+
+    def test_a_run_that_cannot_say_what_it_was_breaks_the_row_too(self) -> None:
+        for index, base in ((1, 'w1'), (3, 'w3')):
+            self.win_run(base, start=index)
+        self.win_run('crashed', start=2)
+        for role in ('-lab', '-test'):
+            (self.state / 'runs' / ('crashed' + role) / 'execution-summary.json').unlink()
+        self.assertEqual('runs-not-consecutive', self.refused('w1', 'w3'))
 
     def test_windows_refusals_match_stage_12_rules(self) -> None:
         # Infrastructure smoke suites stay diagnostic and are refused.

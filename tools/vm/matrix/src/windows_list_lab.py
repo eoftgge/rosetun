@@ -39,7 +39,7 @@ from typing import Any
 import uuid
 
 from tools.vm.matrix import REPOSITORY_ROOT, VM_ROOT
-from . import lab as labmod, windows_list, windows_list_guest as guest, windows_media, windows_noise, windows_reboot
+from . import artifacts, lab as labmod, windows_list, windows_list_guest as guest, windows_media, windows_noise, windows_reboot
 from . import windows_run
 from .evidence import ReadbackError, write_file
 from .execution import exact
@@ -242,6 +242,7 @@ def preflight(config: Any, *, dry_run: bool = False, profile: Any = None) -> dic
     controller = REPOSITORY_ROOT
     controller_source: Any = 'deferred'
     files = None
+    artifact_sources: dict[str, Any] | None = None
     if not dry_run:
         if sys.platform != 'linux' or platform.machine() != 'x86_64':
             raise ValueError('execution requires Linux x86_64 KVM')
@@ -256,11 +257,14 @@ def preflight(config: Any, *, dry_run: bool = False, profile: Any = None) -> dic
             raise ValueError('host-memory-too-small')
         read_certificate(config)
         files = []
+        artifact_sources = {}
         for name, path, pin in sources(config):
             digest, size = windows_media._digest(path)
             if pin is not None and digest != pin:
                 raise ValueError('windows-media-source-mismatch')
             files.append(dict(name=name, sha256=digest, size=size))
+            if name in artifacts.WINDOWS_BUILT:
+                artifact_sources[name] = artifacts.recorded_source(Path(path), digest)
         from .linux_l2 import source_identity
         controller_source = source_identity(controller)
     block = runtime(config)
@@ -268,7 +272,7 @@ def preflight(config: Any, *, dry_run: bool = False, profile: Any = None) -> dic
                 image=dict(identifier=image.identifier, sha256=image.sha256, size_bytes=image.size_bytes,
                            profile=image.profile, qualified=False, activated=False),
                 controller_checkout=str(controller), controller_source=controller_source,
-                host_platform=sys.platform, backend_qualified=False, files=files,
+                host_platform=sys.platform, backend_qualified=False, files=files, artifact_sources=artifact_sources,
                 memory=dict(needed_mib=memory_needed(config), available_mib=None if dry_run else host_memory_mib()),
                 capture_seconds=capture_seconds(config), checks=list(profile.checks if profile else CHECKS),
                 actions=['lease', 'create the Windows run and the lab run with their identities',

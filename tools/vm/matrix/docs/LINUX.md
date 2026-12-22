@@ -100,8 +100,11 @@ tested without a network.
     the other six (`strict`, `mode_change`, `share`, `share_off`, `lockdown_share`, `stopped`)
     expect `NONE`. Supports `--control stop-helper`.
 - **`linux-l5` (Debian `.deb` install, upgrade, remove, purge):**
-  - Delivers `rosetun-old.deb` and `rosetun-new.deb` built by `build-artifacts.sh --deb` (no
-    standalone `sing-box` or ELF binaries; `sing_box_sha256` is omitted from `[l3]`).
+  - Delivers `rosetun-old.deb`, the published previous release pinned in `src/artifacts.py`, and
+    `rosetun-new.deb` of the tested commit, staged by `build-artifacts.sh --deb PREVIOUS_DEB` or
+    `stand.py linux-l5 --build` with `upgrade_old_deb` in `stand.toml`. A commit that still has the
+    version of that release is packaged as `<version>+stand`. No standalone `sing-box` or ELF
+    binaries; `sing_box_sha256` is omitted from `[l3]`.
   - Two windows (`l5_tables.py`): `upgrade_ks` and `upgrade_lockdown`, both expecting `NONE`.
   - Cross-checks the guest nftables leak counter (`inet rosetun-l5-watch`) against the wire
     observer (`group.counter.agreement`; any mismatch raises `counter-contradicted-by-window`,

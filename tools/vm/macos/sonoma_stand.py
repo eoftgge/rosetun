@@ -272,12 +272,12 @@ def guest_workspace(cfg: SonomaConfig, script: Path, install_pkg: bool):
         subprocess.run([*ssh, f'sudo -n /bin/rm -rf {directory}'], check=True, timeout=30)
 
 
-def wait_for_ssh(cfg: SonomaConfig, proc: subprocess.Popen[bytes]) -> None:
+def wait_for_ssh(cfg: SonomaConfig, proc: subprocess.Popen[bytes] | None) -> None:
     deadline = time.monotonic() + cfg.boot_timeout_seconds
     target = _ssh_target(cfg)
     last_err = ''
     while time.monotonic() < deadline:
-        if proc.poll() is not None:
+        if proc is not None and proc.poll() is not None:
             raise RuntimeError(f'QEMU exited early with code {proc.returncode}')
         probe = subprocess.run(
             ['ssh', *ssh_base_args(cfg), target, 'true'],
@@ -396,11 +396,11 @@ def poll_tunnel(cfg: SonomaConfig, target: str, directory: str, proxy_port: int,
     raise TimeoutError('macos-tunnel checks did not finish within 240s')
 
 
-def wait_for_ssh_down(cfg: SonomaConfig, proc: subprocess.Popen[bytes], timeout_seconds: int = 45) -> None:
+def wait_for_ssh_down(cfg: SonomaConfig, proc: subprocess.Popen[bytes] | None, timeout_seconds: int = 45) -> None:
     deadline = time.monotonic() + timeout_seconds
     target = _ssh_target(cfg)
     while time.monotonic() < deadline:
-        if proc.poll() is not None:
+        if proc is not None and proc.poll() is not None:
             raise RuntimeError(f'QEMU exited during reboot with code {proc.returncode}')
         probe = subprocess.run(
             ['ssh', *ssh_base_args(cfg), target, 'true'],
@@ -419,8 +419,8 @@ def sync_and_build_in_guest(
     *,
     log_stream: Any = None,
 ) -> None:
-    """Sync tracked workspace sources into ~/rosetun (preserving ~/rosetun/target)
-    and build/install rosetun-helper + rosetun CLI directly inside Sonoma."""
+    """Sync tracked workspace sources into a fresh ~/.rosetun-stand/src, build them with the cache in
+    ~/rosetun/target and install rosetun-helper, the CLI and both LaunchDaemons directly inside Sonoma."""
     target = _ssh_target(cfg)
     print('sonoma_stand.py: syncing workspace sources to Sonoma...', file=log_stream or sys.stdout, flush=True)
     ls_files = subprocess.run(
@@ -440,8 +440,9 @@ def sync_and_build_in_guest(
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
     )
+    # -m: the cache in the image may be newer than the files' own times, and cargo would then keep old programs.
     ssh_unpack = subprocess.Popen(
-        ['ssh', *ssh_base_args(cfg), target, 'mkdir -p ~/rosetun && tar -C ~/rosetun -xzf -'],
+        ['ssh', *ssh_base_args(cfg), target, 'rm -rf ~/.rosetun-stand/src && mkdir -p ~/.rosetun-stand/src && tar -C ~/.rosetun-stand/src -xmzf -'],
         stdin=tar_proc.stdout,
     )
     assert tar_proc.stdin is not None
@@ -458,22 +459,31 @@ def sync_and_build_in_guest(
           file=log_stream or sys.stdout, flush=True)
     build_cmd = (
         'set -euo pipefail; '
-        'cd ~/rosetun; '
+        'cd ~/.rosetun-stand/src; '
+        'export CARGO_TARGET_DIR="$HOME/rosetun/target"; '
         '"$HOME/.cargo/bin/cargo" build --release --locked -p rosetun-helper -p rosetun-cli; '
-        'sudo /bin/launchctl bootout system/io.github.eoftgge.rosetun.helper >/dev/null 2>&1 || true; '
-        'for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do '
-        '  sudo /bin/launchctl print system/io.github.eoftgge.rosetun.helper >/dev/null 2>&1 || break; '
-        '  /bin/sleep 0.2; '
+        'for label in lockdown helper; do '
+        '  sudo /bin/launchctl bootout system/io.github.eoftgge.rosetun.$label >/dev/null 2>&1 || true; '
+        '  for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do '
+        '    sudo /bin/launchctl print system/io.github.eoftgge.rosetun.$label >/dev/null 2>&1 || break; '
+        '    /bin/sleep 0.2; '
+        '  done; '
         'done; '
         'sudo /usr/bin/install -o root -g wheel -m 0755 '
-        '~/rosetun/target/release/rosetun-helper '
+        '"$CARGO_TARGET_DIR/release/rosetun-helper" '
         '/usr/local/libexec/rosetun/rosetun-helper; '
         'sudo /usr/bin/install -o root -g wheel -m 0755 '
-        '~/rosetun/target/release/rosetun /usr/local/bin/rosetun; '
+        '"$CARGO_TARGET_DIR/release/rosetun" /usr/local/bin/rosetun; '
         'sudo /usr/bin/install -o root -g wheel -m 0755 '
-        '~/rosetun/packaging/macos/uninstall.sh /usr/local/libexec/rosetun/uninstall.sh; '
-        'sudo /bin/launchctl enable system/io.github.eoftgge.rosetun.helper >/dev/null 2>&1 || true; '
-        'sudo /bin/launchctl bootstrap system /Library/LaunchDaemons/io.github.eoftgge.rosetun.helper.plist'
+        'packaging/macos/uninstall.sh /usr/local/libexec/rosetun/uninstall.sh; '
+        # The daemons of an older package in the image may still name the helper's file up to 0.10.
+        'sudo /bin/rm -f /usr/local/libexec/rosetun/rosetun-helper-privileged; '
+        'for label in lockdown helper; do '
+        '  plist=io.github.eoftgge.rosetun.$label.plist; '
+        '  sudo /usr/bin/install -o root -g wheel -m 0644 packaging/macos/$plist /Library/LaunchDaemons/$plist; '
+        '  sudo /bin/launchctl enable system/io.github.eoftgge.rosetun.$label >/dev/null 2>&1 || true; '
+        '  sudo /bin/launchctl bootstrap system /Library/LaunchDaemons/$plist; '
+        'done'
     )
     subprocess.run(
         ['ssh', *ssh_base_args(cfg), target, build_cmd],
@@ -639,6 +649,46 @@ def record_macos_evidence(
         return summary
 
 
+def run_pf_checks(
+    cfg: SonomaConfig,
+    proc: subprocess.Popen[bytes] | None,
+    *,
+    reboot_check: bool,
+    install_pkg: bool,
+    monitor_socket: Path | None = None,
+    log_stream: Any = None,
+) -> int:
+    """Run the pf suite, with a real reboot of the target between its two phases unless it is switched off."""
+    with guest_workspace(cfg, GUEST_SCRIPT, install_pkg) as directory:
+        if not reboot_check:
+            return run_guest_checks(cfg, directory, phase='all', install_pkg=install_pkg, log_stream=log_stream)
+        rc = run_guest_checks(cfg, directory, phase='pre-reboot', install_pkg=install_pkg, log_stream=log_stream)
+        # Enabling pf + shutdown -r now inside pre-reboot terminates the pre-pf
+        # SSH TCP state (rc=255); any actual test failure exits with rc=1, and
+        # post-reboot verifies the on-disk pre-reboot marker.
+        if rc not in (0, 255):
+            return rc
+        print(
+            'sonoma_stand.py: waiting for macOS reboot to verify boot-time Lockdown LaunchDaemon...',
+            file=log_stream or sys.stdout,
+            flush=True,
+        )
+        wait_for_ssh_down(cfg, proc)
+        if proc is not None and monitor_socket is not None and cfg.boot_keys:
+            time.sleep(cfg.boot_keys_delay_seconds)
+            if proc.poll() is None:
+                send_monitor_keys(monitor_socket, cfg.boot_keys)
+        wait_for_ssh(cfg, proc)
+        return run_guest_checks(cfg, directory, phase='post-reboot', install_pkg=False, log_stream=log_stream)
+
+
+def _controller_source() -> dict[str, Any]:
+    if str(REPO_ROOT) not in sys.path:
+        sys.path.insert(0, str(REPO_ROOT))
+    from tools.vm.matrix.linux_l2 import source_identity
+    return source_identity(REPO_ROOT)
+
+
 def run_suite(
     cfg: SonomaConfig,
     *,
@@ -674,6 +724,8 @@ def run_suite(
             raise ValueError('macos.doh_ip must be a public unicast IP')
     log_stream = sys.stderr if json_output else None
     proc_res: dict[str, Any] | None = None
+    # Read before the sources are copied, so that the record names what was built.
+    source = _controller_source() if state_directory is not None and not dry_run else None
     if connect_running:
         if install_pkg and cfg.pkg_path is not None and not cfg.pkg_path.is_file():
             raise FileNotFoundError(f'missing macOS stand file (pkg_path): {cfg.pkg_path}')
@@ -687,8 +739,7 @@ def run_suite(
         if suite == 'tunnel':
             rc = run_tunnel_checks(cfg, install_pkg=install_pkg, skip_uninstall=True, log_stream=log_stream)
         else:
-            with guest_workspace(cfg, GUEST_SCRIPT, install_pkg) as directory:
-                rc = run_guest_checks(cfg, directory, install_pkg=install_pkg, log_stream=log_stream)
+            rc = run_pf_checks(cfg, None, reboot_check=reboot_check, install_pkg=install_pkg, log_stream=log_stream)
         finished_utc = datetime.now(timezone.utc).isoformat()
         if state_directory is not None:
             summary = record_macos_evidence(
@@ -699,11 +750,12 @@ def run_suite(
                 started_utc=started_utc,
                 finished_utc=finished_utc,
                 connect_running=True,
-                reboot_check=False,
+                reboot_check=reboot_check,
                 build=build,
                 install_pkg=install_pkg,
                 process_resource=proc_res,
                 process_returncode=rc,
+                controller_source=source,
             )
             if json_output:
                 print(json.dumps(summary, sort_keys=True, indent=2), flush=True)
@@ -756,33 +808,14 @@ def run_suite(
         if suite == 'tunnel':
             rc = run_tunnel_checks(cfg, install_pkg=install_pkg, log_stream=log_stream)
         else:
-            with guest_workspace(cfg, GUEST_SCRIPT, install_pkg) as directory:
-                if reboot_check:
-                    rc = run_guest_checks(
-                        cfg, directory, phase='pre-reboot', install_pkg=install_pkg, log_stream=log_stream,
-                    )
-                    # Enabling pf + shutdown -r now inside pre-reboot terminates the pre-pf
-                    # SSH TCP state (rc=255); any actual test failure exits with rc=1, and
-                    # post-reboot verifies the on-disk pre-reboot marker.
-                    if rc in (0, 255):
-                        print(
-                            'sonoma_stand.py: waiting for macOS reboot to verify boot-time Lockdown LaunchDaemon...',
-                            file=log_stream or sys.stdout,
-                            flush=True,
-                        )
-                        wait_for_ssh_down(cfg, proc)
-                        if cfg.boot_keys:
-                            time.sleep(cfg.boot_keys_delay_seconds)
-                            if proc.poll() is None:
-                                send_monitor_keys(monitor_socket, cfg.boot_keys)
-                        wait_for_ssh(cfg, proc)
-                        rc = run_guest_checks(
-                            cfg, directory, phase='post-reboot', install_pkg=False, log_stream=log_stream,
-                        )
-                else:
-                    rc = run_guest_checks(
-                        cfg, directory, phase='all', install_pkg=install_pkg, log_stream=log_stream,
-                    )
+            rc = run_pf_checks(
+                cfg,
+                proc,
+                reboot_check=reboot_check,
+                install_pkg=install_pkg,
+                monitor_socket=monitor_socket,
+                log_stream=log_stream,
+            )
 
         subprocess.run(
             ['ssh', *ssh_base_args(cfg), target, 'sudo', 'shutdown', '-h', 'now'],
@@ -810,6 +843,7 @@ def run_suite(
                 install_pkg=install_pkg,
                 process_resource=proc_res or _process_identity(os.getpid(), cfg.qemu_executable),
                 process_returncode=qemu_rc,
+                controller_source=source,
             )
             if json_output:
                 print(json.dumps(summary, sort_keys=True, indent=2), flush=True)

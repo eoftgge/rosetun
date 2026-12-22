@@ -170,7 +170,9 @@ Both suites require lab image `lab-v5n` (`lan_fixtures = true` + `lab-action-req
 
 - **Command / config:** `run windows-upgrade`, `execution.windows.v8`,
   [execution-windows-upgrade.example.toml](../configs/execution-windows-upgrade.example.toml) (pins two
-  distinct Inno Setup installers for the same AppId + checkout recovery CLI/helper).
+  distinct Inno Setup installers for the same AppId + checkout recovery CLI/helper). For release
+  evidence the old one is the published previous release and the new one comes from
+  `stand.py windows-upgrade --build`. Their versions must differ, so raise the version first.
 - **Catalog / runner:** `tools/vm/windows/upgrade-checks.json` (46 checks),
   `guest/run-windows-upgrade.ps1`, lab image `lab-v5n`.
 - **Windows (6):** `baseline`, `recovery`, plus 4 judged scenario windows: `lockdown` (`NONE`),

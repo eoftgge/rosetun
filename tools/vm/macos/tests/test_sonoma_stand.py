@@ -6,6 +6,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 MACOS_DIR = Path(__file__).resolve().parents[1]
 if str(MACOS_DIR) not in sys.path:
@@ -129,8 +130,8 @@ class SonomaStandTests(unittest.TestCase):
                     started_utc='2026-12-17T00:00:00+00:00',
                     finished_utc='2026-12-17T00:01:00+00:00',
                     connect_running=True,
-                    reboot_check=False,
-                    build=False,
+                    reboot_check=suite == 'pf',
+                    build=True,
                     install_pkg=False,
                     process_resource=sonoma_stand._process_identity(12345, '/usr/bin/python3'),
                     process_returncode=0,
@@ -154,6 +155,44 @@ class SonomaStandTests(unittest.TestCase):
                 self.assertTrue(entry['all_windows_as_expected'])
                 self.assertTrue(entry['all_findings_empty'])
                 self.assertTrue(entry['all_unproven_empty'])
+
+    def test_a_macos_run_without_a_build_or_a_reboot_is_no_evidence(self) -> None:
+        from tools.vm.matrix import release_evidence
+
+        source = {'source_sha': 'a' * 40, 'source_dirty': False, 'source_dirty_digest': '0' * 64}
+        for suite, build, reboot, reason in (('tunnel', False, False, 'artifacts-not-from-source'),
+                                             ('pf', False, True, 'artifacts-not-from-source'),
+                                             ('pf', True, False, 'reboot-not-checked')):
+            with self.subTest(suite=suite, build=build, reboot=reboot), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                summary = sonoma_stand.record_macos_evidence(
+                    root / 'state', sonoma_stand.load_macos_config(self._make_stand(root)), suite=suite, exit_code=0,
+                    started_utc='2026-12-17T00:00:00+00:00', finished_utc='2026-12-17T00:01:00+00:00',
+                    connect_running=False, reboot_check=reboot, build=build, install_pkg=not build,
+                    process_resource=sonoma_stand._process_identity(12345, '/usr/bin/python3'),
+                    process_returncode=0, controller_source=source)
+                with self.assertRaises(release_evidence.EvidenceRefused) as caught:
+                    release_evidence.build_pack(root / 'state', [summary['run_id']], root / 'pack')
+                self.assertEqual(reason, caught.exception.reason)
+
+    def test_the_pf_suite_reboots_a_running_mac_too(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = sonoma_stand.load_macos_config(self._make_stand(Path(tmp)))
+            phases: list[str] = []
+
+            def checks(*args: object, phase: str, **kwargs: object) -> int:
+                phases.append(phase)
+                return 255 if phase == 'pre-reboot' else 0
+
+            with (patch.object(sonoma_stand, 'guest_workspace'), patch.object(sonoma_stand, 'wait_for_ssh') as up,
+                  patch.object(sonoma_stand, 'wait_for_ssh_down') as down,
+                  patch.object(sonoma_stand, 'run_guest_checks', side_effect=checks)):
+                self.assertEqual(0, sonoma_stand.run_pf_checks(cfg, None, reboot_check=True, install_pkg=False))
+                self.assertEqual(['pre-reboot', 'post-reboot'], phases)
+                self.assertEqual((1, 1), (down.call_count, up.call_count))
+                phases.clear()
+                self.assertEqual(0, sonoma_stand.run_pf_checks(cfg, None, reboot_check=False, install_pkg=False))
+                self.assertEqual(['all'], phases)
 
     def test_physical_mac_config_does_not_require_osx_kvm_dir(self) -> None:
         cfg = sonoma_stand.load_macos_config({

@@ -19,6 +19,7 @@ import re
 import shutil
 from typing import Any
 
+from . import artifacts
 from .report import _invalid_constant, _unique_object
 from .resources import (_identifier, _no_links, _regular_file, _state_path, completion_verified,
                         read_manifest, resource_path)
@@ -216,6 +217,7 @@ def _collect(state: Path, tokens: Iterable[str], *, include_archive: bool = Fals
                 run.files['runs/' + name + '/' + relative] = raw
         run.summary = _summary(run)
         _gate(run)
+        _check_artifacts(run)
         lab = run.summary.get('lab')
         run.pcap = (_pcap(root / _capturing(run), _lab_evidence(lab))
                     if type(lab) is dict else None)
@@ -264,6 +266,44 @@ def _gate(run: _Run) -> None:
         _suite_case(summary)
     except EvidenceRefused as error:
         raise EvidenceRefused(error.reason, run.token) from None
+
+
+def _check_artifacts(run: _Run) -> None:
+    """The run tested what its commit builds, and an upgrade started from the published previous release."""
+    summary = run.summary
+    preflight = summary['preflight']
+    source = artifacts.source_fields(preflight['controller_source'])
+    if source is None:
+        raise EvidenceRefused('source-unknown', run.token)
+    suite = summary['suite']
+    previous: tuple[Any, str] | None = None
+    if _is_macos_matrix(summary):
+        configuration = summary.get('configuration')
+        if type(configuration) is not dict or configuration.get('build') is not True:
+            raise EvidenceRefused('artifacts-not-from-source', run.token)
+        if suite == 'macos-pf' and configuration.get('reboot_check') is not True:
+            raise EvidenceRefused('reboot-not-checked', run.token)
+    elif _is_windows_matrix(summary):
+        built = {'rosetun.exe', 'rosetun-helper.exe'}
+        if suite == 'windows-proxy':
+            built.add('desktop_proxy.exe')
+        if suite == 'windows-upgrade':
+            built.add('new-setup.exe')
+            files = preflight.get('files')
+            hashes = {row.get('name'): row.get('sha256') for row in files if type(row) is dict} if type(files) is list else {}
+            previous = (hashes.get('old-setup.exe'), artifacts.PREVIOUS_SETUP_SHA256)
+        recorded = preflight.get('artifact_sources')
+        if type(recorded) is not dict or any(recorded.get(name) != source for name in built):
+            raise EvidenceRefused('artifacts-not-from-source', run.token)
+    else:
+        if preflight.get('package_source') != source:
+            raise EvidenceRefused('artifacts-not-from-source', run.token)
+        if suite == 'linux-l5':
+            content = preflight.get('content_hashes')
+            previous = (content.get('artifacts/rosetun-old.deb') if type(content) is dict else None,
+                        artifacts.PREVIOUS_DEB_SHA256)
+    if previous is not None and previous[0] != previous[1]:
+        raise EvidenceRefused('not-the-previous-release', run.token)
 
 
 def _images(summary: dict[str, Any]) -> dict[str, dict[str, Any]]:
@@ -382,7 +422,7 @@ def _record(run: _Run) -> dict[str, Any]:
         'exit_code': summary['exit_code'], 'outcome': _outcome(summary),
         'summary_schema': summary['schema'], 'summary_sha256': _sha256(
             run.files['runs/' + _primary(run) + '/execution-summary.json']),
-        'completion_verified': True, 'attached': False,
+        'completion_verified': True, 'attached': False, 'artifacts_from_source': True,
         'findings': findings, 'unproven': unproven,
         'pcap': run.pcap, 'started_utc': started, 'finished_utc': finished,
         'windows': window_count,
@@ -476,6 +516,50 @@ def parity_table(runs: Sequence[Any]) -> bytes:
     return out.getvalue().encode('utf-8')
 
 
+def _left_out(state: Path, chosen: set[str]) -> list[tuple[str, str | None, str | None, str]]:
+    """(directory, set, commit, start) of every started run that the pack does not hold, archived ones included.
+
+    The set and the commit are None for a run that ended without a readable summary."""
+    found = []
+    for root in (state / 'runs', state / 'archive'):
+        if not root.is_dir():
+            continue
+        _no_links(root)
+        for name in sorted(os.listdir(root)):
+            directory = root / name
+            if name in chosen or not directory.is_dir():
+                continue
+            try:
+                started = _ends(_read(directory, 'lifecycle.jsonl'))[0]
+            except (OSError, ValueError, AttributeError):
+                continue
+            if type(started) is not str:
+                continue
+            suite = commit = None
+            try:
+                summary = _parse(_read(directory, 'execution-summary.json'))
+                suite = _set_key(summary)
+                commit = summary['preflight']['controller_source']['source_sha']
+            except (OSError, ValueError, KeyError, TypeError, AttributeError):
+                pass
+            found.append((name, suite, commit, started))
+    return found
+
+
+def _check_consecutive(suite: str, members: Sequence[_Run], records: dict[str, dict[str, Any]],
+                       others: Iterable[tuple[str, str | None, str | None, str]]) -> None:
+    """No run of the same set, and none that cannot say what it was, started between the chosen ones."""
+    starts = [records[run.token]['started_utc'] for run in members]
+    if len(starts) < 2:
+        return
+    if any(type(start) is not str for start in starts):
+        raise EvidenceRefused('runs-not-consecutive', members[0].token)
+    first, last = min(starts), max(starts)
+    for name, other, commit, started in others:
+        if first < started < last and other in (None, suite) and commit in (None, records[members[0].token]['commit']):
+            raise EvidenceRefused('runs-not-consecutive', name)
+
+
 def _set_name(suite: str) -> str:
     return suite[len('linux-'):] if suite.startswith('linux-') else suite
 
@@ -511,6 +595,10 @@ def build_pack(
             raise EvidenceRefused('commits-differ-in-a-set', suite)
         members.sort(key=lambda run: (records[run.token]['started_utc'] or '', run.token))
         sets[suite] = members
+    others = _left_out(state, {name for run in runs for name in run.directories})
+    for suite, members in sets.items():
+        if suite.startswith('windows-'):
+            _check_consecutive(suite, members, records, others)
     if len({_set_name(suite) for suite in sets}) != len(sets):
         raise EvidenceRefused('set-names-collide')
     files = {}
@@ -531,6 +619,7 @@ def build_pack(
             'runs': [run.token for run in members],
             'parity': 'parity-%s.tsv' % _set_name(suite),
             'run_count': len(members),
+            'consecutive': True,
             'all_exit_zero': all(records[run.token]['exit_code'] == 0 for run in members),
             'all_windows_as_expected': all(records[run.token]['window_counts_all_as_expected'] is True
                                            for run in members),

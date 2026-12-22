@@ -318,7 +318,8 @@ def verify_pack(
             unsigned_reasons.append(f'set-run-count-mismatch:{set_name}')
         if run_count < min_runs:
             unsigned_reasons.append(f'insufficient-runs:{set_name}:{run_count}/{min_runs}')
-        for flag in ('all_exit_zero', 'all_windows_as_expected', 'all_findings_empty', 'all_unproven_empty'):
+        for flag in ('all_exit_zero', 'all_windows_as_expected', 'all_findings_empty', 'all_unproven_empty',
+                     'consecutive'):
             if entry.get(flag) is not True:
                 unsigned_reasons.append(f'set-failed:{set_name}:{flag}')
         set_commit = entry.get('commit')
@@ -347,6 +348,8 @@ def verify_pack(
             unsigned_reasons.append(f'nonzero-exit:{token}')
         if record.get('completion_verified') is not True:
             unsigned_reasons.append(f'completion-not-verified:{token}')
+        if record.get('artifacts_from_source') is not True:
+            unsigned_reasons.append(f'artifacts-not-from-source:{token}')
         if record.get('attached') is not False:
             unsigned_reasons.append(f'attached-run:{token}')
         if record.get('window_counts_all_as_expected') is not True:

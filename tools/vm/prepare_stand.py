@@ -14,7 +14,8 @@ import tomllib
 from typing import Any
 
 from . import stand
-from .matrix.linux_l2 import profile_of, validate_package
+from .matrix import artifacts as artifacts_record
+from .matrix.linux_l2 import profile_of, source_identity, validate_package
 from .matrix.resources import _identifier
 
 
@@ -50,6 +51,7 @@ def generate(directory: Path, settings: dict[str, Any]) -> dict[str, Any]:
         ('xray_win', 'artifacts/xray.exe', False),
         ('upgrade_old_setup', 'artifacts/upgrade-old-setup.exe', False),
         ('upgrade_new_setup', 'artifacts/upgrade-new-setup.exe', False),
+        ('upgrade_old_deb', 'artifacts/upgrade-old.deb', False),
     )
     for key, rel, is_dir in optional_paths:
         found = locate_optional(rel, directory_required=is_dir)
@@ -126,8 +128,12 @@ def build(suite: str, directory: Path, configuration: dict[str, Any]) -> None:
             profile = profile_of(stage)
             artifacts = staging / 'artifacts'
             env = dict(os.environ, CARGO_TARGET_DIR=str(build_root / 'cargo-linux'))
-            stage_flag = '--deb' if stage == 'l5' else f'--{stage}'
-            subprocess.run(['bash', checkout / 'tools/vm/linux/build-artifacts.sh', stage_flag, artifacts],
+            stage_arguments = [f'--{stage}']
+            if stage == 'l5':
+                if not configuration.get('upgrade_old_deb'):
+                    raise ValueError('linux-l5 needs the published previous package as artifacts/upgrade-old.deb')
+                stage_arguments = ['--deb', configuration['upgrade_old_deb']]
+            subprocess.run(['bash', checkout / 'tools/vm/linux/build-artifacts.sh', *stage_arguments, artifacts],
                            cwd=checkout, env=env, check=True, stdout=2)
             for name in profile.sources:
                 target = staging / name
@@ -148,6 +154,7 @@ def build(suite: str, directory: Path, configuration: dict[str, Any]) -> None:
                 raise ValueError('Windows build requires cargo.exe in WSL')
             target = checkout / 'target/stand-windows'
             target_windows = subprocess.check_output(['wslpath', '-w', target], text=True).strip()
+            before = source_identity(checkout)
             command = [cargo, '+1.99.1', 'build', '--locked', '--release', '--target-dir', target_windows]
             subprocess.run([*command, '-p', 'rosetun-cli', '-p', 'rosetun-helper'],
                            cwd=checkout, check=True, stdout=2)
@@ -157,7 +164,15 @@ def build(suite: str, directory: Path, configuration: dict[str, Any]) -> None:
                 subprocess.run([*command, '-p', 'rosetun-shell', '--example', 'desktop_proxy'],
                                cwd=checkout, check=True, stdout=2)
                 shutil.copyfile(target / 'release/examples/desktop_proxy.exe', staging / 'desktop_proxy.exe')
+            built = list(staging.iterdir())
+            if source_identity(checkout) != before:
+                raise ValueError('the checkout changed during the build')
+            for path in built:
+                artifacts_record.write_record(path, before)
             updates = {'win_bin': str(destination)}
+            if suite == 'windows-upgrade':
+                stand.build_windows_setup(checkout, staging / 'upgrade-new-setup.exe')
+                updates['upgrade_new_setup'] = str(destination / 'upgrade-new-setup.exe')
         staging.rename(destination)
     configuration.update(updates)
 

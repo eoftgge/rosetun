@@ -13,7 +13,7 @@ import unittest
 from unittest.mock import patch
 
 from tools.vm import prepare_stand, stand
-from tools.vm.matrix import execution, release_gate, windows_list_lab, windows_smoke
+from tools.vm.matrix import artifacts, execution, linux_l2, release_gate, windows_list_lab, windows_smoke
 
 HEX_A = 'a' * 64
 HEX_B = 'b' * 64
@@ -21,6 +21,7 @@ HEX_C = 'c' * 64
 HEX_D = 'd' * 64
 HEX_E = 'e' * 64
 HEX_F = 'f' * 64
+SOURCE = {'source_sha': 'a' * 40, 'source_dirty': False, 'source_dirty_digest': HEX_A}
 
 
 def _write_file(path: Path, data: bytes) -> str:
@@ -212,17 +213,18 @@ class StandLauncherTests(unittest.TestCase):
                     return subprocess.CompletedProcess(cmd, 0, json.dumps({'run_id': token}), '')
                 return subprocess.CompletedProcess(cmd, 0, '', '')
 
-            code = stand.run_qualification(
-                stand_cfg,
-                root,
-                platform='all',
-                windows_runs=3,
-                out_dir=out_dir,
-                state_dir=qual_state,
-                stand_path=stand_toml,
-                expected_commit='a' * 40,
-                runner=fake_runner,
-            )
+            with patch.object(stand, 'evidence_problems', return_value=[]):
+                code = stand.run_qualification(
+                    stand_cfg,
+                    root,
+                    platform='all',
+                    windows_runs=3,
+                    out_dir=out_dir,
+                    state_dir=qual_state,
+                    stand_path=stand_toml,
+                    expected_commit='a' * 40,
+                    runner=fake_runner,
+                )
             self.assertEqual(0, code)
             run_calls = [c for c in calls if 'run' in c]
             macos_calls = [c for c in calls if any('sonoma_stand.py' in arg for arg in c)]
@@ -249,9 +251,88 @@ class StandLauncherTests(unittest.TestCase):
                 calls.append(list(cmd))
                 return subprocess.CompletedProcess(cmd, 1, '{"exit_code": 1}', '')
 
-            code = stand.run_qualification(stand_cfg, root, out_dir=root / 'out', runner=fake_runner)
+            with patch.object(stand, 'evidence_problems', return_value=[]):
+                code = stand.run_qualification(stand_cfg, root, out_dir=root / 'out', runner=fake_runner)
             self.assertEqual(1, code)
             self.assertEqual(1, len(calls))
+            with patch.object(stand, 'evidence_problems', return_value=['stale']):
+                code = stand.run_qualification(stand_cfg, root, out_dir=root / 'out', runner=fake_runner)
+            self.assertEqual(2, code)
+            self.assertEqual(1, len(calls))
+
+    def test_evidence_problems_name_every_stale_or_unpinned_artifact(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            stand_toml, hashes = self._build_stand_toml(root)
+            cfg = tomllib.loads(stand_toml.read_text(encoding='utf-8'))
+            with patch.object(linux_l2, 'source_identity', return_value=SOURCE):
+                found = stand.evidence_problems(cfg, root)
+                self.assertEqual(
+                    [f'{suite} artifacts were not built from this commit' for suite in
+                     ('linux-l3', 'linux-l4', 'linux-l5')]
+                    + [f'rosetun-old.deb is not the published package of {artifacts.PREVIOUS_VERSION}',
+                       'linux-proxy artifacts were not built from this commit']
+                    + [f'{name} was not built from this commit' for name in
+                       ('rosetun.exe', 'rosetun-helper.exe', 'desktop_proxy.exe', 'rosetun-new-setup.exe')]
+                    + [f'upgrade_old_setup is not the published package of {artifacts.PREVIOUS_VERSION}',
+                       'macOS suites count only with --build, which tests the binaries of this commit'], found)
+                for name in ('l3', 'l4', 'l5', 'proxy'):
+                    _write_file(root / f'{name}-content/artifacts/provenance.json', json.dumps(SOURCE).encode())
+                old_deb = _write_file(root / 'l5-content/artifacts/rosetun-old.deb', b'published')
+                for name in ('win-bin/rosetun.exe', 'win-bin/rosetun-helper.exe', 'win-bin/desktop_proxy.exe',
+                             'rosetun-new-setup.exe'):
+                    artifacts.write_record(root / name, SOURCE)
+                with (patch.object(artifacts, 'PREVIOUS_DEB_SHA256', old_deb),
+                      patch.object(artifacts, 'PREVIOUS_SETUP_SHA256', hashes['old_setup'])):
+                    self.assertEqual([], stand.evidence_problems(cfg, root, build=True))
+                    # A file replaced after its record was written is no longer vouched for.
+                    (root / 'win-bin/rosetun.exe').write_bytes(b'replaced')
+                    self.assertEqual(['rosetun.exe was not built from this commit'],
+                                     stand.evidence_problems(cfg, root, build=True))
+
+    def test_l5_build_stages_only_what_the_package_build_made(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            content = root / 'l5-content'
+            _write_file(content / 'artifacts/rosetun-new.deb', b'stale')
+            for name in linux_l2.profile_of('l5').sources:
+                _write_file(root / 'tools/vm/linux' / name, b'#!/bin/sh\r\n')
+            cfg: dict[str, Any] = {'linux_l5_content': str(content)}
+            with self.assertRaises(SystemExit):
+                stand._sync_linux_stage('linux-l5', cfg, root, root / 'release')
+            with self.assertRaises(SystemExit):
+                stand.build_and_stage('linux-l5', cfg, root)
+            self.assertFalse((content / 'artifacts/provenance.json').exists())
+            cfg['upgrade_old_deb'] = '/packages/old.deb'
+
+            def fake_run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+                self.assertEqual(['--deb', '/packages/old.deb'], cmd[2:4])
+                for name in ('rosetun-old.deb', 'rosetun-new.deb', 'provenance.json'):
+                    _write_file(Path(cmd[4]) / name, b'built ' + name.encode())
+                return subprocess.CompletedProcess(cmd, 0, '', '')
+
+            with (patch.object(linux_l2, 'source_identity', return_value=SOURCE),
+                  patch.object(stand.subprocess, 'run', side_effect=fake_run)):
+                stand.build_and_stage('linux-l5', cfg, root)
+            self.assertEqual(b'built rosetun-new.deb', (content / 'artifacts/rosetun-new.deb').read_bytes())
+            self.assertEqual(b'#!/bin/sh\n', (content / 'guest/run-l5.sh').read_bytes())
+            self.assertEqual(str(root), cfg['linux_source'])
+
+    def test_a_checkout_that_changes_during_a_build_stages_nothing(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_file(root / 'Cargo.toml', b'[workspace.package]\nversion = "9.9.9"\n')
+            _write_file(root / 'target/installer/rosetun-9.9.9-setup.exe', b'setup')
+            destination = root / 'stand/new-setup.exe'
+            with (patch.object(stand.shutil, 'which', return_value='pwsh.exe'),
+                  patch.object(stand.subprocess, 'run')):
+                with patch.object(linux_l2, 'source_identity', side_effect=[SOURCE, dict(SOURCE, source_dirty=True)]):
+                    with self.assertRaises(SystemExit):
+                        stand.build_windows_setup(root, destination)
+                self.assertFalse(destination.exists())
+                with patch.object(linux_l2, 'source_identity', return_value=SOURCE):
+                    stand.build_windows_setup(root, destination)
+            self.assertEqual(SOURCE, artifacts.recorded_source(destination, stand.sha256_file(destination)))
 
     def test_qualification_dry_run_reports_all_missing_stand_keys_without_traceback(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -349,6 +430,9 @@ class StandLauncherTests(unittest.TestCase):
             for name in prepare_stand.profile_of('l5').sources:
                 _write_file(checkout / 'tools/vm/linux' / name, b'#!/bin/sh\n')
             config: dict[str, Any] = {'lab': {'sing_box_sha256': HEX_A}}
+            with self.assertRaises(ValueError):
+                prepare_stand.build('linux-l5', root, dict(config))
+            config['upgrade_old_deb'] = '/packages/old.deb'
             captured: list[list[Any]] = []
 
             def fake_run(cmd: list[Any], **kwargs: Any) -> subprocess.CompletedProcess[str]:
@@ -363,7 +447,7 @@ class StandLauncherTests(unittest.TestCase):
                 prepare_stand.build('linux-l5', root, config)
 
             self.assertEqual(1, len(captured))
-            self.assertEqual('--deb', captured[0][2])
+            self.assertEqual(['--deb', '/packages/old.deb'], captured[0][2:4])
 
     def test_build_and_stage_builds_desktop_proxy_for_proxy_suites(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -404,12 +488,15 @@ class StandLauncherTests(unittest.TestCase):
             with (
                 patch.object(stand.shutil, 'which', return_value='cargo.exe'),
                 patch.object(stand.subprocess, 'run', side_effect=fake_run),
+                patch.object(linux_l2, 'source_identity', return_value=SOURCE),
             ):
                 stand.build_and_stage('windows-proxy', stand_cfg, root)
 
             self.assertEqual(2, len(captured))
             self.assertIn('desktop_proxy', captured[1])
             self.assertEqual(b'desktop', (win_bin / 'desktop_proxy.exe').read_bytes())
+            for name in ('rosetun.exe', 'rosetun-helper.exe', 'desktop_proxy.exe'):
+                self.assertEqual(SOURCE, artifacts.recorded_source(win_bin / name, stand.sha256_file(win_bin / name)))
 
 
 if __name__ == '__main__':

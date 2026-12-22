@@ -4,7 +4,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from .src import evidence as evidence, release_gate as release_gate
+    from .src import artifacts as artifacts, evidence as evidence, release_gate as release_gate
 
 _MATRIX_ROOT = Path(__file__).resolve().parent
 VM_ROOT = _MATRIX_ROOT.parent

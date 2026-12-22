@@ -12,6 +12,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from tools.vm import stand
+from tools.vm.matrix import linux_l2
 from tools.vm.macos import lab_proxy, sonoma_stand as mac
 
 
@@ -58,6 +59,10 @@ class StandSecurityTests(unittest.TestCase):
             path.touch()
             records.append(json.dumps(dict(reason='compiler-artifact', executable=str(path),
                                            target=dict(name=name, kind=['bin']))))
+        source = {'source_sha': 'a' * 40, 'source_dirty': False, 'source_dirty_digest': '0' * 64}
+        identity = patch.object(linux_l2, 'source_identity', return_value=source)
+        identity.start()
+        self.addCleanup(identity.stop)
         with patch.object(stand.shutil, 'which', return_value=None), self.assertRaises(SystemExit):
             stand.build_and_stage('windows-list', config, self.root)
         with patch.object(stand.shutil, 'which', return_value='cargo.exe'), patch.object(stand.subprocess, 'run') as run:
@@ -67,7 +72,8 @@ class StandSecurityTests(unittest.TestCase):
             self.assertFalse(output.exists())
             run.return_value.stdout = '\n'.join(records)
             stand.build_and_stage('windows-list', config, self.root)
-            self.assertEqual(len(list(output.iterdir())), 2)
+            self.assertEqual({'rosetun.exe', 'rosetun.exe.provenance.json', 'rosetun-helper.exe',
+                              'rosetun-helper.exe.provenance.json'}, {path.name for path in output.iterdir()})
 
     def test_running_preview_and_host_key(self) -> None:
         args = mac.ssh_base_args(self.cfg)

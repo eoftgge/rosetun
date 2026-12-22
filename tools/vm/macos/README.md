@@ -4,7 +4,8 @@ Use a dedicated guest (or dedicated test Mac) and an isolated host account. Both
 suites (`macos-pf`, `macos-tunnel`) change the macOS firewall (`pf`) and can
 install software as root. The default QEMU KVM runner discards the overlay on
 exit. With `--connect-running`, changes persist on the target macOS host (and
-`macos-tunnel` skips `uninstall.sh`).
+`macos-tunnel` skips `uninstall.sh`), and `macos-pf` reboots that host unless
+`--skip-reboot` is given.
 
 ## Stand configuration (`[macos]` in `~/stand.toml`)
 
@@ -40,9 +41,12 @@ Existing stands need these settings in `[macos]`:
    `launchctl`, and `installer`.
 3. If using `--build`, install Rust (`rustup`, MSRV 1.99) and Xcode Command Line
    Tools on the macOS target so `sonoma_stand.py --build` can compile and
-   install `rosetun-helper` and `rosetun` in place.
+   install `rosetun-helper`, `rosetun` and both LaunchDaemons in place.
 4. For `macos-pf` / `macos-tunnel` with `--pkg` instead of `--build`, set
-   `pkg_path` in `[macos]` to a built macOS `.pkg`.
+   `pkg_path` in `[macos]` to a built macOS `.pkg`. Release evidence needs
+   `--build`: nothing ties a `.pkg` to the tested commit.
+5. On a physical Mac turn FileVault off, or be there to unlock it: SSH does not
+   answer after the reboot of `macos-pf` until the disk is unlocked.
 
 ## Running & Stage 12 qualification
 

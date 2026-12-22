@@ -60,6 +60,26 @@ python3 -B -m tools.vm.matrix evidence \
 All runs in a set must come from the same clean commit (`source_dirty: false`, identical
 `source_sha`). Different suites in the same pack may come from different commits if needed.
 
+The builder looks through `STATE/runs/` and `STATE/archive/` for a run that started between the
+chosen ones and is not in the pack. A run of the same set and commit, or one that left no readable
+summary, refuses the pack with `runs-not-consecutive`: repeat the row, do not pick around it. A run
+that was deleted from the state directory cannot be seen.
+
+## Where the tested files came from
+
+A pack takes only runs that tested what their own commit builds (`artifacts-not-from-source`):
+
+- **Linux:** `artifacts/provenance.json` names the commit of the controller.
+- **Windows:** `--build` writes `<file>.provenance.json` beside `rosetun.exe`, `rosetun-helper.exe`,
+  `desktop_proxy.exe` and the new setup. The preflight records the source only while the file still
+  has the recorded SHA-256. Files copied into `win_bin` by hand have no record.
+- **macOS:** the run used `--build`. A `--pkg` run stays exploratory. `macos-pf` also needs its
+  reboot, so `--skip-reboot` is refused with `reboot-not-checked`.
+
+`linux-l5` and `windows-upgrade` must start from the published previous release, whose SHA-256 is
+pinned in `src/artifacts.py` (`not-the-previous-release` otherwise). Move the pins after each stable
+release. These records name a build; they do not prove who made it.
+
 ## Pack layout
 
 ```text
@@ -86,11 +106,11 @@ All runs in a set must come from the same clean commit (`source_dirty: false`, i
 - **`manifest.json` (`rosetun.matrix.release-evidence.v1`):**
   - Top-level invariants: `release_gate: false`, `security_invariants: "UNVERIFIED"`,
     `owner_signature: null`.
-  - `sets`: per-set `commit`, run list, table path, and factual counters (`run_count`,
+  - `sets`: per-set `commit`, run list, table path, and factual counters (`run_count`, `consecutive`,
     `all_exit_zero`, `all_windows_as_expected`, `all_findings_empty`, `all_unproven_empty`).
   - `runs`: per-run metadata (`run`, `suite`, `commit`, `source_dirty`, `source_dirty_digest`,
     `images`, `directories`, `exit_code`, `outcome`, `summary_schema`, `summary_sha256`,
-    `completion_verified`, `attached`, `findings`, `unproven`, `pcap`, `started_utc`,
+    `completion_verified`, `attached`, `artifacts_from_source`, `findings`, `unproven`, `pcap`, `started_utc`,
     `finished_utc`, `windows`, `window_counts_all_as_expected`, `scenario_counts`, plus optional
     `case` and `window_verdicts`).
   - `files`: byte size and SHA-256 of every file in the pack except `manifest.json`.
@@ -101,7 +121,8 @@ All runs in a set must come from the same clean commit (`source_dirty: false`, i
 
 `run-not-found`, `duplicate-run`, `run-in-runs-and-archive`, `completion-not-verified`,
 `summaries-differ` (`-lab` and `-test` summaries differ), `summary-invalid`, `source-unknown`,
-`source-dirty`, `commits-differ-in-a-set`, `diagnostic-run`, `attached-run` (`attached: true` or
+`source-dirty`, `artifacts-not-from-source`, `not-the-previous-release`, `reboot-not-checked`,
+`runs-not-consecutive`, `commits-differ-in-a-set`, `diagnostic-run`, `attached-run` (`attached: true` or
 missing `attached: false` on non-lab runs), `pcap-does-not-match-its-record`, `secret-in-evidence`,
 `set-names-collide`, `out-exists`, `out-parent-missing`, `out-inside-state`.
 
@@ -123,7 +144,9 @@ requirement holds:
 - **File integrity:** every file in `manifest.json` matches its recorded size and SHA-256 on disk,
   and no unexpected files or symlinks exist inside the pack.
 - **Run invariants:** every run has `exit_code == 0`, `completion_verified: true`, `attached: false`,
+  `artifacts_from_source: true`,
   `window_counts_all_as_expected: true`, empty `findings`, and empty `unproven`.
+- **Set invariants:** every set has `consecutive: true`.
 - **Owner signature:** `manifest.json.minisig` is a prehashed (`ED`) minisign signature over
   `manifest.json` verified against `crates/rosetun-core/keys/minisign.pub` (or `--public-key`)
   with exact trusted comment `rosetun-evidence <commit>`.

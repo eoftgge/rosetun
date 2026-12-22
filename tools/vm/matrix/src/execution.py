@@ -270,7 +270,7 @@ def preflight(config: dict[str, Any], *, dry_run: bool = False) -> dict[str, Any
                                 'the test image has the dependencies of the package and no rosetun',
                                 'the two packages are hashed and their magic read, never installed, on the controller']
     return dict(schema='rosetun.matrix.execution-plan.v1', dry_run=dry_run, suite=suite,
-                configuration=config, content_hashes=package['hashes'],
+                configuration=config, content_hashes=package['hashes'], package_source=package['source'],
                 controller_checkout=str(controller), controller_source=controller_source,
                 source_check='deferred: Git status/diff requires external Git' if dry_run else 'matched',
                 host_platform=sys.platform, backend_qualified=False,

@@ -478,18 +478,126 @@ def load_execution(path: Path, suite: str, *, case: str | None = None) -> dict[s
     return tomllib.loads(rendered)
 
 
+def _matrix_modules(repo_root: Path) -> tuple[Any, Any]:
+    if str(repo_root) not in sys.path:
+        sys.path.insert(0, str(repo_root))
+    from tools.vm.matrix import artifacts, linux_l2
+    return artifacts, linux_l2
+
+
+def _unchanged_source(repo_root: Path, before: dict[str, Any]) -> None:
+    if _matrix_modules(repo_root)[1].source_identity(repo_root) != before:
+        raise SystemExit('stand.py: the checkout changed during the build')
+
+
+def _copy_linux_sources(profile: Any, repo_root: Path, content_dir: Path) -> None:
+    for rel in profile.sources:
+        dst = content_dir / rel
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        raw = (repo_root / 'tools' / 'vm' / 'linux' / rel).read_bytes()
+        dst.write_bytes(raw.replace(b'\r\n', b'\n').rstrip(b'\n') + b'\n')
+
+
+def _build_linux_packages(stand: dict[str, Any], repo_root: Path) -> None:
+    """Build the package of this commit and stage it with the published one it upgrades."""
+    previous = stand.get('upgrade_old_deb')
+    if not previous:
+        raise SystemExit('stand.py: linux-l5 --build needs upgrade_old_deb in stand.toml')
+    _, linux_l2 = _matrix_modules(repo_root)
+    content_dir = Path(stand[LINUX_CONTENT_KEYS['linux-l5']])
+    artifacts_dir = content_dir / 'artifacts'
+    artifacts_dir.mkdir(parents=True, exist_ok=True)
+    before = linux_l2.source_identity(repo_root)
+    with tempfile.TemporaryDirectory(prefix='rosetun-l5-') as temporary:
+        built = Path(temporary) / 'artifacts'
+        print('stand.py: building the Debian package...', file=sys.stderr, flush=True)
+        subprocess.run(
+            ['bash', str(repo_root / 'tools' / 'vm' / 'linux' / 'build-artifacts.sh'), '--deb', str(previous), str(built)],
+            cwd=repo_root,
+            check=True,
+            stdout=2,
+        )
+        _unchanged_source(repo_root, before)
+        for name in ('rosetun-old.deb', 'rosetun-new.deb', 'provenance.json'):
+            shutil.copyfile(built / name, artifacts_dir / name)
+    _copy_linux_sources(linux_l2.profile_of('l5'), repo_root, content_dir)
+
+
+def build_windows_setup(repo_root: Path, destination: Path) -> None:
+    """Build the installer of this commit and stage it with the record of its source."""
+    artifacts, linux_l2 = _matrix_modules(repo_root)
+    powershell = shutil.which('pwsh.exe')
+    if not powershell:
+        raise SystemExit('stand.py: building the installer requires pwsh.exe')
+    version = tomllib.loads((repo_root / 'Cargo.toml').read_text(encoding='utf-8'))['workspace']['package']['version']
+    before = linux_l2.source_identity(repo_root)
+    print('stand.py: building the Windows installer...', file=sys.stderr, flush=True)
+    subprocess.run([powershell, '-NoProfile', '-File', 'installer/windows/build.ps1'], cwd=repo_root, check=True, stdout=2)
+    _unchanged_source(repo_root, before)
+    built = repo_root / 'target' / 'installer' / f'rosetun-{version}-setup.exe'
+    if not built.is_file():
+        raise SystemExit(f'stand.py: the build did not produce {built.name}')
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(built, destination)
+    artifacts.write_record(destination, before)
+
+
+def evidence_problems(stand: dict[str, Any], repo_root: Path, *, platform: str = 'all', build: bool = False) -> list[str]:
+    """What would make the evidence pack refuse these runs, found before hours of them."""
+    artifacts, linux_l2 = _matrix_modules(repo_root)
+    source = linux_l2.source_identity(repo_root)
+    problems: list[str] = []
+    if source['source_dirty']:
+        problems.append('the checkout has uncommitted changes')
+
+    def is_pinned(key: str, path: Path | None, expected: str) -> None:
+        if path is None or not path.is_file() or artifacts.file_sha256(path) != expected:
+            problems.append(f'{key} is not the published package of {artifacts.PREVIOUS_VERSION}')
+
+    if platform in ('all', 'linux'):
+        for suite, key in LINUX_CONTENT_KEYS.items():
+            content = stand.get(key)
+            if not content:
+                problems.append(f'{key} is missing in stand.toml')
+                continue
+            directory = Path(content) / 'artifacts'
+            try:
+                record = json.loads((directory / 'provenance.json').read_text(encoding='utf-8'))
+            except (OSError, ValueError):
+                record = None
+            if artifacts.source_fields(record) != source:
+                problems.append(f'{suite} artifacts were not built from this commit')
+            if suite == 'linux-l5':
+                is_pinned('rosetun-old.deb', directory / 'rosetun-old.deb', artifacts.PREVIOUS_DEB_SHA256)
+    if platform in ('all', 'windows'):
+        win_bin = Path(stand['win_bin'])
+        built = [win_bin / name for name in ('rosetun.exe', 'rosetun-helper.exe', 'desktop_proxy.exe')]
+        if stand.get('upgrade_new_setup'):
+            built.append(Path(stand['upgrade_new_setup']))
+        else:
+            problems.append('upgrade_new_setup is missing in stand.toml')
+        for path in built:
+            if not path.is_file() or artifacts.recorded_source(path, artifacts.file_sha256(path)) != source:
+                problems.append(f'{path.name} was not built from this commit')
+        old_setup = stand.get('upgrade_old_setup')
+        is_pinned('upgrade_old_setup', Path(old_setup) if old_setup else None, artifacts.PREVIOUS_SETUP_SHA256)
+    if platform in ('all', 'macos') and not build:
+        problems.append('macOS suites count only with --build, which tests the binaries of this commit')
+    return problems
+
+
 def _sync_linux_stage(suite: str, stand: dict[str, Any], repo_root: Path, release_dir: Path) -> None:
     content_key = LINUX_CONTENT_KEYS[suite]
     content_dir = Path(stand[content_key])
     artifacts_dir = content_dir / 'artifacts'
     artifacts_dir.mkdir(parents=True, exist_ok=True)
 
-    if str(repo_root) not in sys.path:
-        sys.path.insert(0, str(repo_root))
-    from tools.vm.matrix.linux_l2 import profile_of, source_identity
+    _, linux_l2 = _matrix_modules(repo_root)
+    profile = linux_l2.profile_of(suite.removeprefix('linux-'))
 
-    stage = suite.removeprefix('linux-')
-    profile = profile_of(stage)
+    if profile.packages:
+        # The packages are built, or taken from the previous release, together with their own record.
+        raise SystemExit(f'stand.py: {suite} packages cannot be staged from cargo output')
 
     for name in ('rosetun', 'rosetun-helper'):
         if name in profile.binaries:
@@ -504,13 +612,7 @@ def _sync_linux_stage(suite: str, stand: dict[str, Any], repo_root: Path, releas
             if candidate.is_file():
                 shutil.copy2(candidate, artifacts_dir / 'sing-box')
 
-    for rel in profile.sources:
-        src = repo_root / 'tools' / 'vm' / 'linux' / rel
-        dst = content_dir / rel
-        if src.is_file():
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            raw = src.read_bytes().replace(b'\r\n', b'\n').rstrip(b'\n') + b'\n'
-            dst.write_bytes(raw)
+    _copy_linux_sources(profile, repo_root, content_dir)
     for name, rel in profile.packaged:
         src = repo_root / rel
         if src.is_file():
@@ -518,7 +620,7 @@ def _sync_linux_stage(suite: str, stand: dict[str, Any], repo_root: Path, releas
             (artifacts_dir / name).write_bytes(raw)
 
     provenance = artifacts_dir / 'provenance.json'
-    identity = source_identity(repo_root)
+    identity = linux_l2.source_identity(repo_root)
     if provenance.is_file():
         data = json.loads(provenance.read_text(encoding='utf-8'))
     else:
@@ -548,6 +650,13 @@ def _sync_linux_stage(suite: str, stand: dict[str, Any], repo_root: Path, releas
 
 def build_and_stage(suite: str, stand: dict[str, Any], repo_root: Path) -> None:
     """Build release binaries and stage them into the stand's artifact directory."""
+    if suite == 'linux-l5':
+        _build_linux_packages(stand, repo_root)
+        stand['linux_source'] = str(repo_root)
+        return
+
+    artifacts, linux_l2 = _matrix_modules(repo_root)
+    before = linux_l2.source_identity(repo_root)
     if suite in LINUX_LAB_SUITES:
         print('stand.py: building Linux release binaries...', file=sys.stderr, flush=True)
         subprocess.run(
@@ -561,6 +670,7 @@ def build_and_stage(suite: str, stand: dict[str, Any], repo_root: Path) -> None:
                 cwd=repo_root,
                 check=True,
             )
+        _unchanged_source(repo_root, before)
         _sync_linux_stage(suite, stand, repo_root, repo_root / 'target' / 'release')
         stand['linux_source'] = str(repo_root)
         return
@@ -590,9 +700,11 @@ def build_and_stage(suite: str, stand: dict[str, Any], repo_root: Path) -> None:
     for name in binaries:
         if name not in produced or not (release_dir / name).is_file():
             raise SystemExit(f'stand.py: Windows build did not produce {name}')
+    _unchanged_source(repo_root, before)
     win_bin.mkdir(parents=True, exist_ok=True)
     for name in binaries:
         shutil.copy2(release_dir / name, win_bin / name)
+        artifacts.write_record(win_bin / name, before)
     if suite == 'windows-proxy':
         desktop_build = subprocess.run(
             [cargo_win, 'build', '--release', '--target-dir', 'target', '--message-format=json-render-diagnostics',
@@ -612,7 +724,11 @@ def build_and_stage(suite: str, stand: dict[str, Any], repo_root: Path) -> None:
         desktop_exe = release_dir / 'examples' / 'desktop_proxy.exe'
         if 'desktop_proxy.exe' not in desktop_produced or not desktop_exe.is_file():
             raise SystemExit('stand.py: Windows build did not produce desktop_proxy.exe')
+        _unchanged_source(repo_root, before)
         shutil.copy2(desktop_exe, win_bin / 'desktop_proxy.exe')
+        artifacts.write_record(win_bin / 'desktop_proxy.exe', before)
+    if suite == 'windows-upgrade':
+        build_windows_setup(repo_root, Path(stand['upgrade_new_setup']))
 
 
 def qualification_steps(*, platform: str = 'all', windows_runs: int = 3) -> list[tuple[str, str | None, int]]:
@@ -726,11 +842,22 @@ def run_qualification(
             initial_linux = 'linux-proxy' if LINUX_CONTENT_KEYS['linux-proxy'] in stand else 'linux-l3'
             build_and_stage(initial_linux, stand, repo_root)
             release_dir = repo_root / 'target' / 'release'
-            for extra_suite in ('linux-l3', 'linux-l4', 'linux-l5', 'linux-proxy'):
+            for extra_suite in ('linux-l3', 'linux-l4', 'linux-proxy'):
                 if extra_suite != initial_linux and LINUX_CONTENT_KEYS[extra_suite] in stand:
                     _sync_linux_stage(extra_suite, stand, repo_root, release_dir)
+            if LINUX_CONTENT_KEYS['linux-l5'] in stand:
+                build_and_stage('linux-l5', stand, repo_root)
         if platform in ('all', 'windows'):
             build_and_stage('windows-proxy', stand, repo_root)
+            if stand.get('upgrade_new_setup'):
+                build_windows_setup(repo_root, Path(stand['upgrade_new_setup']))
+
+    if out_dir is not None and not dry_run:
+        problems = evidence_problems(stand, repo_root, platform=platform, build=build)
+        if problems:
+            for problem in problems:
+                print(f'stand.py qualify: {problem}', file=sys.stderr, flush=True)
+            return 2
 
     collected_runs: list[str] = []
     dry_run_failures: list[str] = []

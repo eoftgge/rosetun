@@ -106,8 +106,8 @@ PROFILES = {
                       ('rosetun-engine.rules', 'packaging/linux/rosetun-engine.rules'),
                       ('rosetun-lockdown.service', 'packaging/linux/rosetun-lockdown.service')),
                      l3_requests.PROXY_NAMES, ENV_L3),
-    # The set is L5_START_REQUIRED of guest/start.sh: the two packages `build-artifacts.sh --deb` makes of one
-    # commit (both attested in provenance.json, `"stage": "l5"`), which bring the programs, the units and the
+    # The set is L5_START_REQUIRED of guest/start.sh: the published previous release and the package
+    # `build-artifacts.sh --deb` makes of the commit (both attested in provenance.json, `"stage": "l5"`), which bring the programs, the units and the
     # engines themselves, and three of the L3 requests.
     'l5': Profile('l5', 'l5',
                   ('guest/launch.sh', 'guest/start.sh', 'guest/lib.sh', 'guest/run-l5.sh', 'scenarios-l5.tsv'),
