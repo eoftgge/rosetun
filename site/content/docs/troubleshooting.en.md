@@ -10,7 +10,7 @@ overview = "Troubleshooting"
 - Start with **System check** (Settings → Service and log). After a failed connection it runs by itself and shows the first finding under the error.
 - **No network at all: Lockdown is on and Rosetun does not open.** This removes Lockdown without the service. On Windows, in a terminal opened as administrator:
   ```
-  & 'C:\Program Files\Rosetun\rosetun.exe' reset-firewall
+  & 'C:\Program Files\Rosetun\rosetun.exe' policy reset
   ```
   Use your own folder if you installed elsewhere. On Linux:
   ```
