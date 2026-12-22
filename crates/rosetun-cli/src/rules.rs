@@ -1,4 +1,5 @@
-use std::io::{self, BufRead, Read, Write};
+use std::io::{self, Read};
+use std::path::Path;
 use std::process::ExitCode;
 
 use rosetun_config::{
@@ -6,243 +7,170 @@ use rosetun_config::{
     rules_exchange::{self, System},
 };
 use rosetun_core::{
-    Answer, ExplainedRoute, Explanation, InputError, Reason, RuleSource, SessionLists, Store,
-    Subject, Unknown, check, read_session_lists, rule_value_text, terminal_text,
+    Answer, ExplainedRoute, Explanation, InputError, Reason, RuleSource, SessionLists, Subject,
+    Unknown, check, read_session_lists, rule_value_text, terminal_text,
 };
-use rosetun_ipc::{ConnectRequest, ExitContext, HelperClient};
+use rosetun_ipc::{ConnectRequest, ExitContext};
 
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) enum Command {
-    Export {
-        selected: Option<Vec<RuleId>>,
-        urls: bool,
-        path: String,
-    },
-    Import {
-        replace: bool,
-        yes: bool,
-        path: String,
-    },
-    /// Where the rules send a site, an IP address or a program.
-    Test { input: String },
-}
-pub(crate) fn parse(args: &[&str]) -> Result<Command, String> {
-    let usage = "rules export [--selected-ids ID,...] [--with-list-urls] [FILE|-], rules import [--replace] [--yes] FILE|- or rules test ADDRESS|PROGRAM";
-    let Some((&kind, args)) = args.split_first() else {
-        return Err(usage.into());
-    };
-    if kind == "test" {
-        return match args {
-            [input] => Ok(Command::Test {
-                input: (*input).to_owned(),
-            }),
-            _ => Err(usage.into()),
-        };
-    }
-    let mut selected = None;
-    let mut urls = false;
-    let mut replace = false;
-    let mut yes = false;
-    let mut path = None;
-    let mut args = args.iter();
-    while let Some(&arg) = args.next() {
-        match (kind, arg) {
-            ("export", "--selected-ids") if selected.is_none() => {
-                let ids = args
-                    .next()
-                    .ok_or(usage)?
-                    .split(',')
-                    .map(RuleId::new)
-                    .collect::<Vec<_>>();
-                if ids
-                    .iter()
-                    .any(|id| id.as_str().is_empty() || id.as_str().starts_with('-'))
-                {
-                    return Err(usage.into());
-                }
-                selected = Some(ids);
-            }
-            ("export", "--with-list-urls") if !urls => urls = true,
-            ("import", "--replace") if !replace => replace = true,
-            ("import", "--yes") if !yes => yes = true,
-            (_, value) if (value == "-" || !value.starts_with('-')) && path.is_none() => {
-                path = Some(value.to_owned());
-            }
-            _ => return Err(usage.into()),
+use crate::args::RuleCommand;
+use crate::service::{confirm, load, local_result, try_connect};
+use crate::{rule_edit, temporary};
+
+pub(crate) fn run(command: RuleCommand) -> ExitCode {
+    let result = match command {
+        RuleCommand::Test { input } => return test(&input),
+        RuleCommand::Temporary(command) => return temporary::run(command),
+        RuleCommand::List { set } => rule_edit::list(set.set.as_deref()),
+        RuleCommand::Add {
+            condition,
+            to,
+            set,
+            priority,
+        } => rule_edit::add(set.set.as_deref(), condition, &to, priority),
+        RuleCommand::Remove { id, set } => rule_edit::remove(set.set.as_deref(), &id),
+        RuleCommand::Enable { id, set } => rule_edit::enable(set.set.as_deref(), &id, true),
+        RuleCommand::Disable { id, set } => rule_edit::enable(set.set.as_deref(), &id, false),
+        RuleCommand::Move { id, position, set } => {
+            rule_edit::move_to(set.set.as_deref(), &id, position)
         }
-    }
-    match kind {
-        "export" => Ok(Command::Export {
-            selected,
-            urls,
-            path: path.unwrap_or_else(|| "-".into()),
-        }),
-        "import" => Ok(Command::Import {
-            replace,
-            yes,
-            path: path.ok_or(usage)?,
-        }),
-        _ => Err(usage.into()),
-    }
-}
-fn confirm(label: &str, console: bool) -> Result<bool, String> {
-    eprint!("{label} [y/N] ");
-    io::stderr().flush().map_err(|_| "could not write prompt")?;
-    let mut answer = String::new();
-    if console {
-        let path = if cfg!(windows) { "CONIN$" } else { "/dev/tty" };
-        let input = std::fs::File::open(path).map_err(
-            |_| "confirmation requires a terminal; review the preview and retry with --yes",
-        )?;
-        io::BufReader::new(input)
-            .read_line(&mut answer)
-            .map_err(|_| "could not read confirmation")?;
-    } else {
-        io::stdin()
-            .lock()
-            .read_line(&mut answer)
-            .map_err(|_| "could not read confirmation")?;
-    }
-    Ok(answer.trim().eq_ignore_ascii_case("y") || answer.trim().eq_ignore_ascii_case("yes"))
-}
-pub(crate) fn run(command: Command) -> ExitCode {
-    match command {
-        Command::Test { input } => test(&input),
-        exchange => crate::local_result(run_exchange(exchange)),
-    }
-}
-
-fn run_exchange(command: Command) -> Result<(), String> {
-    let store = Store::open_default().map_err(|error| error.to_string())?;
-    let config = store.load().map_err(|error| error.to_string())?;
-    let set = config.active_rules().ok_or("select a rule set first")?;
-    match command {
-        Command::Test { .. } => return Err("not an exchange command".into()),
-        Command::Export {
-            selected,
-            urls,
+        RuleCommand::Export {
+            selected_ids,
+            with_list_urls,
             path,
-        } => {
-            if selected.as_ref().is_some_and(|ids| {
-                ids.iter()
-                    .any(|id| !set.rules.iter().any(|rule| &rule.id == id))
-            }) {
-                return Err("selected rule does not exist".into());
-            }
-            let text =
-                rules_exchange::export(&config, set, selected.as_deref(), urls, System::current())
-                    .map_err(|error| error.to_string())?;
-            if path == "-" {
-                println!("{text}");
-            } else {
-                std::fs::write(path, text).map_err(|_| "could not write rules file")?;
-            }
-        }
-        Command::Import { replace, yes, path } => {
-            let console = path == "-";
-            let input: Box<dyn Read> = if path == "-" {
-                Box::new(io::stdin())
-            } else {
-                Box::new(std::fs::File::open(path).map_err(|_| "could not read rules file")?)
-            };
-            let mut text = String::new();
-            input
-                .take((rules_exchange::MAX_DOCUMENT_BYTES + 1) as u64)
-                .read_to_string(&mut text)
-                .map_err(|_| "could not read rules document")?;
-            let document = rules_exchange::parse(&text).map_err(|error| error.to_string())?;
-            let preview =
-                rules_exchange::preview(&document, &config, set, replace, System::current());
-            eprintln!(
-                "Add {} rules · Skip {} duplicates · Disable {} rules · Invalid {}",
-                preview.rules.len(),
-                preview.duplicates,
-                preview.rules.iter().filter(|rule| !rule.enabled).count(),
-                preview.entries.iter().filter(|entry| entry.invalid).count()
-            );
-            for rule in &preview.rules {
-                let label = match &rule.matcher {
-                    RuleMatcher::List { list, category } => preview
-                        .lists
-                        .iter()
-                        .chain(&config.lists)
-                        .find(|entry| &entry.id == list)
-                        .map_or_else(
-                            || "List required".into(),
-                            |entry| {
-                                let source = match &entry.source {
-                                    rosetun_config::ListSource::Url(value) => {
-                                        rosetun_core::redacted_subscription_url(value)
-                                    }
-                                    rosetun_config::ListSource::File { original_name }
-                                        if original_name == "list-required" =>
-                                    {
-                                        "list required".into()
-                                    }
-                                    rosetun_config::ListSource::File { original_name } => {
-                                        original_name.clone()
-                                    }
-                                };
-                                format!(
-                                    "{} ({source}) {}",
-                                    entry.name,
-                                    category.as_deref().unwrap_or_default()
-                                )
-                            },
-                        ),
-                    matcher => rule_value_text(matcher),
-                };
-                let target = rule
-                    .exit
-                    .as_ref()
-                    .and_then(|id| config.exits.iter().find(|exit| &exit.id == id))
-                    .map_or_else(
-                        || target_text(rule.target).into(),
-                        |exit| format!("{}: {}", target_text(rule.target), exit.name),
-                    );
-                eprintln!(
-                    "{} → {}{}",
-                    terminal_text(&label),
-                    terminal_text(&target),
-                    if rule.enabled { "" } else { " (disabled)" }
-                );
-            }
-            for entry in &preview.entries {
-                for warning in &entry.warnings {
-                    eprintln!("Rule {}: {}", entry.index + 1, warning_text(*warning));
-                }
-            }
-            if document.default_target == Some(RuleTarget::Direct) {
-                eprintln!("Warning: the imported default sends traffic directly");
-            }
-            let change_default = if !yes && let Some(target) = document.default_target {
-                confirm(
-                    &format!("Replace default rule: {}?", target_text(target)),
-                    console,
-                )?
-            } else {
-                false
-            };
-            if !yes
-                && !confirm(
-                    if replace {
-                        "Replace rules?"
-                    } else {
-                        "Add rules?"
-                    },
-                    console,
-                )?
-            {
-                return Ok(());
-            }
-            rosetun_core::rules_exchange::apply(&store, &set.id, &preview, replace, change_default)
-                .map_err(|error| error.to_string())?;
-            eprintln!("Added {} rules", preview.rules.len());
-        }
+        } => export(
+            selected_ids.map(|ids| ids.into_iter().map(RuleId::new).collect()),
+            with_list_urls,
+            &path,
+        ),
+        RuleCommand::Import { replace, yes, path } => import(replace, yes, &path),
+    };
+    local_result(result)
+}
+
+fn export(selected: Option<Vec<RuleId>>, urls: bool, path: &Path) -> Result<(), String> {
+    let (_, config) = load()?;
+    let set = config.active_rules().ok_or(rule_edit::NO_SET)?;
+    if selected.as_ref().is_some_and(|ids| {
+        ids.iter()
+            .any(|id| !set.rules.iter().any(|rule| &rule.id == id))
+    }) {
+        return Err("selected rule does not exist".into());
+    }
+    let text = rules_exchange::export(&config, set, selected.as_deref(), urls, System::current())
+        .map_err(|error| error.to_string())?;
+    if path == Path::new("-") {
+        println!("{text}");
+    } else {
+        std::fs::write(path, text).map_err(|_| "could not write rules file")?;
     }
     Ok(())
 }
-/// `rosetun rules test ADDRESS|PROGRAM`: where the rules in use send it. Exit
+
+fn import(replace: bool, yes: bool, path: &Path) -> Result<(), String> {
+    let (store, config) = load()?;
+    let set = config.active_rules().ok_or(rule_edit::NO_SET)?;
+    let console = path == Path::new("-");
+    let input: Box<dyn Read> = if path == Path::new("-") {
+        Box::new(io::stdin())
+    } else {
+        Box::new(std::fs::File::open(path).map_err(|_| "could not read rules file")?)
+    };
+    let mut text = String::new();
+    input
+        .take((rules_exchange::MAX_DOCUMENT_BYTES + 1) as u64)
+        .read_to_string(&mut text)
+        .map_err(|_| "could not read rules document")?;
+    let document = rules_exchange::parse(&text).map_err(|error| error.to_string())?;
+    let preview = rules_exchange::preview(&document, &config, set, replace, System::current());
+    eprintln!(
+        "Add {} rules · Skip {} duplicates · Disable {} rules · Invalid {}",
+        preview.rules.len(),
+        preview.duplicates,
+        preview.rules.iter().filter(|rule| !rule.enabled).count(),
+        preview.entries.iter().filter(|entry| entry.invalid).count()
+    );
+    for rule in &preview.rules {
+        let label = match &rule.matcher {
+            RuleMatcher::List { list, category } => preview
+                .lists
+                .iter()
+                .chain(&config.lists)
+                .find(|entry| &entry.id == list)
+                .map_or_else(
+                    || "List required".into(),
+                    |entry| {
+                        let source = match &entry.source {
+                            rosetun_config::ListSource::Url(value) => {
+                                rosetun_core::redacted_subscription_url(value)
+                            }
+                            rosetun_config::ListSource::File { original_name }
+                                if original_name == "list-required" =>
+                            {
+                                "list required".into()
+                            }
+                            rosetun_config::ListSource::File { original_name } => {
+                                original_name.clone()
+                            }
+                        };
+                        format!(
+                            "{} ({source}) {}",
+                            entry.name,
+                            category.as_deref().unwrap_or_default()
+                        )
+                    },
+                ),
+            matcher => rule_value_text(matcher),
+        };
+        let target = rule
+            .exit
+            .as_ref()
+            .and_then(|id| config.exits.iter().find(|exit| &exit.id == id))
+            .map_or_else(
+                || target_text(rule.target).into(),
+                |exit| format!("{}: {}", target_text(rule.target), exit.name),
+            );
+        eprintln!(
+            "{} → {}{}",
+            terminal_text(&label),
+            terminal_text(&target),
+            if rule.enabled { "" } else { " (disabled)" }
+        );
+    }
+    for entry in &preview.entries {
+        for warning in &entry.warnings {
+            eprintln!("Rule {}: {}", entry.index + 1, warning_text(*warning));
+        }
+    }
+    if document.default_target == Some(RuleTarget::Direct) {
+        eprintln!("Warning: the imported default sends traffic directly");
+    }
+    let change_default = if !yes && let Some(target) = document.default_target {
+        confirm(
+            &format!("Replace default rule: {}?", target_text(target)),
+            console,
+        )?
+    } else {
+        false
+    };
+    if !yes
+        && !confirm(
+            if replace {
+                "Replace rules?"
+            } else {
+                "Add rules?"
+            },
+            console,
+        )?
+    {
+        return Ok(());
+    }
+    rosetun_core::rules_exchange::apply(&store, &set.id, &preview, replace, change_default)
+        .map_err(|error| error.to_string())?;
+    eprintln!("Added {} rules", preview.rules.len());
+    Ok(())
+}
+
+/// `rosetun rule test ADDRESS|PROGRAM`: where the rules in use send it. Exit
 /// code 0 for an answer, also an uncertain one, 2 for input that is no site,
 /// address or program.
 fn test(input: &str) -> ExitCode {
@@ -266,8 +194,7 @@ fn test(input: &str) -> ExitCode {
 }
 
 fn answer(subject: &Subject) -> Result<String, String> {
-    let store = Store::open_default().map_err(|error| error.to_string())?;
-    let config = store.load().map_err(|error| error.to_string())?;
+    let (store, config) = load()?;
     let (temporary, pinned) = session_rules();
     let request = ConnectRequest::for_routing_check(
         &config,
@@ -292,9 +219,7 @@ fn answer(subject: &Subject) -> Result<String, String> {
 /// The running session's temporary rules and exits, or nothing when there is
 /// no session to ask: then the saved rules are all there is.
 fn session_rules() -> (Vec<Rule>, Vec<(ExitId, Selection)>) {
-    let endpoint = rosetun_ipc::default_endpoint();
-    let client_name = concat!("rosetun/", env!("CARGO_PKG_VERSION"));
-    let Ok(mut client) = HelperClient::connect(&endpoint, client_name) else {
+    let Some(mut client) = try_connect() else {
         return (Vec::new(), Vec::new());
     };
     let running = client.status().is_ok_and(|status| {
@@ -315,7 +240,7 @@ fn session_rules() -> (Vec<Rule>, Vec<(ExitId, Selection)>) {
     }
 }
 
-/// The one line `rules test` prints.
+/// The one line `rule test` prints.
 fn describe(config: &AppConfig, subject: &Subject, answer: &Answer) -> String {
     let input = terminal_text(&subject.input_text());
     let outcome = |explanation: &Explanation| match explanation {
@@ -570,17 +495,6 @@ mod tests {
     }
 
     #[test]
-    fn the_test_command_takes_one_address_or_program() {
-        assert!(matches!(
-            parse(&["test", "example.com"]),
-            Ok(Command::Test { input }) if input == "example.com"
-        ));
-        for args in [vec!["test"], vec!["test", "a", "b"]] {
-            assert!(parse(&args).is_err());
-        }
-    }
-
-    #[test]
     fn input_that_is_nothing_known_exits_with_two() {
         for input in ["", "two words.com", "192.0.2.0/24"] {
             assert_eq!(
@@ -588,34 +502,6 @@ mod tests {
                 format!("{:?}", ExitCode::from(2)),
                 "{input:?}"
             );
-        }
-    }
-    #[test]
-    fn parser_checks_exchange_options() {
-        assert!(matches!(
-            parse(&["export"]),
-            Ok(Command::Export { urls: false, .. })
-        ));
-        assert!(matches!(
-            parse(&["export", "--selected-ids", "1,2", "--with-list-urls", "-"]),
-            Ok(Command::Export { urls: true, .. })
-        ));
-        assert!(matches!(
-            parse(&["import", "--replace", "--yes", "-"]),
-            Ok(Command::Import {
-                replace: true,
-                yes: true,
-                ..
-            })
-        ));
-        for args in [
-            vec!["import"],
-            vec!["export", "--yes"],
-            vec!["export", "a", "b"],
-            vec!["import", "--with-list-urls", "a"],
-            vec!["export", "--selected-ids", "--with-list-urls"],
-        ] {
-            assert!(parse(&args).is_err());
         }
     }
 }

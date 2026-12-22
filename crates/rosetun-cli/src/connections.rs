@@ -1,4 +1,4 @@
-//! `rosetun connections`: the running session's connections, for the account
+//! `rosetun connection list`: the running session's connections, for the account
 //! that connected it. The list is a browsing history: it is printed, never logged.
 
 use std::process::ExitCode;
@@ -99,7 +99,7 @@ impl SessionRules {
                 return rules;
             }
         };
-        let Ok(request) = crate::apply_request(&config, None, temporary, pinned) else {
+        let Ok(request) = crate::session::apply_request(&config, None, temporary, pinned) else {
             return rules;
         };
         match rosetun_core::read_session_lists(&store, &request) {
@@ -161,7 +161,7 @@ fn saved_since(store: &rosetun_core::Store, since_unix: Option<u64>) -> bool {
         .is_none_or(|modified| modified.as_secs() >= since)
 }
 
-/// `rosetun connections close <id>`: a full id goes to the service as typed,
+/// `rosetun connection close <id>`: a full id goes to the service as typed,
 /// a shown short id is first matched against the active connections.
 pub(crate) fn close(client: &mut HelperClient, id: &str) -> ExitCode {
     if id.is_empty() {

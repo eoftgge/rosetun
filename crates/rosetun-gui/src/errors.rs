@@ -896,7 +896,7 @@ pub(crate) fn client(language: Language, error: &ClientError) -> String {
 }
 
 /// What to do when the Lockdown command failed: on Windows a terminal opened
-/// as administrator, on Unix `sudo rosetun lockdown`.
+/// as administrator, on Unix `sudo rosetun policy lockdown`.
 fn lockdown_command_failed(language: Language) -> String {
     #[cfg(windows)]
     {

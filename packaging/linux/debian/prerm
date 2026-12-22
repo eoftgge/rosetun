@@ -52,7 +52,7 @@ remove_lockdown() {
 rosetun: could not remove Lockdown (code $code).
 Rosetun was kept, so the network can still be opened. The network may be closed.
 Restart the computer and remove Rosetun again, or run this first:
-    sudo rosetun reset-firewall
+    sudo rosetun policy reset
 EOF
         exit 1
     fi

@@ -551,7 +551,7 @@ fn stop_and_wait(service: &ScHandle) -> io::Result<bool> {
     }
 }
 
-/// Exit codes of `--reset-firewall`; `rosetun reset-firewall` reads them.
+/// Exit codes of `--reset-firewall`; `rosetun policy reset` reads them.
 pub(crate) mod reset_exit {
     pub(crate) const FAILED: u8 = 1;
     pub(crate) const NOT_ADMINISTRATOR: u8 = 3;

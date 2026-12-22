@@ -11,7 +11,7 @@ After=network.target
 After=nftables.service firewalld.service
 # Never give up restarting. A kill switch's table outlives a crash, so a service
 # that stayed down would leave the network closed with nobody to open it but
-# `rosetun reset-firewall`. RestartSec keeps the attempts cheap.
+# `rosetun policy reset`. RestartSec keeps the attempts cheap.
 StartLimitIntervalSec=0
 
 [Service]

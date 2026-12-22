@@ -39,6 +39,16 @@ zbus = { version = "5.19", default-features = false, features = [
     "async-io",
     "blocking-api",
 ] }
+# No colour: the CLI words its own errors, so that none repeats what was typed.
+clap = { version = "4.6", default-features = false, features = [
+    "std",
+    "derive",
+    "help",
+    "usage",
+    "error-context",
+    "suggestions",
+] }
+clap_complete = { version = "4.6", default-features = false }
 thiserror = "2"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }

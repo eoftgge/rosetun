@@ -1,136 +1,81 @@
-use rosetun_config::{ConnectionMode, DelayMode, DnsSettings, Settings, XrayUse};
-use rosetun_core::{DnsPreset, SettingChange, Store, change_setting, terminal_text};
+//! `rosetun settings`: every saved setting the CLI knows, by one key each.
 
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) enum Command {
-    Show,
-    Dns,
-    SetDns(DnsSettings),
-    KillSwitch(bool),
-    Change(SettingChange),
-}
+use rosetun_config::{AppConfig, ConnectionMode, DelayMode, DnsSettings, TlsFragment, XrayUse};
+use rosetun_core::{
+    DnsPreset, LanAccess, SettingChange, change_setting, parse_dns_input, parse_fragment_input,
+    parse_local_proxy_port, terminal_text,
+};
+use serde_json::{Value, json};
 
-pub(crate) fn parse(args: &[&str]) -> Result<Command, String> {
-    let toggle = |value: &str| match value {
-        "on" => Ok(true),
-        "off" => Ok(false),
-        _ => Err("expected on or off".to_owned()),
-    };
-    let change = match args {
-        ["settings", "show"] => return Ok(Command::Show),
-        ["settings", "set", "auto-reconnect", value] => SettingChange::AutoReconnect(toggle(value)?),
-        ["settings", "set", "subscriptions-via-vpn", value] => SettingChange::SubscriptionsViaVpn(toggle(value)?),
-        ["settings", "set", "delay-mode", value] => SettingChange::DelayMode(
-            value.parse::<DelayMode>().map_err(|_| "delay-mode takes full or repeated")?
-        ),
-        ["settings", ..] => return Err("use settings show or settings set <auto-reconnect|subscriptions-via-vpn|delay-mode> <value>".to_owned()),
-        ["kill-switch", value] => return Ok(Command::KillSwitch(toggle(value)?)),
-        ["kill-switch", ..] => return Err("kill-switch requires on or off".to_owned()),
-        ["mode", "tun"] => SettingChange::ConnectionMode(ConnectionMode::Tun),
-        ["mode", "proxy"] => SettingChange::ConnectionMode(ConnectionMode::SystemProxy),
-        ["mode", ..] => return Err("mode requires tun or proxy".to_owned()),
-        ["proxy", "port", value] => {
-            let port = rosetun_core::parse_local_proxy_port(value)
-                .ok_or("proxy port requires a number from 1024 to 65535")?;
-            SettingChange::LocalProxyPort(port)
-        }
-        ["proxy", "share", value] => SettingChange::ShareOnLan(toggle(value)?),
-        ["proxy", ..] => return Err("use proxy port <port> or proxy share <on|off>".to_owned()),
-        ["dns", "show"] => return Ok(Command::Dns),
-        ["dns", "set", name] => {
-            let preset = match *name {
-                "cloudflare" => DnsPreset::Cloudflare,
-                "google" => DnsPreset::Google,
-                "quad9" => DnsPreset::Quad9,
-                _ => return Err("unknown DNS preset".to_owned()),
-            };
-            return Ok(Command::SetDns(preset.settings()));
-        }
-        ["dns", "set", ip, name, extra @ ..] if extra.len() <= 2 => {
-            let port = extra.first().copied().unwrap_or_default();
-            let path = extra.get(1).copied().unwrap_or_default();
-            return rosetun_core::parse_dns_input(ip, name, port, path)
-                .map(Command::SetDns).map_err(|error| error.to_string());
-        }
-        _ => return Err("use dns show or dns set <preset|ip tls-name [port [path]]>".to_owned()),
-    };
-    Ok(Command::Change(change))
-}
+use crate::args::{Key, SettingsCommand};
+use crate::policy;
+use crate::service::{load, open_store, require_confirmation, try_connect};
 
-pub(crate) fn run(command: Command) -> Result<(), String> {
-    let store = Store::open_default().map_err(|error| error.to_string())?;
+pub(crate) const VALUES_HELP: &str = "\
+Values:
+  mode                         tun, proxy
+  lan                          off, on, private
+  dns                          cloudflare, google, quad9 or <ip> <tls-name> [port [path]]
+  xray                         auto, off, always
+  tls-fragment                 on, off or <packets> <length> <interval>, such as tlshello 50-100 10-20
+  proxy.port                   1024-65535
+  delay-mode                   full, repeated
+  delay-url                    an https:// address or default
+  the others                   on, off";
+
+pub(crate) fn run(command: SettingsCommand) -> Result<(), String> {
     match command {
-        Command::Show | Command::Dns => {
-            let config = store.load().map_err(|error| error.to_string())?;
-            let settings = &config.settings;
-            if command == Command::Show {
-                println!("saved settings");
-                println!("mode: {}", mode(settings.connection_mode));
-                println!("kill-switch: {}", on_off(settings.kill_switch));
-                println!(
-                    "lan: {}",
-                    lan(settings.allow_lan, settings.private_networks)
-                );
-                println!("proxy port: {}", settings.local_proxy.port);
-                println!("proxy share: {}", on_off(settings.local_proxy.share_on_lan));
-                println!("auto-reconnect: {}", on_off(settings.auto_reconnect));
-                println!(
-                    "subscriptions-via-vpn: {}",
-                    on_off(config.interface.subscriptions_via_vpn)
-                );
-                println!(
-                    "delay-mode: {}",
-                    match config.interface.delay_mode {
-                        DelayMode::Full => "full",
-                        DelayMode::Repeated => "repeated",
-                    }
-                );
-                println!(
-                    "xray: {}",
-                    match settings.xray {
-                        XrayUse::Auto => "auto",
-                        XrayUse::Off => "off",
-                        XrayUse::Always => "always",
-                    }
-                );
-            }
-            println!("{}", dns_summary(settings));
-            return Ok(());
+        SettingsCommand::Show { key, json } => show(key, json),
+        SettingsCommand::Set { key, value, yes } => {
+            let value: Vec<_> = value.iter().map(String::as_str).collect();
+            set(key, &value, yes)
         }
-        Command::SetDns(dns) => {
-            rosetun_core::set_dns(&store, dns).map_err(|error| error.to_string())?;
-        }
-        Command::KillSwitch(enabled) => {
-            rosetun_core::set_kill_switch(&store, enabled).map_err(|error| error.to_string())?;
-        }
-        Command::Change(change) => {
-            if matches!(
-                change,
-                SettingChange::ConnectionMode(ConnectionMode::SystemProxy)
-            ) {
-                eprintln!(
-                    "Only applications using the proxy are tunneled. With the kill switch or Lockdown, other applications may lose network access."
-                );
-            }
-            change_setting(&store, change).map_err(|error| error.to_string())?;
-        }
+        SettingsCommand::Reset { yes } => reset(yes),
+        SettingsCommand::Path => print_config(),
     }
-    println!("saved");
+}
+
+fn keys(key: Option<Key>) -> Vec<Key> {
+    key.map_or_else(
+        || <Key as clap::ValueEnum>::value_variants().to_vec(),
+        |key| vec![key],
+    )
+}
+
+fn show(key: Option<Key>, json: bool) -> Result<(), String> {
+    let (_, config) = load()?;
+    if json {
+        let values: serde_json::Map<_, _> = keys(key)
+            .into_iter()
+            .map(|key| (key.name(), value(&config, key)))
+            .collect();
+        println!("{}", Value::Object(values));
+        return Ok(());
+    }
+    for key in keys(key) {
+        println!("{}: {}", key.name(), text(&value(&config, key)));
+    }
     Ok(())
 }
 
-pub(crate) fn mode(mode: ConnectionMode) -> &'static str {
-    match mode {
-        ConnectionMode::Tun => "tun",
-        ConnectionMode::SystemProxy => "proxy",
-    }
-}
-
-pub(crate) fn lan(enabled: bool, private: bool) -> &'static str {
-    match (enabled, private) {
-        (false, _) => "off",
-        (true, true) => "private",
-        (true, false) => "on",
+fn text(value: &Value) -> String {
+    match value {
+        Value::Bool(enabled) => on_off(*enabled).to_owned(),
+        Value::String(value) => terminal_text(value),
+        Value::Null => "default".to_owned(),
+        // DNS: a custom DoH path can identify the account.
+        Value::Object(dns) => format!(
+            "{} ({}), port {}, {} path",
+            terminal_text(dns["name"].as_str().unwrap_or_default()),
+            dns["server"].as_str().unwrap_or_default(),
+            dns["port"],
+            if dns["custom_path"] == Value::Bool(true) {
+                "custom"
+            } else {
+                "default"
+            }
+        ),
+        other => other.to_string(),
     }
 }
 
@@ -138,63 +83,354 @@ fn on_off(enabled: bool) -> &'static str {
     if enabled { "on" } else { "off" }
 }
 
-fn dns_summary(settings: &Settings) -> String {
-    let dns = &settings.dns;
-    // A custom DoH path can identify the account.
-    format!(
-        "dns: {} ({}), port {}, {} path",
-        terminal_text(&dns.server_name),
-        dns.server,
-        dns.port.unwrap_or(443),
-        if dns.path.is_some() {
-            "custom"
-        } else {
-            "default"
+fn value(config: &AppConfig, key: Key) -> Value {
+    let settings = &config.settings;
+    let interface = &config.interface;
+    match key {
+        Key::Mode => json!(match settings.connection_mode {
+            ConnectionMode::Tun => "tun",
+            ConnectionMode::SystemProxy => "proxy",
+        }),
+        Key::KillSwitch => json!(settings.kill_switch),
+        Key::Lan => {
+            json!(LanAccess::new(settings.allow_lan, settings.private_networks).as_str())
         }
-    )
+        Key::Dns => json!({
+            "name": settings.dns.server_name,
+            "server": settings.dns.server.to_string(),
+            "port": settings.dns.port.unwrap_or(443),
+            "custom_path": settings.dns.path.is_some(),
+        }),
+        Key::Xray => json!(match settings.xray {
+            XrayUse::Auto => "auto",
+            XrayUse::Off => "off",
+            XrayUse::Always => "always",
+        }),
+        Key::TlsFragment => {
+            let fragment = &settings.tls_fragment;
+            json!(format!(
+                "{} ({} {} {})",
+                on_off(fragment.enabled),
+                fragment.packets,
+                fragment.length,
+                fragment.interval
+            ))
+        }
+        Key::ProxyPort => json!(settings.local_proxy.port),
+        Key::ProxyShare => json!(settings.local_proxy.share_on_lan),
+        Key::AutoReconnect => json!(settings.auto_reconnect),
+        Key::SubscriptionsViaVpn => json!(interface.subscriptions_via_vpn),
+        Key::AutoUpdateSubscriptions => json!(interface.auto_update_subscriptions),
+        Key::AutoUpdateLists => json!(interface.auto_update_lists),
+        Key::DelayMode => json!(interface.delay_mode.as_str()),
+        Key::DelayUrl => json!(interface.delay_url),
+    }
 }
 
+/// What a value asks for, checked before the configuration is touched.
+#[derive(Debug, PartialEq, Eq)]
+enum Change {
+    Setting(SettingChange),
+    Lan(LanAccess),
+    KillSwitch(bool),
+    Dns(DnsSettings),
+}
+
+fn parse(key: Key, value: &[&str], fragment: TlsFragment) -> Result<Change, String> {
+    let expected = |values: &str| format!("{} takes {values}", key.name());
+    let toggle = || match value {
+        ["on"] => Ok(true),
+        ["off"] => Ok(false),
+        _ => Err(expected("on or off")),
+    };
+    Ok(Change::Setting(match key {
+        Key::Mode => SettingChange::ConnectionMode(match value {
+            ["tun"] => ConnectionMode::Tun,
+            ["proxy"] => ConnectionMode::SystemProxy,
+            _ => return Err(expected("tun or proxy")),
+        }),
+        Key::KillSwitch => return toggle().map(Change::KillSwitch),
+        Key::Lan => {
+            return LanAccess::ALL
+                .into_iter()
+                .find(|access| *value == [access.as_str()])
+                .map(Change::Lan)
+                .ok_or_else(|| expected("off, on or private"));
+        }
+        Key::Dns => {
+            return match value {
+                ["cloudflare"] => Ok(DnsPreset::Cloudflare.settings()),
+                ["google"] => Ok(DnsPreset::Google.settings()),
+                ["quad9"] => Ok(DnsPreset::Quad9.settings()),
+                [server, name, extra @ ..] if extra.len() <= 2 => parse_dns_input(
+                    server,
+                    name,
+                    extra.first().copied().unwrap_or_default(),
+                    extra.get(1).copied().unwrap_or_default(),
+                )
+                .map_err(|error| error.to_string()),
+                _ => Err(expected(
+                    "cloudflare, google, quad9 or <ip> <tls-name> [port [path]]",
+                )),
+            }
+            .map(Change::Dns);
+        }
+        Key::Xray => SettingChange::Xray(match value {
+            ["auto"] => XrayUse::Auto,
+            ["off"] => XrayUse::Off,
+            ["always"] => XrayUse::Always,
+            _ => return Err(expected("auto, off or always")),
+        }),
+        Key::TlsFragment => SettingChange::TlsFragment(match value {
+            ["on"] => TlsFragment {
+                enabled: true,
+                ..fragment
+            },
+            ["off"] => TlsFragment {
+                enabled: false,
+                ..fragment
+            },
+            [packets, length, interval] => {
+                parse_fragment_input(fragment.enabled, packets, length, interval)
+                    .map_err(|error| error.to_string())?
+            }
+            _ => return Err(expected("on, off or <packets> <length> <interval>")),
+        }),
+        Key::ProxyPort => SettingChange::LocalProxyPort(match value {
+            [port] => {
+                parse_local_proxy_port(port).ok_or_else(|| expected("a port from 1024 to 65535"))?
+            }
+            _ => return Err(expected("a port from 1024 to 65535")),
+        }),
+        Key::ProxyShare => SettingChange::ShareOnLan(toggle()?),
+        Key::AutoReconnect => SettingChange::AutoReconnect(toggle()?),
+        Key::SubscriptionsViaVpn => SettingChange::SubscriptionsViaVpn(toggle()?),
+        Key::AutoUpdateSubscriptions => SettingChange::AutoUpdateSubscriptions(toggle()?),
+        Key::AutoUpdateLists => SettingChange::AutoUpdateLists(toggle()?),
+        Key::DelayMode => SettingChange::DelayMode(match value {
+            [mode] => mode
+                .parse::<DelayMode>()
+                .map_err(|_| expected("full or repeated"))?,
+            _ => return Err(expected("full or repeated")),
+        }),
+        Key::DelayUrl => SettingChange::DelayUrl(match value {
+            ["default"] => None,
+            [url] => rosetun_config::validate_delay_url(url)?,
+            _ => return Err(expected("an https:// address or default")),
+        }),
+    }))
+}
+
+fn set(key: Key, value: &[&str], yes: bool) -> Result<(), String> {
+    let (store, config) = load()?;
+    let change = match parse(key, value, config.settings.tls_fragment)? {
+        Change::KillSwitch(enabled) => return policy::set_kill_switch(enabled, None, yes),
+        Change::Lan(access) => return policy::change_lan(access),
+        Change::Dns(dns) => {
+            rosetun_core::set_dns(&store, dns).map_err(|error| error.to_string())?;
+            println!("saved");
+            return Ok(());
+        }
+        Change::Setting(change) => change,
+    };
+    match &change {
+        SettingChange::ConnectionMode(mode) => {
+            let temporary = try_connect()
+                .and_then(|mut client| client.temporary_rules().ok())
+                .unwrap_or_default();
+            rosetun_core::check_connection_mode(&config, &temporary, *mode)
+                .map_err(|error| error.to_string())?;
+            if *mode == ConnectionMode::SystemProxy {
+                eprintln!(
+                    "Only applications using the proxy are tunneled. With the kill switch or Lockdown, other applications may lose network access."
+                );
+            }
+        }
+        SettingChange::TlsFragment(_) => {
+            rosetun_core::check_tls_fragment(&config.settings)
+                .map_err(|error| error.to_string())?;
+        }
+        _ => {}
+    }
+    change_setting(&store, change).map_err(|error| error.to_string())?;
+    println!("saved");
+    Ok(())
+}
+
+fn reset(yes: bool) -> Result<(), String> {
+    let status = try_connect()
+        .map(|mut client| client.status())
+        .transpose()
+        .map_err(|error| error.to_string())?;
+    rosetun_core::check_settings_reset(status.as_ref().map(|status| &status.state))
+        .map_err(|error| error.to_string())?;
+    require_confirmation("Put all settings back to defaults?", yes)?;
+    rosetun_core::reset_settings(&open_store()?).map_err(|error| error.to_string())?;
+    println!("settings reset");
+    Ok(())
+}
+
+fn print_config() -> Result<(), String> {
+    let current_store = open_store()?;
+    let path = current_store.path();
+    println!("configuration path: {}", path.display());
+
+    match std::fs::metadata(path) {
+        Ok(_) => println!("file exists: yes"),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            println!("file exists: no");
+        }
+        Err(error) => {
+            println!("file exists: unknown");
+            return Err(format!("could not inspect {}: {error}", path.display()));
+        }
+    }
+
+    let config = match current_store.load() {
+        Ok(config) => config,
+        Err(error) => {
+            println!("validation: failed");
+            println!("active node: unavailable");
+            println!("active rule set: unavailable");
+
+            return Err(error.to_string());
+        }
+    };
+
+    println!("validation: passed");
+    println!(
+        "local network: {}",
+        if config.settings.allow_lan {
+            "on"
+        } else {
+            "off"
+        }
+    );
+
+    match config.active_node() {
+        Some((subscription, node)) => {
+            println!(
+                "active subscription: {}",
+                terminal_text(subscription.id.as_str())
+            );
+            println!("active node id: {}", terminal_text(node.id.as_str()));
+            println!("active node name: {}", terminal_text(&node.name));
+        }
+        None => println!("active node: none"),
+    }
+
+    match config.active_rules() {
+        Some(rule_set) => {
+            println!(
+                "active rule set id: {}",
+                terminal_text(rule_set.id.as_str())
+            );
+            println!("active rule set name: {}", terminal_text(&rule_set.name));
+        }
+        None => println!("active rule set: none (connect uses Default, proxy)"),
+    }
+
+    Ok(())
+}
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn validates_before_saving() {
-        assert_eq!(
-            parse(&["mode", "proxy"]),
-            Ok(Command::Change(SettingChange::ConnectionMode(
-                ConnectionMode::SystemProxy
-            )))
-        );
-        assert_eq!(
-            parse(&["settings", "set", "auto-reconnect", "off"]),
-            Ok(Command::Change(SettingChange::AutoReconnect(false)))
-        );
-        assert_eq!(parse(&["kill-switch", "on"]), Ok(Command::KillSwitch(true)));
-        for value in ["0", "1023", "65536", "abc"] {
-            assert!(parse(&["proxy", "port", value]).is_err());
-        }
-        assert_eq!(
-            parse(&["proxy", "port", "10808"]),
-            Ok(Command::Change(SettingChange::LocalProxyPort(10808)))
-        );
-        assert!(parse(&["settings", "set", "unknown", "on"]).is_err());
-        assert!(parse(&["proxy", "share", "yes"]).is_err());
-        assert!(parse(&["dns", "set", "invalid", "example.com"]).is_err());
+    fn parsed(key: Key, value: &[&str]) -> Result<Change, String> {
+        parse(key, value, TlsFragment::default())
+    }
+
+    /// A new setting must be given a key here, or be named as the app's own.
+    fn key_of(change: &SettingChange) -> Option<Key> {
+        Some(match change {
+            SettingChange::Xray(_) => Key::Xray,
+            SettingChange::TlsFragment(_) => Key::TlsFragment,
+            SettingChange::AutoReconnect(_) => Key::AutoReconnect,
+            SettingChange::AllowLan(_) | SettingChange::PrivateNetworks(_) => Key::Lan,
+            SettingChange::ConnectionMode(_) => Key::Mode,
+            SettingChange::LocalProxyPort(_) => Key::ProxyPort,
+            SettingChange::ShareOnLan(_) => Key::ProxyShare,
+            SettingChange::AutoUpdateSubscriptions(_) => Key::AutoUpdateSubscriptions,
+            SettingChange::AutoUpdateLists(_) => Key::AutoUpdateLists,
+            SettingChange::SubscriptionsViaVpn(_) => Key::SubscriptionsViaVpn,
+            SettingChange::DelayMode(_) => Key::DelayMode,
+            SettingChange::DelayUrl(_) => Key::DelayUrl,
+            // The window, the tray, notifications and the app's own updates.
+            SettingChange::CloseToTray(_)
+            | SettingChange::ReduceMotion(_)
+            | SettingChange::ShowCountryFlags(_)
+            | SettingChange::ConnectOnStart(_)
+            | SettingChange::Notifications(_)
+            | SettingChange::ListAutoUpdateHours(_)
+            | SettingChange::CheckUpdates(_)
+            | SettingChange::QuitAction(_) => return None,
+        })
     }
 
     #[test]
-    fn custom_dns_path_stays_private() {
-        let Command::SetDns(dns) =
-            parse(&["dns", "set", "192.0.2.1", "example.com", "443", "/secret"]).unwrap()
-        else {
-            panic!()
+    fn every_key_changes_the_setting_it_names() {
+        for (key, value) in [
+            (Key::Mode, &["proxy"][..]),
+            (Key::Xray, &["always"]),
+            (Key::TlsFragment, &["tlshello", "50-100", "10-20"]),
+            (Key::ProxyPort, &["10808"]),
+            (Key::ProxyShare, &["on"]),
+            (Key::AutoReconnect, &["off"]),
+            (Key::SubscriptionsViaVpn, &["on"]),
+            (Key::AutoUpdateSubscriptions, &["on"]),
+            (Key::AutoUpdateLists, &["on"]),
+            (Key::DelayMode, &["full"]),
+            (Key::DelayUrl, &["https://example.com/"]),
+        ] {
+            let Ok(Change::Setting(change)) = parsed(key, value) else {
+                panic!("{key:?} refused {value:?}");
+            };
+            assert_eq!(key_of(&change), Some(key));
+        }
+        assert_eq!(
+            parsed(Key::Lan, &["private"]),
+            Ok(Change::Lan(LanAccess::Private))
+        );
+        assert_eq!(
+            parsed(Key::KillSwitch, &["on"]),
+            Ok(Change::KillSwitch(true))
+        );
+    }
+
+    #[test]
+    fn values_are_checked_before_saving() {
+        for (key, value) in [
+            (Key::Mode, &["vpn"][..]),
+            (Key::Lan, &["yes"]),
+            (Key::ProxyPort, &["0"]),
+            (Key::ProxyPort, &["1023"]),
+            (Key::ProxyPort, &["65536"]),
+            (Key::ProxyShare, &["yes"]),
+            (Key::Xray, &["unknown"]),
+            (Key::AutoReconnect, &["on", "on"]),
+            (Key::Dns, &["invalid", "example.com"]),
+            (Key::Dns, &["unknown"]),
+            (Key::DelayMode, &["instant"]),
+            (Key::DelayUrl, &["http://example.com/"]),
+            (Key::TlsFragment, &["0", "50-100", "10-20"]),
+        ] {
+            assert!(parsed(key, value).is_err(), "{key:?} accepted {value:?}");
+        }
+    }
+
+    #[test]
+    fn a_custom_dns_path_stays_private() {
+        let value_of = ["192.0.2.1", "example.com", "443", "/secret"];
+        let Ok(Change::Dns(dns)) = parsed(Key::Dns, &value_of) else {
+            panic!("the resolver was refused");
         };
-        let summary = dns_summary(&Settings {
-            dns,
-            ..Settings::default()
-        });
-        assert!(summary.contains("example.com"));
-        assert!(!summary.contains("secret"));
+        let mut config = AppConfig::default();
+        config.settings.dns = dns;
+        let value = value(&config, Key::Dns);
+        assert_eq!(
+            text(&value),
+            "example.com (192.0.2.1), port 443, custom path"
+        );
+        assert!(!value.to_string().contains("secret"));
     }
 }

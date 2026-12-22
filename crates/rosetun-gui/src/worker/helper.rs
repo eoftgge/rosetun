@@ -237,7 +237,7 @@ impl WorkerDispatcher {
     pub(crate) fn set_virtual_networks(&self, enabled: bool) {
         self.spawn_task("rosetun-virtual-networks", move |publisher| {
             let value = if enabled { "on" } else { "off" };
-            let result = run_elevated_lockdown(&format!("lockdown virtual-networks {value}"));
+            let result = run_elevated_lockdown(&format!("policy virtual-networks {value}"));
             emit(
                 &publisher.tx,
                 &publisher.repaint,
@@ -258,7 +258,7 @@ impl WorkerDispatcher {
                     .collect::<Vec<_>>()
                     .join(",")
             };
-            let result = run_elevated_lockdown(&format!("lockdown server-ports {value}"));
+            let result = run_elevated_lockdown(&format!("policy server-ports {value}"));
             emit(
                 &publisher.tx,
                 &publisher.repaint,
@@ -337,7 +337,7 @@ impl WorkerDispatcher {
     }
 }
 
-/// `rosetun.exe lockdown …` from the GUI's folder, elevated through UAC.
+/// `rosetun.exe policy …` from the GUI's folder, elevated through UAC.
 #[cfg(windows)]
 fn run_lockdown_command(
     enabled: bool,
@@ -474,14 +474,10 @@ fn run_lockdown_command(
 #[cfg(any(windows, target_os = "linux", target_os = "macos", test))]
 fn lockdown_arguments(enabled: bool, allow_lan: bool, private_networks: bool) -> String {
     if enabled {
-        let lan = match (allow_lan, private_networks) {
-            (false, _) => "off",
-            (true, false) => "on",
-            (true, true) => "private",
-        };
-        format!("lockdown on --lan {lan} --no-save")
+        let lan = rosetun_core::LanAccess::new(allow_lan, private_networks).as_str();
+        format!("policy lockdown on --lan {lan} --no-save")
     } else {
-        "lockdown off".to_owned()
+        "policy lockdown off".to_owned()
     }
 }
 
@@ -543,17 +539,20 @@ mod lockdown_command_tests {
     fn the_elevated_command_carries_the_lan_value_only_when_turning_on() {
         assert_eq!(
             lockdown_arguments(true, true, false),
-            "lockdown on --lan on --no-save"
+            "policy lockdown on --lan on --no-save"
         );
         assert_eq!(
             lockdown_arguments(true, true, true),
-            "lockdown on --lan private --no-save"
+            "policy lockdown on --lan private --no-save"
         );
         assert_eq!(
             lockdown_arguments(true, false, true),
-            "lockdown on --lan off --no-save"
+            "policy lockdown on --lan off --no-save"
         );
-        assert_eq!(lockdown_arguments(false, true, false), "lockdown off");
+        assert_eq!(
+            lockdown_arguments(false, true, false),
+            "policy lockdown off"
+        );
     }
 
     #[test]

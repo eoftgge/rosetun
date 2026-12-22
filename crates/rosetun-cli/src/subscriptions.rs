@@ -1,12 +1,14 @@
+use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use rosetun_config::{Subscription, SubscriptionId};
+use rosetun_config::{NodeId, Selection, Subscription, SubscriptionId};
 use rosetun_core::{
-    Timeouts, UpdateReport, expiry_text, node_address, node_protocol, node_tls, node_transport,
-    provider_link, provider_text, skipped_lines, terminal_text, traffic_text, updated_text,
+    Timeouts, UpdateReport, expiry_text, provider_link, provider_text, skipped_lines,
+    terminal_text, traffic_text, updated_text,
 };
 
-use crate::subcommands::SubCommand;
+use crate::args::SubCommand;
+use crate::service::{load, open_store};
 
 pub(crate) fn run(command: SubCommand) -> Result<(), String> {
     match command {
@@ -14,18 +16,41 @@ pub(crate) fn run(command: SubCommand) -> Result<(), String> {
             url,
             name,
             user_agent,
-            send_hwid,
-        } => add(&url, name, user_agent, send_hwid),
+            no_hwid,
+        } => add(&url, name, user_agent, !no_hwid),
         SubCommand::Import { path, name } => import(&path, name),
         SubCommand::Update { id } => update_subscriptions(id.as_deref()),
         SubCommand::List => list(),
+        SubCommand::Rename { id, name } => {
+            rosetun_core::rename_subscription(&open_store()?, &SubscriptionId::new(id), &name)
+                .map_err(|error| error.to_string())?;
+            println!("saved");
+            Ok(())
+        }
+        SubCommand::Via {
+            id,
+            subscription,
+            node,
+            none: _,
+        } => {
+            let via = subscription
+                .zip(node)
+                .map(|(subscription, node)| Selection {
+                    subscription: SubscriptionId::new(subscription),
+                    node: NodeId::new(node),
+                });
+            rosetun_core::set_subscription_via(&open_store()?, &SubscriptionId::new(id), via)
+                .map_err(|error| error.to_string())?;
+            println!("saved");
+            Ok(())
+        }
         SubCommand::Remove { id } => remove(&id),
     }
 }
 
-fn import(path: &str, name: Option<String>) -> Result<(), String> {
+fn import(path: &Path, name: Option<String>) -> Result<(), String> {
     const LIMIT: u64 = 4 * 1024 * 1024;
-    let (body, fallback_name) = if path == "-" {
+    let (body, fallback_name) = if path == Path::new("-") {
         use std::io::Read;
         let mut buf = Vec::new();
         std::io::stdin()
@@ -41,7 +66,7 @@ fn import(path: &str, name: Option<String>) -> Result<(), String> {
         }
         let body = std::fs::read(path)
             .map_err(|error| format!("could not read configuration file: {error}"))?;
-        let stem = std::path::Path::new(path)
+        let stem = path
             .file_stem()
             .and_then(|s| s.to_str())
             .filter(|s| !s.is_empty())
@@ -49,7 +74,7 @@ fn import(path: &str, name: Option<String>) -> Result<(), String> {
             .to_owned();
         (body, stem)
     };
-    let store = rosetun_core::Store::open_default().map_err(|error| error.to_string())?;
+    let store = open_store()?;
     let (subscription, report) =
         rosetun_core::import_local_subscription(&store, &body, name, &fallback_name)
             .map_err(|error| error.to_string())?;
@@ -72,7 +97,7 @@ fn add(
     user_agent: Option<String>,
     send_hwid: bool,
 ) -> Result<(), String> {
-    let current_store = rosetun_core::Store::open_default().map_err(|error| error.to_string())?;
+    let current_store = open_store()?;
     let prepared = rosetun_core::prepare_subscription(
         &current_store,
         input,
@@ -101,8 +126,7 @@ fn add(
 }
 
 fn update_subscriptions(id: Option<&str>) -> Result<(), String> {
-    let store = rosetun_core::Store::open_default().map_err(|error| error.to_string())?;
-    let initial = store.load().map_err(|error| error.to_string())?;
+    let (store, initial) = load()?;
     let timeouts = Timeouts::default();
 
     let results = match id {
@@ -173,10 +197,7 @@ fn update_subscriptions(id: Option<&str>) -> Result<(), String> {
 }
 
 fn list() -> Result<(), String> {
-    let config = rosetun_core::Store::open_default()
-        .map_err(|error| error.to_string())?
-        .load()
-        .map_err(|error| error.to_string())?;
+    let (_, config) = load()?;
     let now = now_unix()?;
 
     if config.subscriptions.is_empty() {
@@ -189,53 +210,13 @@ fn list() -> Result<(), String> {
 }
 
 fn remove(id: &str) -> Result<(), String> {
-    let current_store = rosetun_core::Store::open_default().map_err(|error| error.to_string())?;
+    let current_store = open_store()?;
 
     rosetun_core::remove_subscription(&current_store, &SubscriptionId::new(id))
         .map_err(|error| error.to_string())?;
 
     println!("removed subscription: {}", terminal_text(id));
 
-    Ok(())
-}
-
-pub(crate) fn nodes(id: Option<&str>) -> Result<(), String> {
-    let config = rosetun_core::Store::open_default()
-        .map_err(|error| error.to_string())?
-        .load()
-        .map_err(|error| error.to_string())?;
-
-    if let Some(id) = id
-        && !config.subscriptions.iter().any(|sub| sub.id.as_str() == id)
-    {
-        return Err("subscription does not exist".to_owned());
-    }
-
-    println!("  SUBSCRIPTION\tNODE\tNAME\tPROTOCOL\tTRANSPORT\tTLS\tSERVER");
-    for subscription in &config.subscriptions {
-        if id.is_some_and(|id| subscription.id.as_str() != id) {
-            continue;
-        }
-        for node in &subscription.nodes {
-            let active = config.active.as_ref().is_some_and(|selection| {
-                selection.subscription == subscription.id && selection.node == node.id
-            });
-
-            let protocol = node_protocol(node);
-            let transport = node_transport(node);
-            let tls = node_tls(node);
-            let server = node_address(node);
-
-            println!(
-                "{} {}\t{}\t{}\t{protocol}\t{transport}\t{tls}\t{}",
-                if active { "*" } else { " " },
-                terminal_text(subscription.id.as_str()),
-                terminal_text(node.id.as_str()),
-                terminal_text(&node.name),
-                terminal_text(&server),
-            );
-        }
-    }
     Ok(())
 }
 

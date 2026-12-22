@@ -1,14 +1,153 @@
-//! `rosetun exits`: what each exit goes through now. Never prints node addresses.
+//! `rosetun exit`: exits, and what each goes through now. Never prints node addresses.
 
-use rosetun_config::{AppConfig, ConnectionState, Exit, ExitId, ExitTarget, Selection};
+use rosetun_config::{
+    AppConfig, ConnectionState, Exit, ExitId, ExitTarget, NodeId, Selection, SubscriptionId,
+};
 use rosetun_core::terminal_text;
-use rosetun_ipc::{ExitDelay, ExitOutcome, HelperClient, ProbeOutcome, SessionExit};
+use rosetun_ipc::{ExitDelay, ExitOutcome, ProbeOutcome, SessionExit};
 
-pub(crate) fn run() -> Result<(), String> {
-    let config = rosetun_core::Store::open_default()
-        .map_err(|error| error.to_string())?
-        .load()
+use crate::args::{ExitCommand, ExitTargetArgs};
+use crate::service::{load, open_store, require_confirmation, try_connect};
+
+pub(crate) fn run(command: ExitCommand) -> Result<(), String> {
+    match command {
+        ExitCommand::List => list(),
+        ExitCommand::Add { target, name, via } => {
+            let target = target_of(target).ok_or("choose --country or --node")?;
+            save(None, Some(target), name, Via::from_id(via))
+        }
+        ExitCommand::Change {
+            id,
+            target,
+            via,
+            no_via,
+        } => {
+            let via = if no_via { Via::None } else { Via::from_id(via) };
+            save(Some(&ExitId::new(id)), target_of(target), None, via)
+        }
+        ExitCommand::Rename { id, name } => {
+            rosetun_core::rename_exit(&open_store()?, &ExitId::new(id), &name)
+                .map_err(|error| error.to_string())?;
+            println!("saved");
+            Ok(())
+        }
+        ExitCommand::Remove { id, yes } => remove(&ExitId::new(id), yes),
+    }
+}
+
+/// `Keep` leaves what a changed exit has; a new one has none.
+#[derive(Debug, PartialEq, Eq)]
+enum Via {
+    Keep,
+    None,
+    Exit(ExitId),
+}
+
+impl Via {
+    fn from_id(id: Option<String>) -> Self {
+        id.map_or(Self::Keep, |id| Self::Exit(ExitId::new(id)))
+    }
+}
+
+fn target_of(arguments: ExitTargetArgs) -> Option<ExitTarget> {
+    if let Some(country) = arguments.country {
+        return Some(ExitTarget::Country(country));
+    }
+    let [subscription, node] = <[String; 2]>::try_from(arguments.node?).ok()?;
+    Some(ExitTarget::Node {
+        selection: Selection {
+            subscription: SubscriptionId::new(subscription),
+            node: NodeId::new(node),
+        },
+        fallback: arguments.fallback,
+    })
+}
+
+/// Saves a new or changed exit after the checks of the app's dialog.
+fn save(
+    id: Option<&ExitId>,
+    target: Option<ExitTarget>,
+    name: Option<String>,
+    via: Via,
+) -> Result<(), String> {
+    let (store, config) = load()?;
+    let current = id
+        .map(|id| {
+            config
+                .exits
+                .iter()
+                .find(|exit| &exit.id == id)
+                .ok_or("exit does not exist")
+        })
+        .transpose()?;
+    let target = target
+        .or_else(|| current.map(|exit| exit.target.clone()))
+        .ok_or("choose --country or --node")?;
+    let default_name = match &target {
+        ExitTarget::Country(code) => code.as_str().to_owned(),
+        ExitTarget::Node { selection, .. } => config
+            .node_at(selection)
+            .map(|(_, node)| node.name.clone())
+            .ok_or("server does not exist; see rosetun node list")?,
+    };
+    let name = name
+        .or_else(|| current.map(|exit| exit.name.clone()))
+        .unwrap_or(default_name);
+    let via = match via {
+        Via::Keep => current.and_then(|exit| exit.via.clone()),
+        Via::None => None,
+        Via::Exit(via) => Some(via),
+    };
+    if !rosetun_core::exit_path_supported(&config, id, &target, via.as_ref()) {
+        return Err(
+            "an exit through another one needs an HTTP or SOCKS5 server with an IP address, and one step at most"
+                .to_owned(),
+        );
+    }
+    rosetun_core::save_exit(&store, id, &name, target.clone(), via.clone())
         .map_err(|error| error.to_string())?;
+    if id.is_some() {
+        println!("saved");
+        return Ok(());
+    }
+    let saved = store.load().map_err(|error| error.to_string())?;
+    // An exit with the same target is used again, whatever its fallback is.
+    let same = |exit: &&Exit| {
+        exit.via == via
+            && match (&exit.target, &target) {
+                (ExitTarget::Node { selection: a, .. }, ExitTarget::Node { selection: b, .. }) => {
+                    a == b
+                }
+                (a, b) => a == b,
+            }
+    };
+    if let Some(exit) = saved.exits.iter().find(same) {
+        let word = if config.exits.iter().any(|old| old.id == exit.id) {
+            "already there"
+        } else {
+            "added"
+        };
+        println!("exit {word}: {}", terminal_text(exit.id.as_str()));
+    }
+    Ok(())
+}
+
+fn remove(id: &ExitId, yes: bool) -> Result<(), String> {
+    let (store, config) = load()?;
+    let rules = rosetun_core::exit_rule_count(&config, id);
+    if rules > 0 {
+        require_confirmation(
+            &format!("{rules} rules use this exit and will block instead. Remove it?"),
+            yes,
+        )?;
+    }
+    let blocked = rosetun_core::delete_exit(&store, id).map_err(|error| error.to_string())?;
+    println!("exit removed; rules that block now: {blocked}");
+    Ok(())
+}
+
+fn list() -> Result<(), String> {
+    let (_, config) = load()?;
     let session = session_exits();
     println!("  ID\tNAME\tTYPE\tNOW\tRULES");
     for line in lines(&config, session.as_deref()) {
@@ -19,9 +158,7 @@ pub(crate) fn run() -> Result<(), String> {
 
 /// The running session's exit nodes, or `None` when there is no session to ask.
 fn session_exits() -> Option<Vec<SessionExit>> {
-    let endpoint = rosetun_ipc::default_endpoint();
-    let client_name = concat!("rosetun/", env!("CARGO_PKG_VERSION"));
-    let mut client = HelperClient::connect(&endpoint, client_name).ok()?;
+    let mut client = try_connect()?;
     let status = client.status().ok()?;
     if !matches!(
         status.state,
@@ -135,8 +272,8 @@ pub(crate) mod tests {
     use std::collections::BTreeMap;
 
     use rosetun_config::{
-        CountryCode, Node, NodeId, Outbound, Rule, RuleId, RuleMatcher, RuleSet, RuleSetId,
-        RuleTarget, StreamSettings, Subscription, SubscriptionId,
+        CountryCode, Node, Outbound, Rule, RuleId, RuleMatcher, RuleSet, RuleSetId, RuleTarget,
+        StreamSettings, Subscription,
     };
 
     use super::*;

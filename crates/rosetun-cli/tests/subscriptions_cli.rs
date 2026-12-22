@@ -45,6 +45,11 @@ impl TestDirectory {
         Command::new(env!("CARGO_BIN_EXE_rosetun"))
             .args(arguments)
             .env("ROSETUN_CONFIG", self.config_path())
+            // Lockdown on this computer would refuse the kill switch.
+            .env(
+                "ROSETUN_HELPER_ENDPOINT",
+                self.config_path().with_file_name("no-service"),
+            )
             .env("ROSETUN_LOG", "trace")
             .env_remove("HTTP_PROXY")
             .env_remove("HTTPS_PROXY")
@@ -238,7 +243,7 @@ fn saved_network_settings_round_trip_and_invalid_input_preserves_them() {
     for line in [
         "mode: proxy",
         "kill-switch: on",
-        "proxy port: 10809",
+        "proxy.port: 10809",
         "auto-reconnect: off",
         "example.com",
     ] {

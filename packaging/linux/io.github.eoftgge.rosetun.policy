@@ -7,7 +7,7 @@
   /usr/share/polkit-1/actions/io.github.eoftgge.rosetun.policy.
 
   The GUI turns Lockdown on and off with
-  `pkexec /usr/lib/rosetun/rosetun lockdown on|off ...`: polkit asks for an
+  `pkexec /usr/lib/rosetun/rosetun policy lockdown on|off ...`: polkit asks for an
   administrator's password, as UAC does on Windows, and runs the installed
   CLI as root, which the service accepts. The action covers that program
   path alone, and pkexec gives it a clean environment.
