@@ -1084,7 +1084,7 @@ fn run_udp_reactor(
                         }
                     }
                 }
-                if failed || active.polled.rearm(is_v6).is_err() {
+                if failed {
                     // Tells the pump that nothing reads this socket any more.
                     active.slot.closed.store(true, Ordering::Release);
                     dead.push(slot_id);

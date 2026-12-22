@@ -8,10 +8,10 @@
 
 use std::cell::Cell;
 use std::io;
-use std::net::{TcpStream, UdpSocket};
+use std::net::TcpStream;
 use std::sync::Arc;
 
-use polling::{Event, Poller};
+use polling::{Event, PollMode, Poller};
 
 use crate::net::UdpPath;
 
@@ -83,11 +83,11 @@ impl Drop for PolledStream {
     }
 }
 
+/// Reports a socket for as long as it has datagrams, so a reader that stops at
+/// its budget needs no further call to be told again.
 pub(crate) struct PolledUdpPath {
     poller: Arc<Poller>,
     path: Arc<UdpPath>,
-    key_v4: Option<usize>,
-    key_v6: Option<usize>,
 }
 
 impl PolledUdpPath {
@@ -102,67 +102,86 @@ impl PolledUdpPath {
         if v4.is_none() && v6.is_none() {
             return Ok(None);
         }
-        let mut registered_v4 = None;
         if let Some(sock) = v4 {
             // SAFETY: `path` keeps `sock` alive until after `Self::drop`
             // removes every registered socket from `poller`.
             unsafe {
-                poller.add(sock, Event::readable(key_v4))?;
+                poller.add_with_mode(sock, Event::readable(key_v4), PollMode::Level)?;
             }
-            registered_v4 = Some(key_v4);
         }
-        let mut registered_v6 = None;
         if let Some(sock) = v6 {
             // SAFETY: Same ownership guarantee; if adding `v6` fails, clean up
             // `v4` immediately before returning.
-            let added = unsafe { poller.add(sock, Event::readable(key_v6)) };
+            let added =
+                unsafe { poller.add_with_mode(sock, Event::readable(key_v6), PollMode::Level) };
             if let Err(err) = added {
-                if registered_v4.is_some()
-                    && let Some(sock_v4) = v4
-                {
+                if let Some(sock_v4) = v4 {
                     let _ = poller.delete(sock_v4);
                 }
                 return Err(err);
             }
-            registered_v6 = Some(key_v6);
         }
-        Ok(Some(Self {
-            poller,
-            path,
-            key_v4: registered_v4,
-            key_v6: registered_v6,
-        }))
+        Ok(Some(Self { poller, path }))
     }
 
     pub(crate) fn path(&self) -> &Arc<UdpPath> {
         &self.path
-    }
-
-    pub(crate) fn rearm(&self, is_v6: bool) -> io::Result<()> {
-        let (v4, v6) = self.path.recv_sockets();
-        if is_v6 {
-            if let (Some(key), Some(sock)) = (self.key_v6, v6) {
-                self.poller.modify(sock, Event::readable(key))?;
-            }
-        } else if let (Some(key), Some(sock)) = (self.key_v4, v4) {
-            self.poller.modify(sock, Event::readable(key))?;
-        }
-        Ok(())
-    }
-
-    fn delete_one(poller: &Poller, sock: Option<&UdpSocket>, registered: Option<usize>) {
-        if registered.is_some()
-            && let Some(sock) = sock
-        {
-            let _ = poller.delete(sock);
-        }
     }
 }
 
 impl Drop for PolledUdpPath {
     fn drop(&mut self) {
         let (v4, v6) = self.path.recv_sockets();
-        Self::delete_one(&self.poller, v4, self.key_v4);
-        Self::delete_one(&self.poller, v6, self.key_v6);
+        for sock in v4.into_iter().chain(v6) {
+            let _ = self.poller.delete(sock);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
+    use std::time::Duration;
+
+    use polling::Events;
+
+    use super::*;
+    use crate::net::{Dialer, DirectDialer, Target};
+
+    #[test]
+    fn a_udp_path_is_reported_until_it_is_drained() {
+        let sender = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let sender_address = sender.local_addr().unwrap();
+        let path = DirectDialer::default()
+            .udp_for(&Target::socket(sender_address), Duration::from_secs(1))
+            .unwrap();
+        let path = Arc::new(path);
+        let port = path.recv_sockets().0.unwrap().local_addr().unwrap().port();
+        let poller = Arc::new(Poller::new().unwrap());
+        let polled = PolledUdpPath::new(Arc::clone(&poller), path, 2, 3)
+            .unwrap()
+            .unwrap();
+        let mut events = Events::new();
+        let mut ready = |timeout| {
+            events.clear();
+            poller
+                .wait(&mut events, Some(Duration::from_millis(timeout)))
+                .unwrap();
+            events.iter().map(|event| event.key).collect::<Vec<_>>()
+        };
+        let mut buffer = [0; 8];
+        for round in 0..3 {
+            for _ in 0..2 {
+                sender
+                    .send_to(b"data", SocketAddr::from((Ipv4Addr::LOCALHOST, port)))
+                    .unwrap();
+            }
+            for left in (0..2).rev() {
+                assert_eq!(ready(2000), [2], "round {round}, {left} left");
+                polled.path().recv_ready(false, &mut buffer).unwrap();
+            }
+            assert!(ready(20).is_empty(), "round {round}");
+        }
+        drop(polled);
     }
 }
