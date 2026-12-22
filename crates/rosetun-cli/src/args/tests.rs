@@ -112,6 +112,30 @@ fn every_command_of_the_tree_is_parsed() {
     assert!(matches!(parse(&[]), Ok(Command::Status { json: false })));
 }
 
+/// The VM stands and the installer still use these, also against 0.10.
+#[test]
+fn commands_of_the_stands_are_parsed() {
+    for line in [
+        "connect request.json",
+        "apply request.json",
+        "temporary",
+        "connections",
+        "probe",
+        "shutdown",
+        "open-network",
+        "reset-firewall",
+        "lockdown on",
+        "lockdown off",
+        "lockdown on --lan on",
+        "lockdown on --lan off",
+        "lockdown on --lan private",
+        "lockdown virtual-networks on",
+        "lockdown virtual-networks off",
+    ] {
+        assert!(accepts(line), "refused: {line}");
+    }
+}
+
 #[test]
 fn wrong_arguments_are_refused() {
     for line in [

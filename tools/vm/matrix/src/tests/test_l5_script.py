@@ -57,6 +57,13 @@ class WindowTests(unittest.TestCase):
         # `remove.refused` runs between them under Lockdown and touches no marker.
         self.assertNotIn('lab_mark', body(self.text, 'do_refused', '    '))
 
+    def test_the_refused_removal_looks_for_the_way_out_that_the_package_prints(self) -> None:
+        found = re.search(r"grep -Eq '([^']+)' \|\| \{ fail_reason=\"the way out was not printed", self.text)
+        assert found is not None
+        prerm = (VM_ROOT.parents[1] / 'packaging' / 'linux' / 'debian' / 'prerm').read_text(encoding='utf-8')
+        message = prerm.split('<<EOF\n', 1)[1].split('\nEOF\n', 1)[0]
+        self.assertRegex(message, found.group(1))
+
     def test_the_control_stops_the_service_inside_the_kill_switch_window_only_after_its_first_pass(self) -> None:
         upgrade = lines(body(self.text, 'scenario_upgrade'))
         check = upgrade.index('check upgrade.kill-switch-no-leak "the table stayed and nothing left past the tunnel" '

@@ -43,7 +43,7 @@ configure)
     systemd-sysusers rosetun.conf
     start_service
     if [ -n "${2:-}" ] && running_systemd && "$NFT" list table inet rosetun >/dev/null 2>&1; then
-        echo "rosetun: the network stays closed until Rosetun connects: rosetun connect, or the running window. To open it instead: rosetun open-network"
+        echo "rosetun: the network stays closed until Rosetun connects: rosetun connect, or the running window. To open it instead: rosetun policy open"
     fi
     ;;
 abort-upgrade | abort-remove | abort-deconfigure)

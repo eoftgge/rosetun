@@ -578,7 +578,7 @@ scenario_remove() {
         dpkg_run -r rosetun
         umount "$NFT" && rm -f -- "$STATE/nft-mounted"
         [ "$DPKG_RC" -ne 0 ] || { fail_reason="dpkg --remove succeeded although Lockdown could not be removed"; return 1; }
-        printf '%s' "$DPKG_OUT" | grep -q 'rosetun reset-firewall' || { fail_reason="the way out was not printed: $DPKG_OUT"; return 1; }
+        printf '%s' "$DPKG_OUT" | grep -Eq 'rosetun (policy reset|reset-firewall)' || { fail_reason="the way out was not printed: $DPKG_OUT"; return 1; }
         [ -x "$HELPER" ] && [ -x "$CLI" ] || { fail_reason="the programs were removed"; return 1; }
         installed_after_refused_removal || { fail_reason="dpkg reports the state '$(dpkg-query -W -f='${db:Status-Abbrev}' rosetun)'"; return 1; }
         [ -f "$RECORD" ] || { fail_reason="the record is gone"; return 1; }
