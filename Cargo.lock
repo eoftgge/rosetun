@@ -3114,7 +3114,7 @@ dependencies = [
 
 [[package]]
 name = "rosetun-adapters"
-version = "0.10.0"
+version = "1.0.0"
 dependencies = [
  "windows-sys 0.61.2",
  "zbus",
@@ -3122,7 +3122,7 @@ dependencies = [
 
 [[package]]
 name = "rosetun-cli"
-version = "0.10.0"
+version = "1.0.0"
 dependencies = [
  "clap",
  "clap_complete",
@@ -3136,7 +3136,7 @@ dependencies = [
 
 [[package]]
 name = "rosetun-config"
-version = "0.10.0"
+version = "1.0.0"
 dependencies = [
  "regex-automata",
  "rosetun-i18n",
@@ -3149,7 +3149,7 @@ dependencies = [
 
 [[package]]
 name = "rosetun-core"
-version = "0.10.0"
+version = "1.0.0"
 dependencies = [
  "base64",
  "idna",
@@ -3174,7 +3174,7 @@ dependencies = [
 
 [[package]]
 name = "rosetun-dataplane"
-version = "0.10.0"
+version = "1.0.0"
 dependencies = [
  "flate2",
  "getrandom 0.4.3",
@@ -3198,14 +3198,14 @@ dependencies = [
 
 [[package]]
 name = "rosetun-dns"
-version = "0.10.0"
+version = "1.0.0"
 dependencies = [
  "windows-sys 0.61.2",
 ]
 
 [[package]]
 name = "rosetun-engines"
-version = "0.10.0"
+version = "1.0.0"
 dependencies = [
  "getrandom 0.4.3",
  "libc",
@@ -3220,7 +3220,7 @@ dependencies = [
 
 [[package]]
 name = "rosetun-gui"
-version = "0.10.0"
+version = "1.0.0"
 dependencies = [
  "arboard",
  "eframe",
@@ -3254,7 +3254,7 @@ dependencies = [
 
 [[package]]
 name = "rosetun-helper"
-version = "0.10.0"
+version = "1.0.0"
 dependencies = [
  "base64",
  "libc",
@@ -3277,7 +3277,7 @@ dependencies = [
 
 [[package]]
 name = "rosetun-hwid"
-version = "0.10.0"
+version = "1.0.0"
 dependencies = [
  "rosetun-config",
  "sha2",
@@ -3287,7 +3287,7 @@ dependencies = [
 
 [[package]]
 name = "rosetun-i18n"
-version = "0.10.0"
+version = "1.0.0"
 dependencies = [
  "fluent-bundle",
  "tracing",
@@ -3295,7 +3295,7 @@ dependencies = [
 
 [[package]]
 name = "rosetun-ipc"
-version = "0.10.0"
+version = "1.0.0"
 dependencies = [
  "libc",
  "rosetun-config",
@@ -3308,7 +3308,7 @@ dependencies = [
 
 [[package]]
 name = "rosetun-policy"
-version = "0.10.0"
+version = "1.0.0"
 dependencies = [
  "libc",
  "rosetun-config",
@@ -3319,7 +3319,7 @@ dependencies = [
 
 [[package]]
 name = "rosetun-processes"
-version = "0.10.0"
+version = "1.0.0"
 dependencies = [
  "thiserror 2.0.21",
  "windows-sys 0.61.2",
@@ -3327,7 +3327,7 @@ dependencies = [
 
 [[package]]
 name = "rosetun-shell"
-version = "0.10.0"
+version = "1.0.0"
 dependencies = [
  "libc",
  "memmap2",
@@ -3341,7 +3341,7 @@ dependencies = [
 
 [[package]]
 name = "rosetun-subscription"
-version = "0.10.0"
+version = "1.0.0"
 dependencies = [
  "base64",
  "percent-encoding",
