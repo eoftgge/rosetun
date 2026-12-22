@@ -36,7 +36,10 @@ pub struct FullConeNat<E, V> {
     entries: HashMap<MappingKey<E>, Mapping<V>>,
     capacity: usize,
     idle: Duration,
+    recycle_after: Option<Duration>,
     sweep_at: Option<Instant>,
+    recycled: u64,
+    refused: u64,
 }
 
 impl<E, V> fmt::Debug for FullConeNat<E, V> {
@@ -48,14 +51,24 @@ impl<E, V> fmt::Debug for FullConeNat<E, V> {
     }
 }
 
-impl<E: Eq + Hash, V> FullConeNat<E, V> {
+impl<E: Clone + Eq + Hash, V> FullConeNat<E, V> {
     pub fn new(capacity: usize, idle: Duration) -> Self {
         Self {
             entries: HashMap::new(),
             capacity,
             idle,
+            recycle_after: None,
             sweep_at: None,
+            recycled: 0,
+            refused: 0,
         }
+    }
+
+    /// Lets a full table replace its longest silent mapping once that mapping
+    /// has been silent for `silence`.
+    pub(super) fn recycling_after(mut self, silence: Duration) -> Self {
+        self.recycle_after = Some(silence);
+        self
     }
 
     /// Reuses the same bound socket for every destination on the selected egress.
@@ -79,27 +92,67 @@ impl<E: Eq + Hash, V> FullConeNat<E, V> {
         if self.sweep_at.is_some_and(|deadline| now >= deadline) {
             self.receive(now, |_, path| active(path));
         }
-        let at_capacity = self.entries.len() >= self.capacity;
-        match self.entries.entry(key) {
-            std::collections::hash_map::Entry::Occupied(entry) => {
-                let mapping = entry.into_mut();
-                mapping.active_at = now;
-                Ok(&mut mapping.path)
+        if let Some(mapping) = self.entries.get_mut(&key) {
+            mapping.active_at = now;
+        } else {
+            let recycled = if self.entries.len() >= self.capacity {
+                self.recyclable(now, active)?
+            } else {
+                None
+            };
+            let path = open().map_err(MappingError::Open)?;
+            // Only a socket that did open may cost another mapping its place.
+            if let Some(oldest) = recycled {
+                self.entries.remove(&oldest);
+                self.recycled += 1;
             }
-            std::collections::hash_map::Entry::Vacant(entry) if !at_capacity => {
-                let path = open().map_err(MappingError::Open)?;
-                if let Some(deadline) = now.checked_add(self.idle) {
-                    self.sweep_at = Some(self.sweep_at.map_or(deadline, |at| at.min(deadline)));
-                }
-                Ok(&mut entry
-                    .insert(Mapping {
-                        active_at: now,
-                        path,
-                    })
-                    .path)
+            if let Some(deadline) = now.checked_add(self.idle) {
+                self.sweep_at = Some(self.sweep_at.map_or(deadline, |at| at.min(deadline)));
             }
-            std::collections::hash_map::Entry::Vacant(_) => Err(MappingError::Capacity),
+            self.entries.insert(
+                key.clone(),
+                Mapping {
+                    active_at: now,
+                    path,
+                },
+            );
         }
+        match self.entries.get_mut(&key) {
+            Some(mapping) => Ok(&mut mapping.path),
+            None => Err(MappingError::Capacity),
+        }
+    }
+
+    /// Picks the mapping a full table gives up: the longest silent one, if it
+    /// has been silent long enough. `None` means a place became free by itself.
+    fn recyclable<T>(
+        &mut self,
+        now: Instant,
+        mut active: impl FnMut(&mut V) -> bool,
+    ) -> Result<Option<MappingKey<E>>, MappingError<T>> {
+        if let Some(silence) = self.recycle_after {
+            // Activity since the last periodic poll must count.
+            self.receive(now, |_, path| active(path));
+            if self.entries.len() < self.capacity {
+                return Ok(None);
+            }
+            let oldest = self
+                .entries
+                .iter()
+                .min_by_key(|(_, mapping)| mapping.active_at)
+                .filter(|(_, mapping)| now.saturating_duration_since(mapping.active_at) >= silence)
+                .map(|(key, _)| key.clone());
+            if oldest.is_some() {
+                return Ok(oldest);
+            }
+        }
+        self.refused += 1;
+        Err(MappingError::Capacity)
+    }
+
+    /// Mappings given up for new ones, and new ones refused, by a full table.
+    pub(super) fn pressure(&self) -> (u64, u64) {
+        (self.recycled, self.refused)
     }
 
     /// Polls established sockets. Any accepted inbound datagram extends the mapping.
@@ -191,6 +244,35 @@ mod tests {
                 .unwrap(),
             2
         );
+    }
+
+    #[test]
+    fn a_full_table_recycles_only_the_longest_silent_mapping() {
+        let start = Instant::now();
+        let at = |seconds| start + Duration::from_secs(seconds);
+        let mut nat =
+            FullConeNat::new(2, Duration::from_secs(60)).recycling_after(Duration::from_secs(10));
+        let key = |egress| MappingKey {
+            source: "192.0.2.1:12345".parse().unwrap(),
+            egress,
+        };
+        nat.path(key(1), at(0), || Ok::<_, ()>(1)).unwrap();
+        nat.path(key(2), at(5), || Ok::<_, ()>(2)).unwrap();
+        let refused = nat.path(key(3), at(9), || Ok::<_, ()>(3));
+        assert!(matches!(refused, Err(MappingError::Capacity)));
+
+        // A socket that fails to open leaves the table as it was.
+        let failed = nat.path(key(3), at(12), || Err::<i32, _>(()));
+        assert!(matches!(failed, Err(MappingError::Open(()))));
+        assert!(nat.touch(&key(1), at(0)) && nat.touch(&key(2), at(5)));
+
+        // Traffic not polled yet protects the mapping that looks oldest.
+        nat.path_with_activity(key(3), at(16), |path| *path == 1, || Ok::<_, ()>(3))
+            .unwrap();
+        assert!(nat.touch(&key(1), at(16)));
+        assert!(!nat.touch(&key(2), at(16)));
+        assert!(nat.touch(&key(3), at(16)));
+        assert_eq!(nat.pressure(), (1, 1));
     }
 
     #[test]

@@ -22,6 +22,8 @@ use crate::priority::{PriorityQueue, RecvError, is_high_active, record_high_acti
 use crate::sniff::{Offer, QuicHolds, sniff_quic_datagram};
 
 const UDP_IDLE: Duration = Duration::from_secs(60);
+/// How long a socket must be silent before a full table may give it up.
+const UDP_RECYCLE_SILENCE: Duration = Duration::from_secs(10);
 const UDP_REACTOR_TIMEOUT: Duration = Duration::from_millis(250);
 const UDP_SWEEP_INTERVAL: Duration = Duration::from_millis(100);
 pub(super) const UDP_MAPPINGS: usize = 512;
@@ -371,7 +373,7 @@ impl UdpPump {
         Ok(Self {
             policy,
             table,
-            udp: FullConeNat::new(capacity, UDP_IDLE),
+            udp: FullConeNat::new(capacity, UDP_IDLE).recycling_after(UDP_RECYCLE_SILENCE),
             flow_cache: HashMap::new(),
             blocked: HashMap::new(),
             holds: QuicHolds::default(),
@@ -384,6 +386,13 @@ impl UdpPump {
             frame: Vec::new(),
             last_sweep: Instant::now(),
         })
+    }
+}
+
+impl Drop for UdpPump {
+    fn drop(&mut self) {
+        let (recycled, refused) = self.udp.pressure();
+        tracing::debug!(recycled, refused, "native UDP mapping table counters");
     }
 }
 
