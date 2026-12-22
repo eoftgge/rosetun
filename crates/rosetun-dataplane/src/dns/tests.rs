@@ -1195,9 +1195,25 @@ fn concurrent_identical_queries_coalesce_into_single_upstream_request() {
         svc2.exchange(&q).unwrap()
     });
 
-    // Give the follower a moment to register on the shared flight before releasing.
-    thread::sleep(Duration::from_millis(20));
+    // The map and the leader hold the flight; the third owner is the follower. Released
+    // earlier, the follower could be answered from the cache and prove nothing.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let joined = loop {
+        let joined = service
+            .resolver()
+            .flights
+            .lock()
+            .unwrap()
+            .values()
+            .any(|flight| Arc::strong_count(flight) == 3);
+        if joined || Instant::now() >= deadline {
+            break joined;
+        }
+        thread::sleep(Duration::from_millis(1));
+    };
+    // Release the server before asserting, so a failure does not leave it blocked.
     release.wait();
+    assert!(joined, "the second query did not join the first");
 
     let r1 = leader.join().unwrap();
     let r2 = follower.join().unwrap();

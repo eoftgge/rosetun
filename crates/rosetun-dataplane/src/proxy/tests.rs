@@ -448,9 +448,16 @@ fn sniffing_routes_ip_connection_by_first_bytes_and_replays_prefix() {
     assert_eq!(&reply, b"PROXY:SNI!rest");
     drop(stream);
 
-    // Wait briefly for registration drop and check closed record captured the sniffed host.
-    thread::sleep(Duration::from_millis(50));
-    let closed = table.closed();
+    // The relay thread records the connection after it sees the client leave.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let closed = loop {
+        let closed = table.closed();
+        if !closed.is_empty() {
+            break closed;
+        }
+        assert!(Instant::now() < deadline, "the connection was not recorded");
+        thread::sleep(Duration::from_millis(5));
+    };
     assert_eq!(closed.len(), 1);
     assert_eq!(closed[0].connection.host, "sniffed.example.com");
     assert_eq!(closed[0].connection.ip.as_deref(), Some("127.0.0.1"));
