@@ -25,7 +25,7 @@ class StandSecurityTests(unittest.TestCase):
         self.config.write_text(f"state_root = '{self.root / 'state'}'\n", encoding='utf-8')
         self.cfg = mac.load_macos_config({'macos': {
             'osx_kvm_dir': str(self.root), 'known_hosts': str(self.root / 'known_hosts'),
-            'control_ip': '192.0.2.1',
+            'control_ip': '192.0.2.1', 'ssh_user': 'testuser',
         }})
         self.cfg.known_hosts.touch()
 

@@ -17,7 +17,7 @@ check_untyped_defs = true
 ignore_missing_imports = true
 exclude = ['^tools[/\\]vm[/\\]matrix[/\\]src[/\\]tests[/\\]']
 files = [
-    "tools/vm/prepare_stand.py",
+    "tools/vm/stand_layout.py",
     "tools/vm/stand.py",
     "tools/vm/matrix/src",
     "tools/release/assemble.py",

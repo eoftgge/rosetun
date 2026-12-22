@@ -9,56 +9,57 @@ for reference only.
 
 ## Quick start
 
-On the Linux KVM host, copy [stand.example.toml](configs/stand.example.toml) to `~/stand.toml`
-and fill in the absolute paths and image and lab hashes for your stand. Prepare the guest images and
-suite artifacts using the Linux and Windows guides below. With `uv` installed, run from the repository root.
+On the Linux KVM host, put the inputs of the suite into `~/rosetun-qemu` (or name another directory
+with `--stand-dir`) and run from the repository root:
 
 ```sh
-uv run --locked -m tools.vm.matrix run windows-proxy --stand ~/stand.toml --dry-run
-uv run --locked -m tools.vm.matrix run windows-proxy --stand ~/stand.toml
+uv run tools/vm/stand.py check                 # which suites have everything they need
+uv run tools/vm/stand.py check linux-l3        # what this one still needs
+uv run tools/vm/stand.py linux-l3 --build      # build this checkout and run the suite
+uv run tools/vm/stand.py linux-l3 --dry-run    # check the inputs and print the plan
 ```
 
-`uv` installs the pinned QMP dependency. The dry run checks the local inputs and prints the plan.
+A suite asks only for its own files. `uv` installs the pinned QMP dependency.
 Runs and dry runs print a terminal summary. A finished run shows check totals, the main failures
 and the run directories. For the full report, open `execution-summary.json` in one of those
-directories. Pass `--json` to `run` or `lab-smoke` when a script needs to parse stdout.
+directories. Pass `--json` when a script needs to parse stdout. Use `--case` for Windows Failure or
+Lockdown (defaults to `dns-lock` and `full`, respectively).
 
-`--stand` supports `linux-l3`, `linux-proxy`, `windows-proxy`, `windows-failure`, and
-`windows-lockdown`. It selects the two-VM lab for the Linux suites automatically. Use
-`--case` for Windows Failure or Lockdown (defaults to `dns-lock` and `full`, respectively).
-Run state is stored in `<state_root>/<suite>`. For the other suites or custom execution
-settings, pass a suite-specific TOML with `--config`.
+### Stand directory
 
-### Generate a stand configuration
+Files may be links to files elsewhere.
 
-Prepare a directory with the following files or links to existing files. The generator
-resolves the links before recording paths in `stand.toml`.
+| File | Needed by |
+| --- | --- |
+| `lab/ca.crt`, `lab/https.crt`, `lab/doh.crt`, `artifacts/sing-box` | every Linux and Windows suite |
+| `images/linux.qcow2`, `images/linux.stand-id` (the value of `/etc/rosetun-l2-stand-id` in that image) | Linux |
+| `images/windows/image.json`, `images/ovmf/OVMF_CODE.fd`, `artifacts/sing-box.exe` | Windows |
+| `images/lab-v5m.qcow2` | Linux, `windows-list`, `windows-failure`, `windows-lockdown` |
+| `images/lab-v5n.qcow2` | `windows-proxy`, `windows-lan`, `windows-upgrade` |
+| `images/lab-v5o.qcow2`, `artifacts/xray.exe`, `artifacts/xray`, `lab/proto.crt` | `windows-protocols`, `windows-twohop` |
+| `lab/twohop.crt`, `lab/twohop-untrusted.crt` | `windows-twohop` |
+| `artifacts/upgrade-old.deb` | `linux-l5` |
+| `artifacts/upgrade-old-setup.exe` | `windows-upgrade` |
+| `[macos]` in `stand.toml`, see [the macOS guide](../macos/README.md) | macOS |
 
-- `runs/` and `checkout/` for run state and the checkout used for new builds.
-- `images/linux.qcow2`, `images/lab-v5m.qcow2`, `images/lab-v5n.qcow2`,
-  `images/windows/image.json`, and `images/ovmf/OVMF_CODE.fd`.
-- `images/linux.stand-id` containing the value of `/etc/rosetun-l2-stand-id` from the Linux test
-  image. The generator records it as `images.linux.stand_id` in `stand.toml`.
-- `lab/ca.crt`, `lab/https.crt`, and `lab/doh.crt` for the certificates installed in the lab.
-- `artifacts/linux-source/`, `artifacts/linux-l3/`, `artifacts/linux-proxy/`,
-  `artifacts/windows/`, `artifacts/sing-box`, and `artifacts/sing-box.exe`.
-- For the upgrade suites: `artifacts/upgrade-old.deb` and `artifacts/upgrade-old-setup.exe`, the
-  published packages of the release pinned in `src/artifacts.py`, and
-  `artifacts/upgrade-new-setup.exe`.
+The two `upgrade-old` files are the published packages of the release pinned in `src/artifacts.py`.
+The launcher makes the rest: `builds/` (what `--build` made), `runs/<suite>/` (run state) and
+`stand.lock`.
 
-```sh
-uv run --locked -m tools.vm.prepare_stand ~/rosetun-qemu
-uv run --locked -m tools.vm.prepare_stand ~/rosetun-qemu --build linux-proxy --output /tmp/proxy-stand.toml
-uv run --locked -m tools.vm.matrix run linux-proxy --stand /tmp/proxy-stand.toml
-```
+- **`stand.lock`** keeps the SHA-256 of each input from its first use. A file that changes later stops
+  the suites that use it. After replacing one on purpose, run
+  `uv run tools/vm/stand.py accept images/linux.qcow2`.
+- **`stand.toml`** is optional and holds only what differs from the layout: `[macos]`, `[qemu]`,
+  `lab.node_port`, or another path. Its values win over the files of the directory, so an old complete
+  file left there keeps deciding everything; `check` names what it replaces.
+- **`--build`** needs Debian 13 with the project's Rust toolchain for Linux suites. Windows builds under
+  WSL use native `cargo.exe` and need a checkout on a Windows drive. A base Windows image is prepared
+  with the [Windows image builder](../windows-image/README.md).
 
-Run these module commands from the repository root. The local WSL launcher provides `./setup` from the stand directory.
-
-Generation calculates image sizes and SHA-256 hashes and preserves any QEMU settings and lab node port
-from the existing `stand.toml`. The build option stages the selected suite in a new directory under
-`builds/`. Linux needs the supported Debian and Rust toolchain. Windows builds under WSL use native
-`cargo.exe` and need a checkout on a Windows drive. A base Windows image can be prepared separately
-with the [Windows image builder](../windows-image/README.md).
+A complete file made from [stand.example.toml](configs/stand.example.toml) still works through
+`--stand FILE`, and `~/stand.toml` is used when `~/rosetun-qemu` does not exist.
+`python3 -B -m tools.vm.matrix run SUITE --stand` takes the directory or such a file. For custom
+execution settings, pass a suite-specific TOML with `--config`.
 
 > **Important:** Individual QEMU runs and unsigned evidence packs keep `release_gate: false` and
 > `security_invariants: "UNVERIFIED"`. Release acceptance requires passing the Stage 12 `gate`

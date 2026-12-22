@@ -29,7 +29,7 @@ class SonomaStandTests(unittest.TestCase):
         return {
             'macos': {
                 'osx_kvm_dir': str(osx),
-                'ssh_user': 'sandaar',
+                'ssh_user': 'testuser',
                 'ssh_port': 2222,
                 'memory_mib': 4096,
                 'vcpus': 4,

@@ -1,5 +1,5 @@
-# Host stand description for tools.vm.matrix run --stand and tools/vm/stand.py.
-# Copy to ~/stand.toml on your Linux/WSL KVM host and adjust paths.
+# A complete stand description, for `stand.py --stand FILE`. The stand directory described in ../README.md needs none
+# of it: a stand.toml there holds only [macos], [qemu] and what differs from the layout.
 
 state_root = "/home/user/stand-runs"
 win_bin = "/home/user/win-bin"

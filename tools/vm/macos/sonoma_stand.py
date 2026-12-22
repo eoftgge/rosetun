@@ -47,12 +47,12 @@ class SonomaConfig:
     opencore_image: Path
     ovmf_code: Path
     ovmf_vars: Path
+    ssh_user: str
     qemu_executable: str = '/usr/bin/qemu-system-x86_64'
     qemu_img_executable: str = '/usr/bin/qemu-img'
     memory_mib: int = 4096
     vcpus: int = 4
     cpu: str = DEFAULT_CPU
-    ssh_user: str = 'sandaar'
     ssh_host: str = '127.0.0.1'
     ssh_port: int = 2222
     proxy_host: str = '10.0.2.2'
@@ -72,6 +72,8 @@ def load_macos_config(stand: dict[str, Any]) -> SonomaConfig:
     section = stand.get('macos')
     if not isinstance(section, dict):
         raise ValueError('stand.toml is missing a [macos] section')
+    if not section.get('ssh_user'):
+        raise ValueError('[macos] ssh_user is missing in stand.toml')
     osx_kvm_dir = Path(section.get('osx_kvm_dir', '.'))
     qemu = stand.get('qemu', {})
     ssh_key = Path(section['ssh_key']) if section.get('ssh_key') else None
@@ -87,7 +89,7 @@ def load_macos_config(stand: dict[str, Any]) -> SonomaConfig:
         memory_mib=int(section.get('memory_mib', 4096)),
         vcpus=int(section.get('vcpus', 4)),
         cpu=str(section.get('cpu', DEFAULT_CPU)),
-        ssh_user=str(section.get('ssh_user', 'sandaar')),
+        ssh_user=str(section['ssh_user']),
         ssh_host=str(section.get('ssh_host', '127.0.0.1')),
         ssh_port=int(section.get('ssh_port', 2222)),
         proxy_host=str(section.get('proxy_host', '10.0.2.2')),

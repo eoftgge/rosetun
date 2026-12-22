@@ -66,7 +66,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                                        'windows-proxy', 'windows-lan', UPGRADE_SUITE, PROTOCOLS_SUITE, TWOHOP_SUITE])
     source = run.add_mutually_exclusive_group(required=True)
     source.add_argument('--config', help='suite-specific execution TOML')
-    source.add_argument('--stand', type=Path, help='shared stand TOML for ' + ', '.join(stand.SUITES))
+    source.add_argument('--stand', type=Path, help='stand directory or full stand TOML for ' + ', '.join(stand.SUITES))
     run.add_argument('--case', help='select a windows-failure or windows-lockdown case with --stand')
     run.add_argument('--dry-run', action='store_true', help='validate the inputs and print a plan without starting VMs')
     run.add_argument('--lab', action='store_true',

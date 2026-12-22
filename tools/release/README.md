@@ -30,7 +30,7 @@ before `release.yml` builds installers:
 
 ```sh
 # 1. Run full qualification and build the evidence pack on the Linux KVM stand
-uv run tools/vm/stand.py qualify --stand ~/stand.toml --out ./evidence-1.0.0 --commit <SHA>
+uv run tools/vm/stand.py qualify --build --out ./evidence-1.0.0 --commit <SHA>
 
 # 2. Sign manifest.json locally with the owner minisign key (trusted comment: rosetun-evidence <SHA>)
 python3 -B -m tools.vm.matrix sign-evidence --pack ./evidence-1.0.0 --secret-key path/to/rosetun.key

@@ -7,11 +7,13 @@ exit. With `--connect-running`, changes persist on the target macOS host (and
 `macos-tunnel` skips `uninstall.sh`), and `macos-pf` reboots that host unless
 `--skip-reboot` is given.
 
-## Stand configuration (`[macos]` in `~/stand.toml`)
+## Stand configuration (`[macos]` in `~/rosetun-qemu/stand.toml`)
 
-Start with the [stand example](../matrix/configs/stand.example.toml).
-Existing stands need these settings in `[macos]`:
+Copy the section from the [stand example](../matrix/configs/stand.example.toml);
+the macOS suites need nothing else of that file. `stand.py check macos-pf` names
+what is missing. Settings of `[macos]`:
 
+- `ssh_user` (required): the account on the macOS target.
 - `known_hosts`: absolute path to a dedicated OpenSSH host key file. Verify the
   target public host key out-of-band.
   - QEMU KVM default: `[127.0.0.1]:2222 ssh-ed25519 <public-key>`
@@ -52,18 +54,18 @@ Existing stands need these settings in `[macos]`:
 
 ```sh
 # Dry-run validation (no SSH connection)
-uv run tools/vm/stand.py macos-pf --stand ~/stand.toml --dry-run
-uv run tools/vm/stand.py macos-tunnel --stand ~/stand.toml --dry-run
+uv run tools/vm/stand.py macos-pf --dry-run
+uv run tools/vm/stand.py macos-tunnel --dry-run
 
 # Single suite (QEMU Sonoma KVM)
-uv run tools/vm/stand.py macos-pf --stand ~/stand.toml --build
-uv run tools/vm/stand.py macos-tunnel --stand ~/stand.toml --build
+uv run tools/vm/stand.py macos-pf --build
+uv run tools/vm/stand.py macos-tunnel --build
 
 # Stage 12 qualification (records verified evidence under ~/stand-runs/qualify)
-uv run tools/vm/stand.py qualify --stand ~/stand.toml --platform macos --build
+uv run tools/vm/stand.py qualify --platform macos --build
 
 # Same on a physical Mac over LAN
-uv run tools/vm/stand.py qualify --stand ~/stand.toml --platform macos --connect-running --build
+uv run tools/vm/stand.py qualify --platform macos --connect-running --build
 ```
 
 The runner stages scripts and optional packages in a private root-owned

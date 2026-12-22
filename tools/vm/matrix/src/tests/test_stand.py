@@ -12,7 +12,7 @@ from typing import Any
 import unittest
 from unittest.mock import patch
 
-from tools.vm import prepare_stand, stand
+from tools.vm import stand
 from tools.vm.matrix import artifacts, execution, linux_l2, release_gate, windows_list_lab, windows_smoke
 
 HEX_A = 'a' * 64
@@ -299,8 +299,6 @@ class StandLauncherTests(unittest.TestCase):
                 _write_file(root / 'tools/vm/linux' / name, b'#!/bin/sh\r\n')
             cfg: dict[str, Any] = {'linux_l5_content': str(content)}
             with self.assertRaises(SystemExit):
-                stand._sync_linux_stage('linux-l5', cfg, root, root / 'release')
-            with self.assertRaises(SystemExit):
                 stand.build_and_stage('linux-l5', cfg, root)
             self.assertFalse((content / 'artifacts/provenance.json').exists())
             cfg['upgrade_old_deb'] = '/packages/old.deb'
@@ -351,56 +349,6 @@ class StandLauncherTests(unittest.TestCase):
             self.assertEqual(2, code)
             self.assertEqual(len(release_gate.REQUIRED_SETS) - 2, len(calls))
 
-    def test_prepare_stand_discovers_all_stage_12_artifacts_and_preserves_existing(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            for rel in (
-                'runs',
-                'artifacts/windows',
-                'artifacts/linux-l3',
-                'artifacts/linux-l4',
-                'artifacts/linux-l5',
-                'artifacts/linux-proxy',
-                'artifacts/linux-source',
-            ):
-                (root / rel).mkdir(parents=True, exist_ok=True)
-            for rel, payload in (
-                ('artifacts/sing-box.exe', b'sb-win'),
-                ('artifacts/sing-box', b'sb-linux'),
-                ('artifacts/xray.exe', b'xray-win'),
-                ('artifacts/xray', b'xray-linux'),
-                ('artifacts/upgrade-old-setup.exe', b'old-setup'),
-                ('artifacts/upgrade-new-setup.exe', b'new-setup'),
-                ('images/windows/image.json', b'{}'),
-                ('images/ovmf/OVMF_CODE.fd', b'ovmf'),
-                ('images/linux.qcow2', b'linux-img'),
-                ('images/lab-v5m.qcow2', b'lab-v5m'),
-                ('images/lab-v5n.qcow2', b'lab-v5n'),
-                ('images/lab-v5o.qcow2', b'lab-v5o'),
-                ('lab/ca.crt', b'ca'),
-                ('lab/https.crt', b'https'),
-                ('lab/doh.crt', b'doh'),
-                ('lab/proto.crt', b'proto'),
-                ('lab/twohop.crt', b'twohop'),
-                ('lab/twohop-untrusted.crt', b'twohop-bad'),
-            ):
-                _write_file(root / rel, payload)
-            (root / 'images/linux.stand-id').write_text('qga-linux-5b\n', encoding='utf-8')
-
-            generated = prepare_stand.generate(root, {'macos': {'ssh_port': 2222}})
-            self.assertIn('linux_l4_content', generated)
-            self.assertIn('linux_l5_content', generated)
-            self.assertIn('xray_win', generated)
-            self.assertIn('upgrade_old_setup', generated)
-            self.assertIn('upgrade_new_setup', generated)
-            self.assertIn('lab_v5o', generated['images'])
-            self.assertEqual(generated['images']['linux']['stand_id'], 'qga-linux-5b')
-            self.assertIn('xray_sha256', generated['lab'])
-            self.assertIn('proto_cert_sha256', generated['lab'])
-            self.assertIn('twohop_cert_sha256', generated['lab'])
-            self.assertIn('twohop_untrusted_cert_sha256', generated['lab'])
-            self.assertEqual({'ssh_port': 2222}, generated['macos'])
-
     def test_extract_run_token_supports_linux_and_windows_lab_summaries(self) -> None:
         token = 'a' * 32
         self.assertEqual(
@@ -422,32 +370,6 @@ class StandLauncherTests(unittest.TestCase):
                 'artifact_directories': {'test': f'/tmp/runs/{token}-test', 'lab': f'/tmp/runs/{token}-lab'},
             })),
         )
-
-    def test_prepare_stand_build_passes_deb_flag_for_linux_l5(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            checkout = root / 'checkout'
-            for name in prepare_stand.profile_of('l5').sources:
-                _write_file(checkout / 'tools/vm/linux' / name, b'#!/bin/sh\n')
-            config: dict[str, Any] = {'lab': {'sing_box_sha256': HEX_A}}
-            with self.assertRaises(ValueError):
-                prepare_stand.build('linux-l5', root, dict(config))
-            config['upgrade_old_deb'] = '/packages/old.deb'
-            captured: list[list[Any]] = []
-
-            def fake_run(cmd: list[Any], **kwargs: Any) -> subprocess.CompletedProcess[str]:
-                captured.append(list(cmd))
-                return subprocess.CompletedProcess(cmd, 0, '', '')
-
-            with (
-                patch.object(prepare_stand.subprocess, 'run', side_effect=fake_run),
-                patch.object(prepare_stand, 'validate_package'),
-                patch.object(prepare_stand.shutil, 'copyfile'),
-            ):
-                prepare_stand.build('linux-l5', root, config)
-
-            self.assertEqual(1, len(captured))
-            self.assertEqual(['--deb', '/packages/old.deb'], captured[0][2:4])
 
     def test_build_and_stage_builds_desktop_proxy_for_proxy_suites(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

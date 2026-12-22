@@ -3,18 +3,17 @@
 # requires-python = ">=3.11"
 # dependencies = ["qemu.qmp==0.0.6"]
 # ///
-"""Thin stand launcher for Rosetun QEMU VM matrices.
+"""Stand launcher for the Rosetun VM matrices.
 
-Reads one small stand.toml describing host paths and VM images, hashes fresh
-Rosetun binaries automatically, generates the exact schema TOML expected by
-`python -m tools.vm.matrix run`, and invokes the matrix with the right flags.
+Finds the images and other inputs of a suite in the stand directory (~/rosetun-qemu), builds this checkout when asked,
+writes the exact configuration `python -m tools.vm.matrix run` expects, and runs it with the right flags.
 
 Examples:
-  uv run tools/vm/stand.py windows-proxy --stand ~/stand.toml --dry-run
-  uv run tools/vm/stand.py windows-proxy --stand ~/stand.toml
-  uv run tools/vm/stand.py windows-failure --stand ~/stand.toml --case dns-lock
-  uv run tools/vm/stand.py windows-lockdown --stand ~/stand.toml --case core
-  uv run tools/vm/stand.py linux-l3 --stand ~/stand.toml
+  uv run tools/vm/stand.py check
+  uv run tools/vm/stand.py check linux-l3
+  uv run tools/vm/stand.py linux-l3 --build
+  uv run tools/vm/stand.py windows-failure --case dns-lock --dry-run
+  uv run tools/vm/stand.py qualify --build --out ./evidence
 """
 
 from __future__ import annotations
@@ -23,6 +22,7 @@ import argparse
 from collections.abc import Callable
 import hashlib
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -468,8 +468,15 @@ def render_config(
 
 
 def load_execution(path: Path, suite: str, *, case: str | None = None) -> dict[str, Any]:
-    with path.open('rb') as handle:
-        stand = tomllib.load(handle)
+    """The configuration of a suite from a stand directory or from a full stand.toml."""
+    if path.is_dir():
+        repo_root = Path(__file__).resolve().parents[2]
+        stand, problems = _layout_module(repo_root).load(path, [suite], repo_root)
+        if problems[suite]:
+            raise ValueError('; '.join(problems[suite]))
+    else:
+        with path.open('rb') as handle:
+            stand = tomllib.load(handle)
     try:
         state_dir = Path(stand['state_root']) / suite
         rendered = render_config(suite, stand, state_dir, case=case)
@@ -485,6 +492,13 @@ def _matrix_modules(repo_root: Path) -> tuple[Any, Any]:
     return artifacts, linux_l2
 
 
+def _layout_module(repo_root: Path) -> Any:
+    if str(repo_root) not in sys.path:
+        sys.path.insert(0, str(repo_root))
+    from tools.vm import stand_layout
+    return stand_layout
+
+
 def _unchanged_source(repo_root: Path, before: dict[str, Any]) -> None:
     if _matrix_modules(repo_root)[1].source_identity(repo_root) != before:
         raise SystemExit('stand.py: the checkout changed during the build')
@@ -498,29 +512,50 @@ def _copy_linux_sources(profile: Any, repo_root: Path, content_dir: Path) -> Non
         dst.write_bytes(raw.replace(b'\r\n', b'\n').rstrip(b'\n') + b'\n')
 
 
-def _build_linux_packages(stand: dict[str, Any], repo_root: Path) -> None:
-    """Build the package of this commit and stage it with the published one it upgrades."""
-    previous = stand.get('upgrade_old_deb')
-    if not previous:
-        raise SystemExit('stand.py: linux-l5 --build needs upgrade_old_deb in stand.toml')
+def _build_linux(suite: str, stand: dict[str, Any], repo_root: Path) -> None:
+    """Build the suite's programs or packages of this commit, with their record, and stage its whole content."""
     _, linux_l2 = _matrix_modules(repo_root)
-    content_dir = Path(stand[LINUX_CONTENT_KEYS['linux-l5']])
+    stage = suite.removeprefix('linux-')
+    profile = linux_l2.profile_of(stage)
+    arguments = [f'--{stage}']
+    if profile.packages:
+        if not stand.get('upgrade_old_deb'):
+            raise SystemExit(f'stand.py: {suite} --build needs upgrade_old_deb in stand.toml')
+        arguments = ['--deb', str(stand['upgrade_old_deb'])]
+    content_dir = Path(stand[LINUX_CONTENT_KEYS[suite]])
     artifacts_dir = content_dir / 'artifacts'
-    artifacts_dir.mkdir(parents=True, exist_ok=True)
+    engine = None
+    if 'sing-box' in profile.binaries:
+        candidates = [stand.get('sing_box_linux'), artifacts_dir / 'sing-box']
+        if stand.get('linux_l3_content'):
+            candidates.append(Path(stand['linux_l3_content']) / 'artifacts' / 'sing-box')
+        engine = next((Path(path) for path in candidates if path and Path(path).is_file()), None)
+        if engine is None:
+            raise SystemExit(f'stand.py: {suite} --build needs the Linux sing-box in {artifacts_dir}')
+    env = dict(os.environ)
+    if stand.get('cargo_target_linux'):
+        env['CARGO_TARGET_DIR'] = str(stand['cargo_target_linux'])
     before = linux_l2.source_identity(repo_root)
-    with tempfile.TemporaryDirectory(prefix='rosetun-l5-') as temporary:
+    with tempfile.TemporaryDirectory(prefix=f'rosetun-{stage}-') as temporary:
         built = Path(temporary) / 'artifacts'
-        print('stand.py: building the Debian package...', file=sys.stderr, flush=True)
+        print(f'stand.py: building {suite} artifacts...', file=sys.stderr, flush=True)
         subprocess.run(
-            ['bash', str(repo_root / 'tools' / 'vm' / 'linux' / 'build-artifacts.sh'), '--deb', str(previous), str(built)],
+            ['bash', str(repo_root / 'tools' / 'vm' / 'linux' / 'build-artifacts.sh'), *arguments, str(built)],
             cwd=repo_root,
+            env=env,
             check=True,
             stdout=2,
         )
         _unchanged_source(repo_root, before)
-        for name in ('rosetun-old.deb', 'rosetun-new.deb', 'provenance.json'):
-            shutil.copyfile(built / name, artifacts_dir / name)
-    _copy_linux_sources(linux_l2.profile_of('l5'), repo_root, content_dir)
+        artifacts_dir.mkdir(parents=True, exist_ok=True)
+        for name in (*profile.attested, 'provenance.json'):
+            shutil.copy2(built / name, artifacts_dir / name)
+    if engine is not None and engine != artifacts_dir / 'sing-box':
+        shutil.copy2(engine, artifacts_dir / 'sing-box')
+    _copy_linux_sources(profile, repo_root, content_dir)
+    for name, rel in profile.packaged:
+        (artifacts_dir / name).write_bytes((repo_root / rel).read_bytes().replace(b'\r\n', b'\n'))
+    stand['linux_source'] = str(repo_root)
 
 
 def build_windows_setup(repo_root: Path, destination: Path) -> None:
@@ -542,6 +577,38 @@ def build_windows_setup(repo_root: Path, destination: Path) -> None:
     artifacts.write_record(destination, before)
 
 
+def built_files(suite: str, stand: dict[str, Any]) -> list[Path]:
+    """The files a build of the suite leaves behind; for Linux the record that covers the others."""
+    if suite in LINUX_LAB_SUITES:
+        return [Path(stand[LINUX_CONTENT_KEYS[suite]]) / 'artifacts' / 'provenance.json']
+    if suite in MACOS_SUITES:
+        return []
+    win_bin = Path(stand['win_bin'])
+    files = [win_bin / 'rosetun.exe', win_bin / 'rosetun-helper.exe']
+    if suite == 'windows-proxy':
+        files.append(win_bin / 'desktop_proxy.exe')
+    if suite == 'windows-upgrade':
+        files.append(Path(stand['upgrade_new_setup']))
+    return files
+
+
+def stale_builds(suite: str, stand: dict[str, Any], repo_root: Path, source: dict[str, Any]) -> list[str]:
+    """What the suite would test that was not built from `source`."""
+    artifacts, _ = _matrix_modules(repo_root)
+    try:
+        files = built_files(suite, stand)
+    except KeyError as error:
+        return [f'{error.args[0]} is missing in stand.toml']
+    if suite in LINUX_LAB_SUITES:
+        try:
+            record = json.loads(files[0].read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            record = None
+        return [] if artifacts.source_fields(record) == source else [f'{suite} artifacts were not built from this commit']
+    return [f'{path.name} was not built from this commit' for path in files
+            if not path.is_file() or artifacts.recorded_source(path, artifacts.file_sha256(path)) != source]
+
+
 def evidence_problems(stand: dict[str, Any], repo_root: Path, *, platform: str = 'all', build: bool = False) -> list[str]:
     """What would make the evidence pack refuse these runs, found before hours of them."""
     artifacts, linux_l2 = _matrix_modules(repo_root)
@@ -550,131 +617,31 @@ def evidence_problems(stand: dict[str, Any], repo_root: Path, *, platform: str =
     if source['source_dirty']:
         problems.append('the checkout has uncommitted changes')
 
-    def is_pinned(key: str, path: Path | None, expected: str) -> None:
-        if path is None or not path.is_file() or artifacts.file_sha256(path) != expected:
-            problems.append(f'{key} is not the published package of {artifacts.PREVIOUS_VERSION}')
-
-    if platform in ('all', 'linux'):
-        for suite, key in LINUX_CONTENT_KEYS.items():
-            content = stand.get(key)
-            if not content:
-                problems.append(f'{key} is missing in stand.toml')
-                continue
-            directory = Path(content) / 'artifacts'
-            try:
-                record = json.loads((directory / 'provenance.json').read_text(encoding='utf-8'))
-            except (OSError, ValueError):
-                record = None
-            if artifacts.source_fields(record) != source:
-                problems.append(f'{suite} artifacts were not built from this commit')
-            if suite == 'linux-l5':
-                is_pinned('rosetun-old.deb', directory / 'rosetun-old.deb', artifacts.PREVIOUS_DEB_SHA256)
-    if platform in ('all', 'windows'):
-        win_bin = Path(stand['win_bin'])
-        built = [win_bin / name for name in ('rosetun.exe', 'rosetun-helper.exe', 'desktop_proxy.exe')]
-        if stand.get('upgrade_new_setup'):
-            built.append(Path(stand['upgrade_new_setup']))
-        else:
-            problems.append('upgrade_new_setup is missing in stand.toml')
-        for path in built:
-            if not path.is_file() or artifacts.recorded_source(path, artifacts.file_sha256(path)) != source:
-                problems.append(f'{path.name} was not built from this commit')
-        old_setup = stand.get('upgrade_old_setup')
-        is_pinned('upgrade_old_setup', Path(old_setup) if old_setup else None, artifacts.PREVIOUS_SETUP_SHA256)
+    for suite in dict.fromkeys(suite for suite, _, _ in qualification_steps(platform=platform)):
+        problems.extend(problem for problem in stale_builds(suite, stand, repo_root, source) if problem not in problems)
+        previous: tuple[str, Any, str] | None = None
+        if suite == 'linux-l5' and stand.get('linux_l5_content'):
+            previous = ('rosetun-old.deb', Path(stand['linux_l5_content']) / 'artifacts' / 'rosetun-old.deb',
+                        artifacts.PREVIOUS_DEB_SHA256)
+        elif suite == 'windows-upgrade':
+            previous = ('upgrade_old_setup', stand.get('upgrade_old_setup'), artifacts.PREVIOUS_SETUP_SHA256)
+        if previous is not None:
+            name, path, expected = previous
+            if not path or not Path(path).is_file() or artifacts.file_sha256(Path(path)) != expected:
+                problems.append(f'{name} is not the published package of {artifacts.PREVIOUS_VERSION}')
     if platform in ('all', 'macos') and not build:
         problems.append('macOS suites count only with --build, which tests the binaries of this commit')
     return problems
 
 
-def _sync_linux_stage(suite: str, stand: dict[str, Any], repo_root: Path, release_dir: Path) -> None:
-    content_key = LINUX_CONTENT_KEYS[suite]
-    content_dir = Path(stand[content_key])
-    artifacts_dir = content_dir / 'artifacts'
-    artifacts_dir.mkdir(parents=True, exist_ok=True)
-
-    _, linux_l2 = _matrix_modules(repo_root)
-    profile = linux_l2.profile_of(suite.removeprefix('linux-'))
-
-    if profile.packages:
-        # The packages are built, or taken from the previous release, together with their own record.
-        raise SystemExit(f'stand.py: {suite} packages cannot be staged from cargo output')
-
-    for name in ('rosetun', 'rosetun-helper'):
-        if name in profile.binaries:
-            shutil.copy2(release_dir / name, artifacts_dir / name)
-    if 'desktop_proxy' in profile.binaries:
-        shutil.copy2(release_dir / 'examples' / 'desktop_proxy', artifacts_dir / 'desktop_proxy')
-
-    if 'sing-box' in profile.binaries and not (artifacts_dir / 'sing-box').is_file():
-        l3_dir = stand.get('linux_l3_content')
-        if l3_dir:
-            candidate = Path(l3_dir) / 'artifacts' / 'sing-box'
-            if candidate.is_file():
-                shutil.copy2(candidate, artifacts_dir / 'sing-box')
-
-    _copy_linux_sources(profile, repo_root, content_dir)
-    for name, rel in profile.packaged:
-        src = repo_root / rel
-        if src.is_file():
-            raw = src.read_bytes().replace(b'\r\n', b'\n')
-            (artifacts_dir / name).write_bytes(raw)
-
-    provenance = artifacts_dir / 'provenance.json'
-    identity = linux_l2.source_identity(repo_root)
-    if provenance.is_file():
-        data = json.loads(provenance.read_text(encoding='utf-8'))
-    else:
-        data = {
-            'schema': 1,
-            'target': 'x86_64-unknown-linux-gnu',
-            'stage': profile.stage,
-            'artifacts': {},
-        }
-    data['schema'] = 1
-    data['target'] = 'x86_64-unknown-linux-gnu'
-    data['stage'] = profile.stage
-    data.update(identity)
-    data['commit'] = identity['source_sha']
-    artifacts_meta = data.setdefault('artifacts', {})
-    if isinstance(artifacts_meta, dict):
-        for name in profile.attested:
-            artifact_path = artifacts_dir / name
-            if artifact_path.is_file():
-                entry = artifacts_meta.get(name)
-                if not isinstance(entry, dict):
-                    entry = {}
-                    artifacts_meta[name] = entry
-                entry['sha256'] = sha256_file(artifact_path)
-    provenance.write_text(json.dumps(data, indent=2) + '\n', encoding='utf-8')
-
-
 def build_and_stage(suite: str, stand: dict[str, Any], repo_root: Path) -> None:
     """Build release binaries and stage them into the stand's artifact directory."""
-    if suite == 'linux-l5':
-        _build_linux_packages(stand, repo_root)
-        stand['linux_source'] = str(repo_root)
+    if suite in LINUX_LAB_SUITES:
+        _build_linux(suite, stand, repo_root)
         return
 
     artifacts, linux_l2 = _matrix_modules(repo_root)
     before = linux_l2.source_identity(repo_root)
-    if suite in LINUX_LAB_SUITES:
-        print('stand.py: building Linux release binaries...', file=sys.stderr, flush=True)
-        subprocess.run(
-            ['cargo', 'build', '--release', '-p', 'rosetun-helper', '-p', 'rosetun-cli'],
-            cwd=repo_root,
-            check=True,
-        )
-        if suite == 'linux-proxy':
-            subprocess.run(
-                ['cargo', 'build', '--release', '-p', 'rosetun-shell', '--example', 'desktop_proxy'],
-                cwd=repo_root,
-                check=True,
-            )
-        _unchanged_source(repo_root, before)
-        _sync_linux_stage(suite, stand, repo_root, repo_root / 'target' / 'release')
-        stand['linux_source'] = str(repo_root)
-        return
-
     win_bin = Path(stand['win_bin'])
     cargo_win = shutil.which('cargo.exe')
     if not cargo_win:
@@ -839,14 +806,9 @@ def run_qualification(
 
     if build and not dry_run:
         if platform in ('all', 'linux'):
-            initial_linux = 'linux-proxy' if LINUX_CONTENT_KEYS['linux-proxy'] in stand else 'linux-l3'
-            build_and_stage(initial_linux, stand, repo_root)
-            release_dir = repo_root / 'target' / 'release'
-            for extra_suite in ('linux-l3', 'linux-l4', 'linux-proxy'):
-                if extra_suite != initial_linux and LINUX_CONTENT_KEYS[extra_suite] in stand:
-                    _sync_linux_stage(extra_suite, stand, repo_root, release_dir)
-            if LINUX_CONTENT_KEYS['linux-l5'] in stand:
-                build_and_stage('linux-l5', stand, repo_root)
+            for suite, key in LINUX_CONTENT_KEYS.items():
+                if key in stand:
+                    build_and_stage(suite, stand, repo_root)
         if platform in ('all', 'windows'):
             build_and_stage('windows-proxy', stand, repo_root)
             if stand.get('upgrade_new_setup'):
@@ -1004,15 +966,37 @@ def run_qualification(
     return 0
 
 
+def check_stand(directory: Path, suites: list[str], repo_root: Path, *, details: bool = True) -> int:
+    """Print what each suite still needs; 0 when every one of them can be built and run."""
+    layout = _layout_module(repo_root)
+    config, problems = layout.load(directory, suites, repo_root)
+    source = _matrix_modules(repo_root)[1].source_identity(repo_root)
+    print(f'stand: {directory}')
+    overrides = [key for key in layout.read_settings(directory) if key not in ('macos', 'qemu')]
+    if overrides:
+        print('stand.toml replaces the files of the directory for: ' + ', '.join(overrides))
+    for suite in suites:
+        if problems[suite]:
+            print(f'{suite:<18} not ready' + ('' if details else f', {len(problems[suite])} to fix: check {suite}'))
+        elif suite in MACOS_SUITES:
+            print(f'{suite:<18} ready, --build tests this commit')
+        else:
+            stale = stale_builds(suite, config, repo_root, source)
+            print(f'{suite:<18} ' + ('ready, needs --build' if stale else 'ready, built from this commit'))
+        for line in (*problems[suite], *layout.unpinned(directory, suite)) if details else ():
+            print(f'    {line}')
+    return 1 if any(problems.values()) else 0
+
+
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description='Run a Rosetun QEMU matrix suite or full qualification from stand.toml.')
-    parser.add_argument('suite', choices=(*SUITES, 'qualify'), help='Matrix suite to run, or "qualify" for full 1.0 qualification')
-    parser.add_argument(
-        '--stand',
-        type=Path,
-        default=Path.home() / 'stand.toml',
-        help='Path to stand.toml (default: ~/stand.toml)',
-    )
+    parser = argparse.ArgumentParser(description='Run a Rosetun VM matrix suite or the full qualification.')
+    parser.add_argument('suite', choices=(*SUITES, 'qualify', 'check', 'accept'), metavar='command',
+                        help='a suite, "qualify" for the full 1.0 qualification, "check" to see what suites need, or '
+                             '"accept" to use changed input files; suites: ' + ', '.join(SUITES))
+    parser.add_argument('names', nargs='*', help='"check": suites (default: all); "accept": files of the stand directory')
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument('--stand-dir', type=Path, help='stand directory (default: ~/rosetun-qemu)')
+    source.add_argument('--stand', type=Path, help='a full stand.toml in place of a stand directory')
     parser.add_argument('--case', help='Optional case for windows-failure / windows-lockdown')
     parser.add_argument('--build', action='store_true', help='Build release binaries and copy them into the stand first')
     parser.add_argument('--dry-run', action='store_true', help='Validate config and print plan only')
@@ -1034,11 +1018,55 @@ def main(argv: list[str] | None = None) -> int:
     if args.recover and (args.dry_run or args.print_config or args.build):
         parser.error('--recover cannot be combined with preview or build options')
 
-    if not args.stand.is_file():
-        raise SystemExit(f'stand.py: stand config not found: {args.stand}')
-    stand = tomllib.loads(args.stand.read_text(encoding='utf-8'))
+    if args.names and args.suite not in ('check', 'accept'):
+        parser.error('only check and accept take names')
 
     repo_root = Path(__file__).resolve().parents[2]
+    layout = _layout_module(repo_root)
+    directory = args.stand_dir
+    if directory is None and args.stand is None:
+        directory = layout.DEFAULT_DIRECTORY
+        legacy = Path.home() / 'stand.toml'
+        if not directory.is_dir() and legacy.is_file():
+            directory, args.stand = None, legacy
+    if directory is None:
+        if args.suite in ('check', 'accept'):
+            parser.error(f'{args.suite} needs a stand directory')
+        if not args.stand.is_file():
+            raise SystemExit(f'stand.py: stand config not found: {args.stand}')
+        stand = tomllib.loads(args.stand.read_text(encoding='utf-8'))
+    else:
+        directory = directory.expanduser()
+        if not directory.is_dir():
+            raise SystemExit(f'stand.py: stand directory not found: {directory}')
+        args.stand = directory / 'stand.toml'
+        try:
+            if args.suite == 'accept':
+                if not args.names:
+                    parser.error('accept needs the names of the changed files')
+                print('\n'.join(layout.accept(directory, args.names)))
+                return 0
+            if args.suite == 'check':
+                unknown = [name for name in args.names if name not in SUITES]
+                if unknown:
+                    parser.error(f'unknown suite: {", ".join(unknown)}')
+                return check_stand(directory, args.names or list(SUITES), repo_root, details=bool(args.names))
+            suites = [args.suite]
+            if args.suite == 'qualify':
+                suites = list(dict.fromkeys(suite for suite, _, _ in qualification_steps(platform=args.platform)))
+            stand, problems = layout.load(directory, [] if args.recover else suites, repo_root)
+        except (OSError, ValueError) as error:
+            parser.exit(2, f'stand.py: {error}\n')
+        lines = [f'{suite}: {line}' for suite, found in problems.items() for line in found]
+        if lines:
+            parser.exit(2, ''.join(f'stand.py: {line}\n' for line in lines))
+        if not args.recover and (not args.build or args.dry_run or args.print_config):
+            absent = [suite for suite in suites if not all(path.is_file() for path in built_files(suite, stand))]
+            if absent:
+                parser.exit(2, f'stand.py: not built yet: {", ".join(absent)}; run with --build and without a preview option\n')
+            identity = _matrix_modules(repo_root)[1].source_identity(repo_root)
+            for line in dict.fromkeys(line for suite in suites for line in stale_builds(suite, stand, repo_root, identity)):
+                print(f'stand.py: note: {line}', file=sys.stderr, flush=True)
     if args.suite == 'qualify':
         return run_qualification(
             stand,
