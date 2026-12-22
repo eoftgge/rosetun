@@ -931,3 +931,90 @@ fn socks5_udp_holds_a_split_client_hello_until_the_rules_know_its_name() {
 
     proxy.shutdown();
 }
+
+fn direct_udp_proxy() -> ProxyServer {
+    let outbounds = Arc::new(Outbounds {
+        direct: Arc::new(DirectDialer::new(Arc::new(LoopbackResolver))),
+        proxy: None,
+        exits: HashMap::new(),
+    });
+    let router = Arc::new(Router::new(
+        Arc::new(|_: &Query<'_>| Verdict::Direct),
+        outbounds,
+        ConnectionTable::new(),
+        RouterConfig::default(),
+    ));
+    ProxyServer::bind(router, &["127.0.0.1:0".parse().unwrap()]).unwrap()
+}
+
+fn bound_udp() -> UdpSocket {
+    let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+    socket
+        .set_read_timeout(Some(Duration::from_secs(2)))
+        .unwrap();
+    socket
+}
+
+#[test]
+fn socks5_udp_association_survives_a_reply_to_a_closed_client_port() {
+    let mut proxy = direct_udp_proxy();
+    let mut control = TcpStream::connect(proxy.local_addrs()[0]).unwrap();
+    control.write_all(&[5, 1, 0]).unwrap();
+    control.read_exact(&mut [0; 2]).unwrap();
+    control.write_all(&[5, 3, 0, 1, 0, 0, 0, 0, 0, 0]).unwrap();
+    let mut reply = [0; 10];
+    control.read_exact(&mut reply).unwrap();
+    let relay = SocketAddr::from((
+        Ipv4Addr::LOCALHOST,
+        u16::from_be_bytes([reply[8], reply[9]]),
+    ));
+
+    let server = bound_udp();
+    let mut request = vec![0, 0, 0];
+    write_address(&mut request, &Target::socket(server.local_addr().unwrap())).unwrap();
+    request.extend_from_slice(b"ping");
+    let mut buffer = [0; 64];
+
+    let first = bound_udp();
+    first.send_to(&request, relay).unwrap();
+    let (_, mapped) = server.recv_from(&mut buffer).unwrap();
+    drop(first);
+    server.send_to(b"late", mapped).unwrap();
+    thread::sleep(Duration::from_millis(200));
+
+    let second = bound_udp();
+    second.send_to(&request, relay).unwrap();
+    let (length, _) = server.recv_from(&mut buffer).unwrap();
+    assert_eq!(&buffer[..length], b"ping");
+
+    proxy.shutdown();
+}
+
+#[test]
+fn socks5_udp_direct_flow_keeps_its_port_after_the_server_was_unreachable() {
+    let mut proxy = direct_udp_proxy();
+    let client = Socks5Dialer::new(proxy.local_addrs()[0], None)
+        .udp(Duration::from_secs(3))
+        .unwrap();
+    let server = bound_udp();
+    let address = server.local_addr().unwrap();
+    let target = Target::socket(address);
+    let mut buffer = [0; 64];
+
+    client.send_to(b"one", &target).unwrap();
+    let (_, mapped) = server.recv_from(&mut buffer).unwrap();
+    drop(server);
+    client.send_to(b"lost", &target).unwrap();
+    thread::sleep(Duration::from_millis(400));
+
+    let server = UdpSocket::bind(address).unwrap();
+    server
+        .set_read_timeout(Some(Duration::from_secs(2)))
+        .unwrap();
+    client.send_to(b"two", &target).unwrap();
+    let (length, peer) = server.recv_from(&mut buffer).unwrap();
+    assert_eq!(&buffer[..length], b"two");
+    assert_eq!(peer, mapped);
+
+    proxy.shutdown();
+}

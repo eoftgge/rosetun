@@ -160,6 +160,9 @@ pub(crate) fn associate(
                         io::ErrorKind::WouldBlock
                             | io::ErrorKind::TimedOut
                             | io::ErrorKind::Interrupted
+                            // Windows reports here that an earlier reply hit a
+                            // closed port. The socket is still good.
+                            | io::ErrorKind::ConnectionReset
                     ) =>
                 {
                     continue;
@@ -327,6 +330,11 @@ fn open_flow<'scope, 'env>(
                                 | io::ErrorKind::TimedOut
                                 | io::ErrorKind::Interrupted
                         ) => {}
+                    // From a remote peer this is one unreachable port. From a
+                    // worker's relay it means the association is gone.
+                    Err(error)
+                        if error.kind() == io::ErrorKind::ConnectionReset
+                            && !reply_path.is_relayed() => {}
                     Err(_) => break,
                 }
             }

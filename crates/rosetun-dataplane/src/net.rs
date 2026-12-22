@@ -185,6 +185,10 @@ impl UdpPath {
         Ok(())
     }
 
+    pub(crate) fn is_relayed(&self) -> bool {
+        self.relay.is_some()
+    }
+
     pub(crate) fn recv_sockets(&self) -> (Option<&UdpSocket>, Option<&UdpSocket>) {
         match self.relay {
             Some(relay) => {
