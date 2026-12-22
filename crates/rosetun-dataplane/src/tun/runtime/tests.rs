@@ -1012,8 +1012,39 @@ fn udp_server() -> UdpSocket {
 }
 
 #[test]
-fn a_full_udp_mapping_drops_its_longest_silent_destination() {
+fn a_udp_mapping_keeps_many_destinations_while_the_table_has_room() {
     let table = ConnectionTable::new();
+    let stopped = Arc::new(AtomicBool::new(false));
+    let mut udp = direct_udp_pump(table.clone(), &stopped);
+    let now = Instant::now();
+    let mut send = |destination: SocketAddr| {
+        udp.send(
+            &Datagram {
+                flow: TcpFlow {
+                    source: "192.0.2.1:50005".parse().unwrap(),
+                    destination,
+                },
+                payload: b"data".to_vec(),
+            },
+            now,
+        );
+    };
+    // The discard port, so no socket of a parallel test receives these.
+    let destinations = (0..300u16)
+        .map(|n| SocketAddr::from(([127, 0, 1 + (n / 250) as u8, 1 + (n % 250) as u8], 9)));
+    for (index, destination) in destinations.enumerate() {
+        send(destination);
+        assert_eq!(table.active_count(), (index + 1).min(256));
+    }
+
+    stopped.store(true, Ordering::Release);
+    udp.shutdown_readers();
+}
+
+#[test]
+fn a_full_udp_mapping_drops_its_longest_silent_destination() {
+    // Half full at 32 connections, which leaves each mapping its minimum.
+    let table = ConnectionTable::with_limits(64, 8);
     let stopped = Arc::new(AtomicBool::new(false));
     let mut udp = direct_udp_pump(table.clone(), &stopped);
     let source: SocketAddr = "192.0.2.1:50003".parse().unwrap();

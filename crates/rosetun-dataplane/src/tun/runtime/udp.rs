@@ -25,7 +25,12 @@ const UDP_IDLE: Duration = Duration::from_secs(60);
 const UDP_REACTOR_TIMEOUT: Duration = Duration::from_millis(250);
 const UDP_SWEEP_INTERVAL: Duration = Duration::from_millis(100);
 pub(super) const UDP_MAPPINGS: usize = 512;
+/// Destinations every mapping may list, however full the connection table is.
 const UDP_PEERS: usize = 32;
+/// Destinations one mapping may list while the table has ample room. A
+/// peer-to-peer socket with more live peers than its limit would route almost
+/// every datagram anew.
+const UDP_PEERS_AMPLE: usize = 256;
 const UDP_RECV_BUDGET_HIGH: usize = 64;
 const UDP_RECV_BUDGET_NORMAL: usize = 32;
 const UDP_RECV_BUDGET_LOW_CONTENDED: usize = 8;
@@ -1031,8 +1036,13 @@ fn udp_registration_with_id(
     now: Instant,
 ) -> Option<(crate::conntable::Counters, String)> {
     if !peers.contains_key(&peer) {
+        let limit = if table.has_ample_room() {
+            UDP_PEERS_AMPLE
+        } else {
+            UDP_PEERS
+        };
         let registration = table.register(meta).ok()?;
-        if peers.len() >= UDP_PEERS {
+        if peers.len() >= limit {
             evict_peer(peers, now);
         }
         peers.insert(

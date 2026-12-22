@@ -183,6 +183,11 @@ impl ConnectionTable {
         lock(&self.inner.active).len()
     }
 
+    /// Whether less than half of the table is in use.
+    pub(crate) fn has_ample_room(&self) -> bool {
+        self.active_count() < self.inner.max_active / 2
+    }
+
     /// The connections carried now, oldest first.
     pub fn active(&self) -> Vec<ConnectionInfo> {
         let active = lock(&self.inner.active);
