@@ -1546,3 +1546,52 @@ fn a_udp_flow_keeps_the_rule_of_its_name_after_it_is_dropped_from_the_list() {
     stopped.store(true, Ordering::Release);
     udp.shutdown_readers();
 }
+
+#[test]
+fn low_udp_flows_slow_down_while_a_high_one_is_active() {
+    use rosetun_config::FlowPriority::{High, Low};
+    const DATAGRAMS: usize = 100;
+    let bulk = udp_server();
+    let game = udp_server();
+    let mut rules = RuleSet::new(RuleSetId::new("test"), "Test", RuleTarget::Direct);
+    for (server, priority) in [(&bulk, Low), (&game, High)] {
+        let port = server.local_addr().unwrap().port();
+        rules.rules.push(Rule {
+            id: RuleId::new(format!("port-{port}")),
+            enabled: true,
+            matcher: RuleMatcher::Port {
+                network: rosetun_config::PortNetwork::Udp,
+                start: port,
+                end: port,
+            },
+            target: RuleTarget::Direct,
+            exit: None,
+            priority,
+        });
+    }
+    let pump = GatedPump::with_rules(compile(rules));
+    let mut buffer = [0; 2048];
+    pump.send_as(Low, "192.0.2.1:50050", &bulk, b"open");
+    bulk.recv(&mut buffer).unwrap();
+    pump.send_as(High, "192.0.2.1:50051", &game, b"tick");
+    game.recv(&mut buffer).unwrap();
+
+    let start = Instant::now();
+    for index in 0..DATAGRAMS {
+        let mut payload = [0; 1400];
+        payload[0] = index as u8;
+        pump.send_as(Low, "192.0.2.1:50050", &bulk, &payload);
+    }
+    pump.send_as(High, "192.0.2.1:50051", &game, b"tick");
+    game.recv(&mut buffer).unwrap();
+    let game_took = start.elapsed();
+    for index in 0..DATAGRAMS {
+        assert_eq!(bulk.recv(&mut buffer).unwrap(), 1400);
+        assert_eq!(usize::from(buffer[0]), index);
+    }
+    // 100 datagrams of 1428 bytes at 1 MiB/s take 136 ms, less a 20 ms burst.
+    let bulk_took = start.elapsed();
+    assert!(bulk_took > Duration::from_millis(100), "{bulk_took:?}");
+    assert!(game_took < bulk_took / 2, "{game_took:?} of {bulk_took:?}");
+    pump.finish();
+}

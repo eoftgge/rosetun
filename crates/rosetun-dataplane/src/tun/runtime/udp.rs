@@ -22,7 +22,9 @@ use super::{PACKET_BUDGET, WORKER_STACK_BYTES, target};
 use crate::conntable::{ConnectionMeta, ConnectionTable, Registration};
 use crate::net::UdpPath;
 use crate::poller::PolledUdpPath;
-use crate::priority::{PriorityQueue, PushError, RecvError, is_high_active, record_high_activity};
+use crate::priority::{
+    LowPacer, PriorityQueue, PushError, RecvError, is_high_active, record_high_activity,
+};
 use crate::sniff::{Offer, QuicHolds, sniff_quic_datagram};
 
 const UDP_IDLE: Duration = Duration::from_secs(60);
@@ -389,6 +391,9 @@ pub(super) struct UdpPump {
     connecting: HashMap<MappingKey<UdpEgress>, Vec<(TcpFlow, Selected)>>,
     opener: Opener,
     names: Arc<FlowNames>,
+    pacer: LowPacer,
+    /// The queue `Low` datagrams wait in, known once the pump runs.
+    queue: Option<Arc<PriorityQueue<Datagram>>>,
     fast: Arc<UdpFastPath>,
     pool: Arc<BufferPool>,
     stopped: Arc<AtomicBool>,
@@ -436,6 +441,8 @@ impl UdpPump {
             connecting: HashMap::new(),
             opener,
             names,
+            pacer: LowPacer::default(),
+            queue: None,
             fast,
             pool,
             stopped,
@@ -464,6 +471,7 @@ impl UdpPump {
     pub(super) fn run(&mut self, queue: &Arc<PriorityQueue<Datagram>>) {
         crate::thread_priority::boost_dataplane_thread();
         self.opener.wake_through(queue);
+        self.queue = Some(Arc::clone(queue));
         while !self.stopped.load(Ordering::Acquire) {
             self.finish_openings(Instant::now());
             match queue.recv_timeout(UDP_SWEEP_INTERVAL) {
@@ -674,9 +682,8 @@ impl UdpPump {
                         .is_ok()
                     {
                         cached.counters.add_up(payload.len() as u64);
-                        if cached.priority == FlowPriority::High {
-                            record_high_activity();
-                        }
+                        let priority = cached.priority;
+                        self.account(priority, payload.len());
                     }
                     return;
                 }
@@ -700,6 +707,20 @@ impl UdpPump {
         };
         let datagrams: Vec<&[u8]> = earlier.iter().map(Vec::as_slice).chain([payload]).collect();
         self.open(flow, domain, &datagrams, now);
+    }
+
+    /// Lets the priority of a sent datagram take effect on the other flows.
+    fn account(&mut self, priority: FlowPriority, bytes: usize) {
+        match priority {
+            FlowPriority::High => record_high_activity(),
+            FlowPriority::Low if is_high_active() => {
+                let next = self.pacer.sent(bytes, Instant::now());
+                if let Some(queue) = &self.queue {
+                    queue.hold_low_until(next);
+                }
+            }
+            FlowPriority::Normal | FlowPriority::Low => {}
+        }
     }
 
     /// Starts opening a flow that is not cached. Its datagrams wait meanwhile.
@@ -916,9 +937,7 @@ impl UdpPump {
                 .is_ok()
             {
                 registration.add_up(payload.len() as u64);
-                if priority == FlowPriority::High {
-                    record_high_activity();
-                }
+                self.account(priority, payload.len());
             }
         }
         let reclassify_budget = if domain_known {

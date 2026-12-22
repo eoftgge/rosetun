@@ -20,6 +20,17 @@ pub(crate) const HIGH_ACTIVITY_WINDOW_MS: u64 = 200;
 /// active so TCP flow control backpressures bulk transfers without stalling.
 pub(crate) const LOW_THROTTLE_DELAY: Duration = Duration::from_millis(8);
 
+/// What all `Low` UDP flows together may send per second while `High` traffic
+/// is active. UDP has no backpressure: the queue overflows and the senders'
+/// own congestion control slows them down.
+const LOW_UDP_BYTES_PER_SEC: u64 = 1024 * 1024;
+
+/// Unused time the `Low` rate may catch up on, since timers can fire late.
+const LOW_UDP_BURST: Duration = Duration::from_millis(20);
+
+/// IPv4 and UDP headers, so that small datagrams are not nearly free.
+const UDP_OVERHEAD: u64 = 28;
+
 /// Per-class capacities for the outbound UDP priority queue.
 const UDP_QUEUE_CAPS: [usize; 3] = [256, 256, 128];
 
@@ -57,6 +68,7 @@ struct PriorityQueueState<T> {
     queues: [VecDeque<T>; 3],
     caps: [usize; 3],
     credits: [u8; 3],
+    low_until: Option<Instant>,
     woken: bool,
     closed: bool,
 }
@@ -66,8 +78,22 @@ impl<T> PriorityQueueState<T> {
         self.queues.iter().all(VecDeque::is_empty)
     }
 
+    /// How long the queued `Low` items still have to wait.
+    fn low_wait(&self) -> Option<Duration> {
+        let until = self.low_until.filter(|_| !self.closed)?;
+        until
+            .checked_duration_since(Instant::now())
+            .filter(|wait| !wait.is_zero())
+    }
+
     fn pop_next(&mut self) -> Option<T> {
-        for class in 0..3 {
+        let low = FlowPriority::Low.index();
+        let classes = if self.queues[low].is_empty() || self.low_wait().is_some() {
+            0..low
+        } else {
+            0..low + 1
+        };
+        for class in classes.clone() {
             if self.credits[class] > 0
                 && let Some(item) = self.queues[class].pop_front()
             {
@@ -77,7 +103,7 @@ impl<T> PriorityQueueState<T> {
         }
         // Reset WRR credits and try again in priority order.
         self.credits = WRR_QUOTAS;
-        for class in 0..3 {
+        for class in classes {
             if let Some(item) = self.queues[class].pop_front() {
                 self.credits[class] = self.credits[class].saturating_sub(1);
                 return Some(item);
@@ -111,6 +137,7 @@ impl<T> PriorityQueue<T> {
                 ],
                 caps,
                 credits: WRR_QUOTAS,
+                low_until: None,
                 woken: false,
                 closed: false,
             }),
@@ -128,9 +155,12 @@ impl<T> PriorityQueue<T> {
         if state.queues[idx].len() >= state.caps[idx] {
             return Err(PushError::Full(item));
         }
-        let was_empty = state.is_empty();
+        // The receiver may be asleep behind `Low` items that have to wait.
+        let low = FlowPriority::Low.index();
+        let idle =
+            state.is_empty() || idx < low && state.queues[..low].iter().all(VecDeque::is_empty);
         state.queues[idx].push_back(item);
-        if was_empty {
+        if idle {
             self.ready.notify_one();
         }
         Ok(())
@@ -148,25 +178,8 @@ impl<T> PriorityQueue<T> {
     /// `Err(RecvError::Disconnected)` once closed and empty.
     pub(crate) fn recv_timeout(&self, timeout: Duration) -> Result<T, RecvError> {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(item) = state.pop_next() {
-            return Ok(item);
-        }
-        if state.closed {
-            return Err(RecvError::Disconnected);
-        }
-        if std::mem::take(&mut state.woken) {
-            return Err(RecvError::Woken);
-        }
         let deadline = Instant::now() + timeout;
         loop {
-            let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
-                return Err(RecvError::Timeout);
-            };
-            let (guard, wait) = self
-                .ready
-                .wait_timeout(state, remaining)
-                .unwrap_or_else(PoisonError::into_inner);
-            state = guard;
             if let Some(item) = state.pop_next() {
                 return Ok(item);
             }
@@ -176,10 +189,31 @@ impl<T> PriorityQueue<T> {
             if std::mem::take(&mut state.woken) {
                 return Err(RecvError::Woken);
             }
-            if wait.timed_out() {
+            let Some(mut wait) = deadline
+                .checked_duration_since(Instant::now())
+                .filter(|remaining| !remaining.is_zero())
+            else {
                 return Err(RecvError::Timeout);
+            };
+            if !state.is_empty()
+                && let Some(low) = state.low_wait()
+            {
+                wait = wait.min(low);
             }
+            state = self
+                .ready
+                .wait_timeout(state, wait)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
         }
+    }
+
+    /// Keeps `Low` items queued until `until`. Other classes are unaffected.
+    pub(crate) fn hold_low_until(&self, until: Instant) {
+        self.state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .low_until = Some(until);
     }
 
     /// Ends the current or next wait of an empty queue without an item.
@@ -194,6 +228,24 @@ impl<T> PriorityQueue<T> {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         state.closed = true;
         self.ready.notify_all();
+    }
+}
+
+/// Spreads the datagrams of `Low` flows over time.
+#[derive(Default)]
+pub(crate) struct LowPacer {
+    next: Option<Instant>,
+}
+
+impl LowPacer {
+    /// Accounts for a sent payload; returns when the next one may follow.
+    pub(crate) fn sent(&mut self, bytes: usize, now: Instant) -> Instant {
+        let bytes = bytes as u64 + UDP_OVERHEAD;
+        let cost = Duration::from_micros(bytes * 1_000_000 / LOW_UDP_BYTES_PER_SEC);
+        let earliest = now.checked_sub(LOW_UDP_BURST).unwrap_or(now);
+        let next = self.next.map_or(earliest, |next| next.max(earliest)) + cost;
+        self.next = Some(next);
+        next
     }
 }
 
@@ -276,6 +328,46 @@ mod tests {
             queue.recv_timeout(Duration::from_millis(1)),
             Err(RecvError::Timeout)
         );
+    }
+
+    #[test]
+    fn held_low_items_wait_without_delaying_the_others() {
+        let queue = PriorityQueue::with_caps([4, 4, 4]);
+        let start = Instant::now();
+        let hold = Duration::from_millis(400);
+        queue.hold_low_until(start + hold);
+        queue.try_push(FlowPriority::Low, "low").unwrap();
+        assert_eq!(queue.try_recv(), None);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                std::thread::sleep(Duration::from_millis(50));
+                queue.try_push(FlowPriority::High, "high").unwrap();
+            });
+            assert_eq!(queue.recv_timeout(Duration::from_secs(5)), Ok("high"));
+            assert!(start.elapsed() < hold);
+        });
+        assert_eq!(queue.recv_timeout(Duration::from_secs(5)), Ok("low"));
+        assert!(start.elapsed() >= hold);
+
+        queue.hold_low_until(Instant::now() + Duration::from_secs(60));
+        queue.try_push(FlowPriority::Low, "last").unwrap();
+        queue.close();
+        assert_eq!(queue.recv_timeout(Duration::from_secs(5)), Ok("last"));
+    }
+
+    #[test]
+    fn the_low_pace_catches_up_on_no_more_than_a_burst() {
+        let mut pacer = LowPacer::default();
+        let start = Instant::now() + Duration::from_secs(1);
+        let payload = 1024 - UDP_OVERHEAD as usize;
+        let mut next = start;
+        for _ in 0..1024 {
+            next = pacer.sent(payload, start);
+        }
+        let spent = next + LOW_UDP_BURST - start;
+        assert!(spent > Duration::from_millis(990) && spent <= Duration::from_secs(1));
+        let later = start + Duration::from_secs(60);
+        assert!(pacer.sent(payload, later) < later);
     }
 
     #[test]
