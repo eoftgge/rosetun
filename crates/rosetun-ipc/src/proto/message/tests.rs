@@ -153,18 +153,6 @@ fn a_busy_port_error_names_its_port() {
 }
 
 #[test]
-fn a_held_tunnel_address_is_an_engine_failure_with_a_marker() {
-    let error = super::HelperError::tunnel_address_in_use();
-    assert_eq!(error.code, super::ErrorCode::EngineFailed);
-    assert!(error.is_tunnel_address_in_use());
-    assert!(super::is_tunnel_address_in_use_reason(&error.message));
-    let other = super::HelperError::new(super::ErrorCode::EngineFailed, "engine exited");
-    assert!(!other.is_tunnel_address_in_use());
-    let wrong_code = super::HelperError::new(super::ErrorCode::Internal, error.message.clone());
-    assert!(!wrong_code.is_tunnel_address_in_use());
-}
-
-#[test]
 fn classified_errors_round_trip() {
     for code in [
         super::ErrorCode::AccessDenied,

@@ -9,13 +9,6 @@ use std::time::Duration;
 
 pub const PROTOCOL_VERSION: u32 = 34;
 const LOCAL_PROXY_PORT_BUSY: &str = "another program holds the local proxy port ";
-const TUNNEL_ADDRESS_IN_USE: &str = "the tunnel address is still held by the previous session";
-
-/// Whether a failure reason, as the status carries it, is the one
-/// `HelperError::tunnel_address_in_use` sends.
-pub fn is_tunnel_address_in_use_reason(reason: &str) -> bool {
-    reason == TUNNEL_ADDRESS_IN_USE
-}
 pub const MAX_PROBE_NODES: usize = 256;
 pub const MAX_TEMPORARY_RULES: usize = 256;
 pub const MAX_EXTRA_NODES: usize = 16;
@@ -703,19 +696,6 @@ impl HelperError {
             ErrorCode::LocalProxyPortBusy,
             format!("{LOCAL_PROXY_PORT_BUSY}{port}"),
         )
-    }
-
-    /// The engine could not start because Windows still holds the tunnel
-    /// adapter or address of the previous session. The detail is the marker
-    /// clients read with `is_tunnel_address_in_use`; the code is unchanged,
-    /// so the protocol number is too.
-    pub fn tunnel_address_in_use() -> Self {
-        Self::new(ErrorCode::EngineFailed, TUNNEL_ADDRESS_IN_USE)
-    }
-
-    /// Whether this is the `tunnel_address_in_use` failure.
-    pub fn is_tunnel_address_in_use(&self) -> bool {
-        self.code == ErrorCode::EngineFailed && is_tunnel_address_in_use_reason(&self.message)
     }
 
     /// The port a `local_proxy_port_busy` error names.
