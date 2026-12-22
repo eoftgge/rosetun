@@ -12,6 +12,7 @@
 /tools/vm/linux/stand.local.psd1
 /tools/docs/
 /tools/binaries/
+/tools/korsai-baseline.json
 AGENTS.md
 
 # Binary
