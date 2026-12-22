@@ -15,6 +15,7 @@ use super::super::nat::MappingError;
 use super::super::packet::{UDP_HEADROOM, udp_reply_in_place};
 use super::super::{FullConeNat, MappingKey, PacketDevice, TcpFlow};
 use super::backlog::Backlog;
+use super::flow_names::FlowNames;
 use super::policy::{Selected, TunnelPolicy};
 use super::udp_open::{Answer, Opener, OpeningFlows, Request};
 use super::{PACKET_BUDGET, WORKER_STACK_BYTES, target};
@@ -146,6 +147,7 @@ impl UdpReactor {
     fn start(
         device: Arc<dyn PacketDevice>,
         policy: Arc<TunnelPolicy>,
+        names: Arc<FlowNames>,
         table: ConnectionTable,
         stopped: Arc<AtomicBool>,
         mtu: usize,
@@ -160,7 +162,14 @@ impl UdpReactor {
             .name("rosetun-tun-udp-in".into())
             .stack_size(WORKER_STACK_BYTES)
             .spawn(move || {
-                run_udp_reactor(poller, commands, device, policy, table, stopped, mtu);
+                let delivery = UdpDelivery {
+                    device,
+                    policy,
+                    names,
+                    table,
+                    mtu,
+                };
+                run_udp_reactor(poller, commands, &delivery, stopped);
             })?;
         Ok(Self {
             handle,
@@ -379,6 +388,7 @@ pub(super) struct UdpPump {
     /// Routed flows waiting for the socket of their mapping.
     connecting: HashMap<MappingKey<UdpEgress>, Vec<(TcpFlow, Selected)>>,
     opener: Opener,
+    names: Arc<FlowNames>,
     fast: Arc<UdpFastPath>,
     pool: Arc<BufferPool>,
     stopped: Arc<AtomicBool>,
@@ -406,9 +416,11 @@ impl UdpPump {
     ) -> io::Result<Self> {
         let generation = policy.generation();
         let opener = Opener::start(Arc::clone(&policy))?;
+        let names = Arc::new(FlowNames::default());
         let reactor = UdpReactor::start(
             device,
             Arc::clone(&policy),
+            Arc::clone(&names),
             table.clone(),
             Arc::clone(&stopped),
             mtu,
@@ -423,6 +435,7 @@ impl UdpPump {
             opening: OpeningFlows::default(),
             connecting: HashMap::new(),
             opener,
+            names,
             fast,
             pool,
             stopped,
@@ -501,7 +514,7 @@ impl UdpPump {
         }
         for (flow, datagrams) in self.holds.take_expired(now) {
             let datagrams: Vec<&[u8]> = datagrams.iter().map(Vec::as_slice).collect();
-            self.open(flow, None, &datagrams);
+            self.open(flow, None, &datagrams, now);
         }
         if now.saturating_duration_since(self.last_sweep) >= Duration::from_secs(1) {
             self.last_sweep = now;
@@ -521,6 +534,8 @@ impl UdpPump {
                     && !cached.closed.load(Ordering::Acquire)
                     && !cached.counters.is_closed()
             });
+            self.names
+                .expire(now, |flow| self.flow_cache.contains_key(flow));
             self.fast.retain_generation(generation);
             self.blocked
                 .retain(|_, entry| now.saturating_duration_since(entry.last_seen) < UDP_IDLE);
@@ -565,6 +580,7 @@ impl UdpPump {
         self.holds.clear();
         self.opening.clear();
         self.connecting.clear();
+        self.names.clear();
         self.fast.clear();
         for mapping in self.udp.drain() {
             drop(mapping);
@@ -603,6 +619,7 @@ impl UdpPump {
                         .and_then(|s| s.domain)
                         .or_else(|| self.policy.dns.domain_for(flow.destination.ip()));
                     if let Some(domain) = discovered {
+                        self.names.remember(flow, domain.clone(), now);
                         match self
                             .policy
                             .reclassify_udp(&flow, domain, cached.process.clone())
@@ -682,11 +699,12 @@ impl UdpPump {
             Offer::Release { domain, earlier } => (domain, earlier),
         };
         let datagrams: Vec<&[u8]> = earlier.iter().map(Vec::as_slice).chain([payload]).collect();
-        self.open(flow, domain, &datagrams);
+        self.open(flow, domain, &datagrams, now);
     }
 
     /// Starts opening a flow that is not cached. Its datagrams wait meanwhile.
-    fn open(&mut self, flow: TcpFlow, domain: Option<String>, datagrams: &[&[u8]]) {
+    fn open(&mut self, flow: TcpFlow, domain: Option<String>, datagrams: &[&[u8]], now: Instant) {
+        let domain = domain.or_else(|| self.names.get(&flow, now));
         if self.opening.begin(flow, domain, datagrams) {
             self.request_route(flow);
         }
@@ -716,7 +734,11 @@ impl UdpPump {
                     flow, generation, ..
                 } => {
                     if generation == self.policy.generation() {
-                        self.opening.finish(&flow);
+                        if let Some(domain) =
+                            self.opening.finish(&flow).and_then(|flow| flow.domain)
+                        {
+                            self.names.remember(flow, domain, now);
+                        }
                         self.block(flow, generation, now);
                     } else {
                         self.request_route(flow);
@@ -853,6 +875,9 @@ impl UdpPump {
             return;
         };
         let domain_known = selected.domain_known;
+        if domain_known {
+            self.names.remember(flow, selected.meta.host.clone(), now);
+        }
         let priority = selected.priority;
         let route = selected.meta.route.clone();
         let process = selected.meta.process.clone();
@@ -881,9 +906,12 @@ impl UdpPump {
         } else {
             waiting.sniffed
         });
+        let path = Arc::clone(&mapping.path);
+        let peers = Arc::clone(&mapping.peers);
+        let sent = Arc::clone(&mapping.sent);
+        let closed = Arc::clone(&mapping.closed);
         for payload in ready {
-            if mapping
-                .path
+            if path
                 .send_to_with_buffer(payload, &remote, &mut self.frame)
                 .is_ok()
             {
@@ -906,10 +934,6 @@ impl UdpPump {
             }
             return;
         }
-        let path = Arc::clone(&mapping.path);
-        let peers = Arc::clone(&mapping.peers);
-        let sent = Arc::clone(&mapping.sent);
-        let closed = Arc::clone(&mapping.closed);
         let published = reclassify_budget == 0
             && self.fast.insert(
                 flow,
@@ -964,6 +988,7 @@ fn mapping_key(flow: &TcpFlow, selected: &Selected) -> MappingKey<UdpEgress> {
 struct UdpDelivery {
     device: Arc<dyn PacketDevice>,
     policy: Arc<TunnelPolicy>,
+    names: Arc<FlowNames>,
     table: ConnectionTable,
     mtu: usize,
 }
@@ -977,19 +1002,10 @@ struct ActiveUdpSlot {
 fn run_udp_reactor(
     poller: Arc<Poller>,
     commands: Arc<Mutex<VecDeque<ReactorCommand>>>,
-    device: Arc<dyn PacketDevice>,
-    policy: Arc<TunnelPolicy>,
-    table: ConnectionTable,
+    delivery: &UdpDelivery,
     stopped: Arc<AtomicBool>,
-    mtu: usize,
 ) {
     crate::thread_priority::boost_dataplane_thread();
-    let delivery = UdpDelivery {
-        device,
-        policy,
-        table,
-        mtu,
-    };
     let mut slots: HashMap<usize, ActiveUdpSlot> = HashMap::new();
     let mut events =
         Events::with_capacity(const { NonZeroUsize::new(128).expect("non-zero capacity") });
@@ -1001,7 +1017,7 @@ fn run_udp_reactor(
     ];
     // An IP-based SOCKS5 envelope (10 or 22 bytes) is shorter than the
     // replacement IP/UDP headers. A truncated full read always exceeds MTU.
-    let mut response = vec![0; UDP_HEADROOM + mtu + 1];
+    let mut response = vec![0; UDP_HEADROOM + delivery.mtu + 1];
 
     while !stopped.load(Ordering::Acquire) {
         if apply_reactor_commands(&poller, &commands, &mut slots) {
@@ -1058,7 +1074,7 @@ fn run_udp_reactor(
                                 remote,
                                 &mut response[..UDP_HEADROOM + payload.end],
                                 payload.len(),
-                                &delivery,
+                                delivery,
                             );
                         }
                         Ok(None) => continue,
@@ -1183,7 +1199,10 @@ fn deliver_udp_datagram(
                     source: slot.key.source,
                     destination: remote,
                 };
-                let Some(selected) = delivery.policy.select(&flow, ConnectionNetwork::Udp, None)
+                // The peer may have been listed before, under a name its reply
+                // does not carry.
+                let name = delivery.names.get(&flow, Instant::now());
+                let Some(selected) = delivery.policy.select(&flow, ConnectionNetwork::Udp, name)
                 else {
                     return;
                 };

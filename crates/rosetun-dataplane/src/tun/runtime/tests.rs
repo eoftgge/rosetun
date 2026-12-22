@@ -1189,11 +1189,15 @@ fn compile(rules: RuleSet) -> RuleEngine {
 
 impl GatedPump {
     fn start(direct_port: u16) -> Self {
+        Self::with_rules(proxy_except_port(direct_port))
+    }
+
+    fn with_rules(rules: RuleEngine) -> Self {
         let (enter, entered) = mpsc::sync_channel(16);
         let (permit, permits) = mpsc::sync_channel(16);
         let policy = policy(false);
         policy.replace(
-            proxy_except_port(direct_port),
+            rules,
             Outbounds {
                 proxy: Some(Arc::new(GatedUdp {
                     entered: enter,
@@ -1231,6 +1235,21 @@ impl GatedPump {
     }
 
     fn send(&self, source: &str, server: &UdpSocket, payload: &[u8]) {
+        self.send_as(
+            rosetun_config::FlowPriority::Normal,
+            source,
+            server,
+            payload,
+        );
+    }
+
+    fn send_as(
+        &self,
+        priority: rosetun_config::FlowPriority,
+        source: &str,
+        server: &UdpSocket,
+        payload: &[u8],
+    ) {
         let datagram = Datagram {
             flow: TcpFlow {
                 source: source.parse().unwrap(),
@@ -1238,11 +1257,7 @@ impl GatedPump {
             },
             payload: payload.to_vec(),
         };
-        assert!(
-            self.fast
-                .enqueue(&self.queue, rosetun_config::FlowPriority::Normal, datagram)
-                .is_ok()
-        );
+        assert!(self.fast.enqueue(&self.queue, priority, datagram).is_ok());
     }
 
     fn wait_for_dial(&self) {
@@ -1433,6 +1448,101 @@ fn a_published_udp_flow_does_not_overtake_its_queued_datagrams() {
         assert_eq!(server.recv(&mut buffer).unwrap(), 1);
         assert_eq!(buffer[0], index);
     }
+    stopped.store(true, Ordering::Release);
+    udp.shutdown_readers();
+}
+
+/// Sends `www.example.com` to `target` and everything else to `fallback`.
+fn example_com_rules(target: RuleTarget, fallback: RuleTarget) -> RuleEngine {
+    let mut rules = RuleSet::new(RuleSetId::new("test"), "Test", fallback);
+    rules.rules.push(Rule {
+        id: RuleId::new("example"),
+        enabled: true,
+        matcher: RuleMatcher::Domain(rosetun_config::DomainMatch::Exact("www.example.com".into())),
+        target,
+        exit: None,
+        priority: rosetun_config::FlowPriority::Normal,
+    });
+    compile(rules)
+}
+
+#[test]
+fn a_udp_flow_keeps_the_rule_of_its_name_after_it_is_dropped_from_the_list() {
+    let test_policy = policy(false);
+    test_policy.replace_rules(example_com_rules(RuleTarget::Direct, RuleTarget::Block));
+    // Half full at 32 connections, which leaves each mapping its minimum.
+    let table = ConnectionTable::with_limits(64, 8);
+    let stopped = Arc::new(AtomicBool::new(false));
+    let mut udp = UdpPump::new(
+        Arc::new(MockTun::default()),
+        Arc::clone(&test_policy),
+        table.clone(),
+        UDP_MAPPINGS,
+        Arc::new(UdpFastPath::default()),
+        Arc::new(BufferPool::default()),
+        Arc::clone(&stopped),
+        1500,
+    )
+    .unwrap();
+    let servers: Vec<UdpSocket> = (0..33).map(|_| udp_server()).collect();
+    let start = Instant::now();
+    let send = |udp: &mut UdpPump, index: usize, payload: &[u8], seconds: u64| {
+        let flow = TcpFlow {
+            source: "192.0.2.1:50040".parse().unwrap(),
+            destination: servers[index].local_addr().unwrap(),
+        };
+        udp.send_settled(
+            &Datagram {
+                flow,
+                payload: payload.to_vec(),
+            },
+            start + Duration::from_secs(seconds),
+        );
+    };
+    let listed = |index: usize| {
+        let port = servers[index].local_addr().unwrap().port();
+        table.active().iter().any(|entry| entry.port == port)
+    };
+    let hello = crate::sniff::testing::quic_v1_initial_datagram("www.example.com");
+    let mut buffer = [0; 2048];
+    send(&mut udp, 0, &hello, 0);
+    let (_, mapped) = servers[0].recv_from(&mut buffer).unwrap();
+    for index in 1..32 {
+        send(&mut udp, index, &hello, 0);
+    }
+    udp.sweep(start + Duration::from_secs(2));
+    // Everyone but the first destination speaks again.
+    for index in 1..32 {
+        send(&mut udp, index, b"more", 2);
+    }
+    udp.sweep(start + Duration::from_secs(4));
+    send(&mut udp, 32, &hello, 4);
+    assert!(!listed(0) && listed(32));
+
+    // A reply does not carry the name, but still belongs to the allowed flow.
+    servers[0].send_to(b"reply", mapped).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while !listed(0) {
+        assert!(Instant::now() < deadline, "the reply was dropped");
+        thread::sleep(Duration::from_millis(1));
+    }
+
+    // Neither do later datagrams of the client, whatever dropped the flow.
+    test_policy.replace_rules(example_com_rules(RuleTarget::Direct, RuleTarget::Block));
+    udp.sweep(start + Duration::from_secs(5));
+    send(&mut udp, 0, b"short-header", 5);
+    let length = servers[0].recv(&mut buffer).unwrap();
+    assert_eq!(&buffer[..length], b"short-header");
+
+    // New rules that refuse the name apply to the flow as well.
+    test_policy.replace_rules(example_com_rules(RuleTarget::Block, RuleTarget::Direct));
+    udp.sweep(start + Duration::from_secs(6));
+    send(&mut udp, 0, b"short-header", 6);
+    servers[0]
+        .set_read_timeout(Some(Duration::from_millis(200)))
+        .unwrap();
+    assert!(servers[0].recv(&mut buffer).is_err());
+
     stopped.store(true, Ordering::Release);
     udp.shutdown_readers();
 }
