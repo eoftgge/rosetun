@@ -5,6 +5,7 @@ mod exit;
 mod exits;
 mod explain;
 mod fetch;
+mod guards;
 mod happ;
 mod lists;
 mod ping;
@@ -39,15 +40,20 @@ pub use explain::{
 pub use fetch::{
     DEFAULT_USER_AGENT, FetchError, HAPP_USER_AGENT, Timeouts, fetch, is_valid_user_agent,
 };
+pub use guards::{
+    ChangeRefusal, LanAccess, check_connection_mode, check_kill_switch, check_settings_reset,
+    check_tls_fragment, exit_path_supported, exits_full, kill_switch_needs_confirmation,
+    set_lan_access,
+};
 pub use happ::{HappImportError, HappImportReport, import_happ_routing};
 pub use lists::{
     LIST_AUTO_UPDATE_SECS, LIST_PRESETS, ListError, ListOperation, ListParseError, ListPayload,
     ListPreparationError, ListPreset, ListUpdateResult, MAX_LIST_BYTES, MissingListCategory,
     PayloadFormat, PreparedConnection, PreparedListPayload, TextErrorKind, TextLineError,
     UpdateListError, add_list_from_bytes, add_list_from_url, inspect_missing_categories,
-    list_payload, lists_due_for_auto_update, prepare_lists, reconcile_lists, remove_list,
-    rename_list, send_prepared, set_list_auto_update, text_entry_count, update_all_lists,
-    update_list, update_list_settings,
+    list_payload, lists_due_for_auto_update, prepare_lists, read_list_file, reconcile_lists,
+    remove_list, rename_list, send_prepared, set_list_auto_update, text_entry_count,
+    update_all_lists, update_list, update_list_settings,
 };
 pub use ping::{PING_PARALLEL, PING_TIMEOUT, Ping, ping_all, tcp_ping};
 pub use resolve::{follow_service_status, lan_address};

@@ -319,11 +319,10 @@ impl State {
         self.can_edit_settings()
             && !self.operations.helper
             && !self.operations.kill_switch
-            && (!self.helper_available
-                || matches!(
-                    self.status.state,
-                    ConnectionState::Disconnected | ConnectionState::Failed { .. }
-                ))
+            && rosetun_core::check_settings_reset(
+                self.helper_available.then_some(&self.status.state),
+            )
+            .is_ok()
     }
 
     /// Whether settings controls look available. A click on one while a save runs is queued.
@@ -777,7 +776,7 @@ impl State {
             Action::Settings(crate::state::SettingsAction::SetTlsFragment(enabled)) => {
                 let current = self.config.settings.tls_fragment;
                 if self.can_edit_settings()
-                    && self.config.settings.xray != XrayUse::Off
+                    && rosetun_core::check_tls_fragment(&self.config.settings).is_ok()
                     && current.enabled != enabled
                 {
                     return self.start_settings(Job::Settings(crate::state::SettingsJob::Setting(
@@ -787,7 +786,7 @@ impl State {
             }
             Action::Settings(crate::state::SettingsAction::SaveTlsFragment) => {
                 if self.can_edit_settings()
-                    && self.config.settings.xray != XrayUse::Off
+                    && rosetun_core::check_tls_fragment(&self.config.settings).is_ok()
                     && let Ok(fragment) = self
                         .settings
                         .screen

@@ -3,90 +3,9 @@
 use std::collections::BTreeSet;
 
 use rosetun_config::{AppConfig, CountryCode, Exit, ExitId, ExitTarget, Selection, node_country};
-use rosetun_core::resolve_exits;
+pub(crate) use rosetun_core::{exit_path_supported, exits_full};
 
 pub(crate) const MAX_NODE_RESULTS: usize = 20;
-
-/// Uses the IPC contract for every resolved path, including children of an edited A.
-pub(crate) fn exit_path_supported(
-    config: &AppConfig,
-    editing: Option<&ExitId>,
-    target: &ExitTarget,
-    via: Option<&ExitId>,
-) -> bool {
-    let mut draft = config.clone();
-    if let Some(id) = editing {
-        let Some(exit) = draft.exits.iter_mut().find(|exit| &exit.id == id) else {
-            return false;
-        };
-        exit.target = target.clone();
-        exit.via = via.cloned();
-    } else {
-        let mut id = String::from("draft");
-        while draft.exits.iter().any(|exit| exit.id.as_str() == id) {
-            id.push('_');
-        }
-        draft.exits.push(Exit {
-            id: ExitId::new(id),
-            name: String::from("Draft"),
-            target: target.clone(),
-            via: via.cloned(),
-        });
-    }
-    if !draft.exits.iter().any(|exit| exit.via.is_some()) {
-        return true;
-    }
-    if draft.validate().is_err() {
-        return false;
-    }
-    let resolved = resolve_exits(&draft.exits, &draft.subscriptions, &[], &[]);
-    let mut extra_nodes = Vec::new();
-    for exit in &draft.exits {
-        let involved = exit.via.is_some()
-            || draft
-                .exits
-                .iter()
-                .any(|child| child.via.as_ref() == Some(&exit.id));
-        if !involved {
-            continue;
-        }
-        let Some(selection) = resolved
-            .iter()
-            .find(|(id, _)| id == &exit.id)
-            .and_then(|(_, selection)| selection.as_ref())
-        else {
-            return false;
-        };
-        let Some((_, node)) = draft.node_at(selection) else {
-            return false;
-        };
-        extra_nodes.push(rosetun_ipc::ExtraNode {
-            exit: exit.id.clone(),
-            via: exit.via.clone(),
-            selection: selection.clone(),
-            node: node.clone(),
-        });
-    }
-    let Some(first) = extra_nodes.first() else {
-        return false;
-    };
-    let request = rosetun_ipc::ConnectRequest {
-        selection: first.selection.clone(),
-        node: first.node.clone(),
-        primary_via: None,
-        rule_set: rosetun_config::RuleSet::new(
-            rosetun_config::RuleSetId::new("draft"),
-            "Draft",
-            rosetun_config::RuleTarget::Proxy,
-        ),
-        extra_nodes,
-        temporary_rules: Vec::new(),
-        lists: Vec::new(),
-        settings: draft.settings,
-        rule_groups: Vec::new(),
-    };
-    request.validate_exit_chains().is_ok()
-}
 
 pub(crate) fn exit_path_label(config: &AppConfig, exit: &Exit) -> String {
     let name = crate::display::safe_text(&exit.name);
@@ -104,10 +23,6 @@ pub(crate) fn exit_path_label(config: &AppConfig, exit: &Exit) -> String {
         }
         None => name,
     }
-}
-
-pub(crate) fn exits_full(config: &AppConfig) -> bool {
-    config.exits.len() >= rosetun_ipc::MAX_EXTRA_NODES
 }
 
 /// The country shown next to an exit: its own, or its node's fallback.
@@ -203,7 +118,7 @@ pub(crate) fn matching_nodes<'a>(config: &'a AppConfig, query: &str) -> Vec<Node
 /// Exits that resolve to no node right now, without delays or pinned choices:
 /// their rules block until the exit is fixed.
 pub(crate) fn unresolved_exits(config: &AppConfig) -> BTreeSet<ExitId> {
-    resolve_exits(&config.exits, &config.subscriptions, &[], &[])
+    rosetun_core::resolve_exits(&config.exits, &config.subscriptions, &[], &[])
         .into_iter()
         .filter(|(_, node)| node.is_none())
         .map(|(id, _)| id)

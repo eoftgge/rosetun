@@ -1,27 +1,9 @@
-use std::io::Read;
-
 use rosetun_core::{
-    MAX_LIST_BYTES, add_list_from_bytes, add_list_from_url, inspect_missing_categories,
+    add_list_from_bytes, add_list_from_url, inspect_missing_categories, read_list_file,
     remove_list, text_entry_count,
 };
 
 use super::*;
-
-fn read_list_file(path: &Path) -> Result<(String, Vec<u8>), ListError> {
-    let name = path
-        .file_name()
-        .ok_or(ListError::EmptyFileName)?
-        .to_string_lossy()
-        .into_owned();
-    let mut bytes = Vec::new();
-    fs::File::open(path)?
-        .take(MAX_LIST_BYTES as u64 + 1)
-        .read_to_end(&mut bytes)?;
-    if bytes.len() > MAX_LIST_BYTES {
-        return Err(ListError::TooLarge);
-    }
-    Ok((name, bytes))
-}
 
 fn add_result(
     store: &Store,

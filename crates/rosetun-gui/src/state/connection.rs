@@ -1,6 +1,6 @@
 use rosetun_config::{
-    ConnectStage, ConnectionMode, ConnectionState, Exit, FailureKind, ProtectionShortfallCode,
-    Status, Transport, XrayUse,
+    ConnectStage, ConnectionState, Exit, FailureKind, ProtectionShortfallCode, Status, Transport,
+    XrayUse,
 };
 use rosetun_core::AppliedSnapshot;
 use rosetun_ipc::{ClientError, ErrorCode, ExitOutcome, HelperError, ProbeOutcome, TunnelDelays};
@@ -256,7 +256,7 @@ impl State {
             .filter(|s| {
                 s.lockdown
                     && s.state == ConnectionState::Connected
-                    && s.protection.connection_mode == Some(ConnectionMode::Tun)
+                    && s.protection.connection_mode == Some(rosetun_config::ConnectionMode::Tun)
             })
             .map(|s| s.virtual_networks)
     }
@@ -1051,15 +1051,12 @@ impl State {
             }
             Action::Connection(crate::state::ConnectionAction::SetKillSwitch(enabled)) => {
                 if self.config_ready
-                    && !self.kill_switch_unavailable()
                     && !self.operations.kill_switch
                     && !self.operations.helper
-                    && !self.lockdown_active()
+                    && rosetun_core::check_kill_switch(self.protection, self.lockdown_active())
+                        .is_ok()
                 {
-                    // Here it cuts off every program that ignores the proxy,
-                    // connected or not: that is worth a question first.
-                    if enabled
-                        && self.config.settings.connection_mode == ConnectionMode::SystemProxy
+                    if rosetun_core::kill_switch_needs_confirmation(&self.config.settings, enabled)
                     {
                         self.proxy_kill_switch_confirmation = true;
                         return None;
@@ -1074,10 +1071,10 @@ impl State {
             Action::Connection(crate::state::ConnectionAction::ConfirmProxyKillSwitch) => {
                 self.proxy_kill_switch_confirmation = false;
                 if self.config_ready
-                    && !self.kill_switch_unavailable()
                     && !self.operations.kill_switch
                     && !self.operations.helper
-                    && !self.lockdown_active()
+                    && rosetun_core::check_kill_switch(self.protection, self.lockdown_active())
+                        .is_ok()
                 {
                     self.operations.kill_switch = true;
                     self.operation_error = None;

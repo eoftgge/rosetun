@@ -588,6 +588,23 @@ pub fn add_list_from_url(
     )
 }
 
+/// A list file and its name, read no further than the size limit.
+pub fn read_list_file(path: &Path) -> Result<(String, Vec<u8>), ListError> {
+    let name = path
+        .file_name()
+        .ok_or(ListError::EmptyFileName)?
+        .to_string_lossy()
+        .into_owned();
+    let mut bytes = Vec::new();
+    fs::File::open(path)?
+        .take(MAX_LIST_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() > MAX_LIST_BYTES {
+        return Err(ListError::TooLarge);
+    }
+    Ok((name, bytes))
+}
+
 pub fn add_list_from_bytes(
     store: &Store,
     name: &str,

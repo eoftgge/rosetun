@@ -3,7 +3,7 @@
 
 use std::net::IpAddr;
 
-use rosetun_config::{ConnectionMode, ConnectionState, RuleMatcher};
+use rosetun_config::{ConnectionMode, ConnectionState};
 
 use super::{Action, Job, State};
 use crate::display;
@@ -35,17 +35,6 @@ pub(crate) struct SystemProxySync {
 impl SystemProxySync {
     pub(super) fn follow_session(&mut self) {
         self.session_follows = true;
-    }
-}
-
-fn matcher_has_process(matcher: &RuleMatcher) -> bool {
-    match matcher {
-        RuleMatcher::Process(_) => true,
-        RuleMatcher::Group { items, .. } => items.iter().any(matcher_has_process),
-        RuleMatcher::Port { .. }
-        | RuleMatcher::Domain(_)
-        | RuleMatcher::IpCidr(_)
-        | RuleMatcher::List { .. } => false,
     }
 }
 
@@ -132,16 +121,12 @@ impl State {
     /// Whether active rules include any enabled rule by program, which local
     /// proxy mode cannot match and the service would refuse.
     pub(crate) fn system_proxy_blocked_by_rules(&self) -> bool {
-        let active_has_process = self
-            .config
-            .active_rules()
-            .is_some_and(|set| set.enabled().any(|rule| matcher_has_process(&rule.matcher)));
-        active_has_process
-            || self
-                .session
-                .temporary_rules
-                .iter()
-                .any(|rule| rule.enabled && matcher_has_process(&rule.matcher))
+        rosetun_core::check_connection_mode(
+            &self.config,
+            &self.session.temporary_rules,
+            ConnectionMode::SystemProxy,
+        )
+        .is_err()
     }
 
     /// What goes through the VPN in the chosen mode, and what happens to the rest.
