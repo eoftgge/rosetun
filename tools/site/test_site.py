@@ -282,7 +282,7 @@ class SiteBuild(unittest.TestCase):
                 self.assertIn('rosetun status --json', everyday)
                 self.assertNotIn('--url', everyday)
                 protection = read(output, f'{prefix}docs/protection/index.html')
-                self.assertIn('rosetun lockdown server-ports off', protection)
+                self.assertIn('rosetun policy server-ports off', protection)
 
     def test_rendered_site_passes_and_gate_rejects_bad_links_and_resources(self):
         output = self.built()

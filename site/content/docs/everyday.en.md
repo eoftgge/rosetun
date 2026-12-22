@@ -21,25 +21,37 @@ overview = "Everyday use"
 
 ## Command line {#cli}
 
-Run `rosetun --help` for all commands. Compare saved preferences with the running session before making changes.
+Commands follow the sections of the app. `rosetun --help` lists them, and each command has its own help, such as `rosetun rule add --help`.
+
+| Commands | What they manage |
+| --- | --- |
+| `status`, `connect`, `apply`, `disconnect`, `reconnect`, `delay`, `connection` | The session |
+| `sub`, `node` | Subscriptions and servers |
+| `rule`, `ruleset`, `list`, `exit` | Routing |
+| `settings` | Saved settings |
+| `policy` | Lockdown, the kill switch and a closed network |
+
+Command names from 0.10, such as `rosetun lockdown on` or `rosetun rules test`, still work.
+
+Compare saved preferences with the running session before making changes.
 
 | Command | What it shows |
 | --- | --- |
-| `rosetun settings show` | Saved connection and update preferences |
-| `rosetun dns show` | Saved DNS resolver, with the custom path hidden |
+| `rosetun settings show` | Saved connection and update preferences; `--json` for scripts |
+| `rosetun settings show dns` | Saved DNS resolver, with the custom path hidden |
 | `rosetun status` | Current mode, protection, LAN policy and active ports |
 | `rosetun status --json` | Service status as JSON on standard output |
 
 These examples save preferences. Pick only the ones you need.
 
 ```
-rosetun kill-switch on
+rosetun policy kill-switch on
 rosetun settings set auto-reconnect on
 rosetun settings set subscriptions-via-vpn on
 rosetun settings set delay-mode repeated
-rosetun dns set quad9
+rosetun settings set dns quad9
 ```
 
 Use `rosetun apply` for live changes such as DNS and rules. It keeps the current connection mode and protection. In 0.10, **`rosetun reconnect` reads saved settings**, including changes to the kill switch and mode. To restart the existing session with its current settings, use `rosetun reconnect --current`. Run Apply and Reconnect from the account that connected.
 
-Choose `rosetun mode tun` or `rosetun mode proxy`. Set the local port with `rosetun proxy port 10808`. Only the desktop app manages the [system proxy preferences](../modes/). For a server that needs incoming connections, see [Windows Lockdown](../protection/#server-ports).
+Choose `rosetun settings set mode tun` or `rosetun settings set mode proxy`. Set the local port with `rosetun settings set proxy.port 10808`. Only the desktop app manages the [system proxy preferences](../modes/). For a server that needs incoming connections, see [Windows Lockdown](../protection/#server-ports).

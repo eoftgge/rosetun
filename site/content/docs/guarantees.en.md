@@ -12,7 +12,7 @@ What stays closed outside the tunnel at each moment:
 - **open:** Rosetun closes nothing. While connected in TUN, programs' traffic still goes into the tunnel; nothing stops it from going around if the tunnel fails.
 - **DNS closed:** system DNS cannot leave outside the tunnel; everything else is open.
 - **closed:** nothing leaves outside the tunnel. In the proxy mode, nothing but the engine and loopback.
-- **held:** closed, and it stays closed until you connect or run `rosetun open-network`.
+- **held:** closed, and it stays closed until you connect or run `rosetun policy open`.
 - **\*** read from the code: no matrix scenario covers this cell. Every other cell has a scenario in [`tools/vm`](https://github.com/eoftgge/rosetun/blob/master/tools/README.md); a release's notes say which matrices were run for it.
 
 "No protection" means the kill switch is off and there is no DNS lock: the firewall refused it, or the tunnel has no DNS of its own. On Windows sing-box closes port 53 outside the tunnel by itself while it runs, so system DNS can leave only while it restarts or after the service stops. On Linux a program that picks the physical interface itself can send DNS past the tunnel even while connected.

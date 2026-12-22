@@ -22,25 +22,37 @@ overview = "На каждый день"
 
 ## Командная строка {#cli}
 
-Полный список команд показывает `rosetun --help`. Перед изменениями можно сравнить сохранённые настройки с действующим подключением.
+Команды разделены так же, как приложение. Полный список показывает `rosetun --help`, и у каждой команды есть своя справка, например `rosetun rule add --help`.
+
+| Команды | Чем управляют |
+| --- | --- |
+| `status`, `connect`, `apply`, `disconnect`, `reconnect`, `delay`, `connection` | Сеанс |
+| `sub`, `node` | Подписки и серверы |
+| `rule`, `ruleset`, `list`, `exit` | Маршрутизация |
+| `settings` | Сохранённые настройки |
+| `policy` | Lockdown, kill switch и закрытая сеть |
+
+Имена команд из 0.10, например `rosetun lockdown on` или `rosetun rules test`, продолжают работать.
+
+Перед изменениями можно сравнить сохранённые настройки с действующим подключением.
 
 | Команда | Что показывает |
 | --- | --- |
-| `rosetun settings show` | Сохранённые настройки подключения и обновлений |
-| `rosetun dns show` | Выбранный DNS-сервер без содержимого пользовательского пути |
+| `rosetun settings show` | Сохранённые настройки подключения и обновлений; `--json` для скриптов |
+| `rosetun settings show dns` | Выбранный DNS-сервер без содержимого пользовательского пути |
 | `rosetun status` | Текущий режим, защиту, доступ к локальной сети и действующие порты |
 | `rosetun status --json` | Состояние службы в JSON в стандартном потоке вывода |
 
 Эти команды сохраняют настройки. Выполните только те, которые вам нужны.
 
 ```
-rosetun kill-switch on
+rosetun policy kill-switch on
 rosetun settings set auto-reconnect on
 rosetun settings set subscriptions-via-vpn on
 rosetun settings set delay-mode repeated
-rosetun dns set quad9
+rosetun settings set dns quad9
 ```
 
 Чтобы применить изменения DNS или правил, выполните `rosetun apply`. Текущий режим подключения и защита сохранятся. В версии 0.10 **`rosetun reconnect` читает сохранённые настройки**, включая изменения kill switch и режима подключения. Чтобы перезапустить сеанс с прежними параметрами, используйте `rosetun reconnect --current`. Выполняйте команды от имени пользователя, который установил подключение.
 
-Режим выбирается командой `rosetun mode tun` или `rosetun mode proxy`. Локальный порт задаётся командой `rosetun proxy port 10808`. Настройками [системного прокси](../modes/) управляет только приложение с графическим интерфейсом. Для входящих подключений к серверу см. [Lockdown на Windows](../protection/#server-ports).
+Режим выбирается командой `rosetun settings set mode tun` или `rosetun settings set mode proxy`. Локальный порт задаётся командой `rosetun settings set proxy.port 10808`. Настройками [системного прокси](../modes/) управляет только приложение с графическим интерфейсом. Для входящих подключений к серверу см. [Lockdown на Windows](../protection/#server-ports).

@@ -10,7 +10,7 @@ overview = "Connection and protection"
 In Settings → Connection, Lockdown is nested under Kill switch. While Lockdown is on, the parent stays on and cannot be turned off: **On together with Lockdown**.
 
 - A **Kill switch** blocks traffic when the tunnel drops. A **DNS lock** keeps system DNS from leaving outside the tunnel when the kill switch is off. It depends on the firewall: if it cannot be set, Rosetun still connects and says so. Rosetun uses WFP on Windows, `nftables` on Linux, and a dedicated `pf` anchor (`io.github.eoftgge.rosetun`) on macOS. [macOS support](../macos/)
-- **Lockdown** (Settings → Connection) closes the internet to everything outside the tunnel, also while disconnected, after a restart (from boot, before you sign in) and if the service stops or crashes. While it is on, the kill switch is always on. Incoming connections are blocked by default. Exceptions include **Local network** and, on Windows, [temporary TCP ports](../protection/#server-ports). Turning it on and off asks for confirmation and an administrator's rights: UAC on Windows, polkit on Linux, or the system administrator prompt on macOS. `rosetun lockdown` needs a terminal opened as administrator, or `sudo`. The way out is under [Troubleshooting](../troubleshooting/).
+- **Lockdown** (Settings → Connection) closes the internet to everything outside the tunnel, also while disconnected, after a restart (from boot, before you sign in) and if the service stops or crashes. While it is on, the kill switch is always on. Incoming connections are blocked by default. Exceptions include **Local network** and, on Windows, [temporary TCP ports](../protection/#server-ports). Turning it on and off asks for confirmation and an administrator's rights: UAC on Windows, polkit on Linux, or the system administrator prompt on macOS. `rosetun policy lockdown on` needs a terminal opened as administrator, or `sudo`. The way out is under [Troubleshooting](../troubleshooting/).
 - **The protection in place** shows on the connection screen, in the tray tooltip and in `rosetun status`, which also says what is missing and whether it stays if the service crashes:
   ```
   protection: kill switch
@@ -27,12 +27,12 @@ In Settings → Connection, Lockdown is nested under Kill switch. While Lockdown
 In Rosetun 0.10, **Settings → Advanced → Virtual networks (experimental)** lets guests on supported Hyper-V NAT adapters, such as the Hyper-V Default Switch and eligible WSL 2 or Docker Desktop networks, use the current TUN connection under Lockdown.
 
 1. Start the guests. Connect with **TUN**, automatic routes and **Lockdown** enabled.
-2. Turn on **Virtual networks (experimental)** and approve the administrator prompt. From an administrator terminal, you can also run `rosetun lockdown virtual-networks on`.
+2. Turn on **Virtual networks (experimental)** and approve the administrator prompt. From an administrator terminal, you can also run `rosetun policy virtual-networks on`.
 3. Check `rosetun status` and verify connectivity from a guest. If Windows recreates the virtual switch, turn the setting off and on again to detect the adapter.
 
 The exception allows DHCP, DNS and IPv4 forwarding to the tunnel. Windows still manages NAT and routing. Mirrored WSL networking and mobile hotspots are outside the scope of the feature.
 
-Turn off the setting or run `rosetun lockdown virtual-networks off` to revoke access. Disconnecting also ends the exception. Direct forwarding from the selected adapters remains blocked until you turn off Lockdown.
+Turn off the setting or run `rosetun policy virtual-networks off` to revoke access. Disconnecting also ends the exception. Direct forwarding from the selected adapters remains blocked until you turn off Lockdown.
 
 ## Incoming connections on Windows {#server-ports}
 
@@ -42,9 +42,9 @@ If you host a server, you can let it accept TCP connections over IPv4 while Lock
 2. Open **Settings → Advanced → Incoming connections**. Enter the TCP ports on the Windows host, separated by commas. Choose up to 16 distinct ports from 1024 to 65535.
 3. Turn on **Incoming connections** and approve the administrator prompt. Check the active ports with `rosetun status`.
 
-For example, if Docker publishes a Minecraft Java server on TCP port 25565, run `rosetun lockdown server-ports 25565` in an administrator terminal. Use the published Windows port if it differs from the container port.
+For example, if Docker publishes a Minecraft Java server on TCP port 25565, run `rosetun policy server-ports 25565` in an administrator terminal. Use the published Windows port if it differs from the container port.
 
-To change ports, turn off access first. To close the exception immediately, run `rosetun lockdown server-ports off`. Disconnecting the VPN also closes it. The exception does not open UDP or IPv6, change outgoing traffic rules or set up router port forwarding.
+To change ports, turn off access first. To close the exception immediately, run `rosetun policy server-ports off`. Disconnecting the VPN also closes it. The exception does not open UDP or IPv6, change outgoing traffic rules or set up router port forwarding.
 
 ## Tunnel bypass warning {#bypass-warning}
 

@@ -38,7 +38,9 @@ Sometimes the answer stays open. The line says so and shows what the rules say o
 - a program’s name alone cannot meet a rule on a full path, and a site’s name cannot meet a rule on an IP address;
 - the list cannot be read here, such as an uploaded `.srs`.
 
-CLI: `rosetun rules test <address|tcp:host:port|udp:host:port|program>` prints the same line and exits with 0, also for an open answer. Input that is not a site, IP address, endpoint or program exits with 2.
+CLI: `rosetun rule add domain:example.com --to direct` adds a rule to the active set, `rosetun rule list` shows the order, and `rosetun rule move <id> <position>` changes it. Run `rosetun apply` to bring the changes into the session.
+
+`rosetun rule test <address|tcp:host:port|udp:host:port|program>` prints the same line and exits with 0, also for an open answer. Input that is not a site, IP address, endpoint or program exits with 2.
 
 ## Programs on Linux {#programs-on-linux}
 
@@ -99,4 +101,4 @@ The exchange format does not depend on settings: `format: "rosetun-rules"`, `ver
 }
 ```
 
-CLI: `rosetun rules export [--selected-ids 1,2] [--with-list-urls] [FILE|-]`; `rosetun rules import [--replace] [--yes] FILE|-`. Export without a file name writes to standard output. Import prints a preview and asks before saving. `--yes` approves the rules and keeps the existing default rule; a separate question approves changing it. If the document comes from standard input, confirmation is read from the terminal. Treat a document with list links as a secret and review Direct rules before importing.
+CLI: `rosetun rule export [--selected-ids 1,2] [--with-list-urls] [FILE|-]`; `rosetun rule import [--replace] [--yes] FILE|-`. Export without a file name writes to standard output. Import prints a preview and asks before saving. `--yes` approves the rules and keeps the existing default rule; a separate question approves changing it. If the document comes from standard input, confirmation is read from the terminal. Treat a document with list links as a secret and review Direct rules before importing.

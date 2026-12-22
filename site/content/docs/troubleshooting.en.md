@@ -14,14 +14,14 @@ overview = "Troubleshooting"
   ```
   Use your own folder if you installed elsewhere. On Linux:
   ```
-  sudo rosetun reset-firewall
+  sudo rosetun policy reset
   ```
   On macOS:
   ```
-  sudo /usr/local/bin/rosetun reset-firewall
+  sudo /usr/local/bin/rosetun policy reset
   ```
   The helper binary must still be installed. If it was deleted, reinstall Rosetun over the existing installation from a verified package, then retry the command if needed. Do not delete the helper to uninstall Rosetun; use the platform's [uninstall instructions](../install/).
-- **The network is closed after an update or a crash**, and `rosetun status` says `network: held closed`. Connect, or open it: **Open network** on the connection screen or `rosetun open-network`. If the service is not working, run `reset-firewall` as above.
+- **The network is closed after an update or a crash**, and `rosetun status` says `network: held closed`. Connect, or open it: **Open network** on the connection screen or `rosetun policy open`. If the service is not working, run `rosetun policy reset` as above.
 - **A site does not open right after connecting.** Browsers keep their own DNS cache. Rosetun clears the Windows DNS cache when it connects and disconnects, but not the browser’s. Restart the browser.
 - **Another VPN client** in TUN mode can stop the tunnel from starting. Disconnect it and retry.
 - **Windows: “Windows still holds the tunnel of the last session”.** Windows kept the adapter from the previous session, which can happen after fast startup. Restart the computer and connect again.

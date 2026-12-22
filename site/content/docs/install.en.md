@@ -12,7 +12,7 @@ toc_labels = { "debian-13" = "Debian 13", "macos" = "macOS" }
 
 **Windows:** Windows 11 (x64 or ARM64). Windows 10 works on one tester's computer; failure tests have not run there.
 
-**Linux:** amd64 or arm64 with systemd, nftables and cgroup v2. Tested on Debian 13. With polkit (`pkexec`, `polkitd`) you can change Lockdown in the app; without it use `sudo rosetun lockdown on` or `sudo rosetun lockdown off`.
+**Linux:** amd64 or arm64 with systemd, nftables and cgroup v2. Tested on Debian 13. With polkit (`pkexec`, `polkitd`) you can change Lockdown in the app; without it use `sudo rosetun policy lockdown on` or `sudo rosetun policy lockdown off`.
 
 **macOS · experimental builds:** macOS 14 Sonoma or later on Apple Silicon (`arm64`) or Intel (`x86_64`). Kill switch and Lockdown work through `pf` and a boot-time `LaunchDaemon`.
 
@@ -24,7 +24,7 @@ Download `{{ r?.installer or "rosetun-<version>-setup.exe" }}` from [Releases]({
 
 You can choose the install folder, but not inside a user profile or anywhere standard users can change: the service runs as SYSTEM. Uninstalling keeps your settings in `%APPDATA%\Rosetun`. If you want, the uninstaller deletes the settings, subscriptions and rules too.
 
-**Update:** run the new installer over the old version. With the kill switch on, the network stays closed during the update and the app starts and connects by itself. If it cannot, the connection screen has **Connect** and **Open network** (`rosetun open-network` does the same). Lockdown stays on.
+**Update:** run the new installer over the old version. With the kill switch on, the network stays closed during the update and the app starts and connects by itself. If it cannot, the connection screen has **Connect** and **Open network** (`rosetun policy open` does the same). Lockdown stays on.
 
 On Windows (`.exe`), Debian/Ubuntu (`.deb`) and macOS (`.pkg`), the new-version notice offers **Download**. The app downloads the installer, verifies its `minisign` signature and SHA-256, and the button becomes **Install and restart**. Installing needs administrator rights (UAC, `pkexec` or `osascript`). There are also **Open on GitHub** and **Skip this version**. On Arch Linux and archive builds, update by hand.
 
@@ -53,7 +53,7 @@ sudo usermod -aG rosetun "$USER"
 
 Then **restart the computer**. Logging out is not enough: the systemd user manager can outlive it and pass old groups to the programs it starts. If you skipped the second command, the window offers the same with **Add me**.
 
-**Update:** install the new package the same way. With the kill switch on, the network stays closed during the update: an open window restarts and connects by itself. Without a window, `rosetun status` says `network: held closed`, `rosetun connect` connects and `rosetun open-network` opens the network. Lockdown stays on.
+**Update:** install the new package the same way. With the kill switch on, the network stays closed during the update: an open window restarts and connects by itself. Without a window, `rosetun status` says `network: held closed`, `rosetun connect` connects and `rosetun policy open` opens the network. Lockdown stays on.
 
 **Remove:** `sudo apt remove rosetun` takes Lockdown off first. If that fails, the removal stops and Rosetun stays, so you can still open the network.
 
@@ -93,9 +93,9 @@ timeout 5s getent ahosts example.org
 
 The tunnel’s DNS should appear under **DNS Servers**. If it does but the lookup still fails, check that the system uses `systemd-resolved`: `/etc/resolv.conf` should be a symlink to `/run/systemd/resolve/stub-resolv.conf`. [systemd-resolved manual](https://man.archlinux.org/man/systemd-resolved.service.8.en)
 
-**Update:** update the package, then run `sudo rosetun-helper --restart-for-upgrade`. A plain `systemctl restart` opens the network when the kill switch is on; this command keeps it closed until you reconnect or run `rosetun open-network`. You enable the services; the package never does.
+**Update:** update the package, then run `sudo rosetun-helper --restart-for-upgrade`. A plain `systemctl restart` opens the network when the kill switch is on; this command keeps it closed until you reconnect or run `rosetun policy open`. You enable the services; the package never does.
 
-**Remove:** `sudo pacman -R rosetun-bin`. A hook takes Lockdown off before deleting files and stops the removal if that fails. To get out first: `sudo rosetun reset-firewall`. Settings and the group stay.
+**Remove:** `sudo pacman -R rosetun-bin`. A hook takes Lockdown off before deleting files and stops the removal if that fails. To get out first: `sudo rosetun policy reset`. Settings and the group stay.
 
 **Testing.** The GUI has been checked by hand on Arch. The automated Linux matrices cover Debian 13.
 
