@@ -1514,7 +1514,7 @@ fn server_button(ui: &mut egui::Ui, state: &State) -> ServerCardAction {
                             widgets::button_fill_compact(ui, &reconnect_label, enabled)
                                 .on_hover_text(tr!("reconnect-hint"))
                         } else {
-                            widgets::link_body(ui, &reconnect_label, enabled)
+                            widgets::link_quiet(ui, &reconnect_label, enabled)
                                 .on_hover_text(tr!("reconnect-hint"))
                         };
                         reconnect_response = Some(button);

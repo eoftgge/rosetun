@@ -307,21 +307,37 @@ fn compact_button(
 }
 
 pub(crate) fn link(ui: &mut egui::Ui, text: &str, enabled: bool) -> egui::Response {
-    link_styled(ui, RichText::new(text).small(), enabled)
+    link_styled(
+        ui,
+        RichText::new(text).small(),
+        theme::palette().accent_light,
+        enabled,
+    )
 }
 
 pub(crate) fn link_body(ui: &mut egui::Ui, text: &str, enabled: bool) -> egui::Response {
     link_styled(
         ui,
         RichText::new(text).font(theme::font::semibold(theme::font::BODY)),
+        theme::palette().accent_light,
         enabled,
     )
 }
 
-fn link_styled(ui: &mut egui::Ui, text: RichText, enabled: bool) -> egui::Response {
+/// A body link for an action that nothing currently calls for.
+pub(crate) fn link_quiet(ui: &mut egui::Ui, text: &str, enabled: bool) -> egui::Response {
+    link_styled(
+        ui,
+        RichText::new(text).font(theme::font::semibold(theme::font::BODY)),
+        theme::palette().text_muted,
+        enabled,
+    )
+}
+
+fn link_styled(ui: &mut egui::Ui, text: RichText, color: Color32, enabled: bool) -> egui::Response {
     let response = ui.add(
         egui::Label::new(text.color(if enabled {
-            theme::palette().accent_light
+            color
         } else {
             theme::palette().text_dim
         }))
@@ -337,7 +353,7 @@ fn link_styled(ui: &mut egui::Ui, text: RichText, enabled: bool) -> egui::Respon
                 response.rect.left_bottom() + egui::vec2(0.0, -1.0),
                 response.rect.right_bottom() + egui::vec2(0.0, -1.0),
             ],
-            Stroke::new(theme::stroke::HAIRLINE, theme::palette().accent_light),
+            Stroke::new(theme::stroke::HAIRLINE, color),
         );
     }
     if enabled {

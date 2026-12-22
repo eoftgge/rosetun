@@ -306,10 +306,7 @@ fn label_color(palette: &Palette, state: RoseState, hover: f32) -> Color32 {
     if state.orbit > 0.35 {
         return mix_color(palette.accent_bright, palette.text, hover * 0.35);
     }
-    let open = smooth(state.bloom_level());
-    let base = mix_color(palette.text, palette.text_muted, open);
-    let hovered = mix_color(palette.accent_bright, palette.text, open);
-    mix_color(base, hovered, hover)
+    mix_color(palette.text, palette.accent_bright, hover)
 }
 
 struct PaintFrame {

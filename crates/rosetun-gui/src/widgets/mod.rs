@@ -22,8 +22,8 @@ mod transitions;
 pub(crate) use action_notice::{NoticeAction, PendingNotice, PendingNoticeClick, pending_notice};
 pub(crate) use buttons::{
     ButtonStyle, button_fill, button_fill_compact, button_fill_icon, button_with_icon,
-    icon_label_width, link, link_body, outline_button, outline_button_compact, outline_button_full,
-    outline_button_icon, outline_button_menu,
+    icon_label_width, link, link_body, link_quiet, outline_button, outline_button_compact,
+    outline_button_full, outline_button_icon, outline_button_menu,
 };
 pub(crate) use category_grid::{CategoryGrid, category_search};
 #[cfg(test)]
