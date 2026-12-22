@@ -350,6 +350,14 @@ fn over_straight(dst: &mut [f32; 4], rgb: Color32, alpha: f32) {
     dst[3] = a + dst[3] * inv;
 }
 
+/// The arms of the snowman: each a branch with one twig, as `[from, to]` and a radius.
+const TWIGS: [([(f32, f32); 2], f32); 4] = [
+    ([(-0.20, 0.17), (-0.43, 0.02)], 0.018),
+    ([(-0.35, 0.07), (-0.36, -0.03)], 0.015),
+    ([(0.18, 0.17), (0.41, 0.05)], 0.018),
+    ([(0.33, 0.09), (0.36, -0.01)], 0.015),
+];
+
 /// Renders the seasonal winter snowman with analytic SDFs and supersampling
 /// so curves and the tilted hat stay smooth at every DPI scale.
 fn rasterize_snowman_rgba(size: u32, palette: &Palette) -> Vec<u8> {
@@ -377,15 +385,30 @@ fn rasterize_snowman_rgba(size: u32, palette: &Palette) -> Vec<u8> {
     } else {
         lerp_color(palette.bg, palette.text_dim, 0.34)
     };
-    let slate_hi = lerp_color(slate, palette.text, if palette.light { 0.0 } else { 0.16 });
+    // The hat stands against the header, not the snow, so on dark themes it is lighter.
+    let hat = if palette.light {
+        palette.text
+    } else {
+        lerp_color(palette.bg, palette.text_dim, 0.49)
+    };
+    let hat_hi = lerp_color(hat, palette.text, if palette.light { 0.0 } else { 0.18 });
+    let twig = lerp_color(
+        theme::warning(),
+        if palette.light {
+            palette.text
+        } else {
+            palette.bg
+        },
+        0.54,
+    );
     let red = palette.accent_base;
     let red_dark = palette.accent_dark;
     let nose_color = theme::warning();
     let nose_tip = lerp_color(nose_color, palette.accent_pale, 0.25);
 
-    let (sin, cos) = 0.31_f32.sin_cos();
-    let hat_ox = 0.055_f32;
-    let hat_oy = -0.215_f32;
+    let (sin, cos) = 0.24_f32.sin_cos();
+    let hat_ox = 0.026_f32;
+    let hat_oy = -0.205_f32;
 
     let mut rgba = Vec::with_capacity((size * size * 4) as usize);
     for y in 0..size {
@@ -396,6 +419,15 @@ fn rasterize_snowman_rgba(size: u32, palette: &Palette) -> Vec<u8> {
                     let px = (x as f32 + (i as f32 + 0.5) / samples as f32) / size as f32 - 0.5;
                     let py = (y as f32 + (j as f32 + 0.5) / samples as f32) / size as f32 - 0.5;
                     let mut out = [0.0_f32; 4];
+
+                    // Twig arms, behind the body.
+                    let d_arms = TWIGS
+                        .iter()
+                        .map(|&([a, b], r)| sd_capsule(px, py, a, b, r))
+                        .fold(f32::MAX, f32::min);
+                    if d_arms < aa {
+                        over_straight(&mut out, twig, cov(d_arms, aa));
+                    }
 
                     // 1. Body snowball with subtle vertical shading and edge grounding.
                     let d_body = sd_ellipse(px + 0.01, py - 0.205, 0.252, 0.215);
@@ -438,16 +470,16 @@ fn rasterize_snowman_rgba(size: u32, palette: &Palette) -> Vec<u8> {
                     }
 
                     // 5. Two belly buttons.
-                    for by in [0.165_f32, 0.27_f32] {
-                        let d_btn = (px + 0.01).hypot(py - by) - 0.029;
+                    for by in [0.168_f32, 0.296_f32] {
+                        let d_btn = (px + 0.01).hypot(py - by) - 0.027;
                         if d_btn < aa {
                             over_straight(&mut out, slate, cov(d_btn, aa));
                         }
                     }
 
                     // 6. Two round eyes.
-                    for ex in [-0.058_f32, 0.042_f32] {
-                        let d_eye = (px - ex).hypot(py + 0.098) - 0.031;
+                    for ex in [-0.082_f32, 0.058_f32] {
+                        let d_eye = (px - ex).hypot(py + 0.100) - 0.028;
                         if d_eye < aa {
                             over_straight(&mut out, slate, cov(d_eye, aa));
                         }
@@ -455,9 +487,9 @@ fn rasterize_snowman_rgba(size: u32, palette: &Palette) -> Vec<u8> {
 
                     // 7. Rounded orange carrot nose pointing right.
                     let d_nose =
-                        sd_round_cone(px, py, (0.01, -0.036), (0.095, -0.042), 0.034, 0.015);
+                        sd_round_cone(px, py, (-0.008, -0.043), (0.125, -0.030), 0.030, 0.009);
                     if d_nose < aa {
-                        let t = ((px - 0.01) / 0.085).clamp(0.0, 1.0);
+                        let t = ((px + 0.008) / 0.133).clamp(0.0, 1.0);
                         over_straight(
                             &mut out,
                             lerp_color(nose_color, nose_tip, t),
@@ -470,7 +502,7 @@ fn rasterize_snowman_rgba(size: u32, palette: &Palette) -> Vec<u8> {
                     let ty = py - hat_oy;
                     let hx = tx * cos + ty * sin;
                     let hy = -tx * sin + ty * cos;
-                    let d_brim = sd_capsule(hx, hy, (-0.155, -0.008), (0.155, -0.008), 0.026);
+                    let d_brim = sd_capsule(hx, hy, (-0.182, -0.008), (0.182, -0.008), 0.023);
                     let d_brim_shadow =
                         sd_capsule(hx, hy - 0.016, (-0.145, -0.008), (0.145, -0.008), 0.024);
                     if d_brim_shadow < aa && d_head < 0.0 {
@@ -480,7 +512,7 @@ fn rasterize_snowman_rgba(size: u32, palette: &Palette) -> Vec<u8> {
                     let d_crown = sd_trapezoid(hx, -(hy + 0.095), 0.093, 0.114, 0.072) - 0.014;
                     if d_crown < aa {
                         let t = ((hy + 0.18) / 0.165).clamp(0.0, 1.0);
-                        let crown_c = lerp_color(slate_hi, slate, t);
+                        let crown_c = lerp_color(hat_hi, hat, t);
                         over_straight(&mut out, crown_c, cov(d_crown, aa));
                         // Ribbon band clipped cleanly inside the rounded crown SDF.
                         let d_band = (hy + 0.056).abs() - 0.030;
@@ -490,7 +522,7 @@ fn rasterize_snowman_rgba(size: u32, palette: &Palette) -> Vec<u8> {
                         }
                     }
                     if d_brim < aa {
-                        over_straight(&mut out, slate, cov(d_brim, aa));
+                        over_straight(&mut out, hat_hi, cov(d_brim, aa));
                     }
 
                     for k in 0..4 {
