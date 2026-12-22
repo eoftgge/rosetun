@@ -748,19 +748,6 @@ pub fn set_rule_target(
     })
 }
 
-pub fn set_rule_priority(
-    store: &Store,
-    set: &RuleSetId,
-    rule: &RuleId,
-    priority: rosetun_config::FlowPriority,
-) -> Result<(), RuleSetError> {
-    store.modify(|config| {
-        let existing = rule_mut(rule_set_mut(config, set)?, rule)?;
-        existing.priority = normalized_priority(existing.target, priority);
-        Ok(())
-    })
-}
-
 pub fn set_rule_enabled(
     store: &Store,
     set: &RuleSetId,
@@ -1113,43 +1100,6 @@ pub fn remove_group_item(
     })
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DomainLineError {
-    /// 1-based.
-    pub line: usize,
-    pub error: RuleInputError,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct DomainLines {
-    pub domains: Vec<DomainMatch>,
-    pub errors: Vec<DomainLineError>,
-}
-
-/// One address per line, as the site tab of the rule dialog takes them.
-pub fn parse_domain_lines(input: &str, subdomains: bool) -> DomainLines {
-    let mut result = DomainLines::default();
-    for (index, line) in input.split('\n').enumerate() {
-        let line = line.trim_end_matches('\r').trim();
-        if line.is_empty() {
-            continue;
-        }
-        match parse_domain_input(line) {
-            Ok(domain) => {
-                let domain = with_subdomains(domain, subdomains);
-                if !result.domains.contains(&domain) {
-                    result.domains.push(domain);
-                }
-            }
-            Err(error) => result.errors.push(DomainLineError {
-                line: index + 1,
-                error,
-            }),
-        }
-    }
-    result
-}
-
 /// An exact domain as the rule dialog stores it: with `subdomains`, a suffix without a
 /// leading `www.` (`www.example.com` covers `example.com` and everything under it).
 pub fn with_subdomains(domain: DomainMatch, subdomains: bool) -> DomainMatch {
@@ -1176,25 +1126,6 @@ pub struct IpLineError {
 pub struct IpLines {
     pub addresses: Vec<String>,
     pub errors: Vec<IpLineError>,
-}
-
-pub fn parse_ip_lines(input: &str) -> IpLines {
-    let mut result = IpLines::default();
-    for (index, line) in input.split('\n').enumerate() {
-        let line = line.trim();
-        if line.is_empty() {
-            continue;
-        }
-        match parse_ip_cidr(line) {
-            Ok(address) if !result.addresses.contains(&address) => result.addresses.push(address),
-            Ok(_) => {}
-            Err(error) => result.errors.push(IpLineError {
-                line: index + 1,
-                error,
-            }),
-        }
-    }
-    result
 }
 
 pub fn ip_lines_have_local_address(lines: &IpLines) -> bool {

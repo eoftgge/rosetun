@@ -1017,125 +1017,79 @@ fn domain_input_rejects_ips_and_invalid_domains() {
 }
 
 #[test]
-fn domain_lines_keep_original_line_numbers_and_deduplicate() {
-    let parsed = parse_domain_lines(
-        "youtube.com\n  \r\nwww.youtube.com\n192.168.1.1\nru\nexample.org\nexample.org\n",
-        true,
-    );
-    assert_eq!(
-        parsed.domains,
-        vec![
+fn with_subdomains_drops_www_and_keeps_an_explicit_suffix() {
+    for (input, subdomains, expected) in [
+        (
+            "youtube.com",
+            true,
             DomainMatch::Suffix("youtube.com".into()),
-            DomainMatch::Suffix("example.org".into()),
-        ]
-    );
-    assert_eq!(
-        parsed.errors,
-        vec![
-            DomainLineError {
-                line: 4,
-                error: RuleInputError::IpAddress
-            },
-            DomainLineError {
-                line: 5,
-                error: RuleInputError::SingleLabel
-            },
-        ]
-    );
-    assert_eq!(
-        parse_domain_lines("one.example\n\nsecond.example\nthird.example", false).domains,
-        vec![
-            DomainMatch::Exact("one.example".into()),
-            DomainMatch::Exact("second.example".into()),
-            DomainMatch::Exact("third.example".into()),
-        ]
-    );
-    assert_eq!(
-        parse_domain_lines("example.com\n192.168.1.1", false).errors,
-        vec![DomainLineError {
-            line: 2,
-            error: RuleInputError::IpAddress
-        }]
-    );
-}
-
-#[test]
-fn domain_lines_handle_www_explicit_suffix_and_single_label() {
-    assert_eq!(
-        parse_domain_lines("https://www.youtube.com/watch?v=1\nwww.com", true).domains,
-        vec![
+        ),
+        (
+            "https://www.youtube.com/watch?v=1",
+            true,
             DomainMatch::Suffix("youtube.com".into()),
-            DomainMatch::Suffix("www.com".into()),
-        ]
-    );
-    assert_eq!(
-        parse_domain_lines("www.youtube.com\n*.example.com", false).domains,
-        vec![
+        ),
+        ("www.com", true, DomainMatch::Suffix("www.com".into())),
+        (
+            "www.youtube.com",
+            false,
             DomainMatch::Exact("www.youtube.com".into()),
+        ),
+        (
+            "*.example.com",
+            false,
             DomainMatch::Suffix("example.com".into()),
-        ]
-    );
+        ),
+    ] {
+        let domain = parse_domain_input(input).unwrap();
+        assert_eq!(with_subdomains(domain, subdomains), expected, "{input}");
+    }
+    assert_eq!(parse_domain_input("ru"), Err(RuleInputError::SingleLabel));
     assert_eq!(
-        parse_domain_lines("ru", true).errors,
-        vec![DomainLineError {
-            line: 1,
-            error: RuleInputError::SingleLabel
-        }]
+        parse_domain_input("192.168.1.1"),
+        Err(RuleInputError::IpAddress)
     );
 }
 
 #[test]
-fn ip_lines_normalize_addresses_and_deduplicate_subnets() {
-    let parsed =
-        parse_ip_lines("192.0.2.1\n192.0.2.1/32\n198.51.100.0/24\n2001:DB8::1\n2001:db8::/32\n");
-    assert_eq!(
-        parsed.addresses,
-        [
-            "192.0.2.1/32",
-            "198.51.100.0/24",
-            "2001:db8::1/128",
-            "2001:db8::/32",
-        ]
-    );
-    assert!(parsed.errors.is_empty());
-    assert!(!ip_lines_have_local_address(&parsed));
+fn ip_input_is_normalized_to_a_subnet() {
+    for (input, expected) in [
+        ("192.0.2.1", "192.0.2.1/32"),
+        ("192.0.2.1/32", "192.0.2.1/32"),
+        ("198.51.100.0/24", "198.51.100.0/24"),
+        ("2001:DB8::1", "2001:db8::1/128"),
+        ("2001:db8::/32", "2001:db8::/32"),
+    ] {
+        assert_eq!(parse_ip_cidr(input).as_deref(), Ok(expected), "{input}");
+    }
 }
 
 #[test]
-fn ip_lines_report_host_bits_with_correction_and_invalid_lines() {
-    let parsed = parse_ip_lines(
-        "\n192.0.2.5/24\n2001:db8::1/32\nexample.com\n192.0.2.0/33\n2001:db8::/129\n",
-    );
-    assert!(parsed.addresses.is_empty());
-    assert_eq!(
-        parsed.errors,
-        [
-            IpLineError {
-                line: 2,
-                error: IpCidrError::HostBits {
-                    corrected: "192.0.2.0/24".into(),
-                },
-            },
-            IpLineError {
-                line: 3,
-                error: IpCidrError::HostBits {
-                    corrected: "2001:db8::/32".into(),
-                },
-            },
-            IpLineError {
-                line: 4,
-                error: IpCidrError::Invalid,
-            },
-            IpLineError {
-                line: 5,
-                error: IpCidrError::Invalid,
-            },
-            IpLineError {
-                line: 6,
-                error: IpCidrError::Invalid,
-            },
-        ]
-    );
+fn ip_input_reports_host_bits_with_a_correction_and_refuses_the_rest() {
+    for (input, corrected) in [
+        ("192.0.2.5/24", "192.0.2.0/24"),
+        ("2001:db8::1/32", "2001:db8::/32"),
+    ] {
+        assert_eq!(
+            parse_ip_cidr(input),
+            Err(IpCidrError::HostBits {
+                corrected: corrected.into()
+            })
+        );
+    }
+    for input in ["example.com", "192.0.2.0/33", "2001:db8::/129"] {
+        assert_eq!(parse_ip_cidr(input), Err(IpCidrError::Invalid), "{input}");
+    }
+}
+
+#[test]
+fn a_public_address_is_no_local_one() {
+    let lines = |address: &str| IpLines {
+        addresses: vec![address.into()],
+        ..IpLines::default()
+    };
+    assert!(!ip_lines_have_local_address(&lines("192.0.2.1/32")));
+    assert!(ip_lines_have_local_address(&lines("192.168.1.0/24")));
 }
 
 #[test]

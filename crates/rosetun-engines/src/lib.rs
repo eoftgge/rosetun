@@ -314,12 +314,6 @@ impl std::fmt::Debug for RenderedConfig {
     }
 }
 
-impl RenderedConfig {
-    pub fn as_str(&self) -> Option<&str> {
-        std::str::from_utf8(&self.body).ok()
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OutboundFailure {
     Unreachable,
@@ -402,10 +396,6 @@ impl EngineRegistry {
             .iter()
             .find(|backend| backend.kind() == kind)
             .map(Arc::clone)
-    }
-
-    pub fn kinds(&self) -> impl Iterator<Item = EngineKind> + '_ {
-        self.backends.iter().map(|backend| backend.kind())
     }
 }
 

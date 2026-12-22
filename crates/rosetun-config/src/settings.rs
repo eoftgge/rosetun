@@ -64,14 +64,6 @@ impl FragmentRange {
         }
     }
 
-    pub fn from(self) -> u32 {
-        self.from
-    }
-
-    pub fn to(self) -> u32 {
-        self.to
-    }
-
     fn within(self, max: u32) -> Result<Self, FragmentError> {
         if self.to > max {
             Err(FragmentError::AboveLimit { max })
@@ -610,7 +602,10 @@ mod settings_tests {
             "1-1500"
         );
         assert_eq!(TlsFragment::parse_length(" 7 ").unwrap().to_string(), "7-7");
-        assert_eq!(TlsFragment::parse_interval("1-1000").unwrap().to(), 1000);
+        assert_eq!(
+            TlsFragment::parse_interval("1-1000").unwrap().to_string(),
+            "1-1000"
+        );
         assert_eq!(
             TlsFragment::parse_packets("TlsHello").unwrap(),
             FragmentPackets::TlsHello

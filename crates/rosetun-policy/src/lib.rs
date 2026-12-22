@@ -13,9 +13,7 @@ pub use errors::RoutingError;
 pub use platform::backend;
 #[cfg(target_os = "linux")]
 pub use platform::backend_with_cgroups;
-pub use platform::{
-    TunnelAdapterState, tunnel_adapter_present, tunnel_adapter_state, tunnel_interface_by_ipv4,
-};
+pub use platform::tunnel_adapter_present;
 pub use rosetun_config::ProtectionCapabilities;
 pub use route::route_interface;
 
@@ -23,32 +21,11 @@ pub use route::route_interface;
 /// tunnel while disconnected, after a service crash and across reboots. The
 /// objects themselves are the only record of whether it is on.
 pub mod lockdown {
-    use crate::{LockdownApps, LockdownStatus, RoutingError};
-
-    /// Only the connected session owns this guard. No persistent or boot permits.
-    pub fn permit_virtual_networks(
-        tunnel: &crate::TunnelInterface,
-    ) -> Result<crate::RoutingGuard, RoutingError> {
-        crate::platform::permit_virtual_networks(tunnel)
-    }
-
-    /// Only the connected session owns this guard. No persistent or boot permits.
-    pub fn permit_server_ports(ports: &[u16]) -> Result<crate::RoutingGuard, RoutingError> {
-        crate::platform::permit_server_ports(ports)
-    }
+    use crate::{LockdownStatus, RoutingError};
 
     /// Reads which Lockdown objects exist.
     pub fn status() -> Result<LockdownStatus, RoutingError> {
         crate::platform::lockdown_status()
-    }
-
-    /// Adds what is missing and removes what no longer applies, in one
-    /// transaction, then flushes the change to disk.
-    pub fn enable(
-        lan: Option<&crate::lan::LanAccess>,
-        apps: &LockdownApps,
-    ) -> Result<LockdownStatus, RoutingError> {
-        crate::platform::lockdown_enable(lan, apps)
     }
 
     /// Removes every Lockdown object by its fixed key, in one transaction,

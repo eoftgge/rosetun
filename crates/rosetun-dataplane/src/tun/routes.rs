@@ -157,13 +157,6 @@ pub struct InterfaceRoutes {
 
 #[cfg(windows)]
 impl InterfaceRoutes {
-    pub fn new(index: NonZeroU32) -> Self {
-        Self {
-            index,
-            peers: [None, None],
-        }
-    }
-
     pub fn with_peers(index: NonZeroU32, ipv4: IpAddr, ipv6: Option<IpAddr>) -> Self {
         Self {
             index,

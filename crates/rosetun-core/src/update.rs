@@ -12,12 +12,6 @@ pub struct UnsupportedProtocolCounts {
     pub other: usize,
 }
 
-impl UnsupportedProtocolCounts {
-    pub fn is_empty(&self) -> bool {
-        self.protocols.is_empty() && self.other == 0
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UpdateReport {
     pub added: usize,

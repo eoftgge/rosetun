@@ -29,9 +29,8 @@ mod updates;
 pub use check::{Answer, InputError, Subject, Unknown, check};
 pub use exit::{ExitInfo, ExitInfoError, exit_info, exit_info_via_vpn};
 pub use exits::{
-    ExitError, NewExit, change_exit_target, change_exit_via, create_exit, create_exit_via,
-    delete_exit, exit_for_country, exit_for_node, exit_rule_count, rename_exit, resolve_exits,
-    save_exit,
+    ExitError, NewExit, change_exit_target, create_exit, create_exit_via, delete_exit,
+    exit_for_country, exit_for_node, exit_rule_count, rename_exit, resolve_exits, save_exit,
 };
 pub use explain::{
     Destination, ExplainedRoute, Explanation, Reason, RuleSource, SessionLists, explain,
@@ -47,13 +46,12 @@ pub use guards::{
 };
 pub use happ::{HappImportError, HappImportReport, import_happ_routing};
 pub use lists::{
-    LIST_AUTO_UPDATE_SECS, LIST_PRESETS, ListError, ListOperation, ListParseError, ListPayload,
-    ListPreparationError, ListPreset, ListUpdateResult, MAX_LIST_BYTES, MissingListCategory,
-    PayloadFormat, PreparedConnection, PreparedListPayload, TextErrorKind, TextLineError,
-    UpdateListError, add_list_from_bytes, add_list_from_url, inspect_missing_categories,
-    list_payload, lists_due_for_auto_update, prepare_lists, read_list_file, reconcile_lists,
-    remove_list, rename_list, send_prepared, set_list_auto_update, text_entry_count,
-    update_all_lists, update_list, update_list_settings,
+    LIST_PRESETS, ListError, ListOperation, ListParseError, ListPayload, ListPreparationError,
+    ListPreset, ListUpdateResult, MAX_LIST_BYTES, MissingListCategory, PayloadFormat,
+    PreparedConnection, PreparedListPayload, TextErrorKind, TextLineError, UpdateListError,
+    add_list_from_bytes, add_list_from_url, inspect_missing_categories, list_payload,
+    prepare_lists, read_list_file, reconcile_lists, remove_list, rename_list, send_prepared,
+    text_entry_count, update_all_lists, update_list, update_list_settings,
 };
 pub use ping::{PING_PARALLEL, PING_TIMEOUT, Ping, ping_all, tcp_ping};
 pub use resolve::{follow_service_status, lan_address};
@@ -62,16 +60,15 @@ pub use rosetun_subscription::{
     parse_proxy_uri,
 };
 pub use rules::{
-    AddedRules, AppliedSnapshot, DomainLineError, DomainLines, IpCidrError, IpLineError, IpLines,
-    RestoredRuleSets, RuleDestination, RuleInputError, RuleSetError, RuleSetsSnapshot, SetSnapshot,
-    add_rule, add_rule_with_priority, add_rules, add_rules_to_group, add_rules_with_priority,
+    AddedRules, AppliedSnapshot, IpCidrError, IpLineError, IpLines, RestoredRuleSets,
+    RuleDestination, RuleInputError, RuleSetError, RuleSetsSnapshot, SetSnapshot, add_rule,
+    add_rule_with_priority, add_rules, add_rules_to_group, add_rules_with_priority,
     create_rule_set, delete_rule_set, group_rules, ip_lines_have_local_address, move_rule,
-    move_rules, parse_address_input, parse_domain_input, parse_domain_lines, parse_ip_cidr,
-    parse_ip_lines, parse_process_input, remove_group_item, remove_rule, remove_rules,
-    rename_rule_set, restore_rule_sets, restore_rules_and_dns, rule_value_ascii, rule_value_text,
-    set_default_target, set_rule_enabled, set_rule_priority, set_rule_target, temporary_rules,
-    temporary_rules_with_priority, ungroup_rule, update_rule, update_rule_with_priority,
-    validate_list_matcher, with_subdomains,
+    move_rules, parse_address_input, parse_domain_input, parse_ip_cidr, parse_process_input,
+    remove_group_item, remove_rule, remove_rules, rename_rule_set, restore_rule_sets,
+    restore_rules_and_dns, rule_value_ascii, rule_value_text, set_default_target, set_rule_enabled,
+    set_rule_target, temporary_rules, temporary_rules_with_priority, ungroup_rule, update_rule,
+    update_rule_with_priority, validate_list_matcher, with_subdomains,
 };
 #[cfg(target_os = "linux")]
 pub use scope::{Scope, ScopeProgram, enter_scope};
@@ -110,7 +107,7 @@ pub use text::{
 pub use update::{
     UnsupportedProtocolCounts, UpdateReport, group_skipped, group_unsupported_protocols,
 };
-pub use update_download::{DownloadedUpdate, UpdateDownloadError, download_update, installer_name};
+pub use update_download::{DownloadedUpdate, UpdateDownloadError, download_update};
 pub use updates::{Release, UpdateCheckError, is_newer, latest_release, remembered_release};
 
 pub use rosetun_config::{fragments_tls, is_sensitive_log_target, uses_xray};

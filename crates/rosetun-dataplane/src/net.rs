@@ -69,16 +69,6 @@ impl Target {
     pub fn socket(address: SocketAddr) -> Self {
         Self::ip(address.ip(), address.port())
     }
-
-    /// The destination as a `host:port` text for protocols that carry it.
-    /// Never log the result.
-    pub fn authority(&self) -> String {
-        match &self.host {
-            Host::Domain(name) => format!("{name}:{}", self.port),
-            Host::Ip(IpAddr::V4(ip)) => format!("{ip}:{}", self.port),
-            Host::Ip(IpAddr::V6(ip)) => format!("[{ip}]:{}", self.port),
-        }
-    }
 }
 
 impl fmt::Debug for Target {
@@ -905,18 +895,6 @@ mod tests {
         assert_eq!(origin, Some("[2001:db8::1]:53".parse().unwrap()));
         assert_eq!(&frame[header..], b"payload");
         assert!(parse_udp_header(&[0, 0, 1, 1, 0, 0, 0, 0, 0, 0]).is_none());
-    }
-
-    #[test]
-    fn authority_brackets_ipv6() {
-        assert_eq!(
-            Target::ip("2001:db8::1".parse().unwrap(), 443).authority(),
-            "[2001:db8::1]:443"
-        );
-        assert_eq!(
-            Target::domain("example.com", 80).authority(),
-            "example.com:80"
-        );
     }
 
     #[test]

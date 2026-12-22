@@ -82,41 +82,6 @@ pub fn tunnel_adapter_present(alias: &str) -> std::io::Result<bool> {
     }
 }
 
-/// What Windows reports about an adapter, for the service log. It carries no
-/// address and no identifier.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TunnelAdapterState {
-    pub oper_status: &'static str,
-    pub description: String,
-}
-
-/// The adapter with this alias as Windows reports it, `None` when there is
-/// none. Read-only.
-pub fn tunnel_adapter_state(alias: &str) -> std::io::Result<Option<TunnelAdapterState>> {
-    #[cfg(windows)]
-    {
-        windows::tunnel_adapter_state(alias)
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = alias;
-        Ok(None)
-    }
-}
-
-/// Finds an active `utun*` interface carrying `ipv4` on macOS.
-pub fn tunnel_interface_by_ipv4(ipv4: std::net::Ipv4Addr) -> std::io::Result<Option<String>> {
-    #[cfg(target_os = "macos")]
-    {
-        macos::tunnel_interface_by_ipv4(ipv4)
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = ipv4;
-        Ok(None)
-    }
-}
-
 pub(super) fn ruleset_json() -> Result<String, crate::RoutingError> {
     #[cfg(target_os = "linux")]
     {
@@ -234,34 +199,6 @@ pub(super) fn physical_default_interface(exclude_alias: &str) -> Option<String> 
     }
 }
 
-pub(super) fn permit_virtual_networks(
-    tunnel: &crate::TunnelInterface,
-) -> Result<crate::RoutingGuard, crate::RoutingError> {
-    #[cfg(windows)]
-    {
-        windows::lockdown::permit_virtual_networks(tunnel)
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = tunnel;
-        Err(crate::RoutingError::Unsupported)
-    }
-}
-
-pub(super) fn permit_server_ports(
-    ports: &[u16],
-) -> Result<crate::RoutingGuard, crate::RoutingError> {
-    #[cfg(windows)]
-    {
-        windows::lockdown::permit_server_ports(ports)
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = ports;
-        Err(crate::RoutingError::Unsupported)
-    }
-}
-
 pub(super) fn lockdown_status() -> Result<crate::LockdownStatus, crate::RoutingError> {
     #[cfg(windows)]
     {
@@ -273,25 +210,6 @@ pub(super) fn lockdown_status() -> Result<crate::LockdownStatus, crate::RoutingE
     }
     #[cfg(not(any(windows, target_os = "macos")))]
     {
-        Err(crate::RoutingError::Unsupported)
-    }
-}
-
-pub(super) fn lockdown_enable(
-    lan: Option<&crate::lan::LanAccess>,
-    apps: &crate::LockdownApps,
-) -> Result<crate::LockdownStatus, crate::RoutingError> {
-    #[cfg(windows)]
-    {
-        windows::lockdown::enable(lan, apps)
-    }
-    #[cfg(target_os = "macos")]
-    {
-        macos::lockdown_enable(lan, apps)
-    }
-    #[cfg(not(any(windows, target_os = "macos")))]
-    {
-        let _ = (lan, apps);
         Err(crate::RoutingError::Unsupported)
     }
 }
@@ -334,17 +252,6 @@ pub(super) fn hold_place(
     #[cfg(not(windows))]
     {
         let _ = (lan, apps);
-        Err(crate::RoutingError::Unsupported)
-    }
-}
-
-pub(super) fn hold_end() -> Result<(), crate::RoutingError> {
-    #[cfg(windows)]
-    {
-        windows::lockdown::end_hold()
-    }
-    #[cfg(not(windows))]
-    {
         Err(crate::RoutingError::Unsupported)
     }
 }

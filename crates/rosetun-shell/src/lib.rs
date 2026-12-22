@@ -197,7 +197,7 @@ pub use service_group_linux::{ServiceGroupJoin, join_service_group};
 #[cfg(target_os = "linux")]
 pub use status_item::{StatusItem, TrayEntry, TrayInput, TrayItem, TrayPixmap};
 #[cfg(windows)]
-pub use system_checks::{proxy_settings, windivert_running};
+pub use system_checks::proxy_settings;
 #[cfg(target_os = "linux")]
 pub use system_checks_linux::{packet_queue_bound, proxy_settings};
 #[cfg(windows)]

@@ -181,21 +181,6 @@ fn installer_candidates(
     }
 }
 
-/// Primary installer file name for the current platform in release `version`.
-pub fn installer_name(version: &str) -> Result<String, UpdateDownloadError> {
-    let mut candidates = installer_candidates(version, UpdatePlatform::current())?;
-    // While macOS builds carry `-experimental`, return that canonical asset name
-    // when inspected directly; `select_listed_installer` accepts both.
-    if matches!(
-        UpdatePlatform::current(),
-        UpdatePlatform::MacosArm64Pkg | UpdatePlatform::MacosX86_64Pkg
-    ) {
-        Ok(candidates.pop().expect("macOS candidate list is non-empty"))
-    } else {
-        Ok(candidates.swap_remove(0))
-    }
-}
-
 fn select_listed_installer(
     sums: &[u8],
     version: &str,
@@ -656,7 +641,7 @@ mod tests {
         );
         for version in ["", "v0.7.0", "0.7.0/../x", "0.7.0\\x", "0.7 0", "0.7.0?x"] {
             assert_eq!(
-                installer_name(version),
+                installer_candidates(version, UpdatePlatform::LinuxX64Deb),
                 Err(UpdateDownloadError::InvalidVersion),
                 "{version:?}"
             );

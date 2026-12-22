@@ -375,10 +375,6 @@ impl DnsService {
     pub fn cache_len(&self) -> usize {
         self.resolver().cache_len()
     }
-
-    pub fn flush(&self) {
-        self.resolver().flush();
-    }
 }
 
 impl DnsResolver {
@@ -642,16 +638,6 @@ impl DnsResolver {
     /// Number of entries currently held in the forward DNS cache.
     fn cache_len(&self) -> usize {
         self.cache.lock().map_or(0, |cache| cache.len())
-    }
-
-    /// Clears both the forward and reverse caches.
-    fn flush(&self) {
-        if let Ok(mut cache) = self.cache.lock() {
-            cache.clear();
-        }
-        if let Ok(mut reverse) = self.reverse.lock() {
-            reverse.clear();
-        }
     }
 
     fn lookup_cache(&self, key: &CacheKey, now: Instant) -> CacheLookup<Arc<CachedResponse>> {

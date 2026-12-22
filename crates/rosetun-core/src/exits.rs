@@ -127,18 +127,6 @@ pub fn create_exit_via(
     })
 }
 
-pub fn change_exit_via(store: &Store, id: &ExitId, via: Option<ExitId>) -> Result<(), ExitError> {
-    store.modify(|config| {
-        let exit = config
-            .exits
-            .iter_mut()
-            .find(|exit| &exit.id == id)
-            .ok_or(ExitError::NotFound)?;
-        exit.via = via;
-        Ok(())
-    })
-}
-
 pub fn rename_exit(store: &Store, id: &ExitId, name: &str) -> Result<(), ExitError> {
     store.modify(|config| {
         let name = name.trim();

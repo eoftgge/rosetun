@@ -174,10 +174,6 @@ impl LanSegment {
             .find(|(id, _)| *id == interface)
             .map(|(_, name)| name.as_str())
     }
-
-    pub fn is_empty(&self) -> bool {
-        self.networks.is_empty() && self.interfaces.is_empty()
-    }
 }
 
 /// What "Local network" opens.
@@ -654,6 +650,5 @@ mod tests {
         let scan = select(&adapters, &QUERY);
         assert!(scan.segment.networks().is_empty());
         assert_eq!(scan.segment.interfaces(), [InterfaceId(7)]);
-        assert!(!scan.segment.is_empty());
     }
 }

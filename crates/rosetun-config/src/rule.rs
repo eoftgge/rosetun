@@ -22,8 +22,6 @@ pub enum FlowPriority {
 }
 
 impl FlowPriority {
-    pub const ALL: [Self; 3] = [Self::High, Self::Normal, Self::Low];
-
     pub const fn is_normal(&self) -> bool {
         matches!(self, Self::Normal)
     }
@@ -535,14 +533,9 @@ impl RuleSet {
     }
 
     /// The same rules with every group replaced, in place, by its plain
-    /// matchers. Each expanded rule keeps the group rule's id, enabled flag
-    /// and target, so an engine refusing one names the group.
-    pub fn with_groups_expanded(&self) -> RuleSet {
-        self.expand_groups().0
-    }
-
-    /// [`Self::with_groups_expanded`], plus which group name each expanded
-    /// rule id came from: the expanded rules no longer carry it.
+    /// matchers, plus which group name each expanded rule id came from. Each
+    /// expanded rule keeps the group rule's id, enabled flag and target, so an
+    /// engine refusing one names the group.
     pub fn expand_groups(&self) -> (RuleSet, Vec<(RuleId, String)>) {
         let mut expanded = self.clone();
         let mut origins = Vec::new();
@@ -608,7 +601,7 @@ mod tests {
             priority: FlowPriority::High,
         };
         set.rules = vec![before.clone(), group.clone(), after.clone()];
-        let expanded = set.with_groups_expanded();
+        let expanded = set.expand_groups().0;
         assert_eq!(expanded.id, set.id);
         assert_eq!(expanded.name, set.name);
         assert_eq!(expanded.default_target, set.default_target);
@@ -645,7 +638,7 @@ mod tests {
             exit: None,
             priority: FlowPriority::Normal,
         });
-        assert_eq!(set.with_groups_expanded(), set);
+        assert_eq!(set.expand_groups().0, set);
     }
 
     #[test]

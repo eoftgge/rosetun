@@ -1196,15 +1196,15 @@ impl GatedPump {
         let (enter, entered) = mpsc::sync_channel(16);
         let (permit, permits) = mpsc::sync_channel(16);
         let policy = policy(false);
-        policy.replace(
-            rules,
-            Outbounds {
+        policy.replace_shared(
+            Arc::new(rules),
+            Arc::new(Outbounds {
                 proxy: Some(Arc::new(GatedUdp {
                     entered: enter,
                     permits: Mutex::new(permits),
                 })),
                 ..outbounds()
-            },
+            }),
         );
         let table = ConnectionTable::new();
         let stopped = Arc::new(AtomicBool::new(false));

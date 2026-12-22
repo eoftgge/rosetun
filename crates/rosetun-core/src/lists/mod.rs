@@ -27,8 +27,6 @@ pub use prepare::{
 };
 
 pub const MAX_LIST_BYTES: usize = 128 * 1024 * 1024;
-/// How often background auto-update refreshes URL-backed rule lists.
-pub const LIST_AUTO_UPDATE_SECS: u64 = 24 * 60 * 60;
 static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
 
 /// Built-in base list source offered in the Lists catalog for 1-click download.
@@ -66,39 +64,6 @@ pub const LIST_PRESETS: &[ListPreset] = &[
         format: ListFormat::GeoIp,
     },
 ];
-
-pub fn set_list_auto_update(store: &Store, id: &ListId, enabled: bool) -> Result<List, ListError> {
-    let mut updated = None;
-    store.modify(|config| {
-        let Some(list) = config.lists.iter_mut().find(|item| &item.id == id) else {
-            return Ok::<_, StoreError>(());
-        };
-        list.auto_update = enabled;
-        updated = Some(list.clone());
-        Ok(())
-    })?;
-    updated.ok_or(ListError::NotFound)
-}
-
-/// URL-backed lists that are eligible for background auto-update at `now_unix`.
-pub fn lists_due_for_auto_update(config: &rosetun_config::AppConfig, now_unix: u64) -> Vec<ListId> {
-    if !config.interface.auto_update_lists {
-        return Vec::new();
-    }
-    let interval_secs = config.interface.list_auto_update_interval_secs();
-    config
-        .lists
-        .iter()
-        .filter(|list| {
-            list.auto_update
-                && matches!(list.source, ListSource::Url(_))
-                && list
-                    .updated_at
-                    .is_none_or(|at| now_unix.saturating_sub(at) >= interval_secs)
-        })
-        .map(|list| list.id.clone())
-        .collect()
-}
 
 #[derive(Debug, thiserror::Error)]
 pub enum ListError {

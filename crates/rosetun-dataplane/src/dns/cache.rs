@@ -60,11 +60,6 @@ impl<K: Hash + Eq + Clone, V> TtlCache<K, V> {
         self.entries.len()
     }
 
-    pub(crate) fn clear(&mut self) {
-        self.entries.clear();
-        self.order.clear();
-    }
-
     fn next_tick(&mut self) -> u64 {
         self.tick += 1;
         self.tick
@@ -195,16 +190,6 @@ mod tests {
         let start = Instant::now();
         let mut cache = TtlCache::new(0);
         cache.insert("a", 1, start + Duration::from_secs(60));
-        assert_eq!(cache.len(), 0);
-    }
-
-    #[test]
-    fn clearing_forgets_every_entry() {
-        let start = Instant::now();
-        let mut cache = TtlCache::new(3);
-        cache.insert("a", 1, start + Duration::from_secs(60));
-        cache.clear();
-        assert_eq!(cache.get(&"a", start), None);
         assert_eq!(cache.len(), 0);
     }
 

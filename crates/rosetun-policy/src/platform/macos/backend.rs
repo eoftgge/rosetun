@@ -716,13 +716,6 @@ pub(crate) fn lockdown_status() -> Result<LockdownStatus, RoutingError> {
     PfBackend::new().lockdown_status()
 }
 
-pub(crate) fn lockdown_enable(
-    lan: Option<&LanAccess>,
-    apps: &LockdownApps,
-) -> Result<LockdownStatus, RoutingError> {
-    PfBackend::new().enable_lockdown(lan, apps)
-}
-
 pub(crate) fn lockdown_disable() -> Result<bool, RoutingError> {
     PfBackend::new().disable_lockdown()
 }

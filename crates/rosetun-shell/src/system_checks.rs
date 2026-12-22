@@ -1,17 +1,9 @@
 use std::io;
-use std::mem::size_of;
 
-use windows_sys::Win32::Foundation::{
-    ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND, ERROR_SERVICE_DOES_NOT_EXIST,
-};
+use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND};
 use windows_sys::Win32::System::Registry::{
     HKEY_CURRENT_USER, RRF_NOEXPAND, RRF_RT_REG_DWORD, RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ,
     RegGetValueW,
-};
-use windows_sys::Win32::System::Services::{
-    CloseServiceHandle, OpenSCManagerW, OpenServiceW, QueryServiceStatusEx, SC_HANDLE,
-    SC_MANAGER_CONNECT, SC_STATUS_PROCESS_INFO, SERVICE_QUERY_STATUS, SERVICE_RUNNING,
-    SERVICE_STATUS_PROCESS,
 };
 
 const INTERNET_SETTINGS: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings";
@@ -114,61 +106,4 @@ pub fn proxy_settings() -> io::Result<(Option<u32>, Option<String>, Option<Strin
         string_value("ProxyServer")?,
         string_value("AutoConfigURL")?,
     ))
-}
-
-struct ServiceHandle(SC_HANDLE);
-
-impl Drop for ServiceHandle {
-    fn drop(&mut self) {
-        // SAFETY: This guard uniquely owns the SCM or service handle returned by Windows.
-        unsafe { CloseServiceHandle(self.0) };
-    }
-}
-
-/// Reports a running WinDivert driver service, treating absent service names as stopped.
-pub fn windivert_running() -> io::Result<bool> {
-    // SAFETY: Null names select the local machine and active services database;
-    // a successful call transfers ownership of the handle to ServiceHandle.
-    let manager = unsafe { OpenSCManagerW(std::ptr::null(), std::ptr::null(), SC_MANAGER_CONNECT) };
-    if manager.is_null() {
-        return Err(io::Error::last_os_error());
-    }
-    let manager = ServiceHandle(manager);
-    for name in ["WinDivert", "WinDivert14"] {
-        let name = wide(name);
-        // SAFETY: The manager is live and the name is NUL-terminated and live
-        // throughout the synchronous call. The resulting handle is owned below.
-        let service = unsafe { OpenServiceW(manager.0, name.as_ptr(), SERVICE_QUERY_STATUS) };
-        if service.is_null() {
-            let error = io::Error::last_os_error();
-            if error.raw_os_error() == Some(ERROR_SERVICE_DOES_NOT_EXIST as i32) {
-                continue;
-            }
-            return Err(error);
-        }
-        let service = ServiceHandle(service);
-        let mut status = SERVICE_STATUS_PROCESS::default();
-        let mut returned = 0;
-        // SAFETY: The service handle is live; the writable status buffer has
-        // exactly the advertised ABI size and lives until the call returns.
-        if unsafe {
-            QueryServiceStatusEx(
-                service.0,
-                SC_STATUS_PROCESS_INFO,
-                (&raw mut status).cast(),
-                size_of::<SERVICE_STATUS_PROCESS>() as u32,
-                &mut returned,
-            )
-        } == 0
-        {
-            return Err(io::Error::last_os_error());
-        }
-        if (returned as usize) < size_of::<SERVICE_STATUS_PROCESS>() {
-            return Err(io::Error::other("incomplete driver service status"));
-        }
-        if status.dwCurrentState == SERVICE_RUNNING {
-            return Ok(true);
-        }
-    }
-    Ok(false)
 }

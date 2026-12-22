@@ -91,11 +91,6 @@ pub fn place(
     crate::platform::hold_place(lan, apps)
 }
 
-/// Removes only the marker: Lockdown stays and is the user's from now on.
-pub fn end() -> Result<(), RoutingError> {
-    crate::platform::hold_end()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -296,14 +296,6 @@ impl Dataplane {
         Self::start_inner(config, Some(roots), None, None)
     }
 
-    /// Only authenticated entry traffic and diagnostics listen on local sockets.
-    pub fn start_native(
-        config: DataplaneConfig,
-        tunnel: NativeTunnel,
-    ) -> Result<Self, DataplaneError> {
-        Self::start_inner(config, None, Some(tunnel), None)
-    }
-
     /// Starts with the rule table the session validated before bringing up its outbounds.
     pub fn start_prepared(
         config: DataplaneConfig,
@@ -483,21 +475,6 @@ impl Dataplane {
             }));
         }
         Ok(())
-    }
-
-    /// Swaps the outbound SOCKS5 workers and DoH upstream dialer in place.
-    pub fn update_outbounds(&self, endpoints: OutboundEndpoints) {
-        let doh_dialer: Arc<dyn Dialer> = endpoints.proxy.as_ref().map_or_else(
-            || Arc::new(DirectDialer::new(Arc::new(SystemResolver))) as Arc<dyn Dialer>,
-            UpstreamProxy::to_dialer,
-        );
-        self.dns.set_dialer(doh_dialer);
-        let binding = self.native.as_ref().map(|native| native.egress);
-        let outbounds = build_outbounds(&endpoints, Arc::clone(&self.direct_resolver), binding);
-        if let Some(native) = &self.native {
-            native.policy.replace_outbounds(outbounds.clone());
-        }
-        self.router.set_outbounds(Arc::new(outbounds));
     }
 
     /// Updates a running session while preserving the bound sockets and connection table.

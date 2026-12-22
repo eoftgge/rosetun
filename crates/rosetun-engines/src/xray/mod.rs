@@ -95,21 +95,12 @@ impl std::fmt::Debug for SocksEndpoint {
 #[derive(Debug, Clone)]
 pub struct XrayHelper {
     work_dir: PathBuf,
-    binary: Option<PathBuf>,
 }
 
 impl XrayHelper {
     pub fn new(work_dir: impl Into<PathBuf>) -> Self {
         Self {
             work_dir: work_dir.into(),
-            binary: None,
-        }
-    }
-
-    pub fn with_binary(work_dir: impl Into<PathBuf>, binary: impl Into<PathBuf>) -> Self {
-        Self {
-            work_dir: work_dir.into(),
-            binary: Some(binary.into()),
         }
     }
 
@@ -118,9 +109,6 @@ impl XrayHelper {
     }
 
     pub fn binary_path(&self) -> Result<PathBuf, EngineError> {
-        if let Some(path) = &self.binary {
-            return Ok(path.clone());
-        }
         let executable = std::env::current_exe()?;
         Ok(executable
             .parent()

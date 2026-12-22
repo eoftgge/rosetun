@@ -782,9 +782,6 @@ fn cache_decrements_ttls_expires_with_clock_and_caches_negatives_only_when_allow
     let _ = service.exchange(&tr_q).unwrap();
     let _ = service.exchange(&tr_q).unwrap();
     assert_eq!(doh.request_count(), before_tr + 2);
-
-    service.flush();
-    assert_eq!(service.cache_len(), 0);
 }
 
 #[test]
