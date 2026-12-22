@@ -3,7 +3,9 @@ use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use rosetun_config::{ExitId, LogLevel, Node, NodeId, Outbound, ShadowsocksParams, StreamSettings};
-use rosetun_engines::singbox::{PrimaryViaOutbound, SingBoxBackend, render_outbound_worker};
+use rosetun_engines::singbox::{
+    PrimaryViaOutbound, SUPPORTED_SING_BOX_VERSION, SingBoxBackend, render_outbound_worker,
+};
 use rosetun_engines::{ControlEndpoint, EngineBackend, ExtraOutbound, SocksProxy, exit_tag};
 
 static NEXT_TEST_DIR: AtomicU64 = AtomicU64::new(0);
@@ -29,20 +31,25 @@ impl Drop for TestDirectory {
 }
 
 fn pinned_binary() -> Option<PathBuf> {
-    let binary = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../target/installer/sing-box")
-        .join(if cfg!(windows) {
-            "sing-box.exe"
-        } else {
-            "sing-box"
-        });
+    let binary = std::env::var_os("ROSETUN_TEST_SING_BOX").map_or_else(
+        || {
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../../target/installer/sing-box")
+                .join(if cfg!(windows) {
+                    "sing-box.exe"
+                } else {
+                    "sing-box"
+                })
+        },
+        PathBuf::from,
+    );
     if !binary.exists() {
         eprintln!("pinned sing-box binary is absent; syntax check skipped");
         return None;
     }
     let version = Command::new(&binary).arg("version").output().unwrap();
     assert!(version.status.success());
-    assert!(String::from_utf8_lossy(&version.stdout).contains("1.14.3"));
+    assert!(String::from_utf8_lossy(&version.stdout).contains(SUPPORTED_SING_BOX_VERSION));
     Some(binary)
 }
 
@@ -87,7 +94,7 @@ fn listener(port: u16) -> SocksProxy<'static> {
 }
 
 #[test]
-#[ignore = "requires the pinned sing-box 1.14.3 binary"]
+#[ignore = "requires the pinned sing-box binary"]
 fn sing_box_check_accepts_worker_and_probe_configs() {
     let Some(binary) = pinned_binary() else {
         return;

@@ -67,9 +67,9 @@ LIST_FIELDS = {'agent_wait_seconds', 'script_seconds', 'settle_seconds', 'runner
                'sing_box_sha256'}
 LIST_TIMES = dict(agent_wait_seconds=(1, 300), script_seconds=(30, 300), settle_seconds=(0, 300),
                   runner_seconds=(60, 1200), poll_seconds=(5, 120), shutdown_wait_seconds=(1, 600))
-# The sing-box of the Windows matrices: the build `Install-RosetunSingBox` pins (version 1.14.3). The binaries of the
+# The sing-box of the Windows matrices: the build `Install-RosetunSingBox` pins (version 1.14.10). The binaries of the
 # product are the build of the checkout and pinned by the configuration; this one is pinned by the matrix itself.
-SING_BOX_SHA256 = '5c19bb3f8c12d4e85b3d47fe63123a7624b314b58dd7a8e32f51004f1c4d2faf'
+SING_BOX_SHA256 = '60b7336156e510111d69ebe58a82d3cef4f96450ee1c4aa65927bd2c4bf4f663'
 # The checks of the List catalog, in the order the runner runs them, and the ids of the window each one belongs to.
 CHECKS = tuple(row['id'] for row in windows_list.make_plan('exploratory', dict(mode='exploratory'))['catalog'])
 # What the wire must show of the checks that went out of the machine, held against the guest's own account.

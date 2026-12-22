@@ -63,7 +63,7 @@ All eight Windows lab matrices (Stages 10a–10f) share one controller and guest
 
 - **Read-only ISO delivery (`windows_media`):** builds an ISO 9660 level-3/Joliet disc via
   `xorriso` carrying pinned `rosetun.exe`, `rosetun-helper.exe`, pinned `sing-box.exe`
-  (1.14.3, SHA-256 verified), optional `desktop_proxy.exe` / `xray.exe` / Inno Setup installers,
+  (1.14.10, SHA-256 verified), optional `desktop_proxy.exe` / `xray.exe` / Inno Setup installers,
   guest runner scripts, and the plan JSON. Attached read-only as `ide-cd` (`bus=ide.2`); hashes are
   checked on the controller before launch and re-checked by the guest starter after copy.
 - **Autonomous scheduled-task runner:** the controller boots the lab + test VMs, configures static

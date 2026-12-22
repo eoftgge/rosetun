@@ -30,18 +30,18 @@ if ($LASTEXITCODE -ne 0 -or ($installedCargoAbout | Out-String).Trim() -ne "carg
 }
 
 # Update these together with Install-RosetunSingBox, SUPPORTED_SING_BOX_VERSION and installer/linux/build-deb.sh.
-$singBoxVersion = '1.14.3'
-$xrayVersion = '26.11.9'
+$singBoxVersion = '1.14.10'
+$xrayVersion = '26.12.22'
 # GitHub's archives of the v<version> tags, shipped with -Release as the corresponding source.
-$singBoxSourceHash = '9A8E3712A5F611AD95F1D16874BBDCDFFBD3B8EED16DAE2D71CE7042A33C3386'
-$xraySourceHash = 'D5A47BED1B85E1CDFE3CB2F88A02E2DB7144F0F8BEE541D20B84FAFA8FDF6C8D'
+$singBoxSourceHash = 'C7C296E8FD4DEA034A05FAF1E6B745BF7FB3575558FDF8C76924E9113A8B7056'
+$xraySourceHash = 'AFC60FED6A42FE60E9206EBF29A3137A84367AB7DF68C9E99DEE5ACBD8E9152F'
 $wintunVersion = '0.14.1'
 if ($Arch -eq 'arm64') {
     $rustTarget = 'aarch64-pc-windows-msvc'
     $singBoxArchiveName = "sing-box-$singBoxVersion-windows-arm64"
-    $expectedHash = 'DB11AFC05195E2E6484830A0A62050A22B3D488E080BFA8E21023E55CA3153D4'
+    $expectedHash = 'A21271D5DF17FC4337D0A3BEB2FB5CF30386C9D0B5BDEF76F88349813BD3D20B'
     $xrayArchiveName = 'Xray-windows-arm64-v8a.zip'
-    $xrayArchiveHash = '9FDD48FF890E54FFDC37F92DF9037C940FE4D4F914755B70CC644B97E9678A83'
+    $xrayArchiveHash = '7617ED02A0CBE8C1257D042B3ADC0CE480DF148FBD60DCE72259341E606811DB'
     $wintunDllLength = 222488
     $wintunDllHash = 'F7BA89005544BE9D85231A9E0D5F23B2D15B3311667E2DAD0DEBD344918A3F80'
     $setupFileName = "rosetun-$version-windows-arm64-setup.exe"
@@ -49,9 +49,9 @@ if ($Arch -eq 'arm64') {
 else {
     $rustTarget = ''
     $singBoxArchiveName = "sing-box-$singBoxVersion-windows-amd64"
-    $expectedHash = '5C19BB3F8C12D4E85B3D47FE63123A7624B314B58DD7A8E32F51004F1C4D2FAF'
+    $expectedHash = '60B7336156E510111D69EBE58A82D3CEF4F96450EE1C4AA65927BD2C4BF4F663'
     $xrayArchiveName = 'Xray-windows-64.zip'
-    $xrayArchiveHash = '1262522266337B824F07BEB8E1375786B437683B3890105469088F8E17E0A69D'
+    $xrayArchiveHash = '911102B2E68F91E38C44A54081657C25C586A1F4119A809B68E24C2E382A369D'
     $wintunDllLength = 427552
     $wintunDllHash = 'E5DA8447DC2C320EDC0FC52FA01885C103DE8C118481F683643CACC3220DAFCE'
     $setupFileName = "rosetun-$version-setup.exe"

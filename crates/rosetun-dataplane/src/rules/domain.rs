@@ -525,7 +525,7 @@ mod tests {
 
     #[test]
     fn succinct_domain_encoder_matches_sing_box_wire_bytes() {
-        // Verified against sing-box 1.14.3 rule-set compile for version 1 and 2.
+        // Verified against sing-box 1.14.10 rule-set compile for version 1 and 2.
         let (leaves_v1, bm_v1, labels_v1) = encode_succinct_domains(
             &["a.example.com"],
             &["example.org", ".sub.example.net"],

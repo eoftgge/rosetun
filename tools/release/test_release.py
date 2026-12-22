@@ -103,8 +103,8 @@ class ReleaseAssemblyTests(unittest.TestCase):
                 'rosetun-0.7.0-beta.1-linux-arm64.tar.gz': b'linux-arm64-tar',
                 'rosetun-0.7.0-beta.1-macos-arm64-experimental.pkg': b'macos-pkg',
                 'rosetun-0.7.0-beta.1-macos-x86_64-experimental.pkg': b'macos-x86-pkg',
-                'sing-box-1.14.3-source.tar.gz': b'sing-box-src',
-                'xray-26.11.9-source.tar.gz': b'xray-src',
+                'sing-box-1.14.10-source.tar.gz': b'sing-box-src',
+                'xray-26.12.22-source.tar.gz': b'xray-src',
             }
             for name, payload in files.items():
                 (assets / name).write_bytes(payload)
@@ -179,8 +179,8 @@ class ReleaseAssemblyTests(unittest.TestCase):
                 'rosetun-0.7.0-linux-arm64.tar.gz',
                 'rosetun-0.7.0-macos-arm64-experimental.pkg',
                 'rosetun-0.7.0-macos-x86_64-experimental.pkg',
-                'sing-box-1.14.3-source.tar.gz',
-                'xray-26.11.9-source.tar.gz',
+                'sing-box-1.14.10-source.tar.gz',
+                'xray-26.12.22-source.tar.gz',
             ):
                 (assets / name).write_bytes(b'x')
             (assets / 'SHA256SUMS.txt').write_text('', encoding='utf-8')
@@ -204,8 +204,8 @@ class ReleaseAssemblyTests(unittest.TestCase):
             template.replace('{{version}}', '0.7.0')
             .replace('{{setup}}', 'rosetun-0.7.0-setup.exe')
             .replace('{{sha256}}', '0' * 64)
-            .replace('{{sing_box_version}}', '1.14.3')
-            .replace('{{xray_version}}', '26.11.9')
+            .replace('{{sing_box_version}}', '1.14.10')
+            .replace('{{xray_version}}', '26.12.22')
             .replace('{{wintun_version}}', '0.14.1')
         )
         with tempfile.TemporaryDirectory() as directory:
@@ -223,8 +223,8 @@ class ReleaseAssemblyTests(unittest.TestCase):
                 'rosetun-0.7.0-linux-arm64.tar.gz',
                 'rosetun-0.7.0-macos-arm64-experimental.pkg',
                 'rosetun-0.7.0-macos-x86_64-experimental.pkg',
-                'sing-box-1.14.3-source.tar.gz',
-                'xray-26.11.9-source.tar.gz',
+                'sing-box-1.14.10-source.tar.gz',
+                'xray-26.12.22-source.tar.gz',
             ):
                 (assets / name).write_bytes(b'payload')
             (assets / 'SHA256SUMS.txt').write_text(f'{"0" * 64}  rosetun-0.7.0-setup.exe\n', encoding='utf-8')

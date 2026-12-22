@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use crate::errors::EngineError;
 
-pub const SUPPORTED_XRAY_VERSION: &str = "26.11.9";
+pub const SUPPORTED_XRAY_VERSION: &str = "26.12.22";
 
 const CHECK_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_OUTPUT: u64 = 16 * 1024;
@@ -110,18 +110,18 @@ mod tests {
     fn only_the_pinned_version_header_matches() {
         assert_eq!(
             parse_version(
-                "Xray 26.11.9 (Xray, Penetrates Everything.) 676eaf6 (go1.27.3 windows/amd64)\n"
+                "Xray 26.12.22 (Xray, Penetrates Everything.) cb0b20e (go1.27.5 windows/amd64)\n"
             ),
             Some(SUPPORTED_XRAY_VERSION)
         );
         assert_eq!(
             parse_version(
-                "Xray 26.11.9 (Xray, Penetrates Everything.) 676eaf6 (go1.27.3 darwin/arm64)\n"
+                "Xray 26.12.22 (Xray, Penetrates Everything.) cb0b20e (go1.27.5 darwin/arm64)\n"
             ),
             Some(SUPPORTED_XRAY_VERSION)
         );
         assert_eq!(parse_version("Xray 26.10.21 (Xray)\n"), Some("26.10.21"));
-        assert_eq!(parse_version("Xray 26.11.9\n"), None);
-        assert_eq!(parse_version("prefix Xray 26.11.9 (Xray)\n"), None);
+        assert_eq!(parse_version("Xray 26.12.22\n"), None);
+        assert_eq!(parse_version("prefix Xray 26.12.22 (Xray)\n"), None);
     }
 }

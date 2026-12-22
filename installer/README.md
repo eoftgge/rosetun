@@ -51,7 +51,7 @@ The installer is not signed yet, so SmartScreen may warn when it starts: choose 
 
 ## Bundled Wintun license and version updates
 
-The official sing-box 1.14.3 executable embeds the prebuilt Wintun 0.14.1 DLL for its architecture. After verifying either the cached or downloaded sing-box executable, the build scans its bytes for `MZ` and hashes the DLL's exact length at each eligible offset. Packaging stops unless a candidate matches the pin:
+The official sing-box 1.14.10 executable embeds the prebuilt Wintun 0.14.1 DLL for its architecture. After verifying either the cached or downloaded sing-box executable, the build scans its bytes for `MZ` and hashes the DLL's exact length at each eligible offset. Packaging stops unless a candidate matches the pin:
 
 | Architecture | Length | SHA-256 |
 | --- | --- | --- |

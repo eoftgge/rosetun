@@ -44,9 +44,9 @@ helper = "/mnt/e/rosetun-target-win/release/rosetun-helper.exe"
 helper_sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
 desktop_proxy = "/mnt/e/rosetun-target-win/release/examples/desktop_proxy.exe"
 desktop_proxy_sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
-# The sing-box of the Windows matrices, 1.14.3; the hash is fixed by the matrix.
+# The sing-box of the Windows matrices, 1.14.10; the hash is fixed by the matrix.
 sing_box = "/mnt/d/Repositories/rosetun/tools/sing-box.exe"
-sing_box_sha256 = "5c19bb3f8c12d4e85b3d47fe63123a7624b314b58dd7a8e32f51004f1c4d2faf"
+sing_box_sha256 = "60b7336156e510111d69ebe58a82d3cef4f96450ee1c4aa65927bd2c4bf4f663"
 
 [deadlines]
 preparation = 1800
