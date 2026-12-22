@@ -29,6 +29,13 @@ fn options(viewport: eframe::egui::ViewportBuilder) -> eframe::NativeOptions {
             .dx12
             .presentation_system = wgpu::Dx12SwapchainKind::DxgiFromVisual;
         setup.power_preference = wgpu::PowerPreference::LowPower;
+        // The default reserves GPU memory in blocks meant for games: about 170 MB of commit
+        // that this window never uses.
+        let describe = setup.device_descriptor;
+        setup.device_descriptor = std::sync::Arc::new(move |adapter| wgpu::DeviceDescriptor {
+            memory_hints: wgpu::MemoryHints::MemoryUsage,
+            ..describe(adapter)
+        });
         options.wgpu_options.wgpu_setup = WgpuSetup::CreateNew(setup);
         options.wgpu_options.surface.present_mode = wgpu::PresentMode::AutoVsync;
         tracing::info!(
