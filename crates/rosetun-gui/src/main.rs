@@ -80,6 +80,11 @@ const AFTER_UPGRADE_ARG: &str = "--after-upgrade";
 const OPEN_URL_ARG: &str = "--open-url";
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // Before the single-instance check: the main process is running and waits for the answer.
+    #[cfg(windows)]
+    if file_dialog::child::requested() {
+        return Ok(file_dialog::child::run()?);
+    }
     #[cfg(feature = "screenshots")]
     if let Some(args) = screenshots::parse_args(std::env::args_os()) {
         return screenshots::run(args);

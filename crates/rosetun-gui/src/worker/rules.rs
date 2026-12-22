@@ -65,10 +65,13 @@ impl WorkerDispatcher {
     #[cfg(windows)]
     pub(crate) fn browse_executable(&self) {
         self.spawn_task("rosetun-browse-executable", move |publisher| {
-            let path = rfd::FileDialog::new()
-                .set_title(tr!("choose-program"))
-                .add_filter(tr!("programs"), &["exe"])
-                .pick_file();
+            let filter = crate::file_dialog::Filter {
+                name: &tr!("programs"),
+                extensions: &["exe"],
+            };
+            // A failure is logged there; the dialog keeps its list of running programs.
+            let path = crate::file_dialog::pick_file(&tr!("choose-program"), Some(filter))
+                .unwrap_or_default();
             emit(
                 &publisher.tx,
                 &publisher.repaint,

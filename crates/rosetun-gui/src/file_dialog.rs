@@ -1,7 +1,10 @@
-//! The system's file dialogs: Windows' own through `rfd`, on Linux the XDG Desktop
+//! The system's file dialogs: Windows' own through `rfd` in a child process, on Linux the XDG Desktop
 //! Portal (`rosetun_shell::pick_file`). `rfd`'s portal backend was not taken: it loads
 //! libdbus by name beside the D-Bus connection the shell already has, and it answers
 //! every failure with "no file", which leaves nothing to tell the user.
+
+#[cfg(windows)]
+pub(crate) mod child;
 
 use std::path::PathBuf;
 
@@ -23,11 +26,7 @@ pub(crate) fn pick_file(
 ) -> Result<Option<PathBuf>, Unavailable> {
     #[cfg(windows)]
     {
-        let mut dialog = rfd::FileDialog::new().set_title(title);
-        if let Some(filter) = filter {
-            dialog = dialog.add_filter(filter.name, filter.extensions);
-        }
-        Ok(dialog.pick_file())
+        child::ask(title, None, filter).map_err(child_failed)
     }
     #[cfg(target_os = "linux")]
     {
@@ -55,13 +54,7 @@ pub(crate) fn save_file(
 ) -> Result<Option<PathBuf>, Unavailable> {
     #[cfg(windows)]
     {
-        let mut dialog = rfd::FileDialog::new()
-            .set_title(title)
-            .set_file_name(file_name);
-        if let Some(filter) = filter {
-            dialog = dialog.add_filter(filter.name, filter.extensions);
-        }
-        Ok(dialog.save_file())
+        child::ask(title, Some(file_name), filter).map_err(child_failed)
     }
     #[cfg(target_os = "linux")]
     {
@@ -79,6 +72,17 @@ pub(crate) fn save_file(
         let _ = (title, file_name, filter);
         Err(Unavailable)
     }
+}
+
+#[cfg(windows)]
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "the signature map_err asks for"
+)]
+fn child_failed(error: std::io::Error) -> Unavailable {
+    // Only the kind: the text could quote the answer, which is a path.
+    tracing::warn!(kind = ?error.kind(), "no file dialog");
+    Unavailable
 }
 
 #[cfg(target_os = "linux")]
