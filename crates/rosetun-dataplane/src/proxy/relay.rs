@@ -586,6 +586,17 @@ fn drive_session(
     let up_read = !throttled && !session.u2c.read_eof && !session.u2c.has_pending();
     let up_write = !session.preface.is_empty() || session.c2u.has_pending();
 
+    // An idle side with nothing left to deliver is only woken by its failure,
+    // which no read or write would ever pick up.
+    let client_failed =
+        !client_read && !client_write && !session.c2u.has_pending() && failed(session.client.get());
+    let up_failed =
+        !up_read && !up_write && !session.u2c.has_pending() && failed(session.upstream.get());
+    if client_failed || up_failed {
+        session.abort(buf_pool);
+        return false;
+    }
+
     if session.client.rearm(client_read, client_write).is_err()
         || session.upstream.rearm(up_read, up_write).is_err()
     {
@@ -680,6 +691,10 @@ fn pump_direction(
     true
 }
 
+fn failed(stream: &TcpStream) -> bool {
+    !matches!(stream.take_error(), Ok(None))
+}
+
 fn shutdown_stream(stream: &TcpStream) {
     let _ = stream.shutdown(Shutdown::Both);
 }
@@ -687,4 +702,60 @@ fn shutdown_stream(stream: &TcpStream) {
 fn shutdown_both(a: &TcpStream, b: &TcpStream) {
     let _ = a.shutdown(Shutdown::Both);
     let _ = b.shutdown(Shutdown::Both);
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use std::net::TcpListener;
+
+    use rosetun_config::ConnectionNetwork;
+    use socket2::SockRef;
+
+    use super::*;
+    use crate::FlowRoute;
+    use crate::conntable::{ConnectionMeta, ConnectionTable};
+
+    fn pair() -> (TcpStream, TcpStream) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let near = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        (near, listener.accept().unwrap().0)
+    }
+
+    #[test]
+    fn a_reset_after_the_upstream_half_closed_ends_an_idle_session() {
+        let (mut client, relay_client) = pair();
+        let (relay_upstream, server) = pair();
+        let table = ConnectionTable::new();
+        let registration = table
+            .register(ConnectionMeta {
+                process: None,
+                host: "example.com".to_owned(),
+                ip: None,
+                port: 443,
+                network: ConnectionNetwork::Tcp,
+                route: FlowRoute::Direct,
+            })
+            .unwrap();
+        let (done, ended) = mpsc::channel();
+        thread::spawn(move || {
+            relay(
+                relay_client,
+                relay_upstream,
+                registration,
+                Vec::new(),
+                FlowPriority::Normal,
+            );
+            done.send(()).unwrap();
+        });
+
+        server.shutdown(Shutdown::Write).unwrap();
+        assert_eq!(client.read(&mut [0; 1]).unwrap(), 0);
+        SockRef::from(&server)
+            .set_linger(Some(Duration::ZERO))
+            .unwrap();
+        drop(server);
+
+        ended.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(table.active_count(), 0);
+    }
 }

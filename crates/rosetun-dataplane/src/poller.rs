@@ -6,6 +6,7 @@
 //! [`PolledUdpPath`] own the socket (or `Arc<UdpPath>`) and delete it in
 //! `Drop` before the owned descriptor is dropped.
 
+use std::cell::Cell;
 use std::io;
 use std::net::{TcpStream, UdpSocket};
 use std::sync::Arc;
@@ -18,6 +19,7 @@ pub(crate) struct PolledStream {
     poller: Arc<Poller>,
     stream: Option<TcpStream>,
     key: usize,
+    idle: Cell<bool>,
 }
 
 impl PolledStream {
@@ -38,6 +40,7 @@ impl PolledStream {
             poller,
             stream: Some(stream),
             key,
+            idle: Cell::new(!readable && !writable),
         })
     }
 
@@ -48,6 +51,12 @@ impl PolledStream {
     }
 
     pub(crate) fn rearm(&self, readable: bool, writable: bool) -> io::Result<()> {
+        // epoll reports errors and hangups even with no interest, so arming an
+        // idle socket again after each event would spin the reactor.
+        let idle = !readable && !writable;
+        if self.idle.replace(idle) && idle {
+            return Ok(());
+        }
         self.poller
             .modify(self.get(), Event::new(self.key, readable, writable))
     }
