@@ -196,7 +196,7 @@ fn accept_loop(
         };
         let router = Arc::clone(&router);
         let shutdown = Arc::clone(&shutdown);
-        let _ = thread::Builder::new()
+        let started = thread::Builder::new()
             .name("dataplane-conn".to_owned())
             .stack_size(256 * 1024)
             .spawn(move || {
@@ -204,6 +204,18 @@ fn accept_loop(
                     handle_client(router, stream, &shutdown);
                 });
             });
+        if let Err(error) = started {
+            report_unstarted_client(&error);
+        }
+    }
+}
+
+/// Logs a client dropped because its thread did not start, less often as they repeat.
+pub(super) fn report_unstarted_client(error: &io::Error) {
+    static FAILURES: AtomicUsize = AtomicUsize::new(0);
+    let count = FAILURES.fetch_add(1, Ordering::Relaxed) + 1;
+    if count.is_power_of_two() {
+        tracing::warn!(kind = ?error.kind(), count, "could not start a proxy client thread");
     }
 }
 

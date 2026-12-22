@@ -414,7 +414,12 @@ impl Session {
             Ok(status) => status,
             Err(error) => {
                 if has_session && !previous_state.enabled {
-                    let _ = self.protection.leave_lockdown();
+                    if let Err(restore) = self.protection.leave_lockdown() {
+                        tracing::error!(
+                            error = %restore,
+                            "could not move the session back out of the Lockdown sublayer"
+                        );
+                    }
                     self.protection.programs_restored();
                 }
                 return Err(routing_failed(error));

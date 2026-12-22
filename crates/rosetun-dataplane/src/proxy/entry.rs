@@ -17,7 +17,7 @@ use rosetun_config::ExitId;
 
 use super::Verdict;
 use super::router::Router;
-use super::server::{ACCEPT_POLL, Clients};
+use super::server::{ACCEPT_POLL, Clients, report_unstarted_client};
 use super::socks::{self, Access, Account};
 use crate::conntable::ConnectionTable;
 
@@ -138,7 +138,7 @@ impl EntryServer {
                         Arc::clone(&worker_access.read().unwrap_or_else(PoisonError::into_inner));
                     let table = worker_table.clone();
                     let shutdown = Arc::clone(&worker_shutdown);
-                    let _ = thread::Builder::new()
+                    let started = thread::Builder::new()
                         .name("dataplane-entry-conn".to_owned())
                         .stack_size(256 * 1024)
                         .spawn(move || {
@@ -147,6 +147,9 @@ impl EntryServer {
                                 let _ = socks::serve(&router, stream, &access, &table, &shutdown);
                             });
                         });
+                    if let Err(error) = started {
+                        report_unstarted_client(&error);
+                    }
                 }
             })?;
 

@@ -159,26 +159,34 @@ fn pool() -> &'static RelayPool {
     RELAY_POOL.get_or_init(|| {
         let mut shards = Vec::with_capacity(RELAY_SHARDS);
         for idx in 0..RELAY_SHARDS {
-            if let Ok(poller) = Poller::new() {
-                let poller = Arc::new(poller);
-                let queue = Arc::new(Mutex::new(VecDeque::new()));
-                let worker_poller = Arc::clone(&poller);
-                let worker_queue = Arc::clone(&queue);
-                if thread::Builder::new()
-                    .name(format!("dataplane-relay-{idx}"))
-                    .stack_size(256 * 1024)
-                    .spawn(move || run_shard(worker_poller, worker_queue))
-                    .is_ok()
-                {
-                    shards.push(RelayShard { poller, queue });
+            match start_shard(idx) {
+                Ok(shard) => shards.push(shard),
+                Err(error) => {
+                    tracing::warn!(shard = idx, kind = ?error.kind(), "could not start a TCP relay thread");
                 }
             }
+        }
+        // The pool is built once, so an empty one refuses every connection until a restart.
+        if shards.is_empty() {
+            tracing::error!("no TCP relay thread started, TCP connections cannot be carried");
         }
         RelayPool {
             shards,
             next: AtomicUsize::new(0),
         }
     })
+}
+
+fn start_shard(idx: usize) -> io::Result<RelayShard> {
+    let poller = Arc::new(Poller::new()?);
+    let queue = Arc::new(Mutex::new(VecDeque::new()));
+    let worker_poller = Arc::clone(&poller);
+    let worker_queue = Arc::clone(&queue);
+    thread::Builder::new()
+        .name(format!("dataplane-relay-{idx}"))
+        .stack_size(256 * 1024)
+        .spawn(move || run_shard(worker_poller, worker_queue))?;
+    Ok(RelayShard { poller, queue })
 }
 
 impl RelayPool {

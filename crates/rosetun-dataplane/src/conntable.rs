@@ -11,6 +11,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::fmt;
+use std::io;
 use std::net::{IpAddr, Shutdown, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -320,16 +321,32 @@ impl Registration {
 
     /// Hands a socket of the connection to the table, so closing the
     /// connection shuts it down. If the connection is already closed the
-    /// socket is shut down at once.
+    /// socket is shut down at once. A socket the table cannot hold closes the
+    /// connection: nothing could shut it down later.
     pub fn attach(&self, stream: &TcpStream) {
+        self.attach_handle(stream, stream.try_clone());
+    }
+
+    fn attach_handle(&self, stream: &TcpStream, handle: io::Result<TcpStream>) {
         if self.is_closed() {
             stream.shutdown(Shutdown::Both).ok();
             return;
         }
-        if let Ok(clone) = stream.try_clone() {
-            lock(&self.shared.sockets).push(clone);
-            // A close that raced the push must not miss this socket.
-            if self.is_closed() {
+        match handle {
+            Ok(handle) => {
+                lock(&self.shared.sockets).push(handle);
+                // A close that raced the push must not miss this socket.
+                if self.is_closed() {
+                    stream.shutdown(Shutdown::Both).ok();
+                }
+            }
+            Err(error) => {
+                static FAILURES: AtomicU64 = AtomicU64::new(0);
+                let count = FAILURES.fetch_add(1, Ordering::Relaxed) + 1;
+                if count.is_power_of_two() {
+                    tracing::warn!(kind = ?error.kind(), count, "closed a connection the table could not track");
+                }
+                self.shared.close();
                 stream.shutdown(Shutdown::Both).ok();
             }
         }
@@ -583,6 +600,28 @@ mod tests {
         registration.attach(&server);
         let mut buffer = [0u8; 8];
         assert_eq!(client.read(&mut buffer).unwrap_or(0), 0);
+    }
+
+    #[test]
+    fn a_socket_the_table_cannot_hold_closes_the_whole_connection() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let mut first_peer = TcpStream::connect(address).unwrap();
+        let (first, _) = listener.accept().unwrap();
+        let mut second_peer = TcpStream::connect(address).unwrap();
+        let (second, _) = listener.accept().unwrap();
+        for peer in [&first_peer, &second_peer] {
+            peer.set_read_timeout(Some(std::time::Duration::from_secs(5)))
+                .unwrap();
+        }
+        let table = ConnectionTable::new();
+        let registration = table.register(meta("a")).unwrap();
+        registration.attach(&first);
+        registration.attach_handle(&second, Err(io::Error::other("no free socket")));
+        assert!(registration.is_closed());
+        let mut buffer = [0u8; 8];
+        assert_eq!(first_peer.read(&mut buffer).unwrap(), 0);
+        assert_eq!(second_peer.read(&mut buffer).unwrap(), 0);
     }
 
     #[test]
