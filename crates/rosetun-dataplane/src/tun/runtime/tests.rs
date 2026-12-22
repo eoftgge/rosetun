@@ -1079,23 +1079,33 @@ fn a_failed_udp_socket_is_replaced_instead_of_staying_listed() {
     };
     let now = Instant::now();
     let mut buffer = [0; 16];
+    // The reader lets go of a closed socket on its own thread.
+    let wait_for_active = |count: usize| {
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while table.active_count() != count {
+            assert!(
+                Instant::now() < deadline,
+                "{} active, expected {count}",
+                table.active_count()
+            );
+            thread::sleep(Duration::from_millis(1));
+        }
+    };
     udp.send(&datagram, now);
-    let (_, first) = server.recv_from(&mut buffer).unwrap();
+    server.recv(&mut buffer).unwrap();
+    let first = udp.mapping_ids();
 
     udp.fail_mappings();
     udp.send(&datagram, now);
-    let (_, second) = server.recv_from(&mut buffer).unwrap();
+    server.recv(&mut buffer).unwrap();
+    let second = udp.mapping_ids();
+    assert_eq!((first.len(), second.len()), (1, 1));
     assert_ne!(first, second);
-    assert_eq!(table.active_count(), 1);
+    wait_for_active(1);
 
     udp.fail_mappings();
     udp.sweep(now + Duration::from_secs(2));
-    // The reader lets go of the closed socket on its own thread.
-    let deadline = Instant::now() + Duration::from_secs(2);
-    while table.active_count() != 0 {
-        assert!(Instant::now() < deadline);
-        thread::sleep(Duration::from_millis(1));
-    }
+    wait_for_active(0);
 
     stopped.store(true, Ordering::Release);
     udp.shutdown_readers();

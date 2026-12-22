@@ -467,6 +467,17 @@ impl UdpPump {
         });
     }
 
+    /// The ids of the open mappings. Unlike a local port, an id is never handed out again.
+    #[cfg(test)]
+    pub(super) fn mapping_ids(&mut self) -> Vec<u64> {
+        let mut ids = Vec::new();
+        self.udp.retain(|_, mapping| {
+            ids.push(mapping.id);
+            true
+        });
+        ids
+    }
+
     pub(super) fn shutdown_readers(&mut self) {
         self.flow_cache.clear();
         self.blocked.clear();
