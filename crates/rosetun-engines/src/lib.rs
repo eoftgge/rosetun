@@ -320,19 +320,6 @@ impl RenderedConfig {
     }
 }
 
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub struct StartupHints {
-    pub slow_tunnel_creation: bool,
-    /// The TUN was created; its stack and interface still need post-start work.
-    pub tunnel_created: bool,
-    /// The engine failed because the previous tunnel adapter was still being
-    /// removed by the system; a later start is expected to succeed.
-    pub adapter_still_removing: bool,
-    /// The engine failed because the tunnel address is still configured by a
-    /// previous session; waiting and retrying does not clear it.
-    pub tunnel_address_in_use: bool,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OutboundFailure {
     Unreachable,
@@ -382,11 +369,6 @@ pub trait EngineProcess: Send + std::fmt::Debug {
     }
 
     fn stop(&mut self) -> Result<(), EngineError>;
-
-    /// Non-blocking, latched hints from startup diagnostics.
-    fn startup_hints(&self) -> StartupHints {
-        StartupHints::default()
-    }
 
     fn outbound_failures(&self) -> OutboundFailures {
         OutboundFailures::default()

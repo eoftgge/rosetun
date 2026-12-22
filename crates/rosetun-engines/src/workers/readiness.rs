@@ -2,8 +2,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use crate::EngineProcess;
 use crate::errors::EngineError;
-use crate::{EngineProcess, StartupHints};
 
 const READY_TIMEOUT: Duration = Duration::from_secs(15);
 const SLOW_START_READY_TIMEOUT: Duration = Duration::from_secs(45);
@@ -23,10 +23,8 @@ pub(super) enum ReadinessError {
     TimedOut(u64),
 }
 
-fn startup_timeout(hints: StartupHints, cold_start: bool) -> Duration {
-    // Windows can stall in post-start after creating the TUN without emitting
-    // the open-interface warning. Only observed progress gets that extra time.
-    if hints.slow_tunnel_creation || cold_start || (cfg!(windows) && hints.tunnel_created) {
+fn startup_timeout(cold_start: bool) -> Duration {
+    if cold_start {
         SLOW_START_READY_TIMEOUT
     } else {
         READY_TIMEOUT
@@ -39,7 +37,7 @@ pub(super) fn wait_until_ready(
     cold_start: bool,
     cancelled: &AtomicBool,
 ) -> Result<(), ReadinessError> {
-    let mut progress_grace_logged = false;
+    let timeout = startup_timeout(cold_start);
     loop {
         if cancelled.load(Ordering::Acquire) {
             return Err(ReadinessError::Cancelled);
@@ -53,29 +51,11 @@ pub(super) fn wait_until_ready(
             }
             return Ok(());
         }
-        let hints = process.startup_hints();
-        let timeout = startup_timeout(hints, cold_start);
-        if !progress_grace_logged
-            && !cold_start
-            && hints.tunnel_created
-            && spawned_at.elapsed() >= READY_TIMEOUT
-            && timeout > READY_TIMEOUT
-        {
-            progress_grace_logged = true;
-            tracing::warn!(
-                elapsed_ms = spawned_at.elapsed().as_millis(),
-                timeout_seconds = timeout.as_secs(),
-                "TUN created; still waiting for final engine readiness"
-            );
-        }
         if Instant::now() >= spawned_at + timeout {
             tracing::warn!(
                 elapsed_ms = spawned_at.elapsed().as_millis(),
                 timeout_seconds = timeout.as_secs(),
                 cold_start,
-                tunnel_created = hints.tunnel_created,
-                slow_tunnel_creation = hints.slow_tunnel_creation,
-                adapter_still_removing = hints.adapter_still_removing,
                 "engine startup readiness timed out"
             );
             return Err(ReadinessError::TimedOut(timeout.as_secs()));
@@ -89,49 +69,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn startup_hint_extends_only_slow_tunnel_deadline() {
-        assert_eq!(
-            startup_timeout(StartupHints::default(), false),
-            Duration::from_secs(15)
-        );
-        assert_eq!(
-            startup_timeout(
-                StartupHints {
-                    slow_tunnel_creation: true,
-                    ..Default::default()
-                },
-                false
-            ),
-            Duration::from_secs(45)
-        );
+    fn only_a_cold_start_gets_the_slow_start_deadline() {
+        assert_eq!(startup_timeout(false), Duration::from_secs(15));
+        assert_eq!(startup_timeout(true), Duration::from_secs(45));
     }
 
     #[test]
-    fn a_cold_start_gets_the_slow_start_deadline() {
-        assert_eq!(
-            startup_timeout(StartupHints::default(), true),
-            Duration::from_secs(45)
-        );
-    }
-
-    #[test]
-    fn only_windows_tun_post_start_progress_extends_a_warm_start() {
-        let hints = StartupHints {
-            tunnel_created: true,
-            ..Default::default()
-        };
-        assert_eq!(
-            startup_timeout(hints, false),
-            Duration::from_secs(if cfg!(windows) { 45 } else { 15 })
-        );
-    }
-
-    #[test]
-    fn tunnel_creation_alone_never_completes_readiness_and_can_be_cancelled() {
+    fn an_engine_that_never_gets_ready_times_out_and_can_be_cancelled() {
         #[derive(Debug)]
-        struct PostStartProcess;
+        struct NeverReady;
 
-        impl EngineProcess for PostStartProcess {
+        impl EngineProcess for NeverReady {
             fn is_running(&mut self) -> Result<bool, EngineError> {
                 Ok(true)
             }
@@ -143,26 +91,20 @@ mod tests {
             fn stop(&mut self) -> Result<(), EngineError> {
                 Ok(())
             }
-
-            fn startup_hints(&self) -> StartupHints {
-                StartupHints {
-                    tunnel_created: true,
-                    ..Default::default()
-                }
-            }
         }
 
+        for (cold_start, seconds) in [(false, 15), (true, 45)] {
+            let error = wait_until_ready(
+                &mut NeverReady,
+                Instant::now() - Duration::from_secs(seconds + 1),
+                cold_start,
+                &AtomicBool::new(false),
+            )
+            .unwrap_err();
+            assert!(matches!(error, ReadinessError::TimedOut(value) if value == seconds));
+        }
         let error = wait_until_ready(
-            &mut PostStartProcess,
-            Instant::now() - Duration::from_secs(46),
-            false,
-            &AtomicBool::new(false),
-        )
-        .unwrap_err();
-        let seconds = if cfg!(windows) { 45 } else { 15 };
-        assert!(matches!(error, ReadinessError::TimedOut(value) if value == seconds));
-        let error = wait_until_ready(
-            &mut PostStartProcess,
+            &mut NeverReady,
             Instant::now(),
             false,
             &AtomicBool::new(true),
