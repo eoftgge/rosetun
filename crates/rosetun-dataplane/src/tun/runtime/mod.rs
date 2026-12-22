@@ -7,6 +7,7 @@ mod receive_buffers;
 #[cfg(test)]
 mod tests;
 mod udp;
+mod udp_open;
 
 use std::fmt;
 use std::io::{self, Read, Write};

@@ -11,10 +11,12 @@ use crate::FlowRoute;
 use polling::{Events, Poller};
 use rosetun_config::{ConnectionNetwork, FlowPriority};
 
+use super::super::nat::MappingError;
 use super::super::packet::{UDP_HEADROOM, udp_reply_in_place};
 use super::super::{FullConeNat, MappingKey, PacketDevice, TcpFlow};
 use super::policy::{Selected, TunnelPolicy};
-use super::{FLOW_TIMEOUT, PACKET_BUDGET, WORKER_STACK_BYTES, target};
+use super::udp_open::{Answer, Opener, OpeningFlows, Request};
+use super::{PACKET_BUDGET, WORKER_STACK_BYTES, target};
 use crate::conntable::{ConnectionMeta, ConnectionTable, Registration};
 use crate::net::UdpPath;
 use crate::poller::PolledUdpPath;
@@ -42,9 +44,9 @@ const UDP_BUFFER_POOL: usize = 64;
 const UDP_POOL_MAX_CAPACITY: usize = 2048;
 
 #[derive(Clone, PartialEq, Eq, Hash)]
-struct UdpEgress {
-    generation: u64,
-    route: FlowRoute,
+pub(super) struct UdpEgress {
+    pub(super) generation: u64,
+    pub(super) route: FlowRoute,
 }
 
 /// A destination of one mapping, listed as its own connection.
@@ -337,6 +339,10 @@ pub(super) struct UdpPump {
     flow_cache: HashMap<TcpFlow, CachedUdpFlow>,
     blocked: HashMap<TcpFlow, BlockedFlow>,
     holds: QuicHolds<TcpFlow>,
+    opening: OpeningFlows,
+    /// Routed flows waiting for the socket of their mapping.
+    connecting: HashMap<MappingKey<UdpEgress>, Vec<(TcpFlow, Selected)>>,
+    opener: Opener,
     fast: Arc<UdpFastPath>,
     pool: Arc<BufferPool>,
     stopped: Arc<AtomicBool>,
@@ -363,6 +369,7 @@ impl UdpPump {
         mtu: usize,
     ) -> io::Result<Self> {
         let generation = policy.generation();
+        let opener = Opener::start(Arc::clone(&policy))?;
         let reactor = UdpReactor::start(
             device,
             Arc::clone(&policy),
@@ -377,6 +384,9 @@ impl UdpPump {
             flow_cache: HashMap::new(),
             blocked: HashMap::new(),
             holds: QuicHolds::default(),
+            opening: OpeningFlows::default(),
+            connecting: HashMap::new(),
+            opener,
             fast,
             pool,
             stopped,
@@ -392,14 +402,21 @@ impl UdpPump {
 impl Drop for UdpPump {
     fn drop(&mut self) {
         let (recycled, refused) = self.udp.pressure();
-        tracing::debug!(recycled, refused, "native UDP mapping table counters");
+        tracing::debug!(
+            recycled,
+            refused,
+            opening_dropped = self.opening.dropped(),
+            "native UDP mapping table counters"
+        );
     }
 }
 
 impl UdpPump {
-    pub(super) fn run(&mut self, queue: &PriorityQueue<Datagram>) {
+    pub(super) fn run(&mut self, queue: &Arc<PriorityQueue<Datagram>>) {
         crate::thread_priority::boost_dataplane_thread();
+        self.opener.wake_through(queue);
         while !self.stopped.load(Ordering::Acquire) {
+            self.finish_openings(Instant::now());
             match queue.recv_timeout(UDP_SWEEP_INTERVAL) {
                 Ok(datagram) if !self.stopped.load(Ordering::Acquire) => {
                     let now = Instant::now();
@@ -426,7 +443,7 @@ impl UdpPump {
                     break;
                 }
                 Err(RecvError::Disconnected) => break,
-                Err(RecvError::Timeout) => {
+                Err(RecvError::Timeout | RecvError::Woken) => {
                     self.sweep(Instant::now());
                 }
             }
@@ -446,7 +463,7 @@ impl UdpPump {
         }
         for (flow, datagrams) in self.holds.take_expired(now) {
             let datagrams: Vec<&[u8]> = datagrams.iter().map(Vec::as_slice).collect();
-            self.open(flow, None, &datagrams, now);
+            self.open(flow, None, &datagrams);
         }
         if now.saturating_duration_since(self.last_sweep) >= Duration::from_secs(1) {
             self.last_sweep = now;
@@ -469,6 +486,18 @@ impl UdpPump {
             self.fast.retain_generation(generation);
             self.blocked
                 .retain(|_, entry| now.saturating_duration_since(entry.last_seen) < UDP_IDLE);
+        }
+    }
+
+    /// Sends a datagram and waits until every flow being opened is decided.
+    #[cfg(test)]
+    pub(super) fn send_settled(&mut self, datagram: &Datagram, now: Instant) {
+        self.send(datagram, now);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !self.opening.is_empty() {
+            assert!(Instant::now() < deadline, "a UDP flow was never opened");
+            self.finish_openings(now);
+            thread::yield_now();
         }
     }
 
@@ -496,16 +525,21 @@ impl UdpPump {
         self.flow_cache.clear();
         self.blocked.clear();
         self.holds.clear();
+        self.opening.clear();
+        self.connecting.clear();
         self.fast.clear();
         for mapping in self.udp.drain() {
             drop(mapping);
         }
         self.reactor.shutdown();
+        self.opener.shutdown();
     }
 
     pub(super) fn send(&mut self, datagram: &Datagram, now: Instant) {
-        let flow = datagram.flow;
-        let payload = &datagram.payload;
+        self.send_payload(datagram.flow, &datagram.payload, now);
+    }
+
+    fn send_payload(&mut self, flow: TcpFlow, payload: &[u8], now: Instant) {
         let remote = target(flow.destination);
         let generation = self.policy.generation();
         let mut preselected: Option<Selected> = None;
@@ -596,27 +630,153 @@ impl UdpPump {
             self.fast.remove(&flow);
         }
         if let Some(selected) = preselected {
-            self.establish(flow, selected, &[payload], now);
+            let domain = Some(selected.meta.host.clone());
+            if self.opening.begin(flow, domain, &[payload]) {
+                self.route(flow, selected, now);
+            }
+            return;
+        }
+        if self.opening.append(&flow, payload) {
             return;
         }
         let (domain, earlier) = match self.holds.offer(&flow, payload, now) {
             Offer::Held => return,
             Offer::Release { domain, earlier } => (domain, earlier),
         };
-        let datagrams: Vec<&[u8]> = earlier
-            .iter()
-            .map(Vec::as_slice)
-            .chain([payload.as_slice()])
-            .collect();
-        self.open(flow, domain, &datagrams, now);
+        let datagrams: Vec<&[u8]> = earlier.iter().map(Vec::as_slice).chain([payload]).collect();
+        self.open(flow, domain, &datagrams);
     }
 
-    /// Routes a flow that is not cached and sends its datagrams.
-    fn open(&mut self, flow: TcpFlow, domain: Option<String>, datagrams: &[&[u8]], now: Instant) {
-        let generation = self.policy.generation();
-        match self.policy.select(&flow, ConnectionNetwork::Udp, domain) {
-            Some(selected) => self.establish(flow, selected, datagrams, now),
-            None => self.block(flow, generation, now),
+    /// Starts opening a flow that is not cached. Its datagrams wait meanwhile.
+    fn open(&mut self, flow: TcpFlow, domain: Option<String>, datagrams: &[&[u8]]) {
+        if self.opening.begin(flow, domain, datagrams) {
+            self.request_route(flow);
+        }
+    }
+
+    /// Asks for the route of a waiting flow under the current policy.
+    fn request_route(&mut self, flow: TcpFlow) {
+        if let Some(domain) = self.opening.domain(&flow)
+            && !self.opener.request(Request::Route { flow, domain })
+        {
+            self.opening.finish(&flow);
+        }
+    }
+
+    fn finish_openings(&mut self, now: Instant) {
+        if self.opening.is_empty() {
+            return;
+        }
+        for answer in self.opener.answers() {
+            match answer {
+                Answer::Route {
+                    flow,
+                    selected: Some(selected),
+                    ..
+                } => self.route(flow, selected, now),
+                Answer::Route {
+                    flow, generation, ..
+                } => {
+                    if generation == self.policy.generation() {
+                        self.opening.finish(&flow);
+                        self.block(flow, generation, now);
+                    } else {
+                        self.request_route(flow);
+                    }
+                }
+                Answer::Socket { key, path } => self.connect(key, path, now),
+            }
+        }
+    }
+
+    /// Gives a routed flow the socket of its source and egress, opening one if
+    /// there is none. Flows of the same source share a single request.
+    fn route(&mut self, flow: TcpFlow, selected: Selected, now: Instant) {
+        if selected.generation != self.policy.generation() {
+            self.request_route(flow);
+            return;
+        }
+        let key = mapping_key(&flow, &selected);
+        if let Some(flows) = self.connecting.get_mut(&key) {
+            flows.push((flow, selected));
+            return;
+        }
+        // A mapping whose socket failed gets no more replies; open a new one.
+        self.udp
+            .retain(|_, mapping| !mapping.closed.load(Ordering::Acquire));
+        match self
+            .udp
+            .path_with_activity(key.clone(), now, UdpMapping::take_activity, || Err(()))
+        {
+            Ok(_) => self.establish(flow, selected, now),
+            Err(MappingError::Capacity) => {
+                self.opening.finish(&flow);
+            }
+            Err(MappingError::Open(())) => {
+                let requested = self.opener.request(Request::Socket {
+                    key: key.clone(),
+                    dialer: Arc::clone(&selected.dialer),
+                    remote: target(flow.destination),
+                    priority: selected.priority,
+                });
+                if requested {
+                    self.connecting.insert(key, vec![(flow, selected)]);
+                } else {
+                    self.opening.finish(&flow);
+                }
+            }
+        }
+    }
+
+    fn connect(&mut self, key: MappingKey<UdpEgress>, path: io::Result<UdpPath>, now: Instant) {
+        let flows = self.connecting.remove(&key).unwrap_or_default();
+        if key.egress.generation != self.policy.generation() {
+            for (flow, _) in flows {
+                self.request_route(flow);
+            }
+            return;
+        }
+        let Some((_, first)) = flows.first() else {
+            return;
+        };
+        let priority = first.priority;
+        let id = self.next_mapping_id;
+        self.next_mapping_id = self.next_mapping_id.wrapping_add(1);
+        let reactor = self.reactor.handle.clone();
+        let slot_key = key.clone();
+        let added = self
+            .udp
+            .path_with_activity(key, now, UdpMapping::take_activity, || {
+                let path = Arc::new(path?);
+                let peers = Arc::new(Mutex::new(HashMap::new()));
+                let received = Arc::new(AtomicBool::new(false));
+                let closed = Arc::new(AtomicBool::new(false));
+                reactor.add(UdpSlot {
+                    id,
+                    key: slot_key,
+                    path: Arc::clone(&path),
+                    peers: Arc::clone(&peers),
+                    received: Arc::clone(&received),
+                    closed: Arc::clone(&closed),
+                    priority,
+                });
+                Ok::<_, io::Error>(UdpMapping {
+                    id,
+                    path,
+                    peers,
+                    received,
+                    sent: Arc::new(AtomicBool::new(false)),
+                    closed,
+                    reactor,
+                })
+            })
+            .is_ok();
+        for (flow, selected) in flows {
+            if added {
+                self.establish(flow, selected, now);
+            } else {
+                self.opening.finish(&flow);
+            }
         }
     }
 
@@ -640,57 +800,18 @@ impl UdpPump {
         );
     }
 
-    fn establish(&mut self, flow: TcpFlow, selected: Selected, datagrams: &[&[u8]], now: Instant) {
+    /// Sends the waiting datagrams of a flow whose mapping exists.
+    fn establish(&mut self, flow: TcpFlow, selected: Selected, now: Instant) {
+        let Some(waiting) = self.opening.finish(&flow) else {
+            return;
+        };
         let remote = target(flow.destination);
-        let key = MappingKey {
-            source: flow.source,
-            egress: UdpEgress {
-                generation: selected.generation,
-                route: selected.meta.route.clone(),
-            },
-        };
+        let key = mapping_key(&flow, &selected);
         let cache_key = key.clone();
-        let reader_key = key.clone();
-        let (reactor_handle, next_id) = {
-            let id = self.next_mapping_id;
-            self.next_mapping_id = self.next_mapping_id.wrapping_add(1);
-            (self.reactor.handle.clone(), id)
-        };
-        // A mapping whose socket failed gets no more replies; open a new one.
-        self.udp
-            .retain(|_, mapping| !mapping.closed.load(Ordering::Acquire));
-        let Ok(mapping) = self.udp.path_with_activity(
-            key,
-            now,
-            UdpMapping::take_activity,
-            || -> io::Result<UdpMapping> {
-                let path = selected.dialer.udp_for(&remote, FLOW_TIMEOUT)?;
-                path.set_nonblocking(true)?;
-                let path = Arc::new(path);
-                let peers = Arc::new(Mutex::new(HashMap::new()));
-                let received = Arc::new(AtomicBool::new(false));
-                let sent = Arc::new(AtomicBool::new(false));
-                let closed = Arc::new(AtomicBool::new(false));
-                reactor_handle.add(UdpSlot {
-                    id: next_id,
-                    key: reader_key,
-                    path: Arc::clone(&path),
-                    peers: Arc::clone(&peers),
-                    received: Arc::clone(&received),
-                    closed: Arc::clone(&closed),
-                    priority: selected.priority,
-                });
-                Ok(UdpMapping {
-                    id: next_id,
-                    path,
-                    peers,
-                    received,
-                    sent,
-                    closed,
-                    reactor: reactor_handle,
-                })
-            },
-        ) else {
+        let Ok(mapping) = self
+            .udp
+            .path_with_activity(key, now, UdpMapping::take_activity, || Err(()))
+        else {
             return;
         };
         let domain_known = selected.domain_known;
@@ -716,7 +837,13 @@ impl UdpPump {
         let Some((registration, conn_id)) = registration else {
             return;
         };
-        for payload in datagrams {
+        // Datagrams that came later may still carry the name of the flow.
+        let (ready, unsniffed) = waiting.datagrams.split_at(if domain_known {
+            waiting.datagrams.len()
+        } else {
+            waiting.sniffed
+        });
+        for payload in ready {
             if mapping
                 .path
                 .send_to_with_buffer(payload, &remote, &mut self.frame)
@@ -736,6 +863,9 @@ impl UdpPump {
         // The periodic sweep reclaims stale entries in both caches. A miss at
         // capacity must not scan thousands of unrelated flows on every send.
         if self.flow_cache.len() >= UDP_FLOW_CACHE_LIMIT {
+            for payload in unsniffed {
+                self.send_payload(flow, payload, now);
+            }
             return;
         }
         let path = Arc::clone(&mapping.path);
@@ -774,6 +904,19 @@ impl UdpPump {
                 conn_id,
             },
         );
+        for payload in unsniffed {
+            self.send_payload(flow, payload, now);
+        }
+    }
+}
+
+fn mapping_key(flow: &TcpFlow, selected: &Selected) -> MappingKey<UdpEgress> {
+    MappingKey {
+        source: flow.source,
+        egress: UdpEgress {
+            generation: selected.generation,
+            route: selected.meta.route.clone(),
+        },
     }
 }
 

@@ -57,6 +57,7 @@ struct PriorityQueueState<T> {
     queues: [VecDeque<T>; 3],
     caps: [usize; 3],
     credits: [u8; 3],
+    woken: bool,
     closed: bool,
 }
 
@@ -110,6 +111,7 @@ impl<T> PriorityQueue<T> {
                 ],
                 caps,
                 credits: WRR_QUOTAS,
+                woken: false,
                 closed: false,
             }),
             ready: Condvar::new(),
@@ -141,7 +143,8 @@ impl<T> PriorityQueue<T> {
     }
 
     /// Waits up to `timeout` for an item. Returns `Ok(item)` on delivery,
-    /// `Err(RecvError::Timeout)` when `timeout` elapses, or
+    /// `Err(RecvError::Timeout)` when `timeout` elapses,
+    /// `Err(RecvError::Woken)` after [`Self::wake`], or
     /// `Err(RecvError::Disconnected)` once closed and empty.
     pub(crate) fn recv_timeout(&self, timeout: Duration) -> Result<T, RecvError> {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
@@ -150,6 +153,9 @@ impl<T> PriorityQueue<T> {
         }
         if state.closed {
             return Err(RecvError::Disconnected);
+        }
+        if std::mem::take(&mut state.woken) {
+            return Err(RecvError::Woken);
         }
         let deadline = Instant::now() + timeout;
         loop {
@@ -167,10 +173,20 @@ impl<T> PriorityQueue<T> {
             if state.closed {
                 return Err(RecvError::Disconnected);
             }
+            if std::mem::take(&mut state.woken) {
+                return Err(RecvError::Woken);
+            }
             if wait.timed_out() {
                 return Err(RecvError::Timeout);
             }
         }
+    }
+
+    /// Ends the current or next wait of an empty queue without an item.
+    pub(crate) fn wake(&self) {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state.woken = true;
+        self.ready.notify_one();
     }
 
     /// Marks the queue closed and wakes any blocked receiver.
@@ -190,6 +206,7 @@ pub(crate) enum PushError<T> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RecvError {
     Timeout,
+    Woken,
     Disconnected,
 }
 
@@ -245,6 +262,20 @@ mod tests {
         assert_eq!(queue.try_recv(), Some(10));
         assert_eq!(queue.try_recv(), Some(20));
         assert_eq!(queue.try_recv(), Some(1));
+    }
+
+    #[test]
+    fn a_wake_before_the_wait_is_not_lost_and_items_come_first() {
+        let queue: PriorityQueue<u32> = PriorityQueue::with_caps([4, 4, 4]);
+        queue.wake();
+        queue.try_push(FlowPriority::Normal, 7).unwrap();
+        let wait = Duration::from_secs(5);
+        assert_eq!(queue.recv_timeout(wait), Ok(7));
+        assert_eq!(queue.recv_timeout(wait), Err(RecvError::Woken));
+        assert_eq!(
+            queue.recv_timeout(Duration::from_millis(1)),
+            Err(RecvError::Timeout)
+        );
     }
 
     #[test]

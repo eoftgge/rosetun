@@ -119,7 +119,7 @@ fn a_tunnel_udp_packet_uses_process_policy_and_replies_through_the_virtual_devic
         },
         payload: b"data".to_vec(),
     };
-    pump.send(&datagram, Instant::now());
+    pump.send_settled(&datagram, Instant::now());
     let mut buffer = [0; 16];
     let (length, mapped_peer) = upstream.recv_from(&mut buffer).unwrap();
     assert_eq!(&buffer[..length], b"data");
@@ -195,7 +195,7 @@ fn repeated_udp_datagrams_reuse_cached_policy_until_policy_changes() {
     };
     let now = Instant::now();
     for _ in 0..5 {
-        pump.send(&datagram, now);
+        pump.send_settled(&datagram, now);
     }
     assert_eq!(
         lookups.load(Ordering::Relaxed),
@@ -214,7 +214,7 @@ fn repeated_udp_datagrams_reuse_cached_policy_until_policy_changes() {
     })
     .unwrap();
     test_policy.replace_rules(new_rules);
-    pump.send(&datagram, now);
+    pump.send_settled(&datagram, now);
     assert_eq!(
         lookups.load(Ordering::Relaxed),
         2,
@@ -301,11 +301,7 @@ fn a_slow_udp_association_does_not_hold_up_the_tcp_device_reader() {
         mtu: 1500,
         counters: PumpCounters::default(),
     };
-    let worker_queue = Arc::clone(&udp_queue);
-    let worker = thread::spawn(move || udp.run(&worker_queue));
     let mut datagram = udp_reply(client, destination, b"first datagram", 1500).unwrap();
-    pump.dispatch(&mut datagram, Instant::now());
-    opening.recv_timeout(Duration::from_secs(2)).unwrap();
     for _ in 0..256 {
         pump.dispatch(&mut datagram, Instant::now());
     }
@@ -318,6 +314,9 @@ fn a_slow_udp_association_does_not_hold_up_the_tcp_device_reader() {
         pump.dispatch(&mut query, Instant::now());
     }
     assert_eq!(pump.counters.dns_queue_full, 1);
+    let worker_queue = Arc::clone(&udp_queue);
+    let worker = thread::spawn(move || udp.run(&worker_queue));
+    opening.recv_timeout(Duration::from_secs(2)).unwrap();
     let mut syn = crate::tun::packet::tcp_test_packet(client, destination, 0x02);
     pump.dispatch(&mut syn, Instant::now());
     let written = device.0.lock().unwrap().len();
@@ -434,7 +433,7 @@ fn udp_flow_cache_reclassifies_when_later_datagram_carries_quic_sni() {
     let now = Instant::now();
 
     // 1st packet has no SNI -> cached as Direct and delivered to `server`.
-    udp.send(
+    udp.send_settled(
         &Datagram {
             flow,
             payload: b"stun-probe".to_vec(),
@@ -449,7 +448,7 @@ fn udp_flow_cache_reclassifies_when_later_datagram_carries_quic_sni() {
     // `blocked.example.com` -> flow cache reclassifies to Block, drops the
     // packet, and closes the active connection!
     let quic = crate::sniff::testing::quic_v1_initial_datagram("blocked.example.com");
-    udp.send(
+    udp.send_settled(
         &Datagram {
             flow,
             payload: quic,
@@ -460,7 +459,7 @@ fn udp_flow_cache_reclassifies_when_later_datagram_carries_quic_sni() {
     assert_eq!(table.active_count(), 0);
 
     // The flow stays blocked for datagrams that no longer carry the name.
-    udp.send(
+    udp.send_settled(
         &Datagram {
             flow,
             payload: b"short-header".to_vec(),
@@ -524,9 +523,9 @@ fn a_blocked_name_split_over_two_quic_datagrams_sends_nothing() {
     };
     let now = Instant::now();
     for payload in crate::sniff::testing::quic_v1_split_initial_datagrams("blocked.example.com") {
-        udp.send(&Datagram { flow, payload }, now);
+        udp.send_settled(&Datagram { flow, payload }, now);
     }
-    udp.send(
+    udp.send_settled(
         &Datagram {
             flow,
             payload: b"short-header".to_vec(),
@@ -581,7 +580,7 @@ fn an_allowed_name_split_over_two_quic_datagrams_is_sent_whole_and_in_order() {
     let parts = crate::sniff::testing::quic_v1_split_initial_datagrams("allowed.example.com");
     let mut buffer = [0; 2048];
     for payload in parts.clone() {
-        udp.send(&Datagram { flow, payload }, now);
+        udp.send_settled(&Datagram { flow, payload }, now);
     }
     for part in &parts {
         let length = server.recv(&mut buffer).unwrap();
@@ -689,7 +688,7 @@ fn udp_cache_pressure() {
     for i in 0..UDP_FLOW_CACHE_LIMIT {
         let packet = datagram(i);
         for _ in 0..=UDP_RECLASSIFY_PACKETS {
-            udp.send(&packet, now);
+            udp.send_settled(&packet, now);
         }
     }
     assert_eq!(table.active_count(), UDP_FLOW_CACHE_LIMIT);
@@ -701,7 +700,7 @@ fn udp_cache_pressure() {
             let before = table.totals().direct_up;
             let start = Instant::now();
             for _ in 0..1000 {
-                udp.send(&packet, now);
+                udp.send_settled(&packet, now);
             }
             let elapsed = start.elapsed();
             assert_eq!(table.totals().direct_up - before, 4000);
@@ -723,7 +722,7 @@ fn udp_cache_pressure() {
     let later = now + Duration::from_secs(2);
     udp.sweep(later);
     for _ in 0..=UDP_RECLASSIFY_PACKETS {
-        udp.send(&overflow, later);
+        udp.send_settled(&overflow, later);
     }
     assert!(matches!(
         fast.try_send(overflow.flow, b"ok", generation, &mut frame),
@@ -770,7 +769,7 @@ fn udp_fast_path_sends_steady_state_datagrams_directly() {
     ));
     let mut recv_buf = [0u8; 64];
     for _ in 0..9 {
-        udp.send(
+        udp.send_settled(
             &Datagram {
                 flow,
                 payload: b"warm".to_vec(),
@@ -1018,7 +1017,7 @@ fn a_udp_mapping_keeps_many_destinations_while_the_table_has_room() {
     let mut udp = direct_udp_pump(table.clone(), &stopped);
     let now = Instant::now();
     let mut send = |destination: SocketAddr| {
-        udp.send(
+        udp.send_settled(
             &Datagram {
                 flow: TcpFlow {
                     source: "192.0.2.1:50005".parse().unwrap(),
@@ -1056,7 +1055,7 @@ fn a_full_udp_mapping_drops_its_longest_silent_destination() {
             source,
             destination: servers[index].local_addr().unwrap(),
         };
-        udp.send(
+        udp.send_settled(
             &Datagram {
                 flow,
                 payload: b"data".to_vec(),
@@ -1122,12 +1121,12 @@ fn a_failed_udp_socket_is_replaced_instead_of_staying_listed() {
             thread::sleep(Duration::from_millis(1));
         }
     };
-    udp.send(&datagram, now);
+    udp.send_settled(&datagram, now);
     server.recv(&mut buffer).unwrap();
     let first = udp.mapping_ids();
 
     udp.fail_mappings();
-    udp.send(&datagram, now);
+    udp.send_settled(&datagram, now);
     server.recv(&mut buffer).unwrap();
     let second = udp.mapping_ids();
     assert_eq!((first.len(), second.len()), (1, 1));
@@ -1140,4 +1139,207 @@ fn a_failed_udp_socket_is_replaced_instead_of_staying_listed() {
 
     stopped.store(true, Ordering::Release);
     udp.shutdown_readers();
+}
+
+/// Opens direct sockets, but only when the test lets it, one per permit.
+#[derive(Debug)]
+struct GatedUdp {
+    entered: SyncSender<()>,
+    permits: Mutex<Receiver<()>>,
+}
+
+impl Dialer for GatedUdp {
+    fn connect(&self, _: &Target, _: Duration) -> io::Result<TcpStream> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+
+    fn udp(&self, timeout: Duration) -> io::Result<UdpPath> {
+        self.entered.send(()).unwrap();
+        self.permits
+            .lock()
+            .unwrap()
+            .recv_timeout(timeout)
+            .map_err(io::Error::other)?;
+        DirectDialer::default().udp(timeout)
+    }
+}
+
+/// A pump whose proxy waits for permits while `direct_port` goes direct.
+struct GatedPump {
+    policy: Arc<TunnelPolicy>,
+    table: ConnectionTable,
+    queue: Arc<PriorityQueue<Datagram>>,
+    entered: Receiver<()>,
+    permit: SyncSender<()>,
+    stopped: Arc<AtomicBool>,
+    worker: JoinHandle<()>,
+}
+
+fn proxy_except_port(direct_port: u16) -> RuleEngine {
+    let mut rules = RuleSet::new(RuleSetId::new("test"), "Test", RuleTarget::Proxy);
+    rules.rules.push(Rule {
+        id: RuleId::new("direct-port"),
+        enabled: true,
+        matcher: RuleMatcher::Port {
+            network: rosetun_config::PortNetwork::Udp,
+            start: direct_port,
+            end: direct_port,
+        },
+        target: RuleTarget::Direct,
+        exit: None,
+        priority: rosetun_config::FlowPriority::Normal,
+    });
+    compile(rules)
+}
+
+fn compile(rules: RuleSet) -> RuleEngine {
+    RuleEngine::compile(&RulePlan {
+        rules,
+        temporary_count: 0,
+        allow_lan: false,
+        lan_segment: Vec::new(),
+        lan_servers: Vec::new(),
+        private_networks: false,
+        exits: Vec::new(),
+        lists: Vec::new(),
+    })
+    .unwrap()
+}
+
+impl GatedPump {
+    fn start(direct_port: u16) -> Self {
+        let (enter, entered) = mpsc::sync_channel(16);
+        let (permit, permits) = mpsc::sync_channel(16);
+        let policy = policy(false);
+        policy.replace(
+            proxy_except_port(direct_port),
+            Outbounds {
+                proxy: Some(Arc::new(GatedUdp {
+                    entered: enter,
+                    permits: Mutex::new(permits),
+                })),
+                ..outbounds()
+            },
+        );
+        let table = ConnectionTable::new();
+        let stopped = Arc::new(AtomicBool::new(false));
+        let mut udp = UdpPump::new(
+            Arc::new(MockTun::default()),
+            Arc::clone(&policy),
+            table.clone(),
+            UDP_MAPPINGS,
+            Arc::new(UdpFastPath::default()),
+            Arc::new(BufferPool::default()),
+            Arc::clone(&stopped),
+            1500,
+        )
+        .unwrap();
+        let queue = Arc::new(PriorityQueue::new_udp());
+        let worker_queue = Arc::clone(&queue);
+        Self {
+            policy,
+            table,
+            queue,
+            entered,
+            permit,
+            stopped,
+            worker: thread::spawn(move || udp.run(&worker_queue)),
+        }
+    }
+
+    fn send(&self, source: &str, server: &UdpSocket, payload: &[u8]) {
+        let datagram = Datagram {
+            flow: TcpFlow {
+                source: source.parse().unwrap(),
+                destination: server.local_addr().unwrap(),
+            },
+            payload: payload.to_vec(),
+        };
+        assert!(
+            self.queue
+                .try_push(rosetun_config::FlowPriority::Normal, datagram)
+                .is_ok()
+        );
+    }
+
+    fn wait_for_dial(&self) {
+        self.entered.recv_timeout(Duration::from_secs(2)).unwrap();
+    }
+
+    fn finish(self) {
+        self.stopped.store(true, Ordering::Release);
+        self.queue.close();
+        self.worker.join().unwrap();
+    }
+}
+
+#[test]
+fn an_exit_that_does_not_answer_delays_only_its_own_udp_flows() {
+    let direct = udp_server();
+    let proxied = udp_server();
+    let sibling = udp_server();
+    let pump = GatedPump::start(direct.local_addr().unwrap().port());
+    let source = "192.0.2.1:50010";
+    // More unanswered associations than there are workers for them.
+    for port in 50010..50016 {
+        pump.send(&format!("192.0.2.1:{port}"), &proxied, b"0");
+    }
+    pump.wait_for_dial();
+    for payload in [b"1", b"2", b"3"] {
+        pump.send(source, &proxied, payload);
+    }
+    // The same source uses one socket for every destination.
+    pump.send(source, &sibling, b"sibling");
+    pump.send(source, &direct, b"direct");
+    let mut buffer = [0; 16];
+    let length = direct.recv(&mut buffer).unwrap();
+    assert_eq!(&buffer[..length], b"direct");
+    assert_eq!(pump.table.active_count(), 1);
+
+    for _ in 0..6 {
+        pump.permit.send(()).unwrap();
+    }
+    let (_, sibling_from) = sibling.recv_from(&mut buffer).unwrap();
+    let mut from_source = Vec::new();
+    for _ in 0..9 {
+        let (_, from) = proxied.recv_from(&mut buffer).unwrap();
+        if from == sibling_from {
+            from_source.push(buffer[0]);
+        }
+    }
+    assert_eq!(from_source, b"0123");
+    // One dial was awaited above; the sibling caused no seventh.
+    for _ in 0..5 {
+        pump.wait_for_dial();
+    }
+    assert!(pump.entered.try_recv().is_err());
+    pump.finish();
+}
+
+#[test]
+fn a_udp_flow_opened_under_replaced_rules_is_decided_again() {
+    let server = udp_server();
+    server
+        .set_read_timeout(Some(Duration::from_millis(300)))
+        .unwrap();
+    let pump = GatedPump::start(1);
+    pump.send("192.0.2.1:50020", &server, b"secret");
+    pump.wait_for_dial();
+    pump.policy.replace_rules(compile(RuleSet::new(
+        RuleSetId::new("block"),
+        "Block",
+        RuleTarget::Block,
+    )));
+    pump.permit.send(()).unwrap();
+    assert!(server.recv(&mut [0; 16]).is_err());
+    assert_eq!(pump.table.active_count(), 0);
+
+    // Rules that allow the flow again deliver what it sends from then on.
+    let port = server.local_addr().unwrap().port();
+    pump.policy.replace_rules(proxy_except_port(port));
+    pump.send("192.0.2.1:50020", &server, b"allowed");
+    let mut buffer = [0; 16];
+    let length = server.recv(&mut buffer).unwrap();
+    assert_eq!(&buffer[..length], b"allowed");
+    pump.finish();
 }
