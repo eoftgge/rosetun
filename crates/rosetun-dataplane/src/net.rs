@@ -12,6 +12,8 @@ use std::time::Duration;
 
 use socket2::{SockRef, TcpKeepalive};
 
+use crate::udp_buffers;
+
 const SOCKS_VERSION: u8 = 5;
 const METHOD_NONE: u8 = 0x00;
 const METHOD_PASSWORD: u8 = 0x02;
@@ -167,6 +169,8 @@ pub struct UdpPath {
     resolver: Option<Arc<dyn Resolve>>,
     /// Keeps the SOCKS5 association alive for as long as the path lives.
     _association: Option<TcpStream>,
+    /// Declared last, so it outlives the sockets it accounts for.
+    _buffers: Option<Arc<udp_buffers::Reservation>>,
 }
 
 impl fmt::Debug for UdpPath {
@@ -229,6 +233,7 @@ impl UdpPath {
                 Some(stream) => Some(stream.try_clone()?),
                 None => None,
             },
+            _buffers: self._buffers.as_ref().map(Arc::clone),
         })
     }
 
@@ -457,6 +462,7 @@ impl Dialer for DirectDialer {
             (Err(_), Ok(s6)) => (None, Some(s6)),
             (Err(err), Err(_)) => return Err(err),
         };
+        let buffers = udp_buffers::tune(v4.iter().chain(&v6)).map(Arc::new);
         Ok(UdpPath {
             v4,
             v6,
@@ -464,6 +470,7 @@ impl Dialer for DirectDialer {
             relay: None,
             resolver: Some(Arc::clone(&self.resolver)),
             _association: None,
+            _buffers: buffers,
         })
     }
 
@@ -490,6 +497,7 @@ impl Dialer for DirectDialer {
                 4,
             )
         };
+        let buffers = udp_buffers::tune(v4.iter().chain(&v6)).map(Arc::new);
         Ok(UdpPath {
             v4,
             v6,
@@ -497,6 +505,7 @@ impl Dialer for DirectDialer {
             relay: None,
             resolver: Some(Arc::clone(&self.resolver)),
             _association: None,
+            _buffers: buffers,
         })
     }
 }
@@ -611,6 +620,7 @@ impl Dialer for Socks5Dialer {
                 6,
             )
         };
+        let buffers = udp_buffers::tune(v4.iter().chain(&v6)).map(Arc::new);
         Ok(UdpPath {
             v4,
             v6,
@@ -618,6 +628,7 @@ impl Dialer for Socks5Dialer {
             relay: Some(relay),
             resolver: None,
             _association: Some(stream),
+            _buffers: buffers,
         })
     }
 }
@@ -832,6 +843,7 @@ mod tests {
             relay: Some(relay.local_addr().unwrap()),
             resolver: None,
             _association: None,
+            _buffers: None,
         };
         let mut frame = Vec::with_capacity(256);
         let allocation = frame.as_ptr();
@@ -868,6 +880,7 @@ mod tests {
             relay: Some(relay.local_addr().unwrap()),
             resolver: None,
             _association: None,
+            _buffers: None,
         };
         let mut buf = [0; 128];
         let mut frame = [0, 0, 0, 1, 192, 0, 2, 1, 0, 80, 42];

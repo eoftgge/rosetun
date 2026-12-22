@@ -38,6 +38,7 @@ mod socket_ready;
 mod thread_priority;
 mod traffic;
 pub mod tun;
+mod udp_buffers;
 
 pub use dataplane::{
     Dataplane, DataplaneConfig, DataplaneError, ExitUpstream, LocalProxyListen, NativeTunnel,
