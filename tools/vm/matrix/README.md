@@ -31,12 +31,13 @@ Files may be links to files elsewhere.
 
 | File | Needed by |
 | --- | --- |
-| `lab/ca.crt`, `lab/https.crt`, `lab/doh.crt`, `artifacts/sing-box` | every Linux and Windows suite |
+| `lab/ca.crt`, `lab/https.crt`, `lab/doh.crt`, `lab/sing-box` (the program inside the lab images) | every Linux and Windows suite |
+| `artifacts/sing-box` (the version under test) | Linux except `linux-l5` |
 | `images/linux.qcow2`, `images/linux.stand-id` (the value of `/etc/rosetun-l2-stand-id` in that image) | Linux |
 | `images/windows/image.json`, `images/ovmf/OVMF_CODE.fd`, `artifacts/sing-box.exe` | Windows |
 | `images/lab-v5m.qcow2` | Linux, `windows-list`, `windows-failure`, `windows-lockdown` |
 | `images/lab-v5n.qcow2` | `windows-proxy`, `windows-lan`, `windows-upgrade` |
-| `images/lab-v5o.qcow2`, `artifacts/xray.exe`, `artifacts/xray`, `lab/proto.crt` | `windows-protocols`, `windows-twohop` |
+| `images/lab-v5o.qcow2`, `artifacts/xray.exe`, `lab/xray` (inside the lab image), `lab/proto.crt` | `windows-protocols`, `windows-twohop` |
 | `lab/twohop.crt`, `lab/twohop-untrusted.crt` | `windows-twohop` |
 | `artifacts/upgrade-old.deb` | `linux-l5` |
 | `artifacts/upgrade-old-setup.exe` | `windows-upgrade` |

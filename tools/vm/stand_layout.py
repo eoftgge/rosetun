@@ -37,7 +37,8 @@ LAB = (
     CA,
     Input('lab/https.crt', ('lab.https_cert_sha256',), 'sha256'),
     Input('lab/doh.crt', ('lab.doh_cert_sha256',), 'sha256'),
-    Input('artifacts/sing-box', ('lab.sing_box_sha256',), 'sha256'),
+    # The programs inside the lab images, which need not be the versions under test.
+    Input('lab/sing-box', ('lab.sing_box_sha256',), 'sha256'),
 )
 LAB_V5M = Input('images/lab-v5m.qcow2', ('images.lab_v5m',), 'image')
 LAB_V5N = Input('images/lab-v5n.qcow2', ('images.lab_v5n',), 'image')
@@ -48,7 +49,10 @@ LINUX = (
     LAB_V5M,
     *LAB,
 )
-LINUX_ENGINE = Input('artifacts/sing-box', ('sing_box_linux',))
+LINUX_ENGINE = (
+    Input('artifacts/sing-box', ('sing_box_linux',)),
+    Input('artifacts/sing-box', ('sing_box_linux_sha256',), 'sha256'),
+)
 WINDOWS = (
     Input('images/windows/image.json', ('windows_image_descriptor',)),
     Input('images/ovmf/OVMF_CODE.fd', ('ovmf_bios',)),
@@ -59,14 +63,14 @@ WINDOWS = (
 PROTOCOLS = (
     LAB_V5O,
     Input('artifacts/xray.exe', ('xray_win',)),
-    Input('artifacts/xray', ('lab.xray_sha256',), 'sha256'),
+    Input('lab/xray', ('lab.xray_sha256',), 'sha256'),
     Input('lab/proto.crt', ('lab.proto_cert_sha256',), 'sha256'),
 )
 REQUIRED: dict[str, tuple[Input, ...]] = {
-    'linux-l3': (*LINUX, LINUX_ENGINE),
-    'linux-l4': (*LINUX, LINUX_ENGINE),
+    'linux-l3': (*LINUX, *LINUX_ENGINE),
+    'linux-l4': (*LINUX, *LINUX_ENGINE),
     'linux-l5': (*LINUX, Input('artifacts/upgrade-old.deb', ('upgrade_old_deb',))),
-    'linux-proxy': (*LINUX, LINUX_ENGINE),
+    'linux-proxy': (*LINUX, *LINUX_ENGINE),
     'windows-list': (*WINDOWS, LAB_V5M),
     'windows-failure': (*WINDOWS, LAB_V5M),
     'windows-lockdown': (*WINDOWS, LAB_V5M),

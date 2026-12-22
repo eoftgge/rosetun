@@ -72,8 +72,12 @@ class LayoutTests(unittest.TestCase):
                     checked = (execution.validate(loaded) if suite in stand.LINUX_LAB_SUITES
                                else windows_smoke.validate(loaded))
                 self.assertEqual(suite, checked['suite'])
+                self.assertEqual(hashlib.sha256(b'lab/sing-box').hexdigest(), checked['lab']['tunnel']['sing_box_sha256'])
                 if suite in stand.LINUX_LAB_SUITES:
                     self.assertEqual('stand-one', checked['stand_id'])
+                    if suite != 'linux-l5':
+                        self.assertEqual(hashlib.sha256(b'artifacts/sing-box').hexdigest(),
+                                         checked['l3']['sing_box_sha256'])
                 for path in {item.path for item in stand_layout.REQUIRED[suite]}:
                     held = (root / path).read_bytes()
                     (root / path).unlink()

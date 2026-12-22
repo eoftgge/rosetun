@@ -18,6 +18,8 @@ linux_l4_content = "/home/user/l4-content"
 linux_l5_content = "/home/user/l5-content"
 linux_proxy_content = "/home/user/proxy-content"
 linux_source = "/home/user/rosetun-src"
+# The sing-box in the Linux contents, when it is not the one of the lab images ([lab] sing_box_sha256):
+# sing_box_linux_sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
 
 [qemu]
 linux_vcpus = 2

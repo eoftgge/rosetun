@@ -203,7 +203,7 @@ def render_config(
         exec_deadline = 2460 if suite == 'linux-l4' else 1080
         l3_lines = ['[l3]']
         if suite != 'linux-l5':
-            l3_lines.append(f'sing_box_sha256 = {q(stand["lab"]["sing_box_sha256"])}')
+            l3_lines.append(f'sing_box_sha256 = {q(stand.get("sing_box_linux_sha256", stand["lab"]["sing_box_sha256"]))}')
         l3_lines.extend([
             'host_address = "192.0.2.1"',
             f'node_port = {int(stand["lab"].get("node_port", 8388))}',
