@@ -3,8 +3,13 @@
 ## What’s new
 
 - **More connections at once.** The tunnel now carries up to 8,192 TCP connections instead of 512, so torrents, browsers with many tabs and other busy apps no longer run into the limit. Direct connections whose other side disappeared are detected and closed.
-- **Domain rules for more QUIC traffic.** Rules by domain now also apply when an app splits the start of a QUIC (HTTP/3) connection across several packets.
+- **Domain rules for more QUIC traffic.** Rules by domain now also apply when an app splits the start of a QUIC (HTTP/3) connection across several packets, and keep applying when a UDP connection is routed again.
+- **Rules by program on busy Linux systems.** Rules keep applying when many connections open at once.
+- **Less memory on Windows.** The app reserves less graphics memory, and file dialogs no longer leave Explorer extensions loaded in it.
+- **A complete command line.** `rosetun` now also manages rules, rule sets, temporary rules, lists, exits and all connection settings. Commands are grouped by subject, each has its own `--help`, and `rosetun completions` prints a shell completion script. Command names from 0.10 still work. Scripts that read the text of `rosetun settings show` need a small change: names now match `rosetun settings set`, such as `proxy.port`. Or use the new `--json`.
+- **The same checks in the app and the command line.** The command line now refuses proxy mode while rules by program are on, asks before turning on the kill switch in proxy mode (add `--yes` in scripts), and keeps your private networks choice when you turn local network access off.
 - **Steadier UDP.** A UDP socket that fails is replaced instead of silently losing replies, and an app that talks to many addresses at once keeps its active ones. On Windows, UDP through the local SOCKS5 proxy survives an unreachable port and no longer delays disconnecting.
+- **Better UDP under load.** One slow connection no longer holds up the others, packets stay in order when a connection starts, and torrents and other apps that talk to many addresses keep more of them active. **Low** priority now also slows outgoing UDP while **High** traffic is active.
 - **Connection fixes.** A failed idle connection no longer keeps the processor busy, built-in DNS starts even when Windows has reserved blocks of ports, and changing servers without a full reconnect stops the sing-box or Xray process that is no longer needed.
 - **Lockdown on the Connection screen.** Turn Lockdown on or off right under **Kill switch**. **Connect at startup** stays in **Settings → Connection**.
 - **Clearer interface.** List settings show the update interval you chose instead of always saying 12 hours, TLS fragmentation is marked as an Xray feature, **Disconnect** is easier to read and **Reconnect** is less prominent. The winter snowman in the header has twig arms and a clearer hat and face.
