@@ -1,13 +1,17 @@
 //! Linux socket ownership from INET_DIAG and procfs.
 
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
+use std::ffi::{CStr, CString};
 use std::fmt;
 use std::fs;
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
-use std::sync::Mutex;
+use std::path::Path;
+use std::ptr::NonNull;
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use rosetun_config::ConnectionNetwork;
@@ -32,6 +36,7 @@ type Images = HashMap<(TcpFlow, bool), (Instant, Option<String>)>;
 #[derive(Default)]
 pub struct LinuxProcessLookup {
     images: Mutex<Images>,
+    owners: SocketOwners,
 }
 
 impl fmt::Debug for LinuxProcessLookup {
@@ -52,7 +57,7 @@ impl ProcessLookup for LinuxProcessLookup {
         }
         let deadline = now + LOOKUP_BUDGET;
         let path =
-            socket_inode(flow, udp, deadline).and_then(|inode| process_image(inode, deadline));
+            socket_inode(flow, udp, deadline).and_then(|inode| self.owners.image(inode, deadline));
         let mut images = self.images.lock().ok()?;
         images.retain(|_, (when, _)| now.saturating_duration_since(*when) < TTL);
         if images.len() < CACHE_LIMIT {
@@ -282,10 +287,87 @@ fn specificity(flow: &TcpFlow, udp: bool, local: SocketAddr, remote: SocketAddr)
     }
 }
 
-fn process_image(inode: u32, deadline: Instant) -> Option<String> {
-    let expected = format!("socket:[{inode}]");
+/// The programs that hold sockets, from one walk over procfs. Such a walk costs
+/// milliseconds on a busy system, so lookups that need one share it.
+#[derive(Default)]
+struct SocketOwners {
+    walks: Mutex<Walks>,
+    finished: Condvar,
+}
+
+#[derive(Default)]
+struct Walks {
+    running: bool,
+    latest: Option<Arc<Walk>>,
+}
+
+struct Walk {
+    started: Instant,
+    /// `None` for a socket whose program is unknown or not the only one.
+    images: HashMap<u32, Option<Arc<str>>>,
+}
+
+impl SocketOwners {
+    fn image(&self, inode: u32, deadline: Instant) -> Option<String> {
+        let asked = Instant::now();
+        let mut walks = self.walks.lock().unwrap_or_else(PoisonError::into_inner);
+        loop {
+            if let Some(walk) = &walks.latest {
+                let known = walk.images.get(&inode);
+                // A walk that began before the socket existed may have missed it.
+                if walk.started >= asked || (known.is_some() && walk.started.elapsed() < TTL) {
+                    return known?.as_deref().map(str::to_owned);
+                }
+            }
+            if !walks.running {
+                break;
+            }
+            let left = deadline.checked_duration_since(Instant::now())?;
+            walks = self
+                .finished
+                .wait_timeout(walks, left)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
+        walks.running = true;
+        drop(walks);
+
+        // Ends the walk even if it panics, or later lookups would wait for it.
+        let mut finish = FinishWalk {
+            owners: self,
+            walk: None,
+        };
+        let started = Instant::now();
+        // An unfinished walk cannot tell that a socket has a single owner.
+        let images = socket_images(started + LOOKUP_BUDGET).unwrap_or_default();
+        let image = images.get(&inode).cloned().flatten();
+        finish.walk = Some(Arc::new(Walk { started, images }));
+        image.as_deref().map(str::to_owned)
+    }
+}
+
+struct FinishWalk<'a> {
+    owners: &'a SocketOwners,
+    walk: Option<Arc<Walk>>,
+}
+
+impl Drop for FinishWalk<'_> {
+    fn drop(&mut self) {
+        let mut walks = self
+            .owners
+            .walks
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        walks.running = false;
+        walks.latest = self.walk.take();
+        drop(walks);
+        self.owners.finished.notify_all();
+    }
+}
+
+fn socket_images(deadline: Instant) -> Option<HashMap<u32, Option<Arc<str>>>> {
+    let mut images = HashMap::new();
     let mut scanned = 0;
-    let mut owner = None;
     for process in fs::read_dir("/proc").ok()?.flatten() {
         if !process
             .file_name()
@@ -296,31 +378,96 @@ fn process_image(inode: u32, deadline: Instant) -> Option<String> {
             continue;
         }
         let path = process.path();
-        let Ok(sockets) = fs::read_dir(path.join("fd")) else {
+        let Some(mut descriptors) = Descriptors::open(&path.join("fd")) else {
             continue;
         };
-        for descriptor in sockets.flatten() {
+        // Read for the first socket only: most processes have none.
+        let mut image: Option<Option<Arc<str>>> = None;
+        while let Some(socket) = descriptors.next_socket() {
             scanned += 1;
             if scanned > MAX_SCAN || Instant::now() >= deadline {
                 return None;
             }
-            if fs::read_link(descriptor.path())
-                .is_ok_and(|link| link.as_os_str() == expected.as_str())
-            {
-                let image = fs::read_link(path.join("exe"))
-                    .ok()?
-                    .into_os_string()
-                    .into_string()
-                    .ok()?;
-                if owner.as_ref().is_some_and(|previous| previous != &image) {
-                    return None;
+            let Some(inode) = socket else {
+                continue;
+            };
+            let image = image.get_or_insert_with(|| program(&path));
+            match images.entry(inode) {
+                Entry::Vacant(entry) => {
+                    entry.insert(image.clone());
                 }
-                owner = Some(image);
-                break;
+                Entry::Occupied(mut entry) => {
+                    if entry.get() != image {
+                        entry.insert(None);
+                    }
+                }
             }
         }
     }
-    owner
+    Some(images)
+}
+
+fn program(process: &Path) -> Option<Arc<str>> {
+    let image = fs::read_link(process.join("exe")).ok()?;
+    image.to_str().map(Arc::from)
+}
+
+/// An open `/proc/<pid>/fd`. Its links are read relative to the directory,
+/// which spares the kernel a path lookup per descriptor.
+struct Descriptors(NonNull<libc::DIR>);
+
+impl Descriptors {
+    fn open(path: &Path) -> Option<Self> {
+        let path = CString::new(path.as_os_str().as_bytes()).ok()?;
+        // SAFETY: The path is a live C string that opendir does not keep.
+        let directory = unsafe { libc::opendir(path.as_ptr()) };
+        NonNull::new(directory).map(Self)
+    }
+
+    /// The next descriptor: `Some(None)` if it is not a socket.
+    fn next_socket(&mut self) -> Option<Option<u32>> {
+        loop {
+            // SAFETY: The stream is open and used by this thread alone.
+            let entry = unsafe { libc::readdir64(self.0.as_ptr()) };
+            if entry.is_null() {
+                return None;
+            }
+            // SAFETY: readdir64 returned a valid entry with a terminated name,
+            // which stays in place until the next call on this stream.
+            let name = unsafe { CStr::from_ptr((&raw const (*entry).d_name).cast()) };
+            if name.to_bytes().first() == Some(&b'.') {
+                continue;
+            }
+            // Fits `socket:[4294967295]`; a longer link is cut and does not parse.
+            let mut link = [0u8; 32];
+            // SAFETY: The directory fd and name are valid, and readlinkat writes
+            // at most the given length to the live buffer.
+            let length = unsafe {
+                libc::readlinkat(
+                    libc::dirfd(self.0.as_ptr()),
+                    name.as_ptr(),
+                    link.as_mut_ptr().cast(),
+                    link.len(),
+                )
+            };
+            let link = usize::try_from(length)
+                .ok()
+                .and_then(|length| link.get(..length));
+            return Some(link.and_then(parse_socket_link));
+        }
+    }
+}
+
+impl Drop for Descriptors {
+    fn drop(&mut self) {
+        // SAFETY: The stream is open and closed only here.
+        unsafe { libc::closedir(self.0.as_ptr()) };
+    }
+}
+
+fn parse_socket_link(link: &[u8]) -> Option<u32> {
+    let inode = link.strip_prefix(b"socket:[")?.strip_suffix(b"]")?;
+    std::str::from_utf8(inode).ok()?.parse().ok()
 }
 
 #[cfg(test)]
@@ -352,7 +499,7 @@ mod tests {
     }
 
     #[test]
-    fn inet_diag_matches_the_current_process_on_a_connected_socket() {
+    fn inet_diag_matches_the_current_process_on_a_open_socket() {
         let listener = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         let connection = std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
         let (_accepted, _) = listener.accept().unwrap();
@@ -362,5 +509,86 @@ mod tests {
         };
         let image = LinuxProcessLookup::default().image(&flow, ConnectionNetwork::Tcp);
         assert_eq!(image.as_deref(), std::env::current_exe().unwrap().to_str());
+    }
+
+    fn open_socket() -> (std::net::UdpSocket, u32) {
+        use std::os::unix::fs::MetadataExt;
+
+        let socket = std::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let fd = format!("/proc/self/fd/{}", socket.as_raw_fd());
+        let inode = u32::try_from(fs::metadata(fd).unwrap().ino()).unwrap();
+        (socket, inode)
+    }
+
+    #[test]
+    fn a_socket_that_two_programs_hold_has_no_known_owner() {
+        let (socket, inode) = open_socket();
+        let own = std::env::current_exe().unwrap();
+        let deadline = || Instant::now() + LOOKUP_BUDGET;
+        let owner = SocketOwners::default().image(inode, deadline());
+        assert_eq!(owner.as_deref(), own.to_str());
+
+        let mut other = std::process::Command::new("sleep")
+            .arg("30")
+            .stdin(OwnedFd::from(socket.try_clone().unwrap()))
+            .spawn()
+            .unwrap();
+        let shared = SocketOwners::default().image(inode, deadline());
+        other.kill().unwrap();
+        other.wait().unwrap();
+        assert_eq!(shared, None);
+    }
+
+    #[test]
+    fn a_walk_serves_the_sockets_it_saw_and_a_newer_one_starts_another() {
+        let owners = SocketOwners::default();
+        let started = || {
+            owners
+                .walks
+                .lock()
+                .unwrap()
+                .latest
+                .as_ref()
+                .unwrap()
+                .started
+        };
+        let deadline = || Instant::now() + LOOKUP_BUDGET;
+        let (_first, first) = open_socket();
+        let (_second, second) = open_socket();
+        assert!(owners.image(first, deadline()).is_some());
+        let walk = started();
+        assert!(owners.image(second, deadline()).is_some());
+        if walk.elapsed() < TTL {
+            assert_eq!(started(), walk);
+        }
+        let (_third, third) = open_socket();
+        assert!(owners.image(third, deadline()).is_some());
+        assert!(started() > walk);
+    }
+
+    #[test]
+    fn concurrent_lookups_all_get_an_answer() {
+        let owners = SocketOwners::default();
+        std::thread::scope(|scope| {
+            for _ in 0..16 {
+                scope.spawn(|| {
+                    let (_socket, inode) = open_socket();
+                    let deadline = Instant::now() + LOOKUP_BUDGET;
+                    assert!(owners.image(inode, deadline).is_some());
+                });
+            }
+        });
+        assert!(!owners.walks.lock().unwrap().running);
+    }
+
+    #[test]
+    fn only_socket_links_name_a_socket() {
+        assert_eq!(
+            parse_socket_link(b"socket:[4294967295]"),
+            Some(4_294_967_295)
+        );
+        for link in [&b"pipe:[17]"[..], b"socket:[", b"socket:[]", b"/dev/null"] {
+            assert_eq!(parse_socket_link(link), None);
+        }
     }
 }
