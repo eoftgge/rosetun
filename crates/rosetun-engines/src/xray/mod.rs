@@ -43,7 +43,7 @@ impl SocksEndpoint {
         let address = listener.local_addr()?;
         drop(listener);
         let mut bytes = [0u8; 64];
-        getrandom::fill(&mut bytes).map_err(|error| std::io::Error::other(error.to_string()))?;
+        getrandom::fill(&mut bytes).map_err(std::io::Error::other)?;
         let hex = b"0123456789abcdef";
         let encode = |bytes: &[u8]| {
             let mut value = String::with_capacity(bytes.len() * 2);

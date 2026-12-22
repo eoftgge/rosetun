@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 use rosetun_config::ConnectionNetwork;
 
 use super::router::Router;
+use super::server::report_unstarted_client;
 use super::socks;
 use crate::conntable::{Counters, Registration};
 use crate::net::{Host, Target, UdpPath, write_address};
@@ -101,7 +102,7 @@ pub(crate) fn associate(
     let watcher_closed = Arc::clone(&assoc_closed);
 
     thread::scope(|scope| {
-        let _watcher = thread::Builder::new()
+        let watcher = thread::Builder::new()
             .name("dataplane-udp-ctrl".to_owned())
             .spawn_scoped(scope, move || {
                 let mut control = watcher_control;
@@ -122,6 +123,12 @@ pub(crate) fn associate(
                 }
                 watcher_closed.store(true, Ordering::Release);
             });
+        // Without the watcher nothing would notice that the client left.
+        if let Err(error) = watcher {
+            report_unstarted_client(&error);
+            control.shutdown(Shutdown::Both).ok();
+            return Err(error);
+        }
 
         let mut flows: HashMap<Target, FlowEntry> = HashMap::new();
         let mut holds: QuicHolds<Target> = QuicHolds::default();
@@ -240,9 +247,8 @@ pub(crate) fn associate(
 
         assoc_closed.store(true, Ordering::Release);
         control.shutdown(Shutdown::Both).ok();
-    });
-
-    Ok(())
+        Ok(())
+    })
 }
 
 #[expect(

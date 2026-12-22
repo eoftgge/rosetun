@@ -76,7 +76,7 @@ fn free_loopback_address() -> std::io::Result<SocketAddr> {
 /// 256 random bits as 64 hexadecimal digits.
 fn random_secret() -> std::io::Result<String> {
     let mut bytes = [0u8; 32];
-    getrandom::fill(&mut bytes).map_err(|error| std::io::Error::other(error.to_string()))?;
+    getrandom::fill(&mut bytes).map_err(std::io::Error::other)?;
     let hex = b"0123456789abcdef";
     let mut secret = String::with_capacity(64);
     for byte in bytes {

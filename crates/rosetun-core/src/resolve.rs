@@ -76,19 +76,24 @@ fn usable_lan_address(address: IpAddr) -> Option<IpAddr> {
 /// The addresses of `host:port` for a TCP connection.
 pub(crate) fn socket_addresses(host: &str, port: u16) -> Vec<SocketAddr> {
     if direct() {
-        rosetun_dns::resolve(host, DIRECT_TIMEOUT)
-            .map(|addresses| {
-                addresses
-                    .into_iter()
-                    .map(|address| SocketAddr::new(address, port))
-                    .collect()
-            })
-            .unwrap_or_default()
+        match rosetun_dns::resolve(host, DIRECT_TIMEOUT) {
+            Ok(addresses) => addresses
+                .into_iter()
+                .map(|address| SocketAddr::new(address, port))
+                .collect(),
+            Err(error) => {
+                tracing::debug!(%error, "could not look up a server name");
+                Vec::new()
+            }
+        }
     } else {
-        (host, port)
-            .to_socket_addrs()
-            .map(Iterator::collect)
-            .unwrap_or_default()
+        match (host, port).to_socket_addrs() {
+            Ok(addresses) => addresses.collect(),
+            Err(error) => {
+                tracing::debug!(%error, "could not look up a server name");
+                Vec::new()
+            }
+        }
     }
 }
 

@@ -32,7 +32,7 @@ minisign-verify = "0.3.0"
 raw-window-handle = "0.6"
 # Asks the X server where the monitors are, as winit already does; no libxcb.
 x11rb = { version = "0.14", default-features = false, features = ["randr"] }
-getrandom = "0.4"
+getrandom = { version = "0.4", features = ["std"] }
 libc = "0.2.190"
 # The blocking API over the executor thread zbus runs by itself; no runtime.
 zbus = { version = "5.19", default-features = false, features = [

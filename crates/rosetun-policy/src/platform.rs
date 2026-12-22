@@ -144,7 +144,10 @@ pub(super) fn shared_proxy_addresses() -> Vec<std::net::IpAddr> {
     }
     #[cfg(windows)]
     {
-        let adapters = windows::adapters().unwrap_or_default();
+        let adapters = windows::adapters().unwrap_or_else(|error| {
+            tracing::warn!(%error, "could not read the addresses for a shared proxy");
+            Vec::new()
+        });
         let scan = crate::lan::select(
             &adapters,
             &crate::lan::SegmentQuery {

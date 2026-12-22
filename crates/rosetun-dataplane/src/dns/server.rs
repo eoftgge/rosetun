@@ -289,7 +289,7 @@ fn retry_ephemeral<T>(mut bind: impl FnMut(usize) -> io::Result<T>) -> io::Resul
 /// dynamic range of Windows, where the reserved blocks gather.
 fn random_port() -> io::Result<u16> {
     let mut bytes = [0; 2];
-    getrandom::fill(&mut bytes).map_err(|error| io::Error::other(error.to_string()))?;
+    getrandom::fill(&mut bytes).map_err(io::Error::other)?;
     let span = u16::MAX - RANDOM_PORT_START + 1;
     Ok(RANDOM_PORT_START + u16::from_ne_bytes(bytes) % span)
 }
