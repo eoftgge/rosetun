@@ -499,6 +499,7 @@ pub(crate) fn add_dialog(
 
 pub(crate) fn rename_dialog(ctx: &egui::Context, state: &mut State, actions: &mut Vec<Action>) {
     let global_auto_update = state.config.interface.auto_update_lists;
+    let interval_hours = state.config.interface.list_auto_update_hours;
     let Some(dialog) = &mut state.lists.rename else {
         return;
     };
@@ -550,7 +551,7 @@ pub(crate) fn rename_dialog(ctx: &egui::Context, state: &mut State, actions: &mu
             ui.add(
                 egui::Label::new(
                     RichText::new(if global_auto_update {
-                        tr!("list-auto-update-detail")
+                        tr!("list-auto-update-detail", hours = interval_hours)
                     } else {
                         tr!("list-auto-update-global-off-detail")
                     })

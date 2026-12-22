@@ -327,7 +327,12 @@ list-interval-24h = 24 ч
 list-interval-48h = 48 ч
 list-interval-7d = 7 дн
 list-auto-update = Автообновление
-list-auto-update-detail = Раз в 12 часов.
+list-auto-update-detail = { $hours ->
+    [168] Раз в 7 дней.
+    [one] Раз в { $hours } час.
+    [few] Раз в { $hours } часа.
+   *[many] Раз в { $hours } часов.
+}
 list-auto-update-global-off-detail = Автообновление списков сейчас выключено в Настройках.
 configure-list = Настроить
 list-settings-title = Настройки списка

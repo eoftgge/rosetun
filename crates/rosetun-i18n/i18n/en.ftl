@@ -318,7 +318,11 @@ list-interval-24h = 24 h
 list-interval-48h = 48 h
 list-interval-7d = 7 d
 list-auto-update = Auto-update
-list-auto-update-detail = Every 12 hours.
+list-auto-update-detail = { $hours ->
+    [168] Every 7 days.
+    [one] Every hour.
+   *[other] Every { $hours } hours.
+}
 list-auto-update-global-off-detail = Automatic list updates are currently turned off in Settings.
 configure-list = Settings
 list-settings-title = List settings
