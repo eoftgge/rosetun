@@ -373,12 +373,6 @@ pub trait EngineProcess: Send + std::fmt::Debug {
     fn outbound_failures(&self) -> OutboundFailures {
         OutboundFailures::default()
     }
-
-    /// Actual kernel tunnel interface name when the engine assigns one
-    /// dynamically (for example `utun6` on macOS).
-    fn tunnel_interface(&self) -> Option<String> {
-        None
-    }
 }
 
 #[derive(Debug, Default)]
