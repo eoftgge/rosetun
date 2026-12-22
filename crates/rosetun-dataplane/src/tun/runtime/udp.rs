@@ -1,4 +1,3 @@
-use std::collections::hash_map::Entry;
 use std::collections::{HashMap, VecDeque};
 use std::io;
 use std::net::SocketAddr;
@@ -41,10 +40,30 @@ struct UdpEgress {
     route: FlowRoute,
 }
 
+/// A destination of one mapping, listed as its own connection.
+struct Peer {
+    registration: Registration,
+    seen_bytes: u64,
+    active_at: Instant,
+}
+
+impl Peer {
+    fn refresh(&mut self, now: Instant) {
+        let (up, down) = self.registration.bytes();
+        let bytes = up.saturating_add(down);
+        if bytes != self.seen_bytes {
+            self.seen_bytes = bytes;
+            self.active_at = now;
+        }
+    }
+}
+
+type Peers = Arc<Mutex<HashMap<SocketAddr, Peer>>>;
+
 struct UdpMapping {
     id: u64,
     path: Arc<UdpPath>,
-    peers: Arc<Mutex<HashMap<SocketAddr, Registration>>>,
+    peers: Peers,
     received: Arc<AtomicBool>,
     sent: Arc<AtomicBool>,
     closed: Arc<AtomicBool>,
@@ -68,7 +87,7 @@ struct UdpSlot {
     id: u64,
     key: MappingKey<UdpEgress>,
     path: Arc<UdpPath>,
-    peers: Arc<Mutex<HashMap<SocketAddr, Registration>>>,
+    peers: Peers,
     received: Arc<AtomicBool>,
     closed: Arc<AtomicBool>,
     priority: FlowPriority,
@@ -282,7 +301,7 @@ impl UdpFastPath {
 struct CachedUdpFlow {
     generation: u64,
     path: Arc<UdpPath>,
-    peers: Arc<Mutex<HashMap<SocketAddr, Registration>>>,
+    peers: Peers,
     counters: crate::conntable::Counters,
     sent: Arc<AtomicBool>,
     closed: Arc<AtomicBool>,
@@ -418,6 +437,13 @@ impl UdpPump {
         if now.saturating_duration_since(self.last_sweep) >= Duration::from_secs(1) {
             self.last_sweep = now;
             self.udp.receive(now, |_, mapping| mapping.take_activity());
+            self.udp.retain(|_, mapping| {
+                let mut peers = mapping.peers.lock().unwrap_or_else(PoisonError::into_inner);
+                for peer in peers.values_mut() {
+                    peer.refresh(now);
+                }
+                true
+            });
             self.flow_cache.retain(|_, cached| {
                 cached.generation == generation
                     && !cached.closed.load(Ordering::Acquire)
@@ -635,11 +661,17 @@ impl UdpPump {
             let mut peers = mapping.peers.lock().unwrap_or_else(PoisonError::into_inner);
             if peers
                 .get(&flow.destination)
-                .is_some_and(Registration::is_closed)
+                .is_some_and(|peer| peer.registration.is_closed())
             {
                 peers.remove(&flow.destination);
             }
-            udp_registration_with_id(&mut peers, flow.destination, &self.table, selected.meta)
+            udp_registration_with_id(
+                &mut peers,
+                flow.destination,
+                &self.table,
+                selected.meta,
+                now,
+            )
         };
         let Some((registration, conn_id)) = registration else {
             return;
@@ -907,11 +939,11 @@ fn deliver_udp_datagram(
         let registration = {
             let mut peers = slot.peers.lock().unwrap_or_else(PoisonError::into_inner);
             match peers.get(&remote) {
-                Some(registration) if registration.is_closed() => {
+                Some(peer) if peer.registration.is_closed() => {
                     peers.remove(&remote);
                     return;
                 }
-                Some(registration) => Some(registration.counters()),
+                Some(peer) => Some(peer.registration.counters()),
                 None => None,
             }
         };
@@ -952,25 +984,53 @@ fn deliver_udp_datagram(
 }
 
 fn udp_registration(
-    peers: &mut HashMap<SocketAddr, Registration>,
+    peers: &mut HashMap<SocketAddr, Peer>,
     peer: SocketAddr,
     table: &ConnectionTable,
     meta: ConnectionMeta,
 ) -> Option<crate::conntable::Counters> {
-    udp_registration_with_id(peers, peer, table, meta).map(|(counters, _)| counters)
+    udp_registration_with_id(peers, peer, table, meta, Instant::now()).map(|(counters, _)| counters)
 }
 
 fn udp_registration_with_id(
-    peers: &mut HashMap<SocketAddr, Registration>,
+    peers: &mut HashMap<SocketAddr, Peer>,
     peer: SocketAddr,
     table: &ConnectionTable,
     meta: ConnectionMeta,
+    now: Instant,
 ) -> Option<(crate::conntable::Counters, String)> {
-    let at_capacity = peers.len() >= UDP_PEERS;
-    let registration = match peers.entry(peer) {
-        Entry::Occupied(entry) => entry.into_mut(),
-        Entry::Vacant(entry) if !at_capacity => entry.insert(table.register(meta).ok()?),
-        Entry::Vacant(_) => return None,
-    };
+    if !peers.contains_key(&peer) {
+        let registration = table.register(meta).ok()?;
+        if peers.len() >= UDP_PEERS {
+            evict_peer(peers, now);
+        }
+        peers.insert(
+            peer,
+            Peer {
+                registration,
+                seen_bytes: 0,
+                active_at: now,
+            },
+        );
+    }
+    let registration = &peers.get(&peer)?.registration;
     Some((registration.counters(), registration.id().to_owned()))
+}
+
+/// Makes room by dropping a finished destination, or the longest silent one.
+fn evict_peer(peers: &mut HashMap<SocketAddr, Peer>, now: Instant) {
+    for peer in peers.values_mut() {
+        peer.refresh(now);
+    }
+    let Some(oldest) = peers
+        .iter()
+        .min_by_key(|(_, peer)| (!peer.registration.is_closed(), peer.active_at))
+        .map(|(address, _)| *address)
+    else {
+        return;
+    };
+    if let Some(peer) = peers.remove(&oldest) {
+        // Its cached flow must register again before it sends more.
+        peer.registration.retire();
+    }
 }

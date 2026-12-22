@@ -336,6 +336,12 @@ impl Registration {
         self.shared.closed.load(Ordering::Acquire)
     }
 
+    /// Marks the connection finished for everything still holding its
+    /// counters. For connections without sockets in the table.
+    pub(crate) fn retire(&self) {
+        self.shared.closed.store(true, Ordering::Release);
+    }
+
     /// A handle for counting bytes from another thread.
     pub fn counters(&self) -> Counters {
         Counters {

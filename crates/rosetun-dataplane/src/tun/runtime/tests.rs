@@ -974,3 +974,92 @@ fn a_handshake_slot_returns_when_it_drops_and_stopping_ends_the_wait() {
     stopped.store(true, Ordering::Release);
     assert!(!waiter.join().unwrap());
 }
+
+fn direct_udp_pump(table: ConnectionTable, stopped: &Arc<AtomicBool>) -> UdpPump {
+    let test_policy = policy(false);
+    test_policy.replace_rules(
+        RuleEngine::compile(&RulePlan {
+            rules: RuleSet::new(RuleSetId::new("test"), "Test", RuleTarget::Direct),
+            temporary_count: 0,
+            allow_lan: false,
+            lan_segment: Vec::new(),
+            lan_servers: Vec::new(),
+            private_networks: false,
+            exits: Vec::new(),
+            lists: Vec::new(),
+        })
+        .unwrap(),
+    );
+    UdpPump::new(
+        Arc::new(MockTun::default()),
+        test_policy,
+        table,
+        UDP_MAPPINGS,
+        Arc::new(UdpFastPath::default()),
+        Arc::new(BufferPool::default()),
+        Arc::clone(stopped),
+        1500,
+    )
+    .unwrap()
+}
+
+fn udp_server() -> UdpSocket {
+    let server = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    server
+        .set_read_timeout(Some(Duration::from_secs(2)))
+        .unwrap();
+    server
+}
+
+#[test]
+fn a_full_udp_mapping_drops_its_longest_silent_destination() {
+    let table = ConnectionTable::new();
+    let stopped = Arc::new(AtomicBool::new(false));
+    let mut udp = direct_udp_pump(table.clone(), &stopped);
+    let source: SocketAddr = "192.0.2.1:50003".parse().unwrap();
+    let servers: Vec<UdpSocket> = (0..33).map(|_| udp_server()).collect();
+    let start = Instant::now();
+    let mut buffer = [0; 16];
+    let send = |udp: &mut UdpPump, index: usize, seconds: u64| {
+        let flow = TcpFlow {
+            source,
+            destination: servers[index].local_addr().unwrap(),
+        };
+        udp.send(
+            &Datagram {
+                flow,
+                payload: b"data".to_vec(),
+            },
+            start + Duration::from_secs(seconds),
+        );
+    };
+    for index in 0..32 {
+        send(&mut udp, index, 0);
+    }
+    udp.sweep(start + Duration::from_secs(2));
+    // Everyone but the second destination speaks again.
+    for index in (0..32).filter(|index| *index != 1) {
+        send(&mut udp, index, 2);
+    }
+    udp.sweep(start + Duration::from_secs(4));
+    send(&mut udp, 32, 4);
+    servers[32].recv(&mut buffer).unwrap();
+
+    let listed = |index: usize| {
+        let port = servers[index].local_addr().unwrap().port();
+        table.active().iter().any(|entry| entry.port == port)
+    };
+    assert_eq!(table.active_count(), 32);
+    assert!(!listed(1));
+    assert!(listed(0) && listed(32));
+
+    // The dropped destination is listed again as soon as it sends.
+    servers[1].recv(&mut buffer).unwrap();
+    send(&mut udp, 1, 5);
+    servers[1].recv(&mut buffer).unwrap();
+    assert!(listed(1));
+    assert_eq!(table.active_count(), 32);
+
+    stopped.store(true, Ordering::Release);
+    udp.shutdown_readers();
+}
