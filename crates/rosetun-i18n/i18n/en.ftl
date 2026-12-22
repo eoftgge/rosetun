@@ -731,7 +731,6 @@ lockdown-command-failed = Lockdown did not change. Try again or run rosetun lock
 lockdown-unavailable = Lockdown is unavailable on this system.
 lockdown-boot-unavailable = Lockdown cannot be restored at startup.
 protection-unavailable-direct-traffic = Kill switch and Lockdown are unavailable on this system. If the tunnel drops, traffic may go direct.
-experimental = Experimental
 lockdown-virtual-machines = Virtual machines and WSL2 have no network while Lockdown is on.
 kill-switch-lockdown = On together with Lockdown
 lockdown-on-question = Turn on Lockdown?

@@ -2,7 +2,6 @@ use rosetun_config::Rule;
 
 use super::*;
 use crate::rules::RuleCaption;
-use crate::state::SettingsSection;
 
 pub(super) fn control_cards(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) {
     let progress = routing_progress(ui, state);
@@ -84,31 +83,12 @@ fn protection_card(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>, 
                     );
                     return;
                 }
-                if !lockdown {
-                    widgets::row_detail(ui, &state.session_kill_switch_detail(), waits);
-                    return;
-                }
-                ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing.x = 0.0;
-                    ui.label(
-                        RichText::new(tr!("kill-switch-lockdown"))
-                            .small()
-                            .color(dim),
-                    );
-                    ui.label(RichText::new(tr!("apply-separator")).small().color(dim));
-                    if widgets::link(ui, &tr!("settings"), true).clicked() {
-                        actions.push(Action::Settings(
-                            crate::state::SettingsAction::OpenSettingsSection(
-                                SettingsSection::Connection,
-                            ),
-                        ));
-                    }
-                    if waits {
-                        let muted = theme::palette().text_muted;
-                        ui.label(RichText::new(tr!("apply-separator")).small().color(dim));
-                        ui.label(RichText::new(tr!("next-connect")).small().color(muted));
-                    }
-                });
+                let detail = if lockdown {
+                    tr!("kill-switch-lockdown")
+                } else {
+                    state.session_kill_switch_detail()
+                };
+                widgets::row_detail(ui, &detail, waits);
             },
             &mut kill_switch,
             state.config_ready
@@ -124,19 +104,26 @@ fn protection_card(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>, 
             ));
         }
         row_divider(ui);
-        let mut connect_on_start = state.config.interface.connect_on_start;
+        let mut lockdown_on = lockdown;
+        let detail = if lockdown && state.lockdown_unavailable() {
+            tr!("lockdown-boot-unavailable")
+        } else if state.lockdown_unavailable() {
+            tr!("lockdown-unavailable")
+        } else {
+            tr!("lockdown-detail")
+        };
         if widgets::toggle_row(
             ui,
-            tr!("connect-on-start"),
+            tr!("lockdown"),
             None,
-            tr!("connect-on-start-detail"),
-            &mut connect_on_start,
-            state.can_edit_settings(),
+            detail,
+            &mut lockdown_on,
+            state.can_change_lockdown(),
         )
         .changed()
         {
-            actions.push(Action::Settings(
-                crate::state::SettingsAction::SetConnectOnStart(connect_on_start),
+            actions.push(Action::Connection(
+                crate::state::ConnectionAction::RequestLockdown(lockdown_on),
             ));
         }
     });
@@ -906,48 +893,33 @@ mod tests {
     }
 
     #[test]
-    fn the_connection_screen_has_no_lockdown_switch() {
+    fn the_lockdown_switch_asks_for_the_other_position() {
+        let window = egui::vec2(960.0, 640.0);
         for language in [Language::English, Language::Russian] {
             i18n::in_language(language, || {
                 for lockdown in [false, true] {
-                    let frame = themed(&with_lockdown(lockdown), egui::vec2(960.0, 640.0), 944.0);
+                    let mut shown = state(EXIT_NAME);
+                    shown.helper_available = true;
+                    shown.reduce(crate::worker::WorkerEvent::Connection(
+                        crate::worker::ConnectionEvent::Status(rosetun_config::Status {
+                            lockdown,
+                            ..rosetun_config::Status::default()
+                        }),
+                    ));
                     let place = format!("{language:?}, lockdown {lockdown}");
-                    assert!(!frame.has(&tr!("lockdown")), "{place}");
-                    assert!(!frame.has(&tr!("experimental")), "{place}");
-                    assert!(frame.has(&tr!("kill-switch")), "{place}");
-                    assert!(frame.has(&tr!("connect-on-start")), "{place}");
+                    let frame = themed(&shown, window, 944.0);
+                    assert!(!frame.has(&tr!("connect-on-start")), "{place}");
+                    assert_eq!(frame.has(&tr!("kill-switch-lockdown")), lockdown, "{place}");
+                    assert!(
+                        matches!(
+                            click(&shown, window, &tr!("lockdown")).as_slice(),
+                            [Action::Connection(
+                                crate::state::ConnectionAction::RequestLockdown(asked)
+                            )] if *asked != lockdown
+                        ),
+                        "{place}"
+                    );
                 }
-            });
-        }
-    }
-
-    #[test]
-    fn a_kill_switch_held_by_lockdown_links_to_the_settings() {
-        for language in [Language::English, Language::Russian] {
-            i18n::in_language(language, || {
-                let window = egui::vec2(960.0, 640.0);
-                let on = with_lockdown(true);
-                let frame = themed(&on, window, 944.0);
-                assert!(frame.has(&tr!("kill-switch-lockdown")), "{language:?}");
-                assert!(!frame.has(&tr!("kill-switch-detail")), "{language:?}");
-                let actions = click(&on, window, &tr!("settings"));
-                assert!(
-                    matches!(
-                        actions.as_slice(),
-                        [Action::Settings(
-                            crate::state::SettingsAction::OpenSettingsSection(
-                                SettingsSection::Connection
-                            )
-                        )]
-                    ),
-                    "{language:?}: {} actions",
-                    actions.len()
-                );
-                let off = with_lockdown(false);
-                let frame = themed(&off, window, 944.0);
-                assert!(!frame.has(&tr!("settings")), "{language:?}");
-                assert!(!frame.has(&tr!("kill-switch-lockdown")), "{language:?}");
-                assert!(frame.has(&tr!("kill-switch-detail")), "{language:?}");
             });
         }
     }
