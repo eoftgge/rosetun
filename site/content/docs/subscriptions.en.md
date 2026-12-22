@@ -8,7 +8,7 @@ overview = "Subscriptions and servers"
 +++
 
 - Provider subscriptions as plain or base64 link lists, Xray JSON, sing-box JSON and WireGuard `.conf` files. Add one by URL, from a QR code in a file or on the clipboard, or through a provider’s `rosetun://` link. Windows can also read a QR code from a selected region of the screen. On Linux an image file opens through the [desktop portal](../linux/).
-- **Manual proxies.** Add an HTTP, HTTPS or SOCKS5 proxy on the **Proxy** tab. If you entered an IP address, you can choose a first hop under **Connect through** in the proxy editor. Both the tunnel and delay checks use that server.
+- **Manual proxies.** Add an HTTP, HTTPS or SOCKS5 proxy on the **Proxy** tab. If you entered an IP address, you can choose a first hop under **Connect through** in the proxy editor. Both the tunnel and delay checks use that server. CLI: `rosetun sub via <id> <subscription-id> <server-id>`, or `--none` to connect directly.
 - **Send device ID** (HWID) is on by default: panels that limit devices answer "subscription not found" without it. Turn it off for a subscription in the add dialog (`--no-hwid` in the CLI). See [Privacy and network access](../privacy/).
 - **User-Agent** is chosen per subscription when adding or in **Edit subscription**: **Rosetun (default)**, **Happ** (`Happ/4.0.0`), or **Custom**. You need it when a provider returns different configs depending on the client.
 - **Nodes:** VLESS, VMess, Trojan, Shadowsocks, Hysteria2 (Salamander obfuscation and port hopping), TUIC v5, AnyTLS and WireGuard.

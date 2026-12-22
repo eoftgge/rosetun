@@ -38,7 +38,7 @@ Sometimes the answer stays open. The line says so and shows what the rules say o
 - a program’s name alone cannot meet a rule on a full path, and a site’s name cannot meet a rule on an IP address;
 - the list cannot be read here, such as an uploaded `.srs`.
 
-CLI: `rosetun rule add domain:example.com --to direct` adds a rule to the active set, `rosetun rule list` shows the order, and `rosetun rule move <id> <position>` changes it. Run `rosetun apply` to bring the changes into the session.
+CLI: `rosetun rule add domain:example.com --to direct` adds a rule to the active set, `rosetun rule list` shows the order, and `rosetun rule move <id> <position>` changes it. Run `rosetun apply` to bring the changes into the session. `rosetun rule temporary add` adds a rule for the current session only. `rosetun ruleset` manages sets, and `rosetun list` manages lists for `list:<id>` rules.
 
 `rosetun rule test <address|tcp:host:port|udp:host:port|program>` prints the same line and exits with 0, also for an open answer. Input that is not a site, IP address, endpoint or program exits with 2.
 
@@ -67,6 +67,8 @@ Limits:
 - UDP, including QUIC, that a rule sends through B is blocked. It does not fall back to A or go direct. Other rules behave as before.
 - A missing exit, an unreachable proxy, wrong credentials or a failed HTTPS handshake never switch to a shorter path. After a changed subscription, country fallback or mode, the path is checked again.
 - B’s delay measures the whole path A → B. The exit IP on the connection screen belongs to the main route, not to B’s public address.
+
+CLI: `rosetun exit add --country NL` or `rosetun exit add --node <subscription-id> <server-id>` creates an exit, `rosetun exit change <id> --via <exit-id>` sends it through another one, and `rosetun exit list` shows the IDs. Use `exit:<id>` as a rule’s destination.
 
 **Connect through** appears when at least one other exit is usable. If TLS fragmentation is the only obstacle, the editor offers to turn it off. If a saved path becomes unavailable, you can choose **Directly**.
 

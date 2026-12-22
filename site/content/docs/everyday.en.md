@@ -52,6 +52,10 @@ rosetun settings set delay-mode repeated
 rosetun settings set dns quad9
 ```
 
-Use `rosetun apply` for live changes such as DNS and rules. It keeps the current connection mode and protection. In 0.10, **`rosetun reconnect` reads saved settings**, including changes to the kill switch and mode. To restart the existing session with its current settings, use `rosetun reconnect --current`. Run Apply and Reconnect from the account that connected.
+Use `rosetun apply` for live changes such as DNS and rules. It keeps the current connection mode and protection. Since 0.10, **`rosetun reconnect` reads saved settings**, including changes to the kill switch and mode. To restart the existing session with its current settings, use `rosetun reconnect --current`. Run Apply and Reconnect from the account that connected.
 
 Choose `rosetun settings set mode tun` or `rosetun settings set mode proxy`. Set the local port with `rosetun settings set proxy.port 10808`. Only the desktop app manages the [system proxy preferences](../modes/). For a server that needs incoming connections, see [Windows Lockdown](../protection/#server-ports).
+
+`rosetun settings set --help` lists every setting and its values. `rosetun settings reset` puts settings back to defaults and keeps servers and rules; disconnect first. Commands that are hard to take back ask first. In a script, add `--yes`.
+
+`rosetun completions bash` prints a completion script. PowerShell, zsh, fish and elvish work too.

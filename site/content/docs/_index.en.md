@@ -8,6 +8,13 @@ page_template = "doc.html"
 toc_labels = { "history" = "History" }
 +++
 
+## New in 1.0 {#new-in-10}
+
+- [Manage rules, lists, exits and settings from the command line](../docs/everyday/#cli). Command names from 0.10 still work.
+- Up to 8,192 TCP connections through the tunnel at once, and steadier UDP under load.
+- [Rules by domain](../docs/rules/) apply to more QUIC traffic. **Low** [priority](../docs/rules/#priority) now also slows outgoing UDP while **High** traffic is active.
+- **Lockdown** is on the connection screen, under **Kill switch**. [Connection and protection](../docs/protection/)
+
 ## New in 0.10 {#new-in-010}
 
 - [More rule conditions and traffic priority](../docs/rules/#priority): regular expressions, entire program folders, destination ports (`tcp:`, `udp:`, `port:`) and **High / Normal / Low** traffic priority.
@@ -27,6 +34,7 @@ toc_labels = { "history" = "History" }
 
 ## Documentation history {#history}
 
+- [0.10.0 release notes](https://github.com/eoftgge/rosetun/releases/tag/v0.10.0)
 - [0.9.0 release notes](https://github.com/eoftgge/rosetun/releases/tag/v0.9.0)
 - [0.8.0 release notes](https://github.com/eoftgge/rosetun/releases/tag/v0.8.0)
 - [0.7.0 release notes](https://github.com/eoftgge/rosetun/releases/tag/v0.7.0)
