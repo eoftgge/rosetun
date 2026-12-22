@@ -6,7 +6,7 @@
 //! `rosetun-core::explain` and sing-box:
 //!
 //! 1. **Link-local direct** (`allow_lan`): when `allow_lan` is enabled and
-//!    `flow.ip` is already known and satisfies [`private::is_link_local`],
+//!    `flow.ip` is already known and satisfies [`rule_match::is_link_local`],
 //!    routes [`Route::Direct`] with [`Reason::LocalNetwork`] before any user
 //!    rule or DNS lookup.
 //! 2. **Session rules in order**: temporary rules (`0..temporary_count`) come
@@ -16,7 +16,7 @@
 //!    from `RulePlan::lists` are skipped.
 //! 3. **Private-network direct** (`allow_lan && private_networks`): when both
 //!    flags are enabled and any destination address satisfies
-//!    [`private::is_private`], routes [`Route::Direct`] with
+//!    [`rule_match::is_private`], routes [`Route::Direct`] with
 //!    [`Reason::PrivateNetwork`].
 //! 4. **Default target**: routes `RuleSet::default_target` with
 //!    [`Reason::Default`] (an `Exit` default without an exit resolves to
@@ -48,7 +48,6 @@ mod cidr;
 mod dat;
 mod domain;
 mod list;
-pub mod private;
 mod source;
 mod srs;
 
@@ -57,6 +56,7 @@ use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::net::IpAddr;
 
+use rosetun_config::rule_match;
 use rosetun_config::{
     DomainMatch, ExitId, FlowPriority, ProcessMatch, RuleId, RuleMatcher, RuleSet, RuleTarget,
     list_tag,
@@ -66,7 +66,6 @@ use crate::net::Resolve;
 
 pub use cidr::{CidrTree, parse_cidr};
 
-use domain::has_suffix;
 use list::CompiledList;
 
 /// Inputs needed to compile a session's rule table.
@@ -432,7 +431,7 @@ impl RuleEngine {
         if self.allow_lan
             && ctx.initial_ip().is_some_and(|ip| {
                 !self.lan_servers.contains(&ip)
-                    && (private::is_link_local(ip)
+                    && (rule_match::is_link_local(ip)
                         || self.lan_segment.iter().any(|prefix| prefix.contains(ip)))
             })
         {
@@ -462,7 +461,7 @@ impl RuleEngine {
                 .resolve_ips()
                 .iter()
                 .copied()
-                .any(|ip| !self.lan_servers.contains(&ip) && private::is_private(ip))
+                .any(|ip| !self.lan_servers.contains(&ip) && rule_match::is_private(ip))
         {
             return Decision {
                 route: Route::Direct,
@@ -494,7 +493,7 @@ impl RuleEngine {
             CompiledMatcher::DomainExact(expected) => ctx.domain() == Some(expected.as_str()),
             CompiledMatcher::DomainSuffix(suffix) => ctx
                 .domain()
-                .is_some_and(|domain| has_suffix(domain, suffix)),
+                .is_some_and(|domain| rule_match::has_suffix(domain, suffix)),
             CompiledMatcher::DomainKeyword(keyword) => ctx
                 .domain()
                 .is_some_and(|domain| domain.contains(keyword.as_str())),

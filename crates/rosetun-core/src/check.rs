@@ -8,16 +8,14 @@
 use std::fmt;
 use std::net::IpAddr;
 
+use rosetun_config::rule_match::{is_link_local, is_private};
 use rosetun_config::{
     DomainMatch, ProcessMatch, Rule, RuleInputError, RuleMatcher, parse_domain_input,
 };
 use rosetun_ipc::ConnectRequest;
 use url::Host;
 
-use crate::explain::{
-    Cidr, Destination, Explanation, Reason, SessionLists, consulted, explain, is_link_local,
-    is_private,
-};
+use crate::explain::{Cidr, Destination, Explanation, Reason, SessionLists, consulted, explain};
 use crate::parse_process_input;
 
 /// What was typed, as a destination.

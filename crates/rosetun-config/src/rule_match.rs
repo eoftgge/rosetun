@@ -1,9 +1,9 @@
-//! Local-network and private-address predicates matching `rosetun-core` and
-//! sing-box `ip_is_private`.
+//! Conditions of session rules, shared by the data plane that routes a connection
+//! and by `rosetun-core`, which explains the route. Both must give one answer.
 
 use std::net::IpAddr;
 
-use rosetun_config::{LINK_LOCAL_V4, LINK_LOCAL_V6};
+use crate::{LINK_LOCAL_V4, LINK_LOCAL_V6};
 
 /// Whether `ip` belongs to the link-local networks sent direct when
 /// `allow_lan` is enabled.
@@ -16,7 +16,8 @@ pub fn is_link_local(ip: IpAddr) -> bool {
 }
 
 /// Whether `ip` is non-public according to sing-box's `ip_is_private`
-/// (`network.IsPublicAddr` negated).
+/// (`network.IsPublicAddr` negated). Unlike [`crate::is_private_address`], it
+/// covers loopback and multicast but not carrier-grade NAT.
 pub fn is_private(ip: IpAddr) -> bool {
     match ip.to_canonical() {
         IpAddr::V4(ip) => {
@@ -33,6 +34,20 @@ pub fn is_private(ip: IpAddr) -> bool {
                 || ip.is_unicast_link_local()
                 || ip.is_unspecified()
         }
+    }
+}
+
+/// Matches `domain` against `suffix` with sing-box `domain_suffix` semantics:
+/// the domain itself and its subdomains, or only subdomains when `suffix`
+/// starts with a dot. Both inputs must already be lowercased.
+pub fn has_suffix(domain: &str, suffix: &str) -> bool {
+    if suffix.starts_with('.') {
+        domain.ends_with(suffix)
+    } else {
+        domain == suffix
+            || domain
+                .strip_suffix(suffix)
+                .is_some_and(|rest| rest.ends_with('.'))
     }
 }
 
@@ -77,6 +92,15 @@ mod tests {
         ] {
             assert!(!is_link_local(ip(addr)), "{addr}");
         }
+    }
+
+    #[test]
+    fn a_suffix_matches_whole_labels_only() {
+        assert!(has_suffix("example.com", "example.com"));
+        assert!(has_suffix("www.example.com", "example.com"));
+        assert!(!has_suffix("notexample.com", "example.com"));
+        assert!(has_suffix("www.example.com", ".example.com"));
+        assert!(!has_suffix("example.com", ".example.com"));
     }
 
     #[test]

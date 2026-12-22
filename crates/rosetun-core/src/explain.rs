@@ -12,9 +12,10 @@ use std::fmt;
 use std::net::IpAddr;
 
 use regex_automata::meta::Regex;
+use rosetun_config::rule_match::{has_suffix, is_link_local, is_private};
 use rosetun_config::{
-    ConnectionRoute, DomainMatch, ExitId, LINK_LOCAL_V4, LINK_LOCAL_V6, ListId, LiveConnection,
-    ProcessMatch, Rule, RuleId, RuleMatcher, RuleSet, RuleTarget, list_tag,
+    ConnectionRoute, DomainMatch, ExitId, ListId, LiveConnection, ProcessMatch, Rule, RuleId,
+    RuleMatcher, RuleSet, RuleTarget, list_tag,
 };
 use rosetun_ipc::ConnectRequest;
 use serde_json::Value;
@@ -409,19 +410,6 @@ fn matches_rule(matcher: &RuleMatcher, target: &Target<'_>) -> bool {
     }
 }
 
-/// sing-box `domain_suffix`: the domain itself and its subdomains, or only
-/// subdomains when the suffix starts with a dot.
-fn has_suffix(domain: &str, suffix: &str) -> bool {
-    if suffix.starts_with('.') {
-        domain.ends_with(suffix)
-    } else {
-        domain == suffix
-            || domain
-                .strip_suffix(suffix)
-                .is_some_and(|rest| rest.ends_with('.'))
-    }
-}
-
 /// The renderer's `(?:^|[\\/])<name>$` for a rule by program name, without regard to letter
 /// case on Windows only, as there.
 fn ends_with_program(path: &str, name: &str) -> bool {
@@ -432,36 +420,6 @@ fn ends_with_program(path: &str, name: &str) -> bool {
     };
     path.strip_suffix(&name)
         .is_some_and(|rest| rest.is_empty() || rest.ends_with(['\\', '/']))
-}
-
-/// The link-local networks the engine sends direct with "Local network" on.
-pub(crate) fn is_link_local(ip: IpAddr) -> bool {
-    let ip = ip.to_canonical();
-    LINK_LOCAL_V4
-        .iter()
-        .chain(&LINK_LOCAL_V6)
-        .any(|network| network.contains(ip))
-}
-
-/// sing-box `ip_is_private`: not a public address in sing's
-/// `network.IsPublicAddr`.
-pub(crate) fn is_private(ip: IpAddr) -> bool {
-    match ip.to_canonical() {
-        IpAddr::V4(ip) => {
-            ip.is_private()
-                || ip.is_loopback()
-                || ip.is_multicast()
-                || ip.is_link_local()
-                || ip.is_unspecified()
-        }
-        IpAddr::V6(ip) => {
-            ip.is_unique_local()
-                || ip.is_loopback()
-                || ip.is_multicast()
-                || ip.is_unicast_link_local()
-                || ip.is_unspecified()
-        }
-    }
 }
 
 #[derive(Clone, Copy)]

@@ -10,6 +10,7 @@ mod prefix;
 mod report;
 mod rule;
 mod rule_input;
+pub mod rule_match;
 pub mod rules_exchange;
 
 pub use rule_input::{IpCidrError, RuleInputError, parse_domain_input, parse_ip_cidr};

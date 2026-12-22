@@ -15,20 +15,6 @@ const WILDCARD_LABEL: u8 = b'*';
 /// Upper bound on wildcard search states per domain query.
 const MAX_WILDCARD_STEPS: usize = 4096;
 
-/// Matches `domain` against `suffix` with sing-box `domain_suffix` semantics:
-/// the domain itself and its subdomains, or only subdomains when `suffix`
-/// starts with a dot. Both inputs must already be lowercased.
-pub(crate) fn has_suffix(domain: &str, suffix: &str) -> bool {
-    if suffix.starts_with('.') {
-        domain.ends_with(suffix)
-    } else {
-        domain == suffix
-            || domain
-                .strip_suffix(suffix)
-                .is_some_and(|rest| rest.ends_with('.'))
-    }
-}
-
 #[derive(Default)]
 struct SuffixNode {
     children: HashMap<String, usize>,
@@ -38,7 +24,7 @@ struct SuffixNode {
     match_sub_only: bool,
 }
 
-/// Reversed-label trie implementing [`has_suffix`] over a set of suffixes.
+/// Reversed-label trie implementing [`rosetun_config::rule_match::has_suffix`] over a set of suffixes.
 #[derive(Default)]
 pub(crate) struct SuffixTrie {
     nodes: Vec<SuffixNode>,
@@ -447,6 +433,8 @@ fn set_bit(words: &mut Vec<u64>, bit: usize) {
 
 #[cfg(test)]
 mod tests {
+    use rosetun_config::rule_match::has_suffix;
+
     use super::*;
 
     #[test]
