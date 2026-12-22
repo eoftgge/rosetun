@@ -459,6 +459,136 @@ fn udp_flow_cache_reclassifies_when_later_datagram_carries_quic_sni() {
     assert!(server.recv(&mut buf).is_err());
     assert_eq!(table.active_count(), 0);
 
+    // The flow stays blocked for datagrams that no longer carry the name.
+    udp.send(
+        &Datagram {
+            flow,
+            payload: b"short-header".to_vec(),
+        },
+        now,
+    );
+    assert!(server.recv(&mut buf).is_err());
+    assert_eq!(table.active_count(), 0);
+
+    stopped.store(true, Ordering::Release);
+    udp.shutdown_readers();
+}
+
+#[test]
+fn a_blocked_name_split_over_two_quic_datagrams_sends_nothing() {
+    let server = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    server
+        .set_read_timeout(Some(Duration::from_millis(200)))
+        .unwrap();
+    let mut rules = RuleSet::new(RuleSetId::new("split"), "Split", RuleTarget::Direct);
+    rules.rules.push(Rule {
+        id: RuleId::new("block-quic"),
+        enabled: true,
+        matcher: RuleMatcher::Domain(rosetun_config::DomainMatch::Exact(
+            "blocked.example.com".into(),
+        )),
+        target: RuleTarget::Block,
+        exit: None,
+        priority: rosetun_config::FlowPriority::Normal,
+    });
+    let test_policy = policy(false);
+    test_policy.replace_rules(
+        RuleEngine::compile(&RulePlan {
+            rules,
+            temporary_count: 0,
+            allow_lan: false,
+            lan_segment: Vec::new(),
+            lan_servers: Vec::new(),
+            private_networks: false,
+            exits: Vec::new(),
+            lists: Vec::new(),
+        })
+        .unwrap(),
+    );
+    let table = ConnectionTable::new();
+    let stopped = Arc::new(AtomicBool::new(false));
+    let mut udp = UdpPump::new(
+        Arc::new(MockTun::default()),
+        test_policy,
+        table.clone(),
+        UDP_MAPPINGS,
+        Arc::new(UdpFastPath::default()),
+        Arc::new(BufferPool::default()),
+        Arc::clone(&stopped),
+        1500,
+    )
+    .unwrap();
+    let flow = TcpFlow {
+        source: "192.0.2.1:50001".parse().unwrap(),
+        destination: server.local_addr().unwrap(),
+    };
+    let now = Instant::now();
+    for payload in crate::sniff::testing::quic_v1_split_initial_datagrams("blocked.example.com") {
+        udp.send(&Datagram { flow, payload }, now);
+    }
+    udp.send(
+        &Datagram {
+            flow,
+            payload: b"short-header".to_vec(),
+        },
+        now,
+    );
+    assert!(server.recv(&mut [0; 2048]).is_err());
+    assert_eq!(table.active_count(), 0);
+
+    stopped.store(true, Ordering::Release);
+    udp.shutdown_readers();
+}
+
+#[test]
+fn an_allowed_name_split_over_two_quic_datagrams_is_sent_whole_and_in_order() {
+    let server = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    server
+        .set_read_timeout(Some(Duration::from_secs(2)))
+        .unwrap();
+    let test_policy = policy(false);
+    test_policy.replace_rules(
+        RuleEngine::compile(&RulePlan {
+            rules: RuleSet::new(RuleSetId::new("test"), "Test", RuleTarget::Direct),
+            temporary_count: 0,
+            allow_lan: false,
+            lan_segment: Vec::new(),
+            lan_servers: Vec::new(),
+            private_networks: false,
+            exits: Vec::new(),
+            lists: Vec::new(),
+        })
+        .unwrap(),
+    );
+    let table = ConnectionTable::new();
+    let stopped = Arc::new(AtomicBool::new(false));
+    let mut udp = UdpPump::new(
+        Arc::new(MockTun::default()),
+        test_policy,
+        table.clone(),
+        UDP_MAPPINGS,
+        Arc::new(UdpFastPath::default()),
+        Arc::new(BufferPool::default()),
+        Arc::clone(&stopped),
+        1500,
+    )
+    .unwrap();
+    let flow = TcpFlow {
+        source: "192.0.2.1:50002".parse().unwrap(),
+        destination: server.local_addr().unwrap(),
+    };
+    let now = Instant::now();
+    let parts = crate::sniff::testing::quic_v1_split_initial_datagrams("allowed.example.com");
+    let mut buffer = [0; 2048];
+    for payload in parts.clone() {
+        udp.send(&Datagram { flow, payload }, now);
+    }
+    for part in &parts {
+        let length = server.recv(&mut buffer).unwrap();
+        assert_eq!(&buffer[..length], part.as_slice());
+    }
+    assert_eq!(table.active()[0].host, "allowed.example.com");
+
     stopped.store(true, Ordering::Release);
     udp.shutdown_readers();
 }

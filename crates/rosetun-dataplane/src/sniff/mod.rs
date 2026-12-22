@@ -5,6 +5,7 @@
 //! a QUIC Initial packet. Nothing here panics on hostile input, allocates
 //! without a cap, or shows a sniffed domain in `Debug` or in a log line.
 
+mod hold;
 mod hostname;
 mod http;
 mod quic;
@@ -17,6 +18,7 @@ pub(crate) mod testing;
 
 use std::fmt;
 
+pub(crate) use hold::{Offer, QuicHolds};
 pub use http::probe_http;
 pub use quic::{QuicProgress, QuicSniffer, sniff_quic_datagram};
 #[cfg(windows)]

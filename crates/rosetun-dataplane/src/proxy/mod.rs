@@ -108,8 +108,6 @@ impl fmt::Debug for TcpSniff {
 pub trait Sniffing: Send + Sync {
     /// Reads at most a bounded prefix of `stream` within a deadline.
     fn sniff_tcp(&self, stream: &mut TcpStream) -> io::Result<TcpSniff>;
-    /// The site name in the first datagram of a UDP flow.
-    fn sniff_udp(&self, datagram: &[u8]) -> Option<String>;
 }
 
 /// The outbounds a verdict can pick.

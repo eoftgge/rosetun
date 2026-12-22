@@ -127,6 +127,23 @@ pub(crate) fn quic_v1_initial_datagram(sni: &str) -> Vec<u8> {
     )
 }
 
+/// A ClientHello split over two Initial packets, in order.
+pub(crate) fn quic_v1_split_initial_datagrams(sni: &str) -> [Vec<u8>; 2] {
+    let ch = build_client_hello_message(Some(sni.as_bytes()));
+    let mid = ch.len() / 2;
+    [(0, &ch[..mid]), (mid, &ch[mid..])].map(|(offset, part)| {
+        encode_quic_initial(
+            QuicVersion::V1,
+            &[1, 2, 3, 4, 5, 6, 7, 8],
+            &[9, 10, 11, 12],
+            u64::from(offset != 0),
+            2,
+            &encode_crypto_frame(offset, part),
+            1200,
+        )
+    })
+}
+
 pub(super) fn encode_crypto_frame(offset: usize, data: &[u8]) -> Vec<u8> {
     let mut out = Vec::new();
     out.push(0x06);

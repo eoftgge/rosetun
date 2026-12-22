@@ -20,7 +20,7 @@ use crate::conntable::{ConnectionMeta, ConnectionTable, Registration};
 use crate::net::UdpPath;
 use crate::poller::PolledUdpPath;
 use crate::priority::{PriorityQueue, RecvError, is_high_active, record_high_activity};
-use crate::sniff::sniff_quic_datagram;
+use crate::sniff::{Offer, QuicHolds, sniff_quic_datagram};
 
 const UDP_IDLE: Duration = Duration::from_secs(60);
 const UDP_REACTOR_TIMEOUT: Duration = Duration::from_millis(250);
@@ -297,11 +297,20 @@ struct CachedUdpFlow {
     conn_id: String,
 }
 
+/// A flow the rules refused. Its later datagrams no longer carry the name
+/// that decided it, so the decision is remembered for as long as it sends.
+struct BlockedFlow {
+    generation: u64,
+    last_seen: Instant,
+}
+
 pub(super) struct UdpPump {
     policy: Arc<TunnelPolicy>,
     pub(super) table: ConnectionTable,
     udp: FullConeNat<UdpEgress, UdpMapping>,
     flow_cache: HashMap<TcpFlow, CachedUdpFlow>,
+    blocked: HashMap<TcpFlow, BlockedFlow>,
+    holds: QuicHolds<TcpFlow>,
     fast: Arc<UdpFastPath>,
     pool: Arc<BufferPool>,
     stopped: Arc<AtomicBool>,
@@ -340,6 +349,8 @@ impl UdpPump {
             table,
             udp: FullConeNat::new(capacity, UDP_IDLE),
             flow_cache: HashMap::new(),
+            blocked: HashMap::new(),
+            holds: QuicHolds::default(),
             fast,
             pool,
             stopped,
@@ -395,9 +406,14 @@ impl UdpPump {
         if generation != self.last_generation {
             self.last_generation = generation;
             self.flow_cache.clear();
+            self.blocked.clear();
             self.fast.clear();
             self.udp
                 .retain(|key, _| key.egress.generation == generation);
+        }
+        for (flow, datagrams) in self.holds.take_expired(now) {
+            let datagrams: Vec<&[u8]> = datagrams.iter().map(Vec::as_slice).collect();
+            self.open(flow, None, &datagrams, now);
         }
         if now.saturating_duration_since(self.last_sweep) >= Duration::from_secs(1) {
             self.last_sweep = now;
@@ -408,11 +424,15 @@ impl UdpPump {
                     && !cached.counters.is_closed()
             });
             self.fast.retain_generation(generation);
+            self.blocked
+                .retain(|_, entry| now.saturating_duration_since(entry.last_seen) < UDP_IDLE);
         }
     }
 
     pub(super) fn shutdown_readers(&mut self) {
         self.flow_cache.clear();
+        self.blocked.clear();
+        self.holds.clear();
         self.fast.clear();
         for mapping in self.udp.drain() {
             drop(mapping);
@@ -426,6 +446,12 @@ impl UdpPump {
         let remote = target(flow.destination);
         let generation = self.policy.generation();
         let mut preselected: Option<Selected> = None;
+        if let Some(entry) = self.blocked.get_mut(&flow)
+            && entry.generation == generation
+        {
+            entry.last_seen = now;
+            return;
+        }
         if let Some(cached) = self.flow_cache.get_mut(&flow) {
             let valid = cached.generation == generation
                 && !cached.closed.load(Ordering::Acquire)
@@ -455,6 +481,7 @@ impl UdpPump {
                                     .lock()
                                     .unwrap_or_else(PoisonError::into_inner)
                                     .remove(&flow.destination);
+                                self.block(flow, generation, now);
                                 return;
                             }
                             Some(selected) if selected.meta.route == cached.route => {
@@ -505,17 +532,53 @@ impl UdpPump {
             self.flow_cache.remove(&flow);
             self.fast.remove(&flow);
         }
-        let selected = match preselected {
-            Some(selected) => selected,
-            None => {
-                let domain = sniff_quic_datagram(payload).and_then(|sniffed| sniffed.domain);
-                let Some(selected) = self.policy.select(&flow, ConnectionNetwork::Udp, domain)
-                else {
-                    return;
-                };
-                selected
-            }
+        if let Some(selected) = preselected {
+            self.establish(flow, selected, &[payload], now);
+            return;
+        }
+        let (domain, earlier) = match self.holds.offer(&flow, payload, now) {
+            Offer::Held => return,
+            Offer::Release { domain, earlier } => (domain, earlier),
         };
+        let datagrams: Vec<&[u8]> = earlier
+            .iter()
+            .map(Vec::as_slice)
+            .chain([payload.as_slice()])
+            .collect();
+        self.open(flow, domain, &datagrams, now);
+    }
+
+    /// Routes a flow that is not cached and sends its datagrams.
+    fn open(&mut self, flow: TcpFlow, domain: Option<String>, datagrams: &[&[u8]], now: Instant) {
+        let generation = self.policy.generation();
+        match self.policy.select(&flow, ConnectionNetwork::Udp, domain) {
+            Some(selected) => self.establish(flow, selected, datagrams, now),
+            None => self.block(flow, generation, now),
+        }
+    }
+
+    fn block(&mut self, flow: TcpFlow, generation: u64, now: Instant) {
+        if self.blocked.len() >= UDP_FLOW_CACHE_LIMIT
+            && !self.blocked.contains_key(&flow)
+            && let Some(oldest) = self
+                .blocked
+                .iter()
+                .min_by_key(|(_, entry)| entry.last_seen)
+                .map(|(flow, _)| *flow)
+        {
+            self.blocked.remove(&oldest);
+        }
+        self.blocked.insert(
+            flow,
+            BlockedFlow {
+                generation,
+                last_seen: now,
+            },
+        );
+    }
+
+    fn establish(&mut self, flow: TcpFlow, selected: Selected, datagrams: &[&[u8]], now: Instant) {
+        let remote = target(flow.destination);
         let key = MappingKey {
             source: flow.source,
             egress: UdpEgress {
@@ -581,14 +644,16 @@ impl UdpPump {
         let Some((registration, conn_id)) = registration else {
             return;
         };
-        if mapping
-            .path
-            .send_to_with_buffer(payload, &remote, &mut self.frame)
-            .is_ok()
-        {
-            registration.add_up(payload.len() as u64);
-            if priority == FlowPriority::High {
-                record_high_activity();
+        for payload in datagrams {
+            if mapping
+                .path
+                .send_to_with_buffer(payload, &remote, &mut self.frame)
+                .is_ok()
+            {
+                registration.add_up(payload.len() as u64);
+                if priority == FlowPriority::High {
+                    record_high_activity();
+                }
             }
         }
         let reclassify_budget = if domain_known {

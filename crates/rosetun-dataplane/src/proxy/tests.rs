@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread;
 use std::time::Duration;
 
+use crate::sniff::testing::quic_v1_split_initial_datagrams;
 use crate::{DelayInbound, FlowRoute, PROXY_TAG, SUBSCRIPTION_PROXY_USER};
 use rosetun_config::{ConnectionNetwork, ExitId};
 
@@ -404,10 +405,6 @@ fn sniffing_routes_ip_connection_by_first_bytes_and_replays_prefix() {
                 buffered: buf.to_vec(),
             })
         }
-
-        fn sniff_udp(&self, _datagram: &[u8]) -> Option<String> {
-            None
-        }
     }
 
     let direct_echo = EchoServer::start(b"DIRECT:");
@@ -763,10 +760,6 @@ fn socks5_normalizes_trailing_dots_and_ip_literals_in_domain_type() {
                 buffered: buf.to_vec(),
             })
         }
-
-        fn sniff_udp(&self, _datagram: &[u8]) -> Option<String> {
-            None
-        }
     }
 
     let direct_echo = EchoServer::start(b"DIRECT:");
@@ -871,6 +864,70 @@ fn plain_http_to_ip_literal_routes_by_host_header() {
     client.read_to_string(&mut echoed).unwrap();
     assert!(echoed.starts_with("GET /test HTTP/1.1\r\n"));
     assert_eq!(proxy_socks.hits.load(Ordering::Acquire), 1);
+
+    proxy.shutdown();
+}
+
+#[test]
+fn socks5_udp_holds_a_split_client_hello_until_the_rules_know_its_name() {
+    struct NoTcpSniffer;
+
+    impl Sniffing for NoTcpSniffer {
+        fn sniff_tcp(&self, _stream: &mut TcpStream) -> io::Result<TcpSniff> {
+            Ok(TcpSniff {
+                domain: None,
+                buffered: Vec::new(),
+            })
+        }
+    }
+
+    let server = UdpSocket::bind("127.0.0.1:0").unwrap();
+    server
+        .set_read_timeout(Some(Duration::from_secs(2)))
+        .unwrap();
+    let target = Target::socket(server.local_addr().unwrap());
+
+    let outbounds = Arc::new(Outbounds {
+        direct: Arc::new(DirectDialer::new(Arc::new(LoopbackResolver))),
+        proxy: None,
+        exits: HashMap::new(),
+    });
+    let router = Arc::new(
+        Router::new(
+            Arc::new(|query: &Query<'_>| match query.domain {
+                Some("blocked.example.com") => Verdict::Block,
+                _ => Verdict::Direct,
+            }),
+            outbounds,
+            ConnectionTable::new(),
+            RouterConfig::default(),
+        )
+        .with_sniffing(Arc::new(NoTcpSniffer)),
+    );
+    let mut proxy = ProxyServer::bind(router, &["127.0.0.1:0".parse().unwrap()]).unwrap();
+    let socks_client = Socks5Dialer::new(proxy.local_addrs()[0], None);
+    let mut buffer = [0u8; 2048];
+
+    let blocked = socks_client.udp(Duration::from_secs(3)).unwrap();
+    for part in quic_v1_split_initial_datagrams("blocked.example.com") {
+        blocked.send_to(&part, &target).unwrap();
+    }
+    blocked.send_to(b"short-header", &target).unwrap();
+
+    // Sent second, so anything the blocked flow leaked would arrive first.
+    let allowed = socks_client.udp(Duration::from_secs(3)).unwrap();
+    let parts = quic_v1_split_initial_datagrams("allowed.example.com");
+    for part in &parts {
+        allowed.send_to(part, &target).unwrap();
+    }
+    for part in &parts {
+        let length = server.recv(&mut buffer).unwrap();
+        assert_eq!(&buffer[..length], part.as_slice());
+    }
+    server
+        .set_read_timeout(Some(Duration::from_millis(200)))
+        .unwrap();
+    assert!(server.recv(&mut buffer).is_err());
 
     proxy.shutdown();
 }

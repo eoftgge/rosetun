@@ -246,6 +246,19 @@ struct InitialHeader<'a> {
     packet_end: usize,
 }
 
+/// A long-header QUIC packet other than an Initial, such as 0-RTT.
+pub(super) fn is_non_initial_long_header(datagram: &[u8]) -> bool {
+    let mut reader = Reader::new(datagram);
+    let Some(first) = reader.u8() else {
+        return false;
+    };
+    (first & 0xc0) == 0xc0
+        && reader
+            .u32()
+            .and_then(QuicVersion::from_wire)
+            .is_some_and(|version| (first >> 4) & 0x03 != version.initial_packet_type())
+}
+
 fn parse_initial_header(datagram: &[u8]) -> Option<InitialHeader<'_>> {
     if datagram.is_empty() || datagram.len() > MAX_QUIC_PACKET_BYTES {
         return None;

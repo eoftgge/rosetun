@@ -24,11 +24,11 @@ use crate::proxy::{
     RouterConfig, ServerError, Sniffing, TcpSniff, Verdict,
 };
 use crate::rules::{Flow, ListContent, ListInput, Route, RuleEngine, RulePlan, RulesError};
+use crate::sniff::SniffLimits;
 #[cfg(not(windows))]
 use crate::sniff::sniff_stream as tcp_sniff_stream;
 #[cfg(windows)]
 use crate::sniff::sniff_stream_ready as tcp_sniff_stream;
-use crate::sniff::{SniffLimits, sniff_quic_datagram};
 
 use crate::tun::{
     DeviceSettings, PacketDevice, PhysicalEgress, ProcessLookup, TunnelPolicy, TunnelRuntime,
@@ -234,10 +234,6 @@ impl Sniffing for DefaultSniffer {
             domain: result.sniffed.and_then(|sniffed| sniffed.domain),
             buffered: result.buffered,
         })
-    }
-
-    fn sniff_udp(&self, datagram: &[u8]) -> Option<String> {
-        sniff_quic_datagram(datagram).and_then(|sniffed| sniffed.domain)
     }
 }
 

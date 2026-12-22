@@ -1,5 +1,5 @@
-//! SOCKS5 UDP ASSOCIATE relay: per-destination routing, QUIC/UDP sniffing
-//! on the first datagram, byte counting and connection-table close support.
+//! SOCKS5 UDP ASSOCIATE relay: per-destination routing, QUIC sniffing of the
+//! first datagrams, byte counting and connection-table close support.
 
 use std::collections::HashMap;
 use std::io::{self, Read};
@@ -15,6 +15,7 @@ use super::router::Router;
 use super::socks;
 use crate::conntable::{Counters, Registration};
 use crate::net::{Host, Target, UdpPath, write_address};
+use crate::sniff::{Offer, QuicHolds};
 
 const MAX_UDP_PACKET: usize = 65_507;
 const MAX_FLOWS_PER_ASSOCIATION: usize = 64;
@@ -35,6 +36,24 @@ impl FlowEntry {
                     && !flow.stop.load(Ordering::Acquire)
             }
             Self::Blocked(since) => now.saturating_duration_since(*since) < idle,
+        }
+    }
+
+    fn send(&mut self, payload: &[u8], target: &Target, started: Instant, frame: &mut Vec<u8>) {
+        match self {
+            Self::Active(flow) => {
+                flow.last_active_ms
+                    .store(elapsed_ms(started), Ordering::Relaxed);
+                if flow
+                    .path
+                    .send_to_with_buffer(payload, target, frame)
+                    .is_ok()
+                {
+                    flow.counters.add_up(payload.len() as u64);
+                }
+            }
+            // A refused flow stays refused while it keeps sending.
+            Self::Blocked(since) => *since = Instant::now(),
         }
     }
 }
@@ -97,6 +116,7 @@ pub(crate) fn associate(
             });
 
         let mut flows: HashMap<Target, FlowEntry> = HashMap::new();
+        let mut holds: QuicHolds<Target> = QuicHolds::default();
         let mut buffer = vec![0u8; MAX_UDP_PACKET];
         let mut generation = router.generation();
         let mut frame = Vec::new();
@@ -106,6 +126,30 @@ pub(crate) fn associate(
             if last_prune.elapsed() >= POLL_INTERVAL {
                 last_prune = Instant::now();
                 flows.retain(|_, entry| entry.live(last_prune, started, idle));
+            }
+
+            for (target, datagrams) in holds.take_expired(Instant::now()) {
+                if flows.len() >= MAX_FLOWS_PER_ASSOCIATION {
+                    continue;
+                }
+                let Some(mut entry) = open_flow(
+                    scope,
+                    router,
+                    &target,
+                    None,
+                    &client_socket,
+                    &client_peer,
+                    &assoc_closed,
+                    shutdown,
+                    started,
+                    idle_ms,
+                ) else {
+                    continue;
+                };
+                for datagram in &datagrams {
+                    entry.send(datagram, &target, started, &mut frame);
+                }
+                flows.insert(target, entry);
             }
 
             let (length, from) = match client_socket.recv_from(&mut buffer) {
@@ -140,46 +184,47 @@ pub(crate) fn associate(
                 flows.clear();
                 generation = current;
             }
-            let flow = match flows.get(&target) {
-                Some(entry) if entry.live(Instant::now(), started, idle) => entry,
-                expired => {
-                    if expired.is_some() {
-                        flows.remove(&target);
+            if let Some(entry) = flows.get_mut(&target) {
+                if entry.live(Instant::now(), started, idle) {
+                    if generation == router.generation() {
+                        entry.send(payload, &target, started, &mut frame);
                     }
-                    if flows.len() >= MAX_FLOWS_PER_ASSOCIATION {
-                        continue;
-                    }
-                    let entry = open_flow(
-                        scope,
-                        router,
-                        &target,
-                        payload,
-                        &client_socket,
-                        &client_peer,
-                        &assoc_closed,
-                        shutdown,
-                        started,
-                        idle_ms,
-                    );
-                    let Some(entry) = entry else { continue };
-                    flows.entry(target.clone()).or_insert(entry)
-                }
-            };
-
-            if let FlowEntry::Active(flow) = flow {
-                if generation != router.generation() {
                     continue;
                 }
-                flow.last_active_ms
-                    .store(elapsed_ms(started), Ordering::Relaxed);
-                if flow
-                    .path
-                    .send_to_with_buffer(payload, &target, &mut frame)
-                    .is_ok()
-                {
-                    flow.counters.add_up(payload.len() as u64);
+                flows.remove(&target);
+            }
+            if flows.len() >= MAX_FLOWS_PER_ASSOCIATION {
+                continue;
+            }
+            let (sniffed, earlier) =
+                if router.sniffing().is_some() && matches!(target.host, Host::Ip(_)) {
+                    match holds.offer(&target, payload, Instant::now()) {
+                        Offer::Held => continue,
+                        Offer::Release { domain, earlier } => (domain, earlier),
+                    }
+                } else {
+                    (None, Vec::new())
+                };
+            let Some(mut entry) = open_flow(
+                scope,
+                router,
+                &target,
+                sniffed.as_deref(),
+                &client_socket,
+                &client_peer,
+                &assoc_closed,
+                shutdown,
+                started,
+                idle_ms,
+            ) else {
+                continue;
+            };
+            if generation == router.generation() {
+                for datagram in earlier.iter().map(Vec::as_slice).chain([payload]) {
+                    entry.send(datagram, &target, started, &mut frame);
                 }
             }
+            flows.insert(target, entry);
         }
 
         assoc_closed.store(true, Ordering::Release);
@@ -197,7 +242,7 @@ fn open_flow<'scope, 'env>(
     scope: &'scope thread::Scope<'scope, 'env>,
     router: &'env Router,
     target: &Target,
-    first_payload: &[u8],
+    sniffed: Option<&str>,
     client_socket: &UdpSocket,
     client_peer: &Arc<Mutex<Option<SocketAddr>>>,
     assoc_closed: &Arc<AtomicBool>,
@@ -205,16 +250,8 @@ fn open_flow<'scope, 'env>(
     started: Instant,
     idle_ms: u64,
 ) -> Option<FlowEntry> {
-    let sniffed = if matches!(target.host, Host::Ip(_)) {
-        router
-            .sniffing()
-            .and_then(|sniffing| sniffing.sniff_udp(first_payload))
-    } else {
-        None
-    };
     let generation = router.generation();
-    let (verdict, domain, outbounds) =
-        router.decide(target, sniffed.as_deref(), ConnectionNetwork::Udp);
+    let (verdict, domain, outbounds) = router.decide(target, sniffed, ConnectionNetwork::Udp);
     let Some((dialer, route)) = outbounds.select(&verdict) else {
         return Some(FlowEntry::Blocked(Instant::now()));
     };
