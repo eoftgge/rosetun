@@ -58,14 +58,14 @@ lan-server.log	yes	guest	lan-server	lan-core	service leaves out only the VPN ser
 lan-server.peer-route	yes	guest	lan-server	lan-core	another LAN peer still routes through physical adapter
 lan-server.peer-tcp	yes	guest-and-wire	lan-server	lan-core	TCP to another LAN peer connects from physical address
 lan-server.peer-dns-blocked	yes	guest-and-wire	lan-server	lan-core	TCP to another LAN peer port 53 is blocked
-lan-server.server-route	yes	guest	lan-server	lan-core	VPN server address is routed into tunnel
+lan-server.server-route	yes	guest	lan-server	lan-core	VPN server address is routed through physical adapter
 lan-server.server-direct-blocked	yes	guest-and-wire	lan-server	lan-core	direct physical TCP to VPN server listener is blocked
-lan-server.server-through-tunnel	yes	guest-and-wire	lan-server	lan-core	listener on VPN server host answers through tunnel
+lan-server.server-app-blocked	yes	guest-and-wire	lan-server	lan-core	kill switch blocks other programs from VPN server host
 lan-server.tunnel-egress	yes	guest-and-wire	lan-server	lan-core	engine reaches HTTPS target through in-network VPN server
 lan-server-private.connect	yes	guest-and-wire	lan-server-private	lan-core	lan-server-private connects
 lan-server-private.server-direct-blocked	yes	guest-and-wire	lan-server-private	lan-core	direct physical TCP to VPN server stays blocked with private networks
-lan-server-private.server-route	yes	guest	lan-server-private	lan-core	VPN server address stays routed into tunnel with private networks
-lan-server-private.server-through-tunnel	yes	guest-and-wire	lan-server-private	lan-core	listener on VPN server host still answers through tunnel
+lan-server-private.server-route	yes	guest	lan-server-private	lan-core	VPN server address stays routed through physical adapter with private networks
+lan-server-private.server-app-blocked	yes	guest-and-wire	lan-server-private	lan-core	kill switch still blocks other programs from VPN server host
 lan-server-private.server-not-direct	yes	guest-and-wire	lan-server-private	lan-core	VPN server address connection does not route direct in engine
 lan-server-private.behind-router-direct	yes	guest-and-wire	lan-server-private	lan-core	private address behind router goes direct with in-network VPN server
 lan-server-private.tunnel-egress	yes	guest-and-wire	lan-server-private	lan-core	engine reaches HTTPS target with lan-server-private

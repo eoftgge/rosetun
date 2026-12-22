@@ -133,7 +133,7 @@ impl MacosRoutes {
             ));
         }
         self.ensure_endpoints(endpoints)?;
-        self.capture = Some(RouteLease::install(backend, plan)?);
+        self.capture = Some(RouteLease::install(backend, &plan.leaving_out(endpoints))?);
         Ok(())
     }
 
@@ -147,6 +147,10 @@ impl MacosRoutes {
                 || self.endpoints.contains(&address)
             {
                 continue;
+            }
+            // Darwin keeps one route per key, so the tunnel's goes first.
+            if let Some(capture) = &mut self.capture {
+                capture.release(address)?;
             }
             // Leave pre-existing non-tunnel exact host routes to their owner.
             if existing_hosts.iter().any(|(host, iface)| {

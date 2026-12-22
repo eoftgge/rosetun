@@ -148,8 +148,8 @@ impl LanSegment {
     }
 
     /// The segment as routes: each connected network without the addresses
-    /// left out. Traffic to one of those stays in the tunnel, as to any
-    /// address outside.
+    /// left out. Those count as addresses outside the LAN: they stay in the
+    /// tunnel, except an active worker endpoint, which has its physical route.
     pub fn route_networks(&self) -> Vec<IpPrefix> {
         let mut prefixes: Vec<IpPrefix> = self
             .networks

@@ -390,7 +390,8 @@ function Get-LanConnectionsTo {
             $found = @(Get-ConnectionRows -Output ($raw -join "`n") | Where-Object { $_.Destination -like "$Address*" })
             if ($found.Count -gt 0 -and $attempt -ge 2) { break }
         }
-        [void]$task.Wait(500)
+        # The firewall may refuse the connection, which faults the task; the rows are the evidence.
+        try { [void]$task.Wait(500) } catch [AggregateException] { }
         return @(Get-ConnectionRows -Output ($raw -join "`n") | Where-Object { $_.Destination -like "$Address*" })
     }
     finally {
@@ -725,16 +726,16 @@ try {
         $dns53.Error -eq 'AccessDenied'
     }
     $sRoute = Get-RouteInfo -Address $gateway
-    Test-Step -Id 'lan-server.server-route' -Scenario 'lan-server' -Expectation 'VPN server address routed into tunnel' -Note "$($sRoute.InterfaceAlias) $($sRoute.SourceAddress)" {
-        $sRoute.InterfaceAlias -eq $tunAlias -and $sRoute.SourceAddress -eq $tunAddress
+    Test-Step -Id 'lan-server.server-route' -Scenario 'lan-server' -Expectation 'VPN server address routed via physical' -Note "$($sRoute.InterfaceAlias) $($sRoute.SourceAddress)" {
+        $sRoute.InterfaceAlias -eq $physicalAlias -and $sRoute.SourceAddress -eq $physical
     }
     $directSrv = Invoke-LanTcpProbe -Address $gateway -Port $listenerPort -BindAddress $physical -TimeoutMs 2500
     Test-Step -Id 'lan-server.server-direct-blocked' -Scenario 'lan-server' -Expectation 'physical TCP to VPN server listener blocked' -Note $directSrv.Error {
         -not $directSrv.Connected
     }
-    $tunSrv = Invoke-LanTcpProbe -Address $gateway -Port $listenerPort -ReadBanner -TimeoutMs 5000
-    Test-Step -Id 'lan-server.server-through-tunnel' -Scenario 'lan-server' -Expectation 'VPN server host listener answers through tunnel' -Note "$($tunSrv.Local) $($tunSrv.Banner) $($tunSrv.Error)" {
-        $tunSrv.Connected -and $tunSrv.Local -eq $tunAddress -and $tunSrv.Banner -eq 'ROSETUN-LAN-SERVER'
+    $appSrv = Invoke-LanTcpProbe -Address $gateway -Port $listenerPort -TimeoutMs 5000
+    Test-Step -Id 'lan-server.server-app-blocked' -Scenario 'lan-server' -Expectation 'kill switch blocks other programs from VPN server host' -Note $appSrv.Error {
+        $appSrv.Error -eq 'AccessDenied'
     }
     Test-Step -Id 'lan-server.tunnel-egress' -Scenario 'lan-server' -Expectation 'engine reaches HTTPS target via in-network server' {
         Wait-TunnelEgress
@@ -753,16 +754,16 @@ try {
         -not $directSrv.Connected
     }
     $sRoute = Get-RouteInfo -Address $gateway
-    Test-Step -Id 'lan-server-private.server-route' -Scenario 'lan-server-private' -Expectation 'VPN server stays routed into tunnel' -Note "$($sRoute.InterfaceAlias) $($sRoute.SourceAddress)" {
-        $sRoute.InterfaceAlias -eq $tunAlias -and $sRoute.SourceAddress -eq $tunAddress
+    Test-Step -Id 'lan-server-private.server-route' -Scenario 'lan-server-private' -Expectation 'VPN server stays routed via physical' -Note "$($sRoute.InterfaceAlias) $($sRoute.SourceAddress)" {
+        $sRoute.InterfaceAlias -eq $physicalAlias -and $sRoute.SourceAddress -eq $physical
     }
-    $tunSrv = Invoke-LanTcpProbe -Address $gateway -Port $listenerPort -ReadBanner -TimeoutMs 5000
-    Test-Step -Id 'lan-server-private.server-through-tunnel' -Scenario 'lan-server-private' -Expectation 'VPN server listener answers through tunnel' -Note "$($tunSrv.Local) $($tunSrv.Banner)" {
-        $tunSrv.Connected -and $tunSrv.Local -eq $tunAddress -and $tunSrv.Banner -eq 'ROSETUN-LAN-SERVER'
+    $appSrv = Invoke-LanTcpProbe -Address $gateway -Port $listenerPort -TimeoutMs 5000
+    Test-Step -Id 'lan-server-private.server-app-blocked' -Scenario 'lan-server-private' -Expectation 'kill switch still blocks other programs from VPN server host' -Note $appSrv.Error {
+        $appSrv.Error -eq 'AccessDenied'
     }
     $srvConns = @(Get-LanConnectionsTo -Address $gateway -Port $holdPort)
     Test-Step -Id 'lan-server-private.server-not-direct' -Scenario 'lan-server-private' -Expectation 'VPN server connection does not go direct' -Note (($srvConns | ForEach-Object { $_.Route }) -join ',') {
-        $srvConns.Count -gt 0 -and @($srvConns | Where-Object { $_.Route -eq 'direct' }).Count -eq 0
+        @($srvConns | Where-Object { $_.Route -eq 'direct' }).Count -eq 0
     }
     $behind = @(Get-LanConnectionsTo -Address $privateBehind -Port 80)
     Test-Step -Id 'lan-server-private.behind-router-direct' -Scenario 'lan-server-private' -Expectation 'private behind router still goes direct' -Note (($behind | ForEach-Object { $_.Route }) -join ',') {

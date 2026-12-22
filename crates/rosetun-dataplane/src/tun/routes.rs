@@ -89,6 +89,25 @@ impl CaptureRoutes {
     pub fn prefixes(&self) -> &[IpPrefix] {
         &self.prefixes
     }
+
+    /// Drops the exact routes of worker endpoints. A server cut out of an
+    /// excluded LAN leaves a capture route as long as its physical host route,
+    /// and the tunnel could then win and take the worker's own traffic.
+    #[cfg(any(windows, target_os = "macos", test))]
+    pub(super) fn leaving_out(&self, endpoints: &[IpAddr]) -> Self {
+        Self {
+            prefixes: self
+                .prefixes
+                .iter()
+                .copied()
+                .filter(|prefix| {
+                    !endpoints
+                        .iter()
+                        .any(|&endpoint| host_prefix(endpoint) == Some(*prefix))
+                })
+                .collect(),
+        }
+    }
 }
 
 /// Adds an exact route or fails on an existing route. The lease only removes
@@ -123,6 +142,17 @@ impl<B: RouteBackend> RouteLease<B> {
             lease.inserted.push(route);
         }
         Ok(lease)
+    }
+
+    /// Gives up the exact route of an address that became a worker endpoint.
+    #[cfg(any(windows, target_os = "macos", test))]
+    pub(super) fn release(&mut self, endpoint: IpAddr) -> io::Result<()> {
+        let route = host_prefix(endpoint);
+        if let Some(index) = self.inserted.iter().position(|&it| Some(it) == route) {
+            self.backend.delete(self.inserted[index])?;
+            self.inserted.remove(index);
+        }
+        Ok(())
     }
 
     /// Retries removal on Drop for routes whose first removal failed.
@@ -184,6 +214,11 @@ impl RouteBackend for InterfaceRoutes {
             false,
         )
     }
+}
+
+#[cfg(any(windows, target_os = "macos", test))]
+fn host_prefix(address: IpAddr) -> Option<IpPrefix> {
+    IpPrefix::new(address, if address.is_ipv4() { 32 } else { 128 })
 }
 
 fn subtract(prefix: IpPrefix, exclude: IpPrefix, routes: &mut Vec<IpPrefix>) -> io::Result<()> {
@@ -302,7 +337,10 @@ mod windows {
                 ));
             }
             self.ensure_endpoints(endpoints)?;
-            self.capture = Some(RouteLease::install(interface, plan)?);
+            self.capture = Some(RouteLease::install(
+                interface,
+                &plan.leaving_out(endpoints),
+            )?);
             Ok(())
         }
 
@@ -314,6 +352,9 @@ mod windows {
                     .any(|(existing, _)| *existing == address)
                 {
                     continue;
+                }
+                if let Some(capture) = &mut self.capture {
+                    capture.release(address)?;
                 }
                 let physical = if address.is_ipv4() {
                     Some(self.ipv4)
@@ -327,10 +368,9 @@ mod windows {
                     )
                 })?;
                 let best = best_route(physical.get(), address)?;
-                let prefix = IpPrefix::new(address, if address.is_ipv4() { 32 } else { 128 })
-                    .ok_or_else(|| {
-                        io::Error::new(io::ErrorKind::InvalidInput, "invalid server route")
-                    })?;
+                let prefix = super::host_prefix(address).ok_or_else(|| {
+                    io::Error::new(io::ErrorKind::InvalidInput, "invalid server route")
+                })?;
                 // A pre-existing exact physical route has the precedence we
                 // need. It remains owned by the program that installed it.
                 if best.DestinationPrefix.PrefixLength == prefix.length() {
@@ -558,6 +598,83 @@ mod tests {
             let ip: IpAddr = ip.parse().unwrap();
             assert!(routes.prefixes().iter().any(|prefix| prefix.contains(ip)));
         }
+    }
+
+    #[test]
+    fn a_server_inside_the_lan_keeps_only_its_physical_route() {
+        let settings = DeviceSettings::try_from(&rosetun_config::TunSettings {
+            ipv4: "198.51.100.1/30".into(),
+            ipv6: Some("2001:db8::1/64".into()),
+            ..rosetun_config::TunSettings::default()
+        })
+        .unwrap();
+        let servers: [IpAddr; 2] = [
+            "192.0.2.1".parse().unwrap(),
+            "2001:db8:11::1".parse().unwrap(),
+        ];
+        let other: IpAddr = "192.0.2.77".parse().unwrap();
+        let lan: Vec<IpPrefix> = [
+            IpPrefix::v4([192, 0, 2, 0], 24),
+            IpPrefix::v6([0x2001, 0xdb8, 0x11, 0, 0, 0, 0, 0], 64),
+        ]
+        .iter()
+        .flat_map(|network| network.without(&[servers[0], servers[1], other]))
+        .collect();
+        let plan = CaptureRoutes::plan(&settings, &lan).unwrap();
+        let captures = |plan: &CaptureRoutes, ip: IpAddr| {
+            plan.prefixes().iter().any(|prefix| prefix.contains(ip))
+        };
+        assert!(servers.iter().all(|&server| captures(&plan, server)));
+
+        let left = plan.leaving_out(&servers);
+        assert!(!servers.iter().any(|&server| captures(&left, server)));
+        assert!(captures(&left, other));
+        assert_eq!(left.prefixes().len(), plan.prefixes().len() - servers.len());
+        // A public server keeps the wider capture route that its physical
+        // host route outranks.
+        let public = "203.0.113.10".parse().unwrap();
+        assert!(captures(&plan.leaving_out(&[public]), public));
+    }
+
+    #[test]
+    fn a_new_endpoint_takes_its_exact_route_back_from_the_tunnel() {
+        #[derive(Clone, Default)]
+        struct Backend(Rc<RefCell<Vec<IpPrefix>>>, Rc<RefCell<bool>>);
+        impl RouteBackend for Backend {
+            fn add(&mut self, _: IpPrefix) -> io::Result<()> {
+                Ok(())
+            }
+
+            fn delete(&mut self, prefix: IpPrefix) -> io::Result<()> {
+                if *self.1.borrow() {
+                    return Err(io::ErrorKind::PermissionDenied.into());
+                }
+                self.0.borrow_mut().push(prefix);
+                Ok(())
+            }
+        }
+        let server = IpPrefix::v4([192, 0, 2, 1], 32);
+        let wide = IpPrefix::v4([203, 0, 113, 0], 24);
+        let backend = Backend::default();
+        let mut lease = RouteLease::install(
+            backend.clone(),
+            &CaptureRoutes {
+                prefixes: vec![server, wide],
+            },
+        )
+        .unwrap();
+        lease.release("203.0.113.10".parse().unwrap()).unwrap();
+        assert!(backend.0.borrow().is_empty());
+
+        // A failed removal keeps the route owned, so close still removes it.
+        *backend.1.borrow_mut() = true;
+        assert!(lease.release(server.address()).is_err());
+        *backend.1.borrow_mut() = false;
+        lease.release(server.address()).unwrap();
+        lease.release(server.address()).unwrap();
+        assert_eq!(*backend.0.borrow(), [server]);
+        lease.close().unwrap();
+        assert_eq!(*backend.0.borrow(), [server, wide]);
     }
 
     #[test]
