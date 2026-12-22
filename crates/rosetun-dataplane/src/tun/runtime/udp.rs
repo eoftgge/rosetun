@@ -438,6 +438,9 @@ impl UdpPump {
             self.last_sweep = now;
             self.udp.receive(now, |_, mapping| mapping.take_activity());
             self.udp.retain(|_, mapping| {
+                if mapping.closed.load(Ordering::Acquire) {
+                    return false;
+                }
                 let mut peers = mapping.peers.lock().unwrap_or_else(PoisonError::into_inner);
                 for peer in peers.values_mut() {
                     peer.refresh(now);
@@ -453,6 +456,15 @@ impl UdpPump {
             self.blocked
                 .retain(|_, entry| now.saturating_duration_since(entry.last_seen) < UDP_IDLE);
         }
+    }
+
+    /// Marks every socket failed, as the reactor does after a read error.
+    #[cfg(test)]
+    pub(super) fn fail_mappings(&mut self) {
+        self.udp.retain(|_, mapping| {
+            mapping.closed.store(true, Ordering::Release);
+            true
+        });
     }
 
     pub(super) fn shutdown_readers(&mut self) {
@@ -619,6 +631,9 @@ impl UdpPump {
             self.next_mapping_id = self.next_mapping_id.wrapping_add(1);
             (self.reactor.handle.clone(), id)
         };
+        // A mapping whose socket failed gets no more replies; open a new one.
+        self.udp
+            .retain(|_, mapping| !mapping.closed.load(Ordering::Acquire));
         let Ok(mapping) = self.udp.path_with_activity(
             key,
             now,
@@ -861,6 +876,8 @@ fn run_udp_reactor(
                     }
                 }
                 if failed || active.polled.rearm(is_v6).is_err() {
+                    // Tells the pump that nothing reads this socket any more.
+                    active.slot.closed.store(true, Ordering::Release);
                     dead.push(slot_id);
                 }
             }
@@ -892,17 +909,20 @@ fn apply_reactor_commands(
                 let Some(key_v6) = key_v4.checked_add(1) else {
                     continue;
                 };
-                if let Ok(Some(polled)) =
-                    PolledUdpPath::new(Arc::clone(poller), Arc::clone(&slot.path), key_v4, key_v6)
+                match PolledUdpPath::new(Arc::clone(poller), Arc::clone(&slot.path), key_v4, key_v6)
                 {
-                    slots.insert(
-                        slot_id,
-                        ActiveUdpSlot {
-                            polled,
-                            slot,
-                            last_peer: None,
-                        },
-                    );
+                    Ok(Some(polled)) => {
+                        slots.insert(
+                            slot_id,
+                            ActiveUdpSlot {
+                                polled,
+                                slot,
+                                last_peer: None,
+                            },
+                        );
+                    }
+                    Ok(None) => {}
+                    Err(_) => slot.closed.store(true, Ordering::Release),
                 }
             }
             ReactorCommand::Remove(id) => {

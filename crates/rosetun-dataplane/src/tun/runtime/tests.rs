@@ -1063,3 +1063,40 @@ fn a_full_udp_mapping_drops_its_longest_silent_destination() {
     stopped.store(true, Ordering::Release);
     udp.shutdown_readers();
 }
+
+#[test]
+fn a_failed_udp_socket_is_replaced_instead_of_staying_listed() {
+    let table = ConnectionTable::new();
+    let stopped = Arc::new(AtomicBool::new(false));
+    let mut udp = direct_udp_pump(table.clone(), &stopped);
+    let server = udp_server();
+    let datagram = Datagram {
+        flow: TcpFlow {
+            source: "192.0.2.1:50004".parse().unwrap(),
+            destination: server.local_addr().unwrap(),
+        },
+        payload: b"data".to_vec(),
+    };
+    let now = Instant::now();
+    let mut buffer = [0; 16];
+    udp.send(&datagram, now);
+    let (_, first) = server.recv_from(&mut buffer).unwrap();
+
+    udp.fail_mappings();
+    udp.send(&datagram, now);
+    let (_, second) = server.recv_from(&mut buffer).unwrap();
+    assert_ne!(first, second);
+    assert_eq!(table.active_count(), 1);
+
+    udp.fail_mappings();
+    udp.sweep(now + Duration::from_secs(2));
+    // The reader lets go of the closed socket on its own thread.
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while table.active_count() != 0 {
+        assert!(Instant::now() < deadline);
+        thread::sleep(Duration::from_millis(1));
+    }
+
+    stopped.store(true, Ordering::Release);
+    udp.shutdown_readers();
+}
