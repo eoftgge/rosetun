@@ -273,34 +273,14 @@ fn a_slow_udp_association_does_not_hold_up_the_tcp_device_reader() {
         1500,
     )
     .unwrap();
-    let (tcp_spawner, _tcp_spawn_rx) = mpsc::sync_channel(MAX_TCP_HANDSHAKES);
-    let mut pump = Pump {
-        device: device.clone(),
+    let mut pump = packet_pump(
+        device.clone(),
         policy,
         table,
-        listeners: Vec::new(),
-        #[cfg(target_os = "linux")]
-        active_tcp: None,
-        local_ips: vec![client.ip()],
-        ipv4_broadcast: None,
-        tcp: Arc::new(Mutex::new(
-            MixedTcp::new([TcpRedirect {
-                listener: "192.0.2.1:45000".parse().unwrap(),
-                peer: "192.0.2.2".parse().unwrap(),
-            }])
-            .unwrap(),
-        )),
-        tcp_spawner,
-        udp: Arc::clone(&udp_queue),
-        udp_fast,
-        udp_frame: Vec::new(),
-        udp_pool,
-        dns: Arc::new(DnsQueue::new(DNS_QUEUE_CAPACITY)),
-        clients: Arc::new(Clients::default()),
-        stopped: Arc::clone(&stopped),
-        mtu: 1500,
-        counters: PumpCounters::default(),
-    };
+        client.ip(),
+        (Arc::clone(&udp_queue), udp_fast, udp_pool),
+        &stopped,
+    );
     let mut datagram = udp_reply(client, destination, b"first datagram", 1500).unwrap();
     for _ in 0..256 {
         pump.dispatch(&mut datagram, Instant::now());
@@ -1169,6 +1149,7 @@ struct GatedPump {
     policy: Arc<TunnelPolicy>,
     table: ConnectionTable,
     queue: Arc<PriorityQueue<Datagram>>,
+    fast: Arc<UdpFastPath>,
     entered: Receiver<()>,
     permit: SyncSender<()>,
     stopped: Arc<AtomicBool>,
@@ -1223,12 +1204,13 @@ impl GatedPump {
         );
         let table = ConnectionTable::new();
         let stopped = Arc::new(AtomicBool::new(false));
+        let fast = Arc::new(UdpFastPath::default());
         let mut udp = UdpPump::new(
             Arc::new(MockTun::default()),
             Arc::clone(&policy),
             table.clone(),
             UDP_MAPPINGS,
-            Arc::new(UdpFastPath::default()),
+            Arc::clone(&fast),
             Arc::new(BufferPool::default()),
             Arc::clone(&stopped),
             1500,
@@ -1240,6 +1222,7 @@ impl GatedPump {
             policy,
             table,
             queue,
+            fast,
             entered,
             permit,
             stopped,
@@ -1256,8 +1239,8 @@ impl GatedPump {
             payload: payload.to_vec(),
         };
         assert!(
-            self.queue
-                .try_push(rosetun_config::FlowPriority::Normal, datagram)
+            self.fast
+                .enqueue(&self.queue, rosetun_config::FlowPriority::Normal, datagram)
                 .is_ok()
         );
     }
@@ -1342,4 +1325,114 @@ fn a_udp_flow_opened_under_replaced_rules_is_decided_again() {
     let length = server.recv(&mut buffer).unwrap();
     assert_eq!(&buffer[..length], b"allowed");
     pump.finish();
+}
+
+fn packet_pump(
+    device: Arc<dyn PacketDevice>,
+    policy: Arc<TunnelPolicy>,
+    table: ConnectionTable,
+    local: IpAddr,
+    (udp, udp_fast, udp_pool): (
+        Arc<PriorityQueue<Datagram>>,
+        Arc<UdpFastPath>,
+        Arc<BufferPool>,
+    ),
+    stopped: &Arc<AtomicBool>,
+) -> Pump {
+    Pump {
+        device,
+        policy,
+        table,
+        listeners: Vec::new(),
+        #[cfg(target_os = "linux")]
+        active_tcp: None,
+        local_ips: vec![local],
+        ipv4_broadcast: None,
+        tcp: Arc::new(Mutex::new(
+            MixedTcp::new([TcpRedirect {
+                listener: "192.0.2.1:45000".parse().unwrap(),
+                peer: "192.0.2.2".parse().unwrap(),
+            }])
+            .unwrap(),
+        )),
+        tcp_spawner: mpsc::sync_channel(1).0,
+        udp,
+        udp_fast,
+        udp_frame: Vec::new(),
+        udp_pool,
+        dns: Arc::new(DnsQueue::new(DNS_QUEUE_CAPACITY)),
+        clients: Arc::new(Clients::default()),
+        stopped: Arc::clone(stopped),
+        mtu: 1500,
+        counters: PumpCounters::default(),
+    }
+}
+
+#[test]
+fn a_published_udp_flow_does_not_overtake_its_queued_datagrams() {
+    use super::udp::UDP_RECLASSIFY_PACKETS;
+    let server = udp_server();
+    let client: SocketAddr = "192.0.2.1:50030".parse().unwrap();
+    let destination = server.local_addr().unwrap();
+    let device: Arc<dyn PacketDevice> = Arc::new(MockTun::default());
+    let policy = policy(true);
+    let table = ConnectionTable::new();
+    let stopped = Arc::new(AtomicBool::new(false));
+    let queue = Arc::new(PriorityQueue::new_udp());
+    let fast = Arc::new(UdpFastPath::default());
+    let pool = Arc::new(BufferPool::default());
+    let mut udp = UdpPump::new(
+        Arc::clone(&device),
+        Arc::clone(&policy),
+        table.clone(),
+        UDP_MAPPINGS,
+        Arc::clone(&fast),
+        Arc::clone(&pool),
+        Arc::clone(&stopped),
+        1500,
+    )
+    .unwrap();
+    let mut pump = packet_pump(
+        device,
+        Arc::clone(&policy),
+        table,
+        client.ip(),
+        (Arc::clone(&queue), Arc::clone(&fast), pool),
+        &stopped,
+    );
+    let mut dispatch = |index: u8| {
+        let mut packet = udp_reply(client, destination, &[index], 1500).unwrap();
+        pump.dispatch(&mut packet, Instant::now());
+    };
+    // Does the work of the pump thread for one datagram.
+    let mut forward = || {
+        let datagram = queue.try_recv().unwrap();
+        udp.send_settled(&datagram, Instant::now());
+        fast.backlog.leave(&datagram.flow);
+    };
+
+    // Enough to publish the flow, and two that wait behind.
+    let publishing = UDP_RECLASSIFY_PACKETS + 1;
+    let queued = publishing + 2;
+    for index in 0..queued {
+        dispatch(index);
+    }
+    for _ in 0..publishing {
+        forward();
+    }
+    dispatch(queued);
+    for _ in publishing..=queued {
+        forward();
+    }
+    // The queue is empty again, so this one goes straight to the socket.
+    dispatch(queued + 1);
+    assert!(queue.try_recv().is_none());
+
+    let mut buffer = [0; 16];
+    for index in 0..=queued + 1 {
+        assert_eq!(server.recv(&mut buffer).unwrap(), 1);
+        assert_eq!(buffer[0], index);
+    }
+    stopped.store(true, Ordering::Release);
+    udp.shutdown_readers();
 }

@@ -1,5 +1,6 @@
 #[cfg(target_os = "linux")]
 mod active_tcp;
+mod backlog;
 mod dns_queue;
 mod policy;
 #[cfg(windows)]
@@ -730,7 +731,8 @@ impl Pump {
         // Opening a SOCKS association, looking up processes, and resolving
         // rule addresses can block. The device reader only queues a datagram.
         let buffered = self.udp_pool.take(payload);
-        let dropped = match self.udp.try_push(
+        let dropped = match self.udp_fast.enqueue(
+            &self.udp,
             priority,
             Datagram {
                 flow,

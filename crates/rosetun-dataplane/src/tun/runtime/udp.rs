@@ -14,13 +14,14 @@ use rosetun_config::{ConnectionNetwork, FlowPriority};
 use super::super::nat::MappingError;
 use super::super::packet::{UDP_HEADROOM, udp_reply_in_place};
 use super::super::{FullConeNat, MappingKey, PacketDevice, TcpFlow};
+use super::backlog::Backlog;
 use super::policy::{Selected, TunnelPolicy};
 use super::udp_open::{Answer, Opener, OpeningFlows, Request};
 use super::{PACKET_BUDGET, WORKER_STACK_BYTES, target};
 use crate::conntable::{ConnectionMeta, ConnectionTable, Registration};
 use crate::net::UdpPath;
 use crate::poller::PolledUdpPath;
-use crate::priority::{PriorityQueue, RecvError, is_high_active, record_high_activity};
+use crate::priority::{PriorityQueue, PushError, RecvError, is_high_active, record_high_activity};
 use crate::sniff::{Offer, QuicHolds, sniff_quic_datagram};
 
 const UDP_IDLE: Duration = Duration::from_secs(60);
@@ -230,7 +231,10 @@ pub(super) enum FastSend {
 /// UDP flows (games, QUIC, voice) send directly from `Pump` without copying
 /// into the `BufferPool`, queuing on `PriorityQueue`, or waking a second thread.
 #[derive(Default)]
-pub(super) struct UdpFastPath(RwLock<HashMap<TcpFlow, FastUdpEntry>>);
+pub(super) struct UdpFastPath {
+    flows: RwLock<HashMap<TcpFlow, FastUdpEntry>>,
+    pub(super) backlog: Backlog,
+}
 
 impl UdpFastPath {
     pub(super) fn try_send(
@@ -240,7 +244,11 @@ impl UdpFastPath {
         generation: u64,
         frame: &mut Vec<u8>,
     ) -> FastSend {
-        let Ok(guard) = self.0.try_read() else {
+        // Sending now would overtake the datagrams still in the queue.
+        if !self.backlog.is_empty(&flow) {
+            return FastSend::Enqueue(FlowPriority::Normal);
+        }
+        let Ok(guard) = self.flows.try_read() else {
             return FastSend::Enqueue(FlowPriority::Normal);
         };
         let Some(entry) = guard.get(&flow) else {
@@ -272,8 +280,25 @@ impl UdpFastPath {
         }
     }
 
+    /// Queues a datagram for the pump behind the earlier ones of its flow. The
+    /// pump calls [`Backlog::leave`] when it is done with it.
+    pub(super) fn enqueue(
+        &self,
+        queue: &PriorityQueue<Datagram>,
+        priority: FlowPriority,
+        datagram: Datagram,
+    ) -> Result<(), PushError<Datagram>> {
+        let flow = datagram.flow;
+        let class = self.backlog.enter(&flow, priority);
+        let queued = queue.try_push(class, datagram);
+        if queued.is_err() {
+            self.backlog.leave(&flow);
+        }
+        queued
+    }
+
     fn insert(&self, flow: TcpFlow, entry: FastUdpEntry) -> bool {
-        let mut guard = self.0.write().unwrap_or_else(PoisonError::into_inner);
+        let mut guard = self.flows.write().unwrap_or_else(PoisonError::into_inner);
         if guard.len() < UDP_FLOW_CACHE_LIMIT || guard.contains_key(&flow) {
             guard.insert(flow, entry);
             return true;
@@ -282,28 +307,39 @@ impl UdpFastPath {
     }
 
     fn remove(&self, flow: &TcpFlow) {
-        self.0
+        self.flows
             .write()
             .unwrap_or_else(PoisonError::into_inner)
             .remove(flow);
     }
 
     fn clear(&self) {
-        self.0
+        self.flows
             .write()
             .unwrap_or_else(PoisonError::into_inner)
             .clear();
     }
 
     fn retain_generation(&self, generation: u64) {
-        self.0
+        let live = |cached: &FastUdpEntry| {
+            cached.generation == generation
+                && !cached.closed.load(Ordering::Acquire)
+                && !cached.counters.is_closed()
+        };
+        // Usually nothing expired, and readers can share this scan.
+        if self
+            .flows
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .values()
+            .all(live)
+        {
+            return;
+        }
+        self.flows
             .write()
             .unwrap_or_else(PoisonError::into_inner)
-            .retain(|_, cached| {
-                cached.generation == generation
-                    && !cached.closed.load(Ordering::Acquire)
-                    && !cached.counters.is_closed()
-            });
+            .retain(|_, cached| live(cached));
     }
 }
 
@@ -422,11 +458,13 @@ impl UdpPump {
                     let now = Instant::now();
                     self.sweep(now);
                     self.send(&datagram, now);
+                    self.fast.backlog.leave(&datagram.flow);
                     self.pool.put(datagram.payload);
                     for _ in 1..PACKET_BUDGET {
                         match queue.try_recv() {
                             Some(datagram) if !self.stopped.load(Ordering::Acquire) => {
                                 self.send(&datagram, Instant::now());
+                                self.fast.backlog.leave(&datagram.flow);
                                 self.pool.put(datagram.payload);
                             }
                             Some(datagram) => {
@@ -904,9 +942,12 @@ impl UdpPump {
                 conn_id,
             },
         );
+        // One of these may publish the flow while the rest still wait.
+        self.fast.backlog.enter(&flow, priority);
         for payload in unsniffed {
             self.send_payload(flow, payload, now);
         }
+        self.fast.backlog.leave(&flow);
     }
 }
 
