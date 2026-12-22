@@ -4,7 +4,7 @@ use std::net::{IpAddr, Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream, U
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::sniff::testing::quic_v1_split_initial_datagrams;
 use crate::{DelayInbound, FlowRoute, PROXY_TAG, SUBSCRIPTION_PROXY_USER};
@@ -1017,4 +1017,22 @@ fn socks5_udp_direct_flow_keeps_its_port_after_the_server_was_unreachable() {
     assert_eq!(peer, mapped);
 
     proxy.shutdown();
+}
+
+#[test]
+fn shutdown_does_not_wait_for_a_socks5_udp_client_to_leave() {
+    let mut proxy = direct_udp_proxy();
+    let client = Socks5Dialer::new(proxy.local_addrs()[0], None)
+        .udp(Duration::from_secs(3))
+        .unwrap();
+    let server = bound_udp();
+    client
+        .send_to(b"ping", &Target::socket(server.local_addr().unwrap()))
+        .unwrap();
+    server.recv_from(&mut [0; 64]).unwrap();
+
+    let started = Instant::now();
+    proxy.shutdown();
+    assert!(started.elapsed() < Duration::from_secs(10));
+    drop(client);
 }

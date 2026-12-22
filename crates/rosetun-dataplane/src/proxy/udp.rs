@@ -85,7 +85,9 @@ pub(crate) fn associate(
     let local_addr = client_socket.local_addr()?;
     socks::write_reply(&mut control, 0x00, local_addr)?;
 
-    control.set_read_timeout(None).ok();
+    // The watcher must poll: on Windows a shutdown from this side does not
+    // wake a pending read.
+    control.set_read_timeout(Some(POLL_INTERVAL))?;
     control.set_write_timeout(None).ok();
     client_socket.set_read_timeout(Some(POLL_INTERVAL))?;
 
@@ -104,11 +106,17 @@ pub(crate) fn associate(
             .spawn_scoped(scope, move || {
                 let mut control = watcher_control;
                 let mut byte = [0u8; 16];
-                loop {
+                while !watcher_closed.load(Ordering::Acquire) && !shutdown.load(Ordering::Acquire) {
                     match control.read(&mut byte) {
                         Ok(0) => break,
                         Ok(_) => {}
-                        Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+                        Err(error)
+                            if matches!(
+                                error.kind(),
+                                io::ErrorKind::WouldBlock
+                                    | io::ErrorKind::TimedOut
+                                    | io::ErrorKind::Interrupted
+                            ) => {}
                         Err(_) => break,
                     }
                 }
