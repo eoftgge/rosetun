@@ -114,7 +114,13 @@ pub(super) fn fragment(ui: &mut egui::Ui, state: &mut State, actions: &mut Vec<A
             tr!("fragment-detail")
         };
         if card
-            .toggle(tr!("fragment-title"), None, detail, &mut on, editable)
+            .toggle(
+                tr!("fragment-title"),
+                Some(&tr!("xray-engine-direct")),
+                detail,
+                &mut on,
+                editable,
+            )
             .changed()
         {
             actions.push(Action::Settings(
