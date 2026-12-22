@@ -6,7 +6,7 @@ CI also runs `cargo deny --locked check --warn unmaintained` (advisories, licens
 
 From the repository root, run `./installer/windows/build.ps1` in PowerShell. The result is `target/installer/rosetun-<version>-setup.exe`; the build prints its path and SHA-256. The script checks the pinned sing-box version against the Rust engine and verifies the downloaded executable's SHA-256 before packaging it. A verified copy and its `LICENSE` are reused on subsequent builds. The version comes from `Cargo.toml`; a `-alpha.N` suffix appears only in textual version fields, not the numeric file version.
 
-The default install folder is `C:\Program Files\Rosetun`. On a first install, you may select another safe folder on a local drive; upgrades reuse the previous folder without showing the folder page. The SYSTEM service runs both its helper and `sing-box.exe` from this folder, so a standard user must not be able to modify it or its parents. The installer checks the folder before copying anything, assigns Administrators ownership, and applies a non-inheriting DACL: SYSTEM and Administrators have full access, while Users can read and run the installed files. Service data remains readable only by SYSTEM and Administrators. An unsafe existing installation cannot be upgraded: uninstall it and reinstall in a safe folder.
+The default install folder is `C:\Program Files\Rosetun`. On a first install, you may select another safe folder on a local drive; upgrades reuse the previous folder without showing the folder page. The SYSTEM service and Xray run from this folder, and the service copies `sing-box.exe` from it, so a standard user must not be able to modify it or its parents. The installer checks the folder before copying anything, assigns Administrators ownership, and applies a non-inheriting DACL: SYSTEM and Administrators have full access, while Users can read and run the installed files. Service data remains readable only by SYSTEM and Administrators. An unsafe existing installation cannot be upgraded: uninstall it and reinstall in a safe folder.
 
 The installer places these files in the chosen folder:
 
@@ -15,8 +15,9 @@ The installer places these files in the chosen folder:
 | `rosetun-gui.exe` | Desktop GUI and tray application |
 | `rosetun-helper.exe` | Windows service and manual service management |
 | `rosetun.exe` | Command-line client |
-| `sing-box.exe` | Tunnel engine |
-| `xray.exe` | Engine behind sing-box for the servers that go through Xray |
+| `sing-box.exe` | Outbound worker for the protocols Xray does not handle; the service runs its own copy, see below |
+| `xray.exe` | Outbound worker for the servers that go through Xray |
+| `wintun.dll` | Wintun driver library the service loads for the tunnel adapter |
 | `licenses/` | Rosetun, sing-box, Xray and prebuilt Wintun licenses, Wintun notices, sing-box source information, bundled font licenses, and Rust crate license notices |
 | `data/` | Service data, created by the service and accessible only to administrators; its log is `data/logs/helper.log` |
 | `data/engines/sing-box.exe` | Copy of `sing-box.exe` the service runs, refreshed at service start; only SYSTEM and Administrators can open it, so a standard account cannot start the engine with its WFP permit |
@@ -50,11 +51,18 @@ The installer is not signed yet, so SmartScreen may warn when it starts: choose 
 
 ## Bundled Wintun license and version updates
 
-The official sing-box 1.14.3 executable embeds the prebuilt Wintun 0.14.1 amd64 DLL. After verifying either the cached or downloaded sing-box executable, the build scans its bytes for `MZ` and hashes exactly 427552 bytes at each eligible offset. Packaging stops unless a candidate matches SHA-256 `E5DA8447DC2C320EDC0FC52FA01885C103DE8C118481F683643CACC3220DAFCE`. The executable remains unchanged; no DLL is extracted.
+The official sing-box 1.14.3 executable embeds the prebuilt Wintun 0.14.1 DLL for its architecture. After verifying either the cached or downloaded sing-box executable, the build scans its bytes for `MZ` and hashes the DLL's exact length at each eligible offset. Packaging stops unless a candidate matches the pin:
+
+| Architecture | Length | SHA-256 |
+| --- | --- | --- |
+| x64 | 427552 | `E5DA8447DC2C320EDC0FC52FA01885C103DE8C118481F683643CACC3220DAFCE` |
+| ARM64 | 222488 | `F7BA89005544BE9D85231A9E0D5F23B2D15B3311667E2DAD0DEBD344918A3F80` |
+
+The matching bytes are written to `wintun.dll`, which the installer places beside the service. The sing-box executable remains unchanged.
 
 The installer includes `licenses/wintun.txt` and the unchanged `licenses/wintun-prebuilt-binaries-license.txt`. The latter comes from [the upstream 0.14.1 tag](https://git.zx2c4.com/wintun/plain/prebuilt-binaries-license.txt?h=0.14.1), with SHA-256 `9aaf948856ce8845a762121306039ef09d0eeb4d9e4f4c355647d4081e818087`.
 
-When updating sing-box, also review its embedded Wintun version. Download the matching official `wintun-<version>.zip` from `https://www.wintun.net/builds/`, verify the byte length and SHA-256 of `bin/amd64/wintun.dll`, and compare the archive's license with the unchanged license from that upstream tag. Stop on any mismatch; do not bypass the guard. Update `$wintunVersion`, `$wintunDllLength` and `$wintunDllHash` beside the sing-box pin in `installer/windows/build.ps1`, the vendored license if it changed, and the version/hash documentation here. Review the public license notices and release-note template as well. Verify that the official sing-box executable passes the embedded-DLL guard before releasing.
+When updating sing-box, also review its embedded Wintun version. Download the matching official `wintun-<version>.zip` from `https://www.wintun.net/builds/`, verify the byte length and SHA-256 of `bin/amd64/wintun.dll` and `bin/arm64/wintun.dll`, and compare the archive's license with the unchanged license from that upstream tag. Stop on any mismatch; do not bypass the guard. Update `$wintunVersion`, `$wintunDllLength` and `$wintunDllHash` beside the sing-box pin in `installer/windows/build.ps1`, the vendored license if it changed, and the version/hash documentation here. Review the public license notices and release-note template as well. Verify that the official sing-box executable passes the embedded-DLL guard before releasing.
 
 ## Xray configuration checks
 

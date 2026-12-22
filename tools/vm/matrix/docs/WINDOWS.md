@@ -1,11 +1,11 @@
 # Windows Suites, Launch Profile, and Artifact Contracts
 
 This document covers the Windows QEMU launch profile, Windows infrastructure smokes (Stages 9b–9d),
-the eight autonomous Windows lab matrices (Stages 10a–10f), and the structured Hyper-V artifact
+the eight autonomous Windows lab matrices (Stages 10a–10f), and the structured artifact
 contracts for List and Proxy.
 
-For the suite catalog and CLI overview, see [../README.md](../README.md). For Hyper-V host runners,
-see [../../windows/README.md](../../windows/README.md). For building the base Windows image, see
+For the suite catalog and CLI overview, see [../README.md](../README.md). For the guest runners and
+check catalogs, see [../../windows/README.md](../../windows/README.md). For building the base Windows image, see
 [../../windows-image/README.md](../../windows-image/README.md).
 
 > **Diagnostic status:** Windows base images carry `qualified: false` and `activated: false`. Every
@@ -176,8 +176,8 @@ Both suites require lab image `lab-v5n` (`lan_fixtures = true` + `lab-action-req
 - **Windows (6):** `baseline`, `recovery`, plus 4 judged scenario windows: `lockdown` (`NONE`),
   `kill-switch` (`NONE`, verifies upgrade-hold provider `496d09fa-1d9a-451b-871f-35ba72197795`
   placed and removed on reconnect), `no-kill-switch` (`EXPECTED`: 1 direct HTTPS flow), and `broken`
-  (`NONE` after interrupted setup until recovery `reset-firewall`). Interactive GUI checks stay on
-  Hyper-V/manual testing.
+  (`NONE` after interrupted setup until recovery `reset-firewall`). Interactive GUI checks stay
+  manual.
 
 ### Stage 10f: Windows Protocols (`windows-protocols`) and Two-Hop (`windows-twohop`)
 

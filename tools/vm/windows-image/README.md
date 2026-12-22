@@ -164,7 +164,7 @@ The screenshot watch was tried on a real QEMU with shortened times (every 4 seco
   one program, one file) and the Secure Boot and TPM questions.
 - `build_image.py`: the command: `plan`, `build`, `measure`.
 
-The tests are `../matrix/tests/test_windows_image.py`.
+The tests are `../matrix/src/tests/test_windows_image.py`.
 
 ## Steps
 

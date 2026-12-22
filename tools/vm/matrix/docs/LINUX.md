@@ -2,7 +2,7 @@
 
 This document covers the QEMU/QGA execution path for Linux suites (`linux-l2`, `linux-l3`,
 `linux-proxy`, `linux-l5`, `linux-l4`, and `linux-reboot-smoke`), read-only media delivery, and
-Linux lab wire windows. Existing Hyper-V/SSH workflows remain in
+Linux lab wire windows. The guest runners, scenario catalogs and artifact builders are described in
 [../../linux/README.md](../../linux/README.md).
 
 For the suite catalog and CLI overview, see [../README.md](../README.md). For controller leases
