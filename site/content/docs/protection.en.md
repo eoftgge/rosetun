@@ -7,7 +7,7 @@ group = "Getting started"
 overview = "Connection and protection"
 +++
 
-In Settings → Connection, Lockdown is nested under Kill switch. While Lockdown is on, the parent stays on and cannot be turned off: **On together with Lockdown**. The **Settings** link in the Protection card opens this section.
+In Settings → Connection, Lockdown is nested under Kill switch. While Lockdown is on, the parent stays on and cannot be turned off: **On together with Lockdown**.
 
 - A **Kill switch** blocks traffic when the tunnel drops. A **DNS lock** keeps system DNS from leaving outside the tunnel when the kill switch is off. It depends on the firewall: if it cannot be set, Rosetun still connects and says so. Rosetun uses WFP on Windows, `nftables` on Linux, and a dedicated `pf` anchor (`io.github.eoftgge.rosetun`) on macOS. [macOS support](../macos/)
 - **Lockdown** (Settings → Connection) closes the internet to everything outside the tunnel, also while disconnected, after a restart (from boot, before you sign in) and if the service stops or crashes. While it is on, the kill switch is always on. Incoming connections are blocked by default. Exceptions include **Local network** and, on Windows, [temporary TCP ports](../protection/#server-ports). Turning it on and off asks for confirmation and an administrator's rights: UAC on Windows, polkit on Linux, or the system administrator prompt on macOS. `rosetun lockdown` needs a terminal opened as administrator, or `sudo`. The way out is under [Troubleshooting](../troubleshooting/).
