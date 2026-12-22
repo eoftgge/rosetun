@@ -4,15 +4,14 @@ use std::path::Path;
 #[path = "../windows_resources.rs"]
 mod windows_resources;
 
-const BUNDLED_FONTS: &[&str] = &[
+const COMPRESSED_FONTS: &[&str] = &[
     "Manrope-Regular.ttf",
     "Manrope-SemiBold.ttf",
-    "Noto-COLRv1.ttf",
     "CormorantGaramond-SemiBold.ttf",
 ];
 
 fn compress_fonts(manifest_dir: &Path, out_dir: &Path) {
-    for name in BUNDLED_FONTS {
+    for name in COMPRESSED_FONTS {
         let rel = format!("assets/fonts/{name}");
         println!("cargo:rerun-if-changed={rel}");
         let source = manifest_dir.join(&rel);

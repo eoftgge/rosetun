@@ -49,7 +49,11 @@ fn fonts() -> egui::FontDefinitions {
     fonts.font_data.insert(
         EMOJI_FONT.to_owned(),
         // The pinned OFL font keeps emoji independent of the installed system fonts.
-        bundled_font!("Noto-COLRv1.ttf"),
+        // Stored uncompressed: the system loads only the pages of the glyphs in use, while
+        // an inflated copy would keep all 5 MB in private memory.
+        std::sync::Arc::new(egui::FontData::from_static(include_bytes!(
+            "../assets/fonts/Noto-COLRv1.ttf"
+        ))),
     );
     let proportional = fonts
         .families
@@ -717,11 +721,11 @@ mod tests {
     fn bundled_fonts_are_released_with_the_window() {
         let ctx = egui::Context::default();
         let definitions = fonts();
-        let emoji = std::sync::Arc::downgrade(&definitions.font_data[EMOJI_FONT]);
+        let inflated = std::sync::Arc::downgrade(&definitions.font_data["manrope-regular"]);
         ctx.set_fonts(definitions);
-        assert!(emoji.upgrade().is_some());
+        assert!(inflated.upgrade().is_some());
         drop(ctx);
-        assert!(emoji.upgrade().is_none());
+        assert!(inflated.upgrade().is_none());
     }
 
     #[test]
