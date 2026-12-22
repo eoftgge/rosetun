@@ -273,7 +273,7 @@ fn a_slow_udp_association_does_not_hold_up_the_tcp_device_reader() {
         1500,
     )
     .unwrap();
-    let (tcp_spawner, _tcp_spawn_rx) = mpsc::sync_channel(MAX_CLIENTS);
+    let (tcp_spawner, _tcp_spawn_rx) = mpsc::sync_channel(MAX_TCP_HANDSHAKES);
     let mut pump = Pump {
         device: device.clone(),
         policy,
@@ -734,7 +734,7 @@ fn multi_queue_runtime_spawns_and_interrupts_every_queue_on_shutdown() {
         .unwrap(),
     ));
     let udp_queue = Arc::new(PriorityQueue::new_udp());
-    let (tcp_spawner, _tcp_spawn_rx) = mpsc::sync_channel(MAX_CLIENTS);
+    let (tcp_spawner, _tcp_spawn_rx) = mpsc::sync_channel(MAX_TCP_HANDSHAKES);
     let udp_fast = Arc::new(UdpFastPath::default());
     let udp_pool = Arc::new(BufferPool::default());
     let dns = Arc::new(DnsQueue::new(DNS_QUEUE_CAPACITY));
@@ -820,4 +820,27 @@ fn non_routable_udp_destinations_are_dropped() {
         "2001:db8::1".parse().unwrap(),
         tun_broadcast
     ));
+}
+
+#[test]
+fn a_handshake_slot_returns_when_it_drops_and_stopping_ends_the_wait() {
+    let slots = HandshakeSlots::new(1);
+    let stopped = Arc::new(AtomicBool::new(false));
+    let first = slots.acquire(&stopped).unwrap();
+    let waiter = {
+        let slots = Arc::clone(&slots);
+        let stopped = Arc::clone(&stopped);
+        thread::spawn(move || slots.acquire(&stopped).is_some())
+    };
+    drop(first);
+    assert!(waiter.join().unwrap());
+
+    let _held = slots.acquire(&stopped).unwrap();
+    let waiter = {
+        let slots = Arc::clone(&slots);
+        let stopped = Arc::clone(&stopped);
+        thread::spawn(move || slots.acquire(&stopped).is_some())
+    };
+    stopped.store(true, Ordering::Release);
+    assert!(!waiter.join().unwrap());
 }

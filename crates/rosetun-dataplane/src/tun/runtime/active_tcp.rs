@@ -8,11 +8,11 @@ use std::time::{Duration, Instant};
 use polling::{Events, Poller};
 use socket2::{Domain, Protocol, SockAddr, Socket, Type};
 
-use super::{MAX_CLIENTS, PACKET_BUDGET};
+use super::{MAX_TCP_HANDSHAKES, PACKET_BUDGET};
 use crate::poller::PolledStream;
 
 const ACTIVE_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
-const MAX_PENDING_ACTIVE_TCP: usize = MAX_CLIENTS * 2;
+const MAX_PENDING_ACTIVE_TCP: usize = MAX_TCP_HANDSHAKES * 2;
 
 struct PendingActiveTcp {
     polled: PolledStream,

@@ -13,7 +13,7 @@ use std::io::{self, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, SyncSender};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -32,7 +32,7 @@ use super::{
     DeviceSettings, MixedTcp, Packet, PacketDevice, PacketError, TcpFlow, TcpRedirect, TcpStack,
     Transport,
 };
-use crate::conntable::ConnectionTable;
+use crate::conntable::{ConnectionTable, MAX_ACTIVE_CONNECTIONS};
 use crate::dns::DnsService;
 use crate::net::{Host, Target};
 use crate::priority::{PriorityQueue, PushError};
@@ -47,7 +47,11 @@ use crate::sniff::sniff_stream_ready as native_sniff;
 const PUMP_INTERVAL: Duration = Duration::from_millis(5);
 const FLOW_TIMEOUT: Duration = Duration::from_secs(5);
 const WORKER_STACK_BYTES: usize = 256 * 1024;
-const MAX_CLIENTS: usize = 512;
+const MAX_TCP_CONNECTIONS: usize = MAX_ACTIVE_CONNECTIONS;
+/// Each handshake (sniffing and dialing) holds a thread of its own, unlike an
+/// established connection, so it is bounded separately and much lower.
+const MAX_TCP_HANDSHAKES: usize = 512;
+const HANDSHAKE_SLOT_POLL: Duration = Duration::from_millis(100);
 const DNS_WORKERS: usize = 4;
 const DNS_QUEUE_CAPACITY: usize = 128;
 const PACKET_BUDGET: usize = 64;
@@ -86,6 +90,50 @@ struct PendingTcpWorker {
     tcp: Arc<Mutex<MixedTcp>>,
 }
 
+struct HandshakeSlots {
+    used: Mutex<usize>,
+    released: Condvar,
+    limit: usize,
+}
+
+impl HandshakeSlots {
+    fn new(limit: usize) -> Arc<Self> {
+        Arc::new(Self {
+            used: Mutex::new(0),
+            released: Condvar::new(),
+            limit,
+        })
+    }
+
+    /// Waits for a free slot; `None` once the runtime is stopping.
+    fn acquire(self: &Arc<Self>, stopped: &AtomicBool) -> Option<HandshakeSlot> {
+        let mut used = self.used.lock().unwrap_or_else(PoisonError::into_inner);
+        loop {
+            if stopped.load(Ordering::Acquire) {
+                return None;
+            }
+            if *used < self.limit {
+                *used += 1;
+                return Some(HandshakeSlot(Arc::clone(self)));
+            }
+            used = self
+                .released
+                .wait_timeout(used, HANDSHAKE_SLOT_POLL)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
+    }
+}
+
+struct HandshakeSlot(Arc<HandshakeSlots>);
+
+impl Drop for HandshakeSlot {
+    fn drop(&mut self) {
+        *self.0.used.lock().unwrap_or_else(PoisonError::into_inner) -= 1;
+        self.0.released.notify_one();
+    }
+}
+
 struct Pump {
     device: Arc<dyn PacketDevice>,
     policy: Arc<TunnelPolicy>,
@@ -116,6 +164,7 @@ struct PumpCounters {
     written: u64,
     write_errors: u64,
     accepted: u64,
+    tcp_refused: u64,
     foreign_tcp_dropped: u64,
     foreign_udp_dropped: u64,
     udp_queue_full: u64,
@@ -133,6 +182,7 @@ impl Drop for Pump {
             written = self.counters.written,
             write_errors = self.counters.write_errors,
             accepted = self.counters.accepted,
+            tcp_refused = self.counters.tcp_refused,
             foreign_tcp_dropped = self.counters.foreign_tcp_dropped,
             foreign_udp_dropped = self.counters.foreign_udp_dropped,
             udp_queue_full = self.counters.udp_queue_full,
@@ -233,7 +283,7 @@ impl TunnelRuntime {
             Arc::clone(&udp_pool),
             mtu,
         )?;
-        let (tcp_spawn_tx, tcp_spawn_rx) = mpsc::sync_channel(MAX_CLIENTS);
+        let (tcp_spawn_tx, tcp_spawn_rx) = mpsc::sync_channel(MAX_TCP_HANDSHAKES);
         let spawn_policy = Arc::clone(&policy);
         let spawn_table = runtime.table.clone();
         let spawn_stopped = Arc::clone(&runtime.stopped);
@@ -510,11 +560,8 @@ impl Pump {
             return;
         };
         self.counters.accepted += 1;
-        let Some(client) = self.clients.track(&stream, MAX_CLIENTS) else {
-            self.tcp
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .close(peer, now);
+        let Some(client) = self.clients.track(&stream, MAX_TCP_CONNECTIONS) else {
+            self.refuse_tcp(peer, now, "connection limit or no free socket");
             return;
         };
         if self
@@ -528,10 +575,19 @@ impl Pump {
             })
             .is_err()
         {
-            self.tcp
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .close(peer, now);
+            self.refuse_tcp(peer, now, "too many pending handshakes");
+        }
+    }
+
+    fn refuse_tcp(&mut self, peer: SocketAddr, now: Instant, reason: &'static str) {
+        self.tcp
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .close(peer, now);
+        self.counters.tcp_refused += 1;
+        let count = self.counters.tcp_refused;
+        if count.is_power_of_two() {
+            tracing::warn!(reason, count, "refused a tunnel TCP connection");
         }
     }
 
@@ -720,14 +776,15 @@ fn run_tcp_spawner(
     table: ConnectionTable,
     stopped: Arc<AtomicBool>,
 ) {
+    let slots = HandshakeSlots::new(MAX_TCP_HANDSHAKES);
     while let Ok(job) = receiver.recv() {
-        if stopped.load(Ordering::Acquire) {
+        let Some(slot) = slots.acquire(&stopped) else {
             job.tcp
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .close(job.peer, Instant::now());
             continue;
-        }
+        };
         let policy = Arc::clone(&policy);
         let table = table.clone();
         let stopped = Arc::clone(&stopped);
@@ -755,6 +812,9 @@ fn run_tcp_spawner(
                     tcp: job.tcp,
                     peer,
                 };
+                // Freed when this thread ends, which is when the relay pool
+                // takes the connection over.
+                let _slot = slot;
                 if let Err(error) =
                     tunnel_tcp(job.stream, job.flow, &policy, &table, &stopped, guard)
                 {
@@ -801,6 +861,7 @@ fn tunnel_tcp(
     let route = selected.meta.route.clone();
     let dial_target = outbound_target(flow.destination, &selected);
     let Ok(registration) = table.register(selected.meta) else {
+        tracing::debug!(stage = "register", "connection table is full");
         return Ok(());
     };
     registration.attach(&stream);

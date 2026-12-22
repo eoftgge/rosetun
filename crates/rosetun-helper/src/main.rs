@@ -351,7 +351,7 @@ fn run_macos(signals: signals::Blocked, service: bool) -> std::process::ExitCode
     } else {
         init_console_log(&gate);
     }
-    if service && let Err(error) = raise_macos_file_limit() {
+    if service && let Err(error) = raise_file_limit() {
         tracing::warn!(%error, "could not raise the helper's open file limit");
     }
 
@@ -383,9 +383,9 @@ fn run_macos(signals: signals::Blocked, service: bool) -> std::process::ExitCode
     std::process::ExitCode::SUCCESS
 }
 
-#[cfg(target_os = "macos")]
-fn raise_macos_file_limit() -> std::io::Result<()> {
-    // The launchd soft limit can be smaller than the number of sockets the
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn raise_file_limit() -> std::io::Result<()> {
+    // The service manager's soft limit can be smaller than the number of sockets the
     // data plane holds. Raise this process's limit before opening any sockets.
     let mut limit = libc::rlimit {
         rlim_cur: 0,
@@ -396,6 +396,29 @@ fn raise_macos_file_limit() -> std::io::Result<()> {
         return Err(std::io::Error::last_os_error());
     }
 
+    #[cfg(target_os = "macos")]
+    let ceiling = limit.rlim_max.min(macos_files_per_process()?);
+    #[cfg(target_os = "linux")]
+    let ceiling = limit.rlim_max;
+
+    let previous = limit.rlim_cur;
+    if ceiling > previous {
+        limit.rlim_cur = ceiling;
+        // SAFETY: setrlimit reads an initialized rlimit for this process.
+        if unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &limit) } != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        tracing::info!(
+            previous,
+            limit = ceiling,
+            "raised the helper's open file limit"
+        );
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn macos_files_per_process() -> std::io::Result<libc::rlim_t> {
     let mut kernel_limit: libc::c_int = 0;
     let mut size = size_of_val(&kernel_limit);
     // SAFETY: the name is NUL-terminated, the output buffer is writable for
@@ -418,22 +441,7 @@ fn raise_macos_file_limit() -> std::io::Result<()> {
             "invalid kernel open file limit",
         ));
     }
-
-    let previous = limit.rlim_cur;
-    let next = limit.rlim_max.min(kernel_limit as libc::rlim_t);
-    if next > previous {
-        limit.rlim_cur = next;
-        // SAFETY: setrlimit reads an initialized rlimit for this process.
-        if unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &limit) } != 0 {
-            return Err(std::io::Error::last_os_error());
-        }
-        tracing::info!(
-            previous,
-            limit = next,
-            "raised the helper's open file limit"
-        );
-    }
-    Ok(())
+    Ok(kernel_limit as libc::rlim_t)
 }
 
 /// The console helper and the systemd service on Linux. Both stop on
@@ -455,6 +463,9 @@ fn run_linux(signals: signals::Blocked, service: bool) -> std::process::ExitCode
             .init();
     } else {
         init_console_log(&gate);
+    }
+    if service && let Err(error) = raise_file_limit() {
+        tracing::warn!(%error, "could not raise the helper's open file limit");
     }
 
     let notifier = if service {

@@ -10,6 +10,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::Duration;
 
+use socket2::{SockRef, TcpKeepalive};
+
 const SOCKS_VERSION: u8 = 5;
 const METHOD_NONE: u8 = 0x00;
 const METHOD_PASSWORD: u8 = 0x02;
@@ -19,6 +21,10 @@ const COMMAND_UDP_ASSOCIATE: u8 = 0x03;
 const ADDRESS_V4: u8 = 0x01;
 const ADDRESS_DOMAIN: u8 = 0x03;
 const ADDRESS_V6: u8 = 0x04;
+/// A direct connection whose peer vanished without a FIN or RST would
+/// otherwise stay open, and in the connection table, forever.
+const KEEPALIVE_IDLE: Duration = Duration::from_secs(120);
+const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(15);
 
 /// Where a flow goes: a name the peer asked for, or an address.
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -429,6 +435,7 @@ impl Dialer for DirectDialer {
             match self.tcp(SocketAddr::new(ip, target.port), timeout) {
                 Ok(stream) => {
                     stream.set_nodelay(true).ok();
+                    keep_alive(&stream);
                     return Ok(stream);
                 }
                 Err(error) => last = error,
@@ -487,6 +494,15 @@ impl Dialer for DirectDialer {
             resolver: Some(Arc::clone(&self.resolver)),
             _association: None,
         })
+    }
+}
+
+fn keep_alive(stream: &TcpStream) {
+    let keepalive = TcpKeepalive::new()
+        .with_time(KEEPALIVE_IDLE)
+        .with_interval(KEEPALIVE_INTERVAL);
+    if let Err(error) = SockRef::from(stream).set_tcp_keepalive(&keepalive) {
+        tracing::debug!(kind = ?error.kind(), "could not enable TCP keepalive");
     }
 }
 
