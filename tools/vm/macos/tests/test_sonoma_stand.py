@@ -2,9 +2,14 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
+import shutil
+import socket
+import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch
 
@@ -193,6 +198,95 @@ class SonomaStandTests(unittest.TestCase):
                 phases.clear()
                 self.assertEqual(0, sonoma_stand.run_pf_checks(cfg, None, reboot_check=False, install_pkg=False))
                 self.assertEqual(['all'], phases)
+
+    @unittest.skipUnless(sys.platform == 'linux', 'needs /proc and Unix sockets')
+    def test_failure_diagnostics_record_the_machine_and_a_silent_monitor(self) -> None:
+        def serve(listener: socket.socket, silent_from: str | None) -> None:
+            connection, _ = listener.accept()
+            with connection:
+                connection.sendall(b"QEMU 10.0 monitor - type 'help' for more information\r\n(qemu) ")
+                for raw in connection.makefile('rb'):
+                    command = raw.decode().strip()
+                    if silent_from is not None and command.startswith(silent_from):
+                        return
+                    # Like the real monitor: the command is echoed with cursor codes, piece by piece.
+                    connection.sendall(b'i\x1b[K\x1b[Di' + command[1:].encode() + b'\x1b[K\r\n')
+                    connection.sendall(b'answer (qemu) to ' + command.encode() + b'\r\n(qemu) ')
+
+        for silent_from in (None, 'info block'):
+            with self.subTest(silent_from=silent_from), tempfile.TemporaryDirectory() as tmp:
+                work = Path(tmp) / 'work'
+                work.mkdir()
+                (work / 'qemu.log').write_text('qemu said this\n', encoding='utf-8')
+                stand = self._make_stand(Path(tmp))
+                stand['macos']['known_hosts'] = str(Path(tmp) / 'known_hosts')
+                cfg = sonoma_stand.load_macos_config(stand)
+                proc = subprocess.Popen(['sleep', '60'])
+                try:
+                    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
+                        listener.bind(str(work / 'monitor.sock'))
+                        listener.listen(1)
+                        thread = threading.Thread(target=serve, args=(listener, silent_from), daemon=True)
+                        thread.start()
+                        with patch.object(sonoma_stand.subprocess, 'run', side_effect=subprocess.TimeoutExpired('ssh', 20)):
+                            saved = sonoma_stand.save_failure_diagnostics(
+                                cfg, proc, work, work / 'monitor.sock', RuntimeError('build failed'))
+                        thread.join(5)
+                finally:
+                    proc.kill()
+                    proc.wait()
+                self.addCleanup(shutil.rmtree, saved)
+                report = (saved / 'report.txt').read_text(encoding='utf-8')
+                self.assertIn('RuntimeError: build failed', report)
+                self.assertIn(f'{proc.pid} sleep', report)
+                self.assertIn('== monitor: info status\nanswer (qemu) to info status\n', report)
+                self.assertIn('not available: TimeoutExpired', report)
+                self.assertIn('qemu said this', report)
+                self.assertEqual(silent_from is None, 'filter-dump' in report)
+                self.assertEqual(silent_from is not None, 'monitor stopped answering' in report)
+
+    @unittest.skipUnless(os.name == 'posix', 'the stand runs on Linux')
+    def test_a_failed_build_saves_diagnostics_and_keeps_its_error(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            stand = self._make_stand(Path(tmp))
+            known = Path(tmp) / 'known_hosts'
+            known.write_text('', encoding='utf-8')
+            # Only validated here; nothing connects. The stand wants a public address.
+            stand['macos'].update(known_hosts=str(known), control_ip='1.1.1.1', qemu_executable='/bin/sleep')
+            cfg = sonoma_stand.load_macos_config(stand)
+            with (patch.object(sonoma_stand, 'validate_paths'),
+                  patch.object(sonoma_stand, 'build_overlay_command', return_value=['true']),
+                  patch.object(sonoma_stand, 'build_qemu_command', return_value=['sleep', '60']),
+                  patch.object(sonoma_stand, 'wait_for_ssh'),
+                  patch.object(sonoma_stand, 'sync_and_build_in_guest', side_effect=RuntimeError('build failed')),
+                  patch.object(sonoma_stand, 'save_failure_diagnostics', side_effect=OSError('no space')) as save):
+                with self.assertRaisesRegex(RuntimeError, 'build failed'):
+                    sonoma_stand.run_suite(cfg, suite='pf', build=True)
+            save.assert_called_once()
+
+    def test_retiring_the_installed_rosetun_survives_a_cut_session(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            stand = self._make_stand(Path(tmp))
+            stand['macos']['known_hosts'] = str(Path(tmp) / 'known_hosts')
+            cfg = sonoma_stand.load_macos_config(stand)
+
+        def answer(code: int, stderr: str = '') -> subprocess.CompletedProcess:
+            return subprocess.CompletedProcess('ssh', code, '', stderr)
+
+        for answers, calls, error in (
+            ([answer(0)], 1, None),
+            ([answer(255, 'Timeout, server not responding.'), subprocess.TimeoutExpired('ssh', 150), answer(0)], 3, None),
+            ([answer(1, 'the installed helper service does not stop')], 1, 'helper service does not stop'),
+            ([answer(255, 'refused')] * 3, 3, 'refused'),
+        ):
+            with (self.subTest(calls=calls, error=error),
+                  patch.object(sonoma_stand.subprocess, 'run', side_effect=answers) as run):
+                if error is None:
+                    sonoma_stand.retire_installed_rosetun(cfg)
+                else:
+                    with self.assertRaisesRegex(RuntimeError, error):
+                        sonoma_stand.retire_installed_rosetun(cfg)
+                self.assertEqual(calls, run.call_count)
 
     def test_physical_mac_config_does_not_require_osx_kvm_dir(self) -> None:
         cfg = sonoma_stand.load_macos_config({

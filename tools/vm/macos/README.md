@@ -50,6 +50,11 @@ what is missing. Settings of `[macos]`:
 5. On a physical Mac turn FileVault off, or be there to unlock it: SSH does not
    answer after the reboot of `macos-pf` until the disk is unlocked.
 
+`--build` first stops a Rosetun that is already installed and turns its Lockdown
+off, on a physical Mac too: otherwise its `pf` rules cut the build's SSH session
+and block the crate download. The target needs internet access when its cargo
+cache lacks a crate of `Cargo.lock`.
+
 ## Running & Stage 12 qualification
 
 ```sh
@@ -72,3 +77,7 @@ The runner stages scripts and optional packages in a private root-owned
 directory under `/private/var/tmp` that survives the PF reboot. If SSH is lost
 during cleanup on a persistent machine, inspect and remove the remaining
 `/private/var/tmp/rosetun.*` directory before reuse.
+
+When the QEMU runner fails before a suite ends, it saves the state of the machine
+in `/tmp/rosetun-sonoma-diagnostics-*` (start with `report.txt`) and prints the
+path. The files hold addresses and service logs of the guest: do not publish them.

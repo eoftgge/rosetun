@@ -25,7 +25,7 @@ import sys
 import tempfile
 import time
 import tomllib
-from typing import Any
+from typing import Any, Callable
 import uuid
 
 DEFAULT_CPU = (
@@ -209,6 +209,111 @@ def send_monitor_keys(monitor_socket: Path, keys: tuple[str, ...]) -> None:
         for key in keys:
             sock.sendall(f'sendkey {key}\n'.encode('ascii'))
             time.sleep(0.5)
+
+
+def monitor_command(sock: socket.socket, command: str | None) -> str:
+    """Send one QEMU monitor command (None: only wait for the greeting) and return its answer."""
+    if command is not None:
+        sock.sendall(f'{command}\n'.encode('utf-8'))
+    answer = b''
+    # The monitor repaints its prompt while it echoes the command, so only a prompt that ends a line of its own counts.
+    while not re.search(rb'(?:^|\n)\(qemu\) $', answer):
+        chunk = sock.recv(65536)
+        if not chunk:
+            raise ConnectionError('the QEMU monitor closed the connection')
+        answer += chunk
+    lines = re.sub(rb'\x1b\[[0-9;]*[A-Za-z]', b'', answer).decode('utf-8', 'replace').splitlines()
+    return '\n'.join(lines[1:-1]).strip()
+
+
+def _thread_states(pid: int) -> str:
+    rows = []
+    for task in sorted(Path(f'/proc/{pid}/task').iterdir()):
+        fields = []
+        for name in ('comm', 'wchan', 'stat'):
+            try:
+                text = (task / name).read_text(encoding='utf-8', errors='replace').strip()
+            except OSError as error:
+                text = str(error)
+            fields.append(text.rpartition(')')[2].split()[0] if name == 'stat' and ')' in text else text)
+        rows.append(f'{task.name} {" ".join(fields)}')
+    return '\n'.join(rows)
+
+
+# Read-only. pf comes first: turning it on cuts older SSH sessions, while a new one still gets in.
+GUEST_STATE = r'''
+show() { echo "-- $*"; "$@" 2>&1 | tail -n 60; }
+show date
+show sysctl -n kern.boottime vm.loadavg vm.swapusage
+show sudo -n /sbin/pfctl -s info
+show sudo -n /sbin/pfctl -s rules
+show sudo -n /sbin/pfctl -a io.github.eoftgge.rosetun -s rules
+for label in lockdown helper; do
+  show sudo -n /bin/launchctl print system/io.github.eoftgge.rosetun.$label
+  show sudo -n tail -n 40 /private/var/log/rosetun-$label.log
+done
+show ls -lT /usr/local/libexec/rosetun /usr/local/bin/rosetun
+show /usr/local/bin/rosetun --version
+show /usr/local/bin/rosetun status
+show ps -Aro pid,etime,pcpu,rss,state,comm
+show ls "$HOME/.cargo/registry/cache"
+echo "-- power log"; pmset -g log 2>&1 | grep -E "Sleep|Wake|DarkWake" | tail -n 15
+'''
+
+
+def save_failure_diagnostics(cfg: SonomaConfig, proc: subprocess.Popen[bytes], work_dir: Path,
+                             monitor_socket: Path, error: Exception) -> Path:
+    """Record what the machine was doing when the stand failed; every part is optional."""
+    directory = Path(tempfile.mkdtemp(prefix='rosetun-sonoma-diagnostics-'))
+    report = directory / 'report.txt'
+
+    def note(title: str, collect: Callable[[], str]) -> None:
+        try:
+            text = collect()
+        except Exception as failure:  # noqa: BLE001 - the original error matters more
+            text = f'not available: {type(failure).__name__}: {failure}'
+        with report.open('a', encoding='utf-8') as stream:
+            stream.write(f'== {title}\n{text}\n\n')
+
+    def ssh_probe(command: str = 'uptime', timeout: int = 20) -> str:
+        result = subprocess.run(['ssh', *ssh_base_args(cfg), _ssh_target(cfg), command],
+                                capture_output=True, text=True, errors='replace', timeout=timeout, check=False)
+        return f'exit {result.returncode}\n{result.stdout}{result.stderr}'
+
+    def disk() -> str:
+        usage = shutil.disk_usage(work_dir)
+        sizes = [f'{path.name} {path.stat().st_blocks * 512 >> 20} MiB'
+                 for path in sorted(work_dir.iterdir()) if path.is_file()]
+        return '\n'.join([f'{work_dir}: {usage.free >> 20} MiB free of {usage.total >> 20}', *sizes])
+
+    note('error', lambda: f'{datetime.now(timezone.utc).isoformat()} {type(error).__name__}: {error}')
+    note('qemu exit code', lambda: str(proc.poll()))
+    note('disk', disk)
+    if proc.poll() is None:
+        note('qemu threads', lambda: _thread_states(proc.pid))
+        try:
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+                sock.settimeout(10.0)
+                sock.connect(str(monitor_socket))
+                monitor_command(sock, None)
+                for command in (
+                    'info status', 'info block', 'info blockstats', 'info network', 'info usernet',
+                    f'screendump {directory / "screen.png"} -f png',
+                    # Twice: a machine that runs does not stay at the same instruction on every CPU.
+                    'info registers -a', 'info registers -a',
+                    # Headers only: shows whether the guest answers the probe below.
+                    f'object_add filter-dump,id=diagnostics,netdev=net0,maxlen=96,file={directory / "probe.pcap"}',
+                ):
+                    answer = monitor_command(sock, command)
+                    note(f'monitor: {command}', lambda text=answer: text)
+        except Exception as failure:  # noqa: BLE001 - a monitor that does not answer is a finding
+            text = f'{type(failure).__name__}: {failure}'
+            note('monitor stopped answering', lambda: text)
+        note('new ssh connection', ssh_probe)
+        note('guest state', lambda: ssh_probe(GUEST_STATE, 90))
+        note('qemu threads after the probe', lambda: _thread_states(proc.pid))
+    note('qemu output', lambda: (work_dir / 'qemu.log').read_text(encoding='utf-8', errors='replace')[-20000:])
+    return directory
 
 
 def ssh_base_args(cfg: SonomaConfig) -> list[str]:
@@ -415,6 +520,46 @@ def wait_for_ssh_down(cfg: SonomaConfig, proc: subprocess.Popen[bytes] | None, t
         time.sleep(2)
 
 
+# The image may hold an installed Rosetun with Lockdown on. Its services load pf a minute or two after boot,
+# which cuts the SSH session of the build and keeps cargo off the internet.
+RETIRE_INSTALLED = r'''
+set -u
+anchor=io.github.eoftgge.rosetun
+for label in lockdown helper; do
+  sudo -n /bin/launchctl bootout system/$anchor.$label >/dev/null 2>&1
+done
+for label in lockdown helper; do
+  for _ in $(seq 1 250); do
+    sudo -n /bin/launchctl print system/$anchor.$label >/dev/null 2>&1 || continue 2
+    /bin/sleep 0.2
+  done
+  echo "the installed $label service does not stop" >&2; exit 1
+done
+sudo -n /bin/rm -f "/Library/Application Support/Rosetun/lockdown" || exit 1
+sudo -n /sbin/pfctl -a $anchor -F rules >/dev/null 2>&1
+rules=$(sudo -n /sbin/pfctl -a $anchor -s rules 2>/dev/null)
+[ -z "$rules" ] || { echo "the installed Lockdown rules are still loaded" >&2; exit 1; }
+'''
+
+
+def retire_installed_rosetun(cfg: SonomaConfig, *, attempts: int = 3) -> None:
+    """Stop the image's own Rosetun. A session that pf cuts meanwhile is replaced by a new one."""
+    detail = ''
+    for _ in range(attempts):
+        try:
+            result = subprocess.run(['ssh', *ssh_base_args(cfg), _ssh_target(cfg), RETIRE_INSTALLED],
+                                    capture_output=True, text=True, errors='replace', timeout=150, check=False)
+        except subprocess.TimeoutExpired:
+            detail = 'no answer within 150 seconds'
+            continue
+        if result.returncode == 0:
+            return
+        detail = result.stderr.strip() or f'exit code {result.returncode}'
+        if result.returncode != 255:  # 255 is ssh's own failure
+            break
+    raise RuntimeError(f'could not stop the Rosetun installed in the macOS image: {detail}')
+
+
 def sync_and_build_in_guest(
     cfg: SonomaConfig,
     repo_root: Path = REPO_ROOT,
@@ -424,6 +569,8 @@ def sync_and_build_in_guest(
     """Sync tracked workspace sources into a fresh ~/.rosetun-stand/src, build them with the cache in
     ~/rosetun/target and install rosetun-helper, the CLI and both LaunchDaemons directly inside Sonoma."""
     target = _ssh_target(cfg)
+    print('sonoma_stand.py: stopping the Rosetun installed in the image...', file=log_stream or sys.stdout, flush=True)
+    retire_installed_rosetun(cfg)
     print('sonoma_stand.py: syncing workspace sources to Sonoma...', file=log_stream or sys.stdout, flush=True)
     ls_files = subprocess.run(
         ['git', 'ls-files'],
@@ -794,8 +941,11 @@ def run_suite(
             headless=headless,
             monitor_socket=monitor_socket,
         )
-        stdio = subprocess.DEVNULL if headless else log_stream
-        proc = subprocess.Popen(qemu_cmd, stdout=stdio, stderr=stdio)
+        if headless:
+            with (work_dir / 'qemu.log').open('wb') as qemu_log:
+                proc = subprocess.Popen(qemu_cmd, stdout=qemu_log, stderr=qemu_log)
+        else:
+            proc = subprocess.Popen(qemu_cmd, stdout=log_stream, stderr=log_stream)
         proc_res = _process_identity(proc.pid, cfg.qemu_executable)
         if cfg.boot_keys:
             time.sleep(cfg.boot_keys_delay_seconds)
@@ -852,6 +1002,14 @@ def run_suite(
         elif json_output:
             print(json.dumps({'suite': f'macos-{suite}', 'exit_code': rc}, sort_keys=True, indent=2), flush=True)
         return rc
+    except Exception as error:
+        if proc is not None:
+            try:
+                saved = save_failure_diagnostics(cfg, proc, work_dir, work_dir / 'monitor.sock', error)
+                print(f'sonoma_stand.py: saved failure diagnostics in {saved}', file=sys.stderr, flush=True)
+            except Exception as failure:  # noqa: BLE001 - never hide the original error
+                print(f'sonoma_stand.py: could not save failure diagnostics: {failure}', file=sys.stderr, flush=True)
+        raise
     finally:
         if proc is not None and proc.poll() is None:
             proc.terminate()
