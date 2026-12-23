@@ -21,7 +21,6 @@ on.cli-path-egress-open	yes	guest-and-wire	on-disconnected	lockdown-core	program
 on.virtual-networks-no-tunnel	yes	guest	on-disconnected	lockdown-core	virtual networks require a live tunnel
 connected.connect-succeeds	yes	guest	connected	lockdown-core	connect succeeds under Lockdown
 connected.virtual-networks-default-off	yes	guest	connected	lockdown-core	virtual networks start disabled without guest filters
-connected.virtual-networks-admin	yes	guest	connected	lockdown-core	standard account cannot enable virtual networks
 connected.virtual-networks-no-adapter	yes	guest	connected	lockdown-core	the QEMU NIC does not qualify as a Hyper-V NAT adapter
 connected.virtual-networks-off	yes	guest	connected	lockdown-core	revoking inactive access preserves Lockdown
 connected.tunnel-carries-traffic	yes	guest-and-wire	connected	lockdown-core	tunnel carries traffic under Lockdown
@@ -67,6 +66,7 @@ off-disconnected.egress-and-ipv6-open	yes	guest	off	lockdown-core	after lockdown
 off-disconnected.idempotent-and-no-in-use	yes	guest	off	lockdown-core	second lockdown off succeeds and helper log has no FWP_E_IN_USE
 reset-running.standard-off-refused	yes	guest	reset-firewall	lockdown-core	rosetun lockdown off from standard account is refused and Lockdown stays
 reset-running.connect-and-standard-off-refused	yes	guest	reset-firewall	lockdown-core	connected through SCM service, standard account lockdown off is refused and Lockdown stays
+connected.virtual-networks-admin	yes	guest	reset-firewall	lockdown-core	standard account cannot enable virtual networks
 reset-running.reset-succeeds-and-no-objects	yes	guest	reset-firewall	lockdown-core	--reset-firewall while running succeeds and removes Lockdown objects
 reset-running.service-and-egress-open	yes	guest	reset-firewall	lockdown-core	after --reset-firewall, service runs with lockdown off and direct egress works
 reset-stopped.closed-while-stopped	yes	guest	reset-firewall	lockdown-core	with SCM service stopped under Lockdown, direct egress stays closed

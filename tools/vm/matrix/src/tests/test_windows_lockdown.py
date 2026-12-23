@@ -57,6 +57,17 @@ def windows_for(case: Any, run: Any = RUN) -> Any:
 
 
 class CatalogAndPlanTests(unittest.TestCase):
+    def test_the_script_runs_its_checks_in_the_order_of_the_catalog(self) -> None:
+        # The assessment holds a run to this order, so a moved check would otherwise surface only in a virtual machine.
+        script = (VM_ROOT / 'windows' / 'guest' / 'run-windows-lockdown.ps1').read_text(encoding='utf-8')
+        tail_start = script.index('function Invoke-TailScenariosAndRecovery')
+        tail_end = script.index('\n}\n', tail_start)
+        order = {row['id']: at for at, row in enumerate(read_catalog(lockdown.LOCKDOWN_CATALOG))}
+        for part in (script[tail_start:tail_end], script[tail_end:]):
+            ids = [name for name in re.findall(r"Test-Step -Id '([^']+)'", part) if name in order]
+            self.assertGreater(len(ids), 10)
+            self.assertEqual(ids, sorted(ids, key=order.__getitem__))
+
     def test_virtual_network_status_uses_stdout_when_cli_logs_to_stderr(self) -> None:
         powershell = shutil.which('powershell.exe')
         if powershell is None:
