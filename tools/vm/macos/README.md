@@ -53,7 +53,9 @@ what is missing. Settings of `[macos]`:
 `--build` first stops a Rosetun that is already installed and turns its Lockdown
 off, on a physical Mac too: otherwise its `pf` rules cut the build's SSH session
 and block the crate download. The target needs internet access when its cargo
-cache lacks a crate of `Cargo.lock`.
+cache lacks a crate of `Cargo.lock`. It also installs the sing-box and Xray pinned in
+`installer/macos/build-pkg.sh`; the controller downloads them once into
+`target/macos-stand-engines` and checks their SHA-256.
 
 ## Running & Stage 12 qualification
 

@@ -2,16 +2,20 @@
 
 from __future__ import annotations
 
+import hashlib
+import io
 import os
 from pathlib import Path
 import shutil
 import socket
 import subprocess
 import sys
+import tarfile
 import tempfile
 import threading
 import unittest
 from unittest.mock import patch
+import zipfile
 
 MACOS_DIR = Path(__file__).resolve().parents[1]
 if str(MACOS_DIR) not in sys.path:
@@ -287,6 +291,46 @@ class SonomaStandTests(unittest.TestCase):
                     with self.assertRaisesRegex(RuntimeError, error):
                         sonoma_stand.retire_installed_rosetun(cfg)
                 self.assertEqual(calls, run.call_count)
+
+    def test_engines_come_from_the_pins_of_the_package(self) -> None:
+        script = sonoma_stand.PACKAGE_SCRIPT.read_text(encoding='utf-8')
+        seen = set()
+        for machine in ('x86_64', 'arm64'):
+            for url, sha256, _ in sonoma_stand.engine_archives(machine).values():
+                self.assertRegex(sha256, r'^[0-9a-f]{64}$')
+                self.assertIn(sha256, script)
+                seen.add(url.rpartition('/')[2])
+        self.assertEqual(4, len(seen))
+        # The package script names the same files.
+        for name in ('Xray-macos-64.zip', 'Xray-macos-arm64-v8a.zip', 'darwin-amd64', 'darwin-arm64'):
+            self.assertIn(name, script)
+            self.assertTrue(any(name in found for found in seen), name)
+        with self.assertRaises(ValueError):
+            sonoma_stand.engine_archives('ppc')
+
+    def test_an_engine_is_checked_unpacked_and_cached(self) -> None:
+        packed = io.BytesIO()
+        with zipfile.ZipFile(packed, 'w') as archive:
+            archive.writestr('xray', b'xray program')
+        tarred = io.BytesIO()
+        with tarfile.open(fileobj=tarred, mode='w:gz') as archive:
+            entry = tarfile.TarInfo('sb/sing-box')
+            entry.size = len(b'sing-box program')
+            archive.addfile(entry, io.BytesIO(b'sing-box program'))
+        for url, data, member, program in (
+            ('https://example.com/x.zip', packed.getvalue(), 'xray', b'xray program'),
+            ('https://example.com/s.tar.gz', tarred.getvalue(), 'sb/sing-box', b'sing-box program'),
+        ):
+            sha256 = hashlib.sha256(data).hexdigest()
+            with (self.subTest(url=url), tempfile.TemporaryDirectory() as tmp,
+                  patch.object(sonoma_stand.urllib.request, 'urlopen', side_effect=lambda *a, **k: io.BytesIO(data)) as get):
+                cache = Path(tmp) / 'cache'
+                with self.assertRaisesRegex(RuntimeError, 'expected'):
+                    sonoma_stand.fetch_engine(url, '0' * 64, member, cache)
+                self.assertFalse(cache.exists())
+                for _ in range(2):
+                    self.assertEqual(program, sonoma_stand.fetch_engine(url, sha256, member, cache))
+                self.assertEqual(2, get.call_count)
 
     def test_physical_mac_config_does_not_require_osx_kvm_dir(self) -> None:
         cfg = sonoma_stand.load_macos_config({

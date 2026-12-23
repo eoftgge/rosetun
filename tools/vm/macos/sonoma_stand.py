@@ -12,6 +12,8 @@ from __future__ import annotations
 import argparse
 from contextlib import contextmanager
 from datetime import datetime, timezone
+import hashlib
+import io
 import ipaddress
 import json
 import os
@@ -22,11 +24,14 @@ import shutil
 import socket
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
 import tomllib
 from typing import Any, Callable
+import urllib.request
 import uuid
+import zipfile
 
 DEFAULT_CPU = (
     'Skylake-Client,-hle,-rtm,kvm=on,vendor=GenuineIntel,+invtsc,'
@@ -35,6 +40,8 @@ DEFAULT_CPU = (
 APPLESMC_OSK = 'ourhardworkbythesewordsguardedpleasedontsteal(c)AppleComputerInc'
 REPO_ROOT = Path(__file__).resolve().parents[3]
 GUEST_SCRIPT = Path(__file__).resolve().parent / 'guest' / 'run-macos-pf.sh'
+PACKAGE_SCRIPT = REPO_ROOT / 'installer' / 'macos' / 'build-pkg.sh'
+ENGINE_CACHE = REPO_ROOT / 'target' / 'macos-stand-engines'
 TUNNEL_SCRIPT = Path(__file__).resolve().parent / 'guest' / 'run-macos-tunnel.sh'
 MACOS_SUMMARY_SCHEMA = 'rosetun.matrix.macos-summary.v1'
 HOST_RE = re.compile(r'^[A-Za-z0-9._:-]{1,253}$')
@@ -560,6 +567,60 @@ def retire_installed_rosetun(cfg: SonomaConfig, *, attempts: int = 3) -> None:
     raise RuntimeError(f'could not stop the Rosetun installed in the macOS image: {detail}')
 
 
+def engine_archives(machine: str, package_script: Path = PACKAGE_SCRIPT) -> dict[str, tuple[str, str, str]]:
+    """The engines of the macOS package for `uname -m`: name -> (URL, SHA-256 of the archive, member)."""
+    pins = dict(re.findall(r'^((?:SING_BOX|XRAY)_[A-Z0-9_]+)=(\S+)$', package_script.read_text(encoding='utf-8'), re.M))
+    names = {'x86_64': ('X86_64', 'amd64', '64'), 'arm64': ('ARM64', 'arm64', 'arm64-v8a')}
+    if machine not in names:
+        raise ValueError(f'unsupported macOS architecture: {machine!r}')
+    pin, sing_box_arch, xray_arch = names[machine]
+    sing_box, xray = pins['SING_BOX_VERSION'], pins['XRAY_VERSION']
+    sing_box_name = f'sing-box-{sing_box}-darwin-{sing_box_arch}'
+    return {
+        'sing-box': (f'https://github.com/SagerNet/sing-box/releases/download/v{sing_box}/{sing_box_name}.tar.gz',
+                     pins[f'SING_BOX_{pin}_SHA256'], f'{sing_box_name}/sing-box'),
+        'xray': (f'https://github.com/XTLS/Xray-core/releases/download/v{xray}/Xray-macos-{xray_arch}.zip',
+                 pins[f'XRAY_{pin}_SHA256'], 'xray'),
+    }
+
+
+def fetch_engine(url: str, sha256: str, member: str, cache: Path = ENGINE_CACHE) -> bytes:
+    """Return one program out of a pinned archive, downloading the archive when the cache lacks it."""
+    archive = cache / sha256
+    data = archive.read_bytes() if archive.is_file() else b''
+    if hashlib.sha256(data).hexdigest() != sha256:
+        with urllib.request.urlopen(url, timeout=60) as response:
+            data = response.read()
+        found = hashlib.sha256(data).hexdigest()
+        if found != sha256:
+            raise RuntimeError(f'{url} has SHA-256 {found}, expected {sha256}')
+        cache.mkdir(parents=True, exist_ok=True)
+        partial = archive.with_suffix('.partial')
+        partial.write_bytes(data)
+        partial.replace(archive)
+    if url.endswith('.zip'):
+        with zipfile.ZipFile(io.BytesIO(data)) as packed:
+            return packed.read(member)
+    with tarfile.open(fileobj=io.BytesIO(data), mode='r:gz') as unpacked:
+        stream = unpacked.extractfile(member)
+        if stream is None:
+            raise RuntimeError(f'{url} has no program {member}')
+        return stream.read()
+
+
+def deliver_engines(cfg: SonomaConfig) -> None:
+    """Copy the engines of the package to the guest; the build step installs them."""
+    ssh = ['ssh', *ssh_base_args(cfg), _ssh_target(cfg)]
+    machine = subprocess.run([*ssh, 'uname -m'], capture_output=True, text=True, check=True, timeout=60).stdout.strip()
+    for name, (url, sha256, member) in engine_archives(machine).items():
+        program = fetch_engine(url, sha256, member)
+        digest = hashlib.sha256(program).hexdigest()
+        path = f'.rosetun-stand/engines/{name}'
+        subprocess.run([*ssh, f'mkdir -p ~/.rosetun-stand/engines && cat >~/{path} && '
+                              f'echo "{digest}  $HOME/{path}" | /usr/bin/shasum -a 256 -c - >/dev/null'],
+                       input=program, check=True, timeout=600)
+
+
 def sync_and_build_in_guest(
     cfg: SonomaConfig,
     repo_root: Path = REPO_ROOT,
@@ -604,6 +665,9 @@ def sync_and_build_in_guest(
     if tar_rc != 0 or unpack_rc != 0:
         raise RuntimeError(f'source sync failed (tar={tar_rc}, ssh={unpack_rc})')
 
+    print('sonoma_stand.py: copying the pinned sing-box and Xray to Sonoma...', file=log_stream or sys.stdout, flush=True)
+    deliver_engines(cfg)
+
     print('sonoma_stand.py: building rosetun-helper and rosetun inside Sonoma...',
           file=log_stream or sys.stdout, flush=True)
     build_cmd = (
@@ -625,6 +689,12 @@ def sync_and_build_in_guest(
         '"$CARGO_TARGET_DIR/release/rosetun" /usr/local/bin/rosetun; '
         'sudo /usr/bin/install -o root -g wheel -m 0755 '
         'packaging/macos/uninstall.sh /usr/local/libexec/rosetun/uninstall.sh; '
+        # macOS scans a new program on its first start, which can take longer than the helper waits for a version.
+        'for engine in sing-box xray; do '
+        '  sudo /usr/bin/install -o root -g wheel -m 0755 '
+        '"$HOME/.rosetun-stand/engines/$engine" "/usr/local/libexec/rosetun/$engine"; '
+        '  "/usr/local/libexec/rosetun/$engine" version >/dev/null; '
+        'done; '
         # The daemons of an older package in the image may still name the helper's file up to 0.10.
         'sudo /bin/rm -f /usr/local/libexec/rosetun/rosetun-helper-privileged; '
         'for label in lockdown helper; do '
