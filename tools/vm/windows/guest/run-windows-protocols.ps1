@@ -245,9 +245,13 @@ function Write-ProtocolRequests {
     param([Parameter(Mandatory)][string]$RealityPubKey)
     $p = $plan.protocols
 
-    # Shadowsocks primary node (baseline for apply transitions and DHCP)
+    # Shadowsocks primary node (DHCP)
     $ss = New-BaseRequest -Xray 'auto'
     Write-JsonFile -Name 'ss.json' -Object $ss
+
+    # The same node on sing-box: with xray auto Shadowsocks runs on Xray too, so only
+    # xray off lets an apply prove that Xray is retired.
+    Write-JsonFile -Name 'ss-singbox.json' -Object (New-BaseRequest -Xray 'off')
 
     # Hysteria2 UDP
     $hy2 = New-BaseRequest -Xray 'off'
@@ -314,6 +318,26 @@ function Write-ProtocolRequests {
         }
         Write-JsonFile -Name "reality-$mode.json" -Object $vr
     }
+
+    # REALITY on Xray plus a Hysteria2 exit, which only sing-box can run: both engines at once.
+    $both = (ConvertTo-Json -InputObject $vr -Depth 30) | ConvertFrom-Json
+    $both | Add-Member -NotePropertyName extra_nodes -NotePropertyValue @(
+        [pscustomobject]@{
+            exit = 'exit-hysteria2'
+            selection = [pscustomobject]@{ subscription = 'lab'; node = 'lab-hysteria2' }
+            node = $hy2.node
+        }
+    ) -Force
+    $both.rule_set.rules = @(
+        [pscustomobject]@{
+            id = 'listed-via-hysteria2'
+            enabled = $true
+            matcher = [pscustomobject]@{ domain = [pscustomobject]@{ exact = [string]$plan.names.listed } }
+            target = 'exit'
+            exit = 'exit-hysteria2'
+        }
+    )
+    Write-JsonFile -Name 'reality-both-engines.json' -Object $both
 
     # VLESS XHTTP + REALITY (xray off / auto)
     foreach ($mode in @('off', 'auto')) {
@@ -521,7 +545,7 @@ try {
         $protected -and $restored -and (Wait-TunnelUrl) -and (-not (Test-DirectEgress))
     }
     Test-Step -Id 'xray.reality.apply' -Scenario 'xray-reality' -Expectation 'Apply switches cleanly between REALITY and Shadowsocks' {
-        $toSs = Invoke-ProtoCli -Arguments @('apply', (Join-Path $work 'ss.json')) -Seconds 60
+        $toSs = Invoke-ProtoCli -Arguments @('apply', (Join-Path $work 'ss-singbox.json')) -Seconds 60
         $ssOk = ($toSs.ExitCode -eq 0) -and (Wait-ProtoState 'Connected') -and
             (Wait-ProtoCondition -TimeoutSeconds 15 -Condition { -not (Test-XrayRunning) }) -and
             (Wait-TunnelUrl) -and (-not (Test-DirectEgress))
@@ -536,7 +560,7 @@ try {
     # Run forced helper kill outside judged windows (dynamic WFP drops on process kill by design;
     # keeping Lockdown off lets Windows reset the lab 8390 TCP sockets cleanly with no orphan FIN retries).
     Test-Step -Id 'xray.reality.helper-killed' -Scenario 'xray-reality' -Expectation 'Killing helper terminates both sing-box.exe and xray.exe via job' {
-        if (-not (Connect-ProtoVariant 'reality-auto.json')) { return $false }
+        if (-not (Connect-ProtoVariant 'reality-both-engines.json')) { return $false }
         if (-not (Test-XrayRunning) -or @(Get-SingBoxPids).Count -eq 0) { return $false }
         Get-Process -Name 'rosetun-helper' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
         Wait-ProtoCondition -TimeoutSeconds 15 -Condition {
@@ -547,8 +571,9 @@ try {
     [void](Invoke-RosetunNative -FilePath $helperPath -Arguments @('--reset-firewall') -TimeoutSeconds 20)
     [void](Wait-ProtoCondition -TimeoutSeconds 15 -Condition { -not (Test-TunAdapter) })
     Start-ProtoHelper
-    # Let Windows NCSI's ~4s post-TUN-removal probe burst complete outside judged windows.
-    Start-Sleep -Seconds 8
+    # Let Windows NCSI's ~4s post-TUN-removal probe burst complete outside judged windows, and let the
+    # lab server's next retry on a connection of a stopped engine (up to ~14s apart) meet a reset here.
+    Start-Sleep -Seconds 20
 
     # Window 5: xray-xhttp (judged)
     Set-RosetunRunnerStep -Step 'xray-xhttp'
@@ -565,7 +590,7 @@ try {
         (Connect-ProtoVariant 'xhttp-auto.json') -and (Test-XrayRunning) -and (Wait-TunnelUrl) -and (-not (Test-DirectEgress))
     }
     Test-Step -Id 'xray.xhttp.apply' -Scenario 'xray-xhttp' -Expectation 'Apply switches cleanly between XHTTP and Shadowsocks' {
-        $toSs = Invoke-ProtoCli -Arguments @('apply', (Join-Path $work 'ss.json')) -Seconds 60
+        $toSs = Invoke-ProtoCli -Arguments @('apply', (Join-Path $work 'ss-singbox.json')) -Seconds 60
         $ssOk = ($toSs.ExitCode -eq 0) -and (Wait-ProtoState 'Connected') -and
             (Wait-ProtoCondition -TimeoutSeconds 15 -Condition { -not (Test-XrayRunning) }) -and
             (Wait-TunnelUrl) -and (-not (Test-DirectEgress))
