@@ -95,7 +95,10 @@ pass "helper LaunchDaemon and IPC socket healthy"
 "$CLI" disconnect >/dev/null 2>&1 || true
 "$HELPER" --reset-firewall >/dev/null
 wait_for_helper_status
+PHYSICAL=$(/sbin/route -n get default | awk '$1 == "interface:" {print $2}')
+[[ "$PHYSICAL" =~ ^[a-z]+[0-9]+$ ]] || fail "cannot read the physical interface"
 require_control baseline
+require_direct baseline
 if /usr/bin/curl -sS --max-time 3 --connect-timeout 2 "$SENTINEL_URL" >/dev/null 2>&1; then
     fail "sentinel $SENTINEL_URL unexpectedly reachable without tunnel"
 fi
@@ -225,6 +228,10 @@ worker_pid=$(/usr/bin/pgrep -P "$helper_pid" -x sing-box) || fail "missing helpe
 [[ "$worker_pid" =~ ^[1-9][0-9]*$ ]] || fail "ambiguous worker PID"
 [ "$(/bin/ps -p "$worker_pid" -o ppid= | tr -d ' ')" = "$helper_pid" ] ||
     fail "worker parent changed"
+# Runs from before the crash until well after the automatic reconnect.
+direct_probe 8 >"$WORK_DIR/direct-probe" &
+probe_pid=$!
+/bin/sleep 1
 kill -KILL "$worker_pid" || fail "worker termination failed"
 /bin/sleep 2
 if kill -0 "$worker_pid" 2>/dev/null; then
@@ -233,7 +240,16 @@ fi
 PF_AFTER_CRASH=$(/sbin/pfctl -a "$ANCHOR" -sr 2>/dev/null || true)
 printf '%s\n' "$PF_AFTER_CRASH" | grep -q "block drop out quick all" ||
     fail "pf Kill Switch dropped after sing-box crash: $PF_AFTER_CRASH"
-assert_blocked
+probe_rc=0
+wait "$probe_pid" || probe_rc=$?
+case "$probe_rc" in
+10) ;;
+0) fail "an ordinary account got out around the tunnel ($(cat "$WORK_DIR/direct-probe"))" ;;
+*)
+    printf '[UNVERIFIED] the direct probe failed (%s)\n' "$probe_rc" >&2
+    exit 2
+    ;;
+esac
 pass "pf Kill Switch held block after sing-box crash"
 
 if ! DISC_OUT=$("$CLI" disconnect 2>&1); then
@@ -257,6 +273,7 @@ if /usr/sbin/scutil --dns | grep -q "io.github.eoftgge.rosetun"; then
     fail "stale Rosetun DNS key remained in scutil --dns after disconnect"
 fi
 require_control after-disconnect
+require_direct after-disconnect
 pass "rosetun disconnect cleanly rolled back utun, pf anchor, and SCDynamicStore DNS"
 
 # 5. SystemProxy mode: local HTTP + SOCKS5 mixed proxy on 127.0.0.1:10808 (no utun).
