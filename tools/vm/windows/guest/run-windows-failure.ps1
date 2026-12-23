@@ -258,7 +258,7 @@ try {
             Start-FailureEgressWatch
             $watch = [pscustomobject]@{ Probes = 0; Leaks = 1 }
             try {
-                $reconnect = Invoke-FailureCli -Arguments @('reconnect')
+                $reconnect = Invoke-FailureCli -Arguments @('reconnect', '--current')
                 Test-Step -Id 'reconnect.reconnect-succeeds' -Scenario 'reconnect' -Expectation 'reconnect succeeds' -Note "exit $($reconnect.ExitCode)" {
                     $reconnect.ExitCode -eq 0
                 }

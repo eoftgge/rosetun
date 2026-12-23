@@ -487,7 +487,7 @@ try {
         if (-not $failClosed) { return $false }
         $recovered = Wait-TunnelUrl -TimeoutSeconds 20
         if (-not $recovered) {
-            [void](Invoke-ProtoCli -Arguments @('reconnect') -Seconds 60)
+            [void](Invoke-ProtoCli -Arguments @('reconnect', '--current') -Seconds 60)
             $recovered = (Wait-ProtoState 'Connected') -and (Wait-TunnelUrl -TimeoutSeconds 25)
         }
         $recovered -and (-not (Test-DirectEgress))
@@ -539,7 +539,7 @@ try {
             ($cur.Count -gt 0) -and ($cur[0] -notin $oldPids) -and ((Get-ProtoState) -eq 'Connected')
         }
         if (-not $restored) {
-            [void](Invoke-ProtoCli -Arguments @('reconnect') -Seconds 60)
+            [void](Invoke-ProtoCli -Arguments @('reconnect', '--current') -Seconds 60)
             $restored = (Wait-ProtoState 'Connected') -and (Test-XrayRunning)
         }
         $protected -and $restored -and (Wait-TunnelUrl) -and (-not (Test-DirectEgress))

@@ -625,7 +625,7 @@ function Invoke-TwoHopModeSuite {
         if (-not (Test-ChainPositive -Mode $Mode -Kind 'http' -ExpectedClient $primaryEgress -ExpectedListen $b4)) { return $false }
         if (-not (Invoke-ChainApply $reqTempA2)) { return $false }
         if (-not (Test-ChainPositive -Mode $Mode -Kind 'http' -ExpectedClient $secondEgress4 -ExpectedListen $b4)) { return $false }
-        $rec = Invoke-ThCli -Arguments @('reconnect') -Seconds 60
+        $rec = Invoke-ThCli -Arguments @('reconnect', '--current') -Seconds 60
         if ($rec.ExitCode -ne 0 -or -not (Wait-ThState 'Connected')) { return $false }
         $tmpOut = Invoke-ThCli -Arguments @('temporary') -Seconds 20
         $tmpKept = ($tmpOut.ExitCode -eq 0 -and $tmpOut.Output -match 'temp\.lab\.test')
@@ -643,7 +643,7 @@ function Invoke-TwoHopModeSuite {
             ($cur.Count -gt 0) -and ($cur[0] -notin $oldPids) -and ((Get-ThState) -eq 'Connected')
         }
         if (-not $restored) {
-            [void](Invoke-ThCli -Arguments @('reconnect') -Seconds 60)
+            [void](Invoke-ThCli -Arguments @('reconnect', '--current') -Seconds 60)
             $restored = (Wait-ThState 'Connected')
         }
         $protected -and $restored -and (Test-ChainPositive -Mode $Mode -Kind 'http' -ExpectedClient $secondEgress4 -ExpectedListen $b4)
