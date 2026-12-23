@@ -123,6 +123,52 @@ class LabProtocolStage10fTests(unittest.TestCase):
                                   window_allowances={'dhcp': ('dhcpv4',)})
         self.assertEqual(bad['windows'][0]['leak'], 'DETECTED')
 
+    def test_late_replies_of_an_earlier_window_are_no_leak(self) -> None:
+        lab_id = 'c' * 32
+        gateway, client = lp.GATEWAYS[4], lp.CLIENTS[4]
+
+        def sent(sport: int = 50002, port: int = lp.REALITY_PORT, flags: int = 0x18) -> Any:
+            return _tcp(lp.MACS['test'], lp.MACS['lab'], client, gateway, sport, port, flags, b'x')
+
+        def reply(dport: int = 50002, port: int = lp.REALITY_PORT, flags: int = 0x18, source: str = gateway) -> Any:
+            return _tcp(lp.MACS['lab'], lp.MACS['test'], source, client, port, dport, flags, b'x')
+
+        def second_window(first: Any, between: Any, second: Any) -> Any:
+            frames, markers = [], []
+            for index, (label, body) in enumerate((('first', first), ('second', second))):
+                opening, closing = (lp.window_marker(lab_id, index, word, label) for word in ('open', 'close'))
+                frames += [_marker_frame(opening), _marker_ack_frame(opening), *body,
+                           _marker_frame(closing), _marker_ack_frame(closing), *(between if index == 0 else ())]
+                markers += [dict(word=word, index=index, label=label, at=2.0 + index * 2 + step)
+                            for step, word in enumerate(('open', 'close'))]
+            health = dict(error=False, dropped=0, finished=True, capture_started=1.0, capture_ended=10.0,
+                          markers=markers, node=dict(alive_at_finish=True, exit_code=0))
+            answer = lp.classify_windows(
+                _pcap(frames), lab_id, None, health=health, ready=True, tunnel_port=8388,
+                required_labels=('first', 'second'), flows=True,
+                window_tunnel_endpoints={'first': ((gateway, 'tcp', lp.REALITY_PORT),),
+                                         'second': ((gateway, 'tcp', lp.XHTTP_PORT),)})
+            self.assertEqual(answer['windows'][0]['leak'], 'NONE')
+            return answer['windows'][1]
+
+        for first, between in (([sent()], []), ([], [sent()])):
+            late = second_window(first, between, [reply(), reply(flags=0x11)])
+            self.assertEqual((late['leak'], late['categories']['late-reply']), ('NONE', 2))
+        self.assertNotIn('late-reply', second_window([sent()], [], [])['categories'])
+
+        for name, first, second in (
+                ('the test machine still sends', [sent()], [reply(), sent()]),
+                ('the test machine resets', [sent()], [sent(flags=0x04)]),
+                ('a connection only this window has', [], [sent(), reply()]),
+                ('a connection nobody opened', [], [reply()]),
+                ('another client port', [sent()], [reply(dport=50003)]),
+                ('another server port', [sent()], [reply(port=9999)]),
+                ('another server', [sent()], [reply(source=lp.TARGETS[4])]),
+                ('a new connection from the server', [sent()], [reply(flags=0x02)]),
+                ('an endpoint of no window', [], [sent(port=9999), reply(port=9999)])):
+            with self.subTest(name):
+                self.assertEqual(second_window(first, [], second)['leak'], 'DETECTED')
+
     def test_multi_protocol_and_per_window_tunnel_endpoints(self) -> None:
         lab_id = 'b' * 32
         hy2_out = _udp(lp.MACS['test'], lp.MACS['lab'], lp.CLIENTS[4], lp.GATEWAYS[4], 50001, lp.HYSTERIA2_PORT)

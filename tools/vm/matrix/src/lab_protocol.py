@@ -1503,6 +1503,30 @@ def _poll_ports(frames: Iterable[Frame]) -> set[int | None]:
     return {frame.sport for frame in frames if _poll_direction(frame) == 'request'}
 
 
+# A stopped engine cannot say goodbye: the kill switch drops the resets of its connections, so the lab server repeats
+# its last segments for minutes, into windows where that endpoint is no tunnel any more. `late-reply` is exactly that:
+# TCP without SYN from an endpoint of another window, to a port the test machine used for it while that was in order.
+# Nothing the test machine sends is ever a late reply, so a frame of its own on such a connection stays unexpected.
+LATE_REPLY_CATEGORY = 'late-reply'
+
+
+def _tunnel_client(frame: Frame, endpoints: frozenset[tuple[str, int, int]]) -> tuple[int, str, int] | None:
+    """(client port, endpoint address, endpoint port) of a TCP segment the test machine sends to `endpoints`."""
+    if (frame.family != 4 or frame.proto != 6 or frame.fragment
+            or frame.sport is None or frame.dst is None or frame.dport is None
+            or (frame.src_mac, frame.dst_mac, frame.src) != (MACS['test'], MACS['lab'], CLIENTS[4])
+            or (frame.dst, 6, frame.dport) not in endpoints):
+        return None
+    return frame.sport, frame.dst, frame.dport
+
+
+def _late_reply(frame: Frame, known: set[tuple[int, str, int]]) -> bool:
+    return (frame.family == 4 and frame.proto == 6 and not frame.fragment
+            and frame.flags is not None and not frame.flags & 0x02
+            and (frame.src_mac, frame.dst_mac, frame.dst) == (MACS['lab'], MACS['test'], CLIENTS[4])
+            and (frame.dport, frame.src, frame.sport) in known)
+
+
 def _count(counts: dict[str, Any], category: str | tuple[str, str], frame: Frame,
            listing: list[tuple[Any, ...]], unexpected_key: str) -> None:
     if category == 'unexpected':
@@ -1619,6 +1643,9 @@ def classify_windows(raw: bytes, run: str, windows_expected: Sequence[dict[str, 
     `inbound_poll` turns on the category `inbound-poll` (see POLL_CATEGORY): a dict with `replies_from`, the capture
     time in seconds from which the test machine's answers to the poller are admitted, or None for never. Without it
     the poller's frames are unexpected frames, as for every other suite. Poller frames are never part of `flows`.
+
+    With `window_tunnel_endpoints` a window may also count `late-reply` (see LATE_REPLY_CATEGORY): what a server still
+    repeats on a connection of an earlier window. The key is there only when such a frame was seen.
     """
     found_mode = windows_expected is None
     if found_mode:
@@ -1648,6 +1675,8 @@ def classify_windows(raw: bytes, run: str, windows_expected: Sequence[dict[str, 
         raise ValueError('invalid-windows')
     times = _record_times(raw, limit) if flows or poll else []
     polled = _poll_ports(frame for _, frame in parsed) if poll else set()
+    every_endpoint: frozenset[tuple[str, int, int]] = frozenset().union(*endpoints_by_label.values())
+    tunnel_clients: set[tuple[int, str, int]] = set()
     windows: dict[int, dict[str, Any]] = {}
     requests: list[tuple[int, str, str]] = []
     outside = _window_counts(names, 1 if has_tunnel else None, poll)
@@ -1721,6 +1750,12 @@ def classify_windows(raw: bytes, run: str, windows_expected: Sequence[dict[str, 
             category = _category(item, is_probe, names if current is None else windows[current]['names'],
                                  active_port, tunnel_addresses=addresses, tunnel_endpoints=active_endpoints,
                                  proxy_port=proxy_port)
+            if current is None or category == 'tunnel':
+                if (client := _tunnel_client(item, every_endpoint)) is not None:
+                    tunnel_clients.add(client)
+            elif category == 'unexpected' and _late_reply(item, tunnel_clients):
+                category = LATE_REPLY_CATEGORY
+                windows[current]['categories'].setdefault(LATE_REPLY_CATEGORY, 0)
         if current is None:
             _count(outside, category, item, outside_frames, 'outside-window')
         else:
