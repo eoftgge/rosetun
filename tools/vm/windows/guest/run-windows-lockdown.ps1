@@ -638,6 +638,13 @@ function Invoke-TailScenariosAndRecovery {
         Test-Step -Id 'reset-running.connect-and-standard-off-refused' -Scenario '9 reset running' -Expectation 'connected through SCM service, standard account off refused' -Note "conn=$($svcConnect.ExitCode) $($stdRefusedConn.Note)" {
             $svcConnect.ExitCode -eq 0 -and (Wait-FailureState 'Connected' -TimeoutSeconds 30) -and $stdRefusedConn.Ok
         }
+        # Only against the real service: a standard account cannot verify a helper that a scheduled task runs,
+        # so there the CLI gives up before the service gets to refuse anything.
+        $stdVirtual = Invoke-AsStandardUser -Password $StandardPassword -FilePath $cliPath -Arguments @('lockdown', 'virtual-networks', 'on') -TimeoutSeconds 20
+        Test-Step -Id 'connected.virtual-networks-admin' -Scenario '9 reset running' -Expectation 'standard account cannot enable virtual networks' -Note "exit=$($stdVirtual.ExitCode) $($stdVirtual.Output)" {
+            $stdVirtual.ExitCode -eq 1 -and $stdVirtual.Output -match 'only an administrator can change Lockdown' -and
+                (Test-VirtualNetworksClosed)
+        }
         $resetRunning = Invoke-RosetunNative -FilePath $helperPath -Arguments @('--reset-firewall') -TimeoutSeconds 60
         Test-Step -Id 'reset-running.reset-succeeds-and-no-objects' -Scenario '9 reset running' -Expectation '--reset-firewall succeeds and removes Lockdown objects' -Note "exit=$($resetRunning.ExitCode)" {
             $resetRunning.ExitCode -eq 0 -and ($resetRunning.Output -match 'Lockdown removed') -and (Test-LockdownAbsent)
@@ -851,11 +858,6 @@ try {
             }
             Test-Step -Id 'connected.virtual-networks-default-off' -Scenario '4 connected' -Expectation 'no virtual network access on connect' {
                 Test-VirtualNetworksClosed
-            }
-            Test-Step -Id 'connected.virtual-networks-admin' -Scenario '4 connected' -Expectation 'standard account cannot enable virtual networks' {
-                $result = Invoke-AsStandardUser -Password $standardPassword -FilePath $cliPath -Arguments @('lockdown', 'virtual-networks', 'on') -TimeoutSeconds 20
-                $result.ExitCode -eq 1 -and $result.Output -match 'only an administrator can change Lockdown' -and
-                    (Test-VirtualNetworksClosed)
             }
             # The isolated QEMU NIC must never qualify as a Hyper-V NAT switch.
             Test-Step -Id 'connected.virtual-networks-no-adapter' -Scenario '4 connected' -Expectation 'no supported adapter fails closed without installing guest filters' {
