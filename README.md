@@ -32,11 +32,9 @@ Rosetun is maintained by one developer with help from coding agents. Problems ca
 - Import of provider subscriptions, QR codes, `rosetun://` links, manual proxies (direct or chained through another server) and local configs (Xray JSON with balancers, sing-box JSON, WireGuard `.conf`, link lists) in the app and CLI.
 - Local network access, automatic reconnect after sleep or drops, system tray, notifications, CLI, 10 colour themes (dark and light), English and Russian interfaces.
 
-On Windows, **Advanced → Virtual networks** (experimental) or `rosetun policy virtual-networks on` as administrator requests DHCP, DNS and IPv4 forwarding to the active tunnel for detected Hyper-V Default Switch, WSL and Docker NAT adapters. Start the guests first and use TUN with automatic routes and Lockdown. Run the command with `off` to revoke access. Forwarding blocks on those adapters remain until Lockdown is disabled. This mode relies on Windows NAT and needs validation on your Windows configuration. It excludes mirrored networking, external switches and mobile hotspots.
-
 ## Install
 
-The desktop app in Rosetun 0.10 requires Direct3D 12 on Windows, Vulkan on Linux or Metal on macOS. On Linux, install the Vulkan loader and a compatible driver.
+On Linux, the desktop app needs the Vulkan loader and a compatible driver.
 
 - Windows 11 (x64 / ARM64): download the `-setup.exe` installer from the release linked above. [Windows installation](https://eoftgge.github.io/rosetun/en/docs/install/#windows)
 - Debian 13 (amd64 / arm64): install the `.deb` package, add your account to the `rosetun` group and restart the computer. The guide lists requirements for Ubuntu and Linux Mint. [Debian installation](https://eoftgge.github.io/rosetun/en/docs/install/#debian-13)

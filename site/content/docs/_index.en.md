@@ -14,6 +14,8 @@ toc_labels = { "history" = "History" }
 - Up to 8,192 TCP connections through the tunnel at once, and steadier UDP under load.
 - [Rules by domain](../docs/rules/) apply to more QUIC traffic. **Low** [priority](../docs/rules/#priority) now also slows outgoing UDP while **High** traffic is active.
 - **Lockdown** is on the connection screen, under **Kill switch**. [Connection and protection](../docs/protection/)
+- On Windows, connecting to a VPN server in your own network now works with [Local network](../docs/local-network/) on.
+- [Updating from 0.10](../docs/install/#update) keeps the settings format.
 
 ## New in 0.10 {#new-in-010}
 
@@ -22,7 +24,7 @@ toc_labels = { "history" = "History" }
 - On Windows, allow [incoming TCP connections](../docs/protection/#server-ports) while Lockdown is on.
 - On Windows, allow [supported virtual networks](../docs/protection/#virtual-networks) to use the active TUN connection under Lockdown. This feature is experimental.
 - [Configure Rosetun from the command line](../docs/everyday/#cli) and read the connection status as JSON. If a script needs the previous reconnect behaviour, use `rosetun reconnect --current`.
-- [Upgrading from 0.9](../docs/install/#update) changes the settings format. Back up your settings first.
+- Upgrading from 0.9 changes the settings format. Back up your settings first.
 
 ## New in 0.9 {#new-in-09}
 
