@@ -79,10 +79,11 @@ QUALIFY_WINDOWS_SUITES: tuple[tuple[str, str | None], ...] = (
     ('windows-failure', 'reconnect'),
     ('windows-failure', 'temporary'),
     ('windows-failure', 'dns-lock'),
-    ('windows-lockdown', 'core'),
     ('windows-lockdown', 'reboot'),
     ('windows-lockdown', 'full'),
 )
+# The release gate asks for one run of these, whatever --windows-runs says.
+QUALIFY_WINDOWS_ONCE = frozenset({'windows-list', 'windows-upgrade', 'windows-protocols'})
 
 
 def sha256_file(path: Path) -> str:
@@ -707,7 +708,8 @@ def qualification_steps(*, platform: str = 'all', windows_runs: int = 3) -> list
     if platform in ('all', 'linux'):
         steps.extend((suite, case, 1) for suite, case in QUALIFY_LINUX_SUITES)
     if platform in ('all', 'windows'):
-        steps.extend((suite, case, windows_runs) for suite, case in QUALIFY_WINDOWS_SUITES)
+        steps.extend((suite, case, 1 if suite in QUALIFY_WINDOWS_ONCE else windows_runs)
+                     for suite, case in QUALIFY_WINDOWS_SUITES)
     if platform in ('all', 'macos'):
         steps.extend((suite, case, 1) for suite, case in QUALIFY_MACOS_SUITES)
     return steps
@@ -1006,7 +1008,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument('--platform', choices=('all', 'linux', 'windows', 'macos'), default='all',
                         help='Qualification scope for "qualify" (default: all)')
     parser.add_argument('--windows-runs', type=int, default=3,
-                        help='Consecutive runs per Windows set in "qualify" (default: 3)')
+                        help='Consecutive runs per Windows set in "qualify" (default: 3); '
+                             'windows-list, windows-upgrade and windows-protocols always run once')
     parser.add_argument('--connect-running', action='store_true',
                         help='Run macOS suites against an already-running VM or physical Mac')
     parser.add_argument('--out', type=Path, help='Evidence pack output directory for "qualify"')

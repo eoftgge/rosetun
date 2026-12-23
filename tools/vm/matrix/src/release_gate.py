@@ -64,8 +64,8 @@ REQUIRED_WINDOWS_FAILURE_CASES: tuple[str, ...] = (
     'temporary',
     'dns-lock',
 )
+# `full` runs every check of `core`, so `core` stays a quick trial run and is no evidence of its own.
 REQUIRED_WINDOWS_LOCKDOWN_CASES: tuple[str, ...] = (
-    'core',
     'reboot',
     'full',
 )
@@ -74,9 +74,11 @@ REQUIRED_WINDOWS_SETS: tuple[str, ...] = (
     *(f'windows-failure-{case}' for case in REQUIRED_WINDOWS_FAILURE_CASES),
     *(f'windows-lockdown-{case}' for case in REQUIRED_WINDOWS_LOCKDOWN_CASES),
 )
+# One run is enough here: the crashes, reconnects and reboots these touch are repeated by the other sets.
+WINDOWS_ONCE_SETS: frozenset[str] = frozenset({'windows-list', 'windows-upgrade', 'windows-protocols'})
 REQUIRED_SETS: dict[str, int] = {
     **{name: LINUX_MIN_RUNS for name in REQUIRED_LINUX_SETS},
-    **{name: WINDOWS_MIN_RUNS for name in REQUIRED_WINDOWS_SETS},
+    **{name: 1 if name in WINDOWS_ONCE_SETS else WINDOWS_MIN_RUNS for name in REQUIRED_WINDOWS_SETS},
     **{name: MACOS_MIN_RUNS for name in REQUIRED_MACOS_SETS},
 }
 

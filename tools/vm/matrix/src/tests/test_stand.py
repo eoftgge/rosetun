@@ -231,9 +231,9 @@ class StandLauncherTests(unittest.TestCase):
             recover_calls = [c for c in calls if 'recover' in c]
             evidence_calls = [c for c in calls if 'evidence' in c]
             gate_calls = [c for c in calls if 'gate' in c]
-            self.assertEqual(4 + 16 * 3, len(run_calls))
+            self.assertEqual(4 + 12 * 3 + 3, len(run_calls))
             self.assertEqual(2, len(macos_calls))
-            self.assertEqual((4 + 16 * 3) * 2 + 2, len(recover_calls))
+            self.assertEqual((4 + 12 * 3 + 3) * 2 + 2, len(recover_calls))
             self.assertEqual(1, len(evidence_calls))
             self.assertIn('--include-archive', evidence_calls[0])
             self.assertEqual(1, len(gate_calls))

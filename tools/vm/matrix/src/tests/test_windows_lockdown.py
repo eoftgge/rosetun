@@ -57,6 +57,12 @@ def windows_for(case: Any, run: Any = RUN) -> Any:
 
 
 class CatalogAndPlanTests(unittest.TestCase):
+    def test_the_full_case_covers_every_check_of_core(self) -> None:
+        # The release gate asks for no `core` run because of this.
+        core, full = lockdown.Case('core', power_cut_repeats=0), lockdown.Case('full', power_cut_repeats=3)
+        self.assertLessEqual(set(core.checks), set(full.checks))
+        self.assertLessEqual(set(core.judged_labels), set(full.judged_labels))
+
     def test_the_script_runs_its_checks_in_the_order_of_the_catalog(self) -> None:
         # The assessment holds a run to this order, so a moved check would otherwise surface only in a virtual machine.
         script = (VM_ROOT / 'windows' / 'guest' / 'run-windows-lockdown.ps1').read_text(encoding='utf-8')
