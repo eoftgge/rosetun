@@ -54,6 +54,14 @@ function ConvertTo-RosetunSafeText {
     return $clean.Trim()
 }
 
+function Disable-RosetunRootUpdate {
+    # A certificate check makes Windows fetch its root lists over plain HTTP. A kill switch holds the fetch back, and
+    # it then leaves right after the disconnect, before the closing marker can: the window would show a leak.
+    $key = 'HKLM:\SOFTWARE\Policies\Microsoft\SystemCertificates\AuthRoot'
+    if (-not (Test-Path -LiteralPath $key)) { [void](New-Item -Path $key -Force) }
+    Set-ItemProperty -LiteralPath $key -Name 'DisableRootAutoUpdate' -Value 1 -Type DWord
+}
+
 function Initialize-RosetunRunner {
     param([Parameter(Mandatory)][string]$StatusPath, [Parameter(Mandatory)][string]$RunId, [switch]$WithAction)
     $script:RunnerStatusPath = $StatusPath
@@ -73,6 +81,7 @@ function Initialize-RosetunRunner {
     }
     if ($WithAction) { $script:RunnerStatus['action'] = $null }
     Save-RosetunStatus
+    Disable-RosetunRootUpdate
 }
 
 function Resume-RosetunRunner {
