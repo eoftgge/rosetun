@@ -15,6 +15,8 @@ use super::rose_model::{
 };
 
 const ORBIT_SEGMENTS: u32 = 64;
+/// The ring and the label under it.
+pub(crate) const BUTTON_SIZE: Vec2 = vec2(240.0, 224.0);
 
 pub(crate) fn rose_phase(helper_available: bool, state: Option<&ConnectionState>) -> RosePhase {
     if !helper_available {
@@ -536,7 +538,7 @@ pub(crate) fn rose_button(
     } else {
         Sense::hover()
     };
-    let (rect, response) = ui.allocate_exact_size(vec2(240.0, 240.0), sense);
+    let (rect, response) = ui.allocate_exact_size(BUTTON_SIZE, sense);
     response.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, label));
     let center = pos2(rect.center().x, rect.top() + 98.0);
     let label_center = pos2(center.x, rect.top() + 202.0);

@@ -293,6 +293,68 @@ mod tests {
     }
 
     #[test]
+    fn metrics_share_a_row_only_where_every_value_stays_whole() {
+        let mut state = failed_state(None, false);
+        state.failure_details_open = false;
+        state.status = delay_state(rosetun_config::DelayMode::default()).status;
+        state.status.node = Some(rosetun_config::NodeId::new("server"));
+        state.exit = ExitLookup::Known {
+            route: ExitRoute::Tunnel,
+            info: rosetun_core::ExitInfo {
+                ip: "203.0.113.10".parse().unwrap(),
+                country: None,
+            },
+        };
+        // The longest rates of each unit.
+        state.status.traffic.down_bps = 1_000_000;
+        state.status.traffic.up_bps = 1_000_000;
+        for language in [i18n::Language::English, i18n::Language::Russian] {
+            i18n::in_language(language, || {
+                let labels = [
+                    tr!("external-ip"),
+                    tr!("protocol"),
+                    tr!("delay"),
+                    tr!("traffic"),
+                ];
+                let tops = |state: &State, width: f32| {
+                    let mut screen = crate::test_ui::TestScreen::new(egui::vec2(width, 640.0));
+                    let show = |ui: &mut egui::Ui| {
+                        egui::CentralPanel::default()
+                            .show(ui, |ui| hero_card(ui, state, &mut Vec::new()));
+                    };
+                    let texts = screen.settle(show);
+                    let cut = crate::test_ui::cut_labels(&screen.paint(Vec::new(), show));
+                    assert_eq!(cut, [""; 0], "{language:?} {width}");
+                    labels
+                        .each_ref()
+                        .map(|label| text_rect(&texts, label).top())
+                };
+                let [ip, protocol, delay, traffic] = tops(&state, 1160.0);
+                assert!(ip == protocol && ip == delay && ip == traffic);
+
+                let [ip, protocol, delay, traffic] = tops(&state, 760.0);
+                assert!(ip == delay && traffic == protocol && protocol > ip);
+
+                // A long address has a wider column, and showing it moves nothing.
+                let mut long = failed_state(None, false);
+                long.failure_details_open = false;
+                long.status = state.status.clone();
+                long.exit = ExitLookup::Known {
+                    route: ExitRoute::Tunnel,
+                    info: rosetun_core::ExitInfo {
+                        ip: "2001:db8:1111:2222:3333:4444:5555:6666".parse().unwrap(),
+                        country: None,
+                    },
+                };
+                let hidden = tops(&long, 1160.0);
+                assert!(hidden[1] > hidden[0]);
+                long.exit_revealed = true;
+                assert_eq!(tops(&long, 1160.0), hidden);
+            });
+        }
+    }
+
+    #[test]
     fn notice_and_hero_have_the_same_horizontal_bounds() {
         let state = delay_state(rosetun_config::DelayMode::default());
         let mut screen = crate::test_ui::TestScreen::new(egui::vec2(800.0, 848.0));
@@ -430,7 +492,7 @@ pub(super) fn hero_card(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Acti
                 },
                 |ui| {
                     ui.allocate_ui_with_layout(
-                        egui::vec2(240.0, 240.0),
+                        rose_button::BUTTON_SIZE,
                         egui::Layout::top_down(egui::Align::Center),
                         |ui| {
                             if !narrow {
@@ -982,7 +1044,24 @@ pub(super) fn hero_card(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Acti
                             ui.vertical(|ui| {
                                 ui.spacing_mut().item_spacing.y = theme::space::M;
                                 let two_cols = ui.available_width() >= 280.0;
-                                if two_cols {
+                                // The address counts even while it is hidden, or showing it
+                                // would move the whole grid.
+                                let address = exit_line(&state.exit, true).0;
+                                if metrics_share_a_row(ui, &[&address, &protocol]) {
+                                    // The address and the protocol stay put when the other two
+                                    // appear on connecting.
+                                    ui.spacing_mut().item_spacing.x = theme::space::L;
+                                    ui.columns(METRIC_COUNT, |cols| {
+                                        show_ip(&mut cols[0], actions);
+                                        show_protocol_and_engine(&mut cols[1]);
+                                        if is_connected {
+                                            show_delay(&mut cols[2], actions);
+                                        }
+                                        if let Some(status) = traffic_status {
+                                            show_traffic(&mut cols[3], status, actions);
+                                        }
+                                    });
+                                } else if two_cols {
                                     ui.scope(|ui| {
                                         ui.spacing_mut().item_spacing.x = theme::space::L;
                                         ui.columns(2, |cols| {
@@ -1233,6 +1312,28 @@ fn exit_line(exit: &ExitLookup, revealed: bool) -> (String, Color32, Option<Stri
             None,
         ),
     }
+}
+
+const METRIC_COUNT: usize = 4;
+/// Room for both traffic rates at their longest.
+const MIN_METRIC_WIDTH: f32 = 176.0;
+/// The eye button beside the address.
+const METRIC_BUTTON_SPACE: f32 = 18.0 + theme::space::XS;
+
+/// Whether the four metrics fit in one row with these values whole.
+fn metrics_share_a_row(ui: &egui::Ui, values: &[&str]) -> bool {
+    let gaps = theme::space::L * (METRIC_COUNT - 1) as f32;
+    let column = (ui.available_width() - gaps) / METRIC_COUNT as f32;
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    column >= MIN_METRIC_WIDTH
+        && values.iter().all(|value| {
+            let text = ui.painter().layout_no_wrap(
+                (*value).to_owned(),
+                font.clone(),
+                theme::palette().text,
+            );
+            text.size().x + METRIC_BUTTON_SPACE <= column
+        })
 }
 
 /// A compact metric cell: small muted label above its value.

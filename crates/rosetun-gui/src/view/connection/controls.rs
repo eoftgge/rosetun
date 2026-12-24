@@ -24,7 +24,8 @@ pub(super) fn control_cards(ui: &mut egui::Ui, state: &State, actions: &mut Vec<
         return;
     }
     ui.scope(|ui| {
-        ui.spacing_mut().item_spacing.x = theme::SECTION_GAP;
+        // As far apart as the cards above and below: a section gap and the item spacing.
+        ui.spacing_mut().item_spacing.x = theme::SECTION_GAP + ui.spacing().item_spacing.y;
         ui.columns(2, |columns| {
             let mut left = columns[0].new_child(
                 egui::UiBuilder::new()
@@ -110,18 +111,22 @@ fn protection_card(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>, 
         } else if state.lockdown_unavailable() {
             tr!("lockdown-unavailable")
         } else {
-            tr!("lockdown-detail")
+            tr!("lockdown-detail-short")
         };
-        if widgets::toggle_row(
+        let row = widgets::toggle_row(
             ui,
             tr!("lockdown"),
             None,
             detail,
             &mut lockdown_on,
             state.can_change_lockdown(),
-        )
-        .changed()
-        {
+        );
+        let row = if state.lockdown_unavailable() {
+            row
+        } else {
+            row.on_hover_text(tr!("lockdown-detail"))
+        };
+        if row.changed() {
             actions.push(Action::Connection(
                 crate::state::ConnectionAction::RequestLockdown(lockdown_on),
             ));

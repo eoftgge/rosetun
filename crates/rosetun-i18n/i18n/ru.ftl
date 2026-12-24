@@ -729,6 +729,7 @@ system-proxy-manual = Укажите прокси в настройках сис
 system-proxy-failed = Не удалось изменить системный прокси. Укажите его в настройках системы: { $address }
 kill-switch-unavailable = Недоступен в этой системе.
 lockdown = Lockdown
+lockdown-detail-short = Без туннеля интернета нет, даже после перезагрузки.
 lockdown-detail = Без туннеля интернета нет, даже после перезагрузки и без службы. Подписки обновляются.
 server-ports = TCP-порты
 virtual-networks = Виртуальные сети (экспериментально)

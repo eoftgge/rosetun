@@ -125,6 +125,7 @@ pub(crate) fn toggle_row_with_detail(
         let text_width = ui.available_width() - TOGGLE_SIZE.x - ui.spacing().item_spacing.x;
         ui.vertical(|ui| {
             ui.set_max_width(text_width);
+            ui.spacing_mut().item_spacing.y = theme::space::XXS;
             title_with_tag(ui, title.into(), tag);
             detail(ui);
         });

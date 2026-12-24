@@ -713,6 +713,7 @@ system-proxy-manual = Set the proxy in your system settings: { $address }
 system-proxy-failed = Could not change the system proxy. Set it in your system settings: { $address }
 kill-switch-unavailable = Not available on this system.
 lockdown = Lockdown
+lockdown-detail-short = No internet without the tunnel, even after a restart.
 lockdown-detail = No internet without the tunnel, even after a restart or without the service. Subscriptions still update.
 server-ports = TCP ports
 virtual-networks = Virtual networks (experimental)

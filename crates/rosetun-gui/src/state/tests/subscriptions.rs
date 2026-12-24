@@ -172,12 +172,22 @@ fn connection_layout_and_server_search_fit_desktop_windows() {
                 let ip = find(tr!("external-ip"));
                 let protocol = find(tr!("protocol"));
                 let protection = find(tr!("protection"));
-                assert!(
-                    ip.right() < delay.left() && traffic.right() < protocol.left(),
-                    "{size:?}: {ip:?} {delay:?} {traffic:?} {protocol:?}"
-                );
-                assert!((ip.left() - traffic.left()).abs() <= 1.0);
-                assert!((delay.left() - protocol.left()).abs() <= 1.0);
+                let place = format!("{size:?}: {ip:?} {delay:?} {traffic:?} {protocol:?}");
+                if size.x >= 1920.0 {
+                    let row = [ip, protocol, delay, traffic];
+                    assert!(row.iter().all(|rect| rect.top() == ip.top()), "{place}");
+                    assert!(
+                        row.windows(2).all(|pair| pair[0].right() < pair[1].left()),
+                        "{place}"
+                    );
+                } else {
+                    assert!(
+                        ip.right() < delay.left() && traffic.right() < protocol.left(),
+                        "{place}"
+                    );
+                    assert!((ip.left() - traffic.left()).abs() <= 1.0, "{place}");
+                    assert!((delay.left() - protocol.left()).abs() <= 1.0, "{place}");
+                }
                 assert!(protocol.bottom() < protection.top());
                 let shapes = screen.paint(Vec::new(), |ui| {
                     crate::view::show(ui, &mut state);
