@@ -37,7 +37,7 @@ impl TunnelDelay {
     }
 }
 
-/// A row of "Rules through other servers": an exit of the running session.
+/// A row of "Other servers": an exit of the running session.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SessionExitRow<'a> {
     /// `None` when the exit was deleted after the session started.

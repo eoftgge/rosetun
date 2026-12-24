@@ -158,12 +158,16 @@ fn connection_layout_and_server_search_fit_desktop_windows() {
                         .unwrap_or_else(|| panic!("missing {name}: {texts:?}"))
                         .1
                 };
-                let traffic = texts
-                    .iter()
-                    .filter(|(text, _)| *text == tr!("traffic"))
-                    .map(|(_, rect)| *rect)
-                    .find(|rect| rect.top() > 100.0)
-                    .unwrap();
+                // The header's tabs carry the same words in a wide window.
+                let below_header = |name: String| {
+                    texts
+                        .iter()
+                        .filter(|(text, _)| *text == name)
+                        .map(|(_, rect)| *rect)
+                        .find(|rect| rect.top() > 100.0)
+                        .unwrap_or_else(|| panic!("missing {name}: {texts:?}"))
+                };
+                let traffic = below_header(tr!("traffic"));
                 let delay = find(tr!("delay"));
                 let ip = find(tr!("external-ip"));
                 let protocol = find(tr!("protocol"));
@@ -204,7 +208,7 @@ fn connection_layout_and_server_search_fit_desktop_windows() {
                 } else {
                     0.0
                 };
-                for title in [protection, find(tr!("rules-title"))] {
+                for title in [protection, below_header(tr!("rules-title"))] {
                     let card = shapes
                         .iter()
                         .find_map(|shape| match shape {

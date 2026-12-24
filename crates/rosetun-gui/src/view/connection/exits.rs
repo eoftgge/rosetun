@@ -7,7 +7,7 @@ use crate::view::settings::delay_mode_hint;
 
 const MAX_VISIBLE_EXITS: usize = 2;
 
-/// "Rules through other servers", with the gap above it: up to
+/// "Other servers", with the gap above it: up to
 /// `MAX_VISIBLE_EXITS` rows of the running session, with a clickable "and N
 /// more" link to the Exits list when more exits are active. Returns whether
 /// the card was shown.
@@ -24,26 +24,9 @@ pub(super) fn exits_card(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Act
     ui.add_space(theme::SECTION_GAP);
     widgets::card_frame().show(ui, |ui| {
         ui.set_min_width(ui.available_width());
-        egui::Sides::new().shrink_left().show(
-            ui,
-            |ui| {
-                ui.colored_label(theme::palette().text_dim, tr!("connection-exits"));
-            },
-            |ui| {
-                if ui
-                    .add(
-                        egui::Label::new(
-                            RichText::new(tr!("open-link")).color(theme::palette().accent_light),
-                        )
-                        .sense(egui::Sense::click()),
-                    )
-                    .on_hover_cursor(egui::CursorIcon::PointingHand)
-                    .clicked()
-                {
-                    actions.push(Action::Exits(crate::state::ExitsAction::ShowExits));
-                }
-            },
-        );
+        if card_header(ui, tr!("connection-exits")) {
+            actions.push(Action::Exits(crate::state::ExitsAction::ShowExits));
+        }
         ui.add_space(theme::space::XS);
         ui.spacing_mut().item_spacing.y = theme::space::S;
         for row in visible {

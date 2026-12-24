@@ -150,26 +150,9 @@ fn rules_card(
     widgets::card_frame().show(ui, |ui| {
         ui.set_min_width(ui.available_width());
         ui.set_min_height((height - widgets::card_chrome_height()).max(0.0));
-        egui::Sides::new().shrink_left().show(
-            ui,
-            |ui| {
-                ui.colored_label(theme::palette().text_dim, tr!("rules-title"));
-            },
-            |ui| {
-                if ui
-                    .add(
-                        egui::Label::new(
-                            RichText::new(tr!("open-link")).color(theme::palette().accent_light),
-                        )
-                        .sense(egui::Sense::click()),
-                    )
-                    .on_hover_cursor(egui::CursorIcon::PointingHand)
-                    .clicked()
-                {
-                    actions.push(Action::Rules(crate::state::RulesAction::OpenActiveRules));
-                }
-            },
-        );
+        if card_header(ui, tr!("rules-title")) {
+            actions.push(Action::Rules(crate::state::RulesAction::OpenActiveRules));
+        }
         // Beside the set, not above its rules: the count is about the session, and a line of
         // its own would make both cards taller when the first temporary rule appears.
         let row_height = picker_height(ui);
@@ -846,6 +829,45 @@ mod tests {
                     (40.0..65.0).contains(&spare),
                     "{language:?}: excess menu width {spare}"
                 );
+            });
+        }
+    }
+
+    #[test]
+    fn card_titles_stay_whole_and_clear_of_their_links() {
+        for language in [Language::English, Language::Russian] {
+            i18n::in_language(language, || {
+                for title in [tr!("rules-title"), tr!("connection-exits")] {
+                    let ctx = egui::Context::default();
+                    theme::apply(&ctx);
+                    // The narrowest card of the two-column layout.
+                    let width = (TWO_COLUMN_WIDTH - theme::SECTION_GAP) / 2.0;
+                    let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                        ui.set_max_width(width);
+                        widgets::card_frame().show(ui, |ui| card_header(ui, title.clone()));
+                    });
+                    output.textures_delta.clear();
+                    let find = |wanted: &str| {
+                        output
+                            .shapes
+                            .iter()
+                            .find_map(|shape| match &shape.shape {
+                                egui::Shape::Text(text) if text.galley.text() == wanted => Some((
+                                    text.galley.rect.translate(text.pos.to_vec2()),
+                                    text.galley.elided,
+                                )),
+                                _ => None,
+                            })
+                            .unwrap_or_else(|| panic!("{wanted:?} not drawn"))
+                    };
+                    let (title_rect, elided) = find(&title);
+                    let (link, _) = find(&tr!("open-link"));
+                    assert!(!elided, "{language:?}: {title:?} cut");
+                    assert!(
+                        title_rect.right() + theme::space::S <= link.left() + 0.5,
+                        "{language:?}: {title_rect:?} {link:?}"
+                    );
+                }
             });
         }
     }

@@ -111,6 +111,31 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) 
     controls::routing_pending_notice(ui.ctx(), state, actions);
 }
 
+/// A control card's title with an "Open" link on the right. A title without enough room is
+/// cut, because it would otherwise run under the link. Returns whether the link was clicked.
+fn card_header(ui: &mut egui::Ui, title: String) -> bool {
+    egui::Sides::new()
+        .shrink_left()
+        .truncate()
+        .show(
+            ui,
+            |ui| {
+                ui.colored_label(theme::palette().text_dim, title);
+            },
+            |ui| {
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(tr!("open-link")).color(theme::palette().accent_light),
+                    )
+                    .sense(egui::Sense::click()),
+                )
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .clicked()
+            },
+        )
+        .1
+}
+
 fn group_access_banner(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) {
     let join = state.service_group;
     let body = match join {
