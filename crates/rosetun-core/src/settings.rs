@@ -58,6 +58,7 @@ pub enum SettingChange {
     ReduceMotion(bool),
     ShowCountryFlags(bool),
     ConnectOnStart(bool),
+    StartupReminderHidden(bool),
     Notifications(bool),
     AutoReconnect(bool),
     AllowLan(bool),
@@ -87,6 +88,9 @@ pub fn change_setting(store: &Store, change: SettingChange) -> Result<(), Settin
                 config.interface.show_country_flags = enabled;
             }
             SettingChange::ConnectOnStart(enabled) => config.interface.connect_on_start = enabled,
+            SettingChange::StartupReminderHidden(hidden) => {
+                config.interface.startup_reminder_hidden = hidden;
+            }
             SettingChange::Notifications(enabled) => config.interface.notifications = enabled,
             SettingChange::AutoReconnect(enabled) => config.settings.auto_reconnect = enabled,
             SettingChange::AllowLan(enabled) => config.settings.allow_lan = enabled,
@@ -522,6 +526,10 @@ mod tests {
 
         change_setting(&store, SettingChange::ConnectOnStart(true)).unwrap();
         expected.interface.connect_on_start = true;
+        assert_eq!(store.load().unwrap(), expected);
+
+        change_setting(&store, SettingChange::StartupReminderHidden(true)).unwrap();
+        expected.interface.startup_reminder_hidden = true;
         assert_eq!(store.load().unwrap(), expected);
 
         change_setting(&store, SettingChange::Notifications(false)).unwrap();

@@ -31,6 +31,7 @@ const V13: &[u8] = include_bytes!("fixtures/v13.json");
 const V14: &[u8] = include_bytes!("fixtures/v14.json");
 const V15: &[u8] = include_bytes!("fixtures/v15.json");
 const V16: &[u8] = include_bytes!("fixtures/v16.json");
+const V17: &[u8] = include_bytes!("fixtures/v17.json");
 
 #[test]
 fn subscription_vpn_updates_are_enabled_when_migrating_released_settings() {
@@ -306,7 +307,7 @@ fn migration_from_fourteen_remaps_accents_to_format_fifteen() {
 #[test]
 fn released_configurations_migrate_to_the_expected_configuration() {
     assert_eq!(
-        CONFIG_VERSION, 16,
+        CONFIG_VERSION, 17,
         "update the current fixture when bumping the settings format"
     );
     let expected = expected_migrated_legacy_config();
@@ -542,7 +543,8 @@ fn current_configuration_fixture_guards_the_serialized_format() {
     });
     expected.interface.auto_update_lists = false;
     expected.lists[0].auto_update = false;
-    let (loaded, migrated_from) = from_json(V16).expect("current fixture should load");
+    expected.interface.startup_reminder_hidden = true;
+    let (loaded, migrated_from) = from_json(V17).expect("current fixture should load");
 
     assert_eq!(migrated_from, None);
     assert_eq!(loaded, expected);
@@ -574,7 +576,7 @@ fn current_configuration_fixture_guards_the_serialized_format() {
     );
     assert_eq!(
         serde_json::to_value(&expected).expect("serialize expected configuration"),
-        value(V16),
+        value(V17),
         "the serialized configuration shape changed; keep the current fixture in sync"
     );
 }
@@ -592,6 +594,16 @@ fn saved_tun_backend_names_are_ignored() {
             assert_eq!(loaded, expected);
         }
     }
+}
+
+#[test]
+fn migration_from_sixteen_shows_the_startup_reminder_and_preserves_saved_settings() {
+    let (config, migrated_from) = from_json(V16).unwrap();
+    assert_eq!(migrated_from, Some(16));
+    assert!(!config.interface.startup_reminder_hidden);
+    let mut expected = value(V16);
+    expected["version"] = json!(CONFIG_VERSION);
+    assert_eq!(serde_json::to_value(config).unwrap(), expected);
 }
 
 #[test]
@@ -1293,7 +1305,7 @@ fn invalid_rule_groups_are_refused() {
 fn subscription_via_validation_guards_two_hop_chains() {
     let (mut config, migrated_from) = from_json(V15).unwrap();
     assert_eq!(migrated_from, Some(15));
-    assert_eq!(config.version, 16);
+    assert_eq!(config.version, CONFIG_VERSION);
 
     let first_sub_id = config.subscriptions[0].id.clone();
     let first_node_id = config.subscriptions[0].nodes[0].id.clone();

@@ -360,6 +360,7 @@ mod tests {
             | SettingChange::ReduceMotion(_)
             | SettingChange::ShowCountryFlags(_)
             | SettingChange::ConnectOnStart(_)
+            | SettingChange::StartupReminderHidden(_)
             | SettingChange::Notifications(_)
             | SettingChange::ListAutoUpdateHours(_)
             | SettingChange::CheckUpdates(_)

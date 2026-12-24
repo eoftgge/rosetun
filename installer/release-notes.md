@@ -18,7 +18,7 @@
 - **Clearer interface.** List settings show the update interval you chose instead of always saying 12 hours, TLS fragmentation is marked as an Xray feature, **Disconnect** is easier to read and **Reconnect** is less prominent. The winter snowman in the header has twig arms and a clearer hat and face.
 - **Renamed service program.** The background service now runs from `rosetun-helper` (`rosetun-helper.exe` on Windows) instead of `rosetun-helper-privileged`. The installer replaces it. Update any firewall or antivirus exception that names the old file.
 
-Settings stay in format 16, so updating from 0.10 converts nothing. Coming from 0.9, Rosetun keeps your old settings beside the new ones as `config.v15.json`.
+Settings move to format 17. On the first save, Rosetun keeps your old settings beside the new ones: `config.v16.json` coming from 0.10, `config.v15.json` coming from 0.9.
 
 Includes sing-box {{sing_box_version}} and [Xray-core {{xray_version}}](https://github.com/XTLS/Xray-core/releases/tag/v{{xray_version}}). Building from source requires Rust 1.99 or later.
 

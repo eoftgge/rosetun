@@ -153,15 +153,15 @@ First copy your settings folder: `%APPDATA%\Rosetun` on Windows, `~/.config/rose
 
 Update as described above for your system. Update the desktop app, CLI and helper together.
 
-**From 0.10.** The settings format stays at 16. The service program is now called `rosetun-helper` (`rosetun-helper.exe` on Windows). If your firewall or antivirus has an exception for `rosetun-helper-privileged`, update it.
+**From 0.10.** On the first save, Rosetun converts the settings from format 16 to **format 17** and keeps the old file beside it as `config.v16.json`. The service program is now called `rosetun-helper` (`rosetun-helper.exe` on Windows). If your firewall or antivirus has an exception for `rosetun-helper-privileged`, update it.
 
-**From 0.9.** On the first save, Rosetun converts the settings from format 15 to **format 16** and keeps the old file beside it as `config.v15.json`. If you upgrade directly from 0.8, look for `config.v14.json`: the backup name follows the original file format.
+**From 0.9.** On the first save, Rosetun converts the settings from format 15 to **format 17** and keeps the old file beside it as `config.v15.json`. If you upgrade directly from 0.8, look for `config.v14.json`: the backup name follows the original file format.
 
 ## Going back to an earlier version {#rollback}
 
 1. Disconnect to restore your system proxy settings.
 2. Uninstall 1.0, keeping your settings. On Debian use `apt remove`: `apt purge` would delete data.
-3. For 0.10, leave the settings as they are. Version 0.9 cannot open format 16: restore your old `config.json` from the backup, or copy `config.v15.json` to `config.json`. Keep the format 16 file separately if you want your newer changes.
+3. Earlier versions cannot open format 17: restore your old `config.json` from the backup, or copy `config.v16.json` (for 0.10) or `config.v15.json` (for 0.9) to `config.json`. Keep the format 17 file separately if you want your newer changes.
 4. Install the earlier version.
 
 ## Verify the download {#verify-the-download}

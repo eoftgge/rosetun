@@ -65,7 +65,7 @@ use serde_json::{Map, Value};
 
 /// Bump for every serialized format change, including defaulted fields older releases drop on save.
 /// Add a Value migration and a new fixture; never edit fixtures of released formats.
-pub const CONFIG_VERSION: u32 = 16;
+pub const CONFIG_VERSION: u32 = 17;
 
 pub const EXIT_TRACE_IP: &str = "1.1.1.1";
 pub const EXIT_TRACE_PORT: u16 = 443;
@@ -263,6 +263,10 @@ pub struct InterfaceSettings {
     /// races the built-in Cloudflare and Google endpoints.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delay_url: Option<String>,
+    /// Format 17 field: the user connects by hand after a restart and does not
+    /// want to hear that Lockdown keeps the internet closed until then.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub startup_reminder_hidden: bool,
 }
 
 pub const MAX_DELAY_URL_LEN: usize = 256;
@@ -385,6 +389,7 @@ impl Default for InterfaceSettings {
             quit_action: QuitAction::Ask,
             delay_mode: DelayMode::Repeated,
             delay_url: None,
+            startup_reminder_hidden: false,
         }
     }
 }
@@ -546,6 +551,7 @@ pub fn from_json(bytes: &[u8]) -> Result<(AppConfig, Option<u32>), FormatError> 
             13 => migrate_13_to_14(config),
             14 => migrate_14_to_15(config),
             15 => migrate_15_to_16(config),
+            16 => migrate_16_to_17(config),
             _ => return Err(FormatError::UnexpectedValue),
         }
         version += 1;
@@ -706,6 +712,11 @@ fn migrate_14_to_15(config: &mut Map<String, Value>) {
 fn migrate_15_to_16(_config: &mut Map<String, Value>) {
     // New `via` field on subscriptions defaults to `None`; bumping the version stops older
     // releases from silently dropping it on save.
+}
+
+fn migrate_16_to_17(_config: &mut Map<String, Value>) {
+    // `startup_reminder_hidden` defaults to `false`; bumping the version stops older releases
+    // from silently dropping it on save.
 }
 
 impl AppConfig {
