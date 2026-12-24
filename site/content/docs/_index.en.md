@@ -13,9 +13,11 @@ toc_labels = { "history" = "History" }
 - [Manage rules, lists, exits and settings from the command line](../docs/everyday/#cli). Command names from 0.10 still work.
 - Up to 8,192 TCP connections through the tunnel at once, and steadier UDP under load.
 - [Rules by domain](../docs/rules/) apply to more QUIC traffic. **Low** [priority](../docs/rules/#priority) now also slows outgoing UDP while **High** traffic is active.
-- **Lockdown** is on the connection screen, under **Kill switch**. [Connection and protection](../docs/protection/)
+- The connect button is now [a rose that opens](../docs/everyday/) as the VPN connects.
+- **Lockdown** is also on the connection screen, under **Kill switch**. Rosetun tells you if a restart would leave you without internet. [Connection and protection](../docs/protection/)
 - On Windows, connecting to a VPN server in your own network now works with [Local network](../docs/local-network/) on.
-- [Updating from 0.10](../docs/install/#update) keeps the settings format.
+- [Notifications](../docs/everyday/) now appear on Windows, and servers in the tray menu show country flags.
+- [Updating from 0.10](../docs/install/#update) moves the settings to format 17 and keeps the old file beside the new one.
 
 ## New in 0.10 {#new-in-010}
 

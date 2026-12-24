@@ -8,6 +8,7 @@ overview = "Everyday use"
 +++
 
 - **Start at sign-in.** On Windows it is a scheduled task, on Linux an autostart entry in your home folder. Turn it on in Settings.
+- **The connect button** is a rose on a stem. It is a bud while disconnected and opens as the VPN connects. If the connection is lost and traffic is blocked, it closes into a coloured bud and the ring closes around it. If the service is not running, the bud is grey and has no ring.
 - **Tray icon** shows the state by shape. The rose is coloured only while connected; otherwise it is grey with a badge in the corner: connecting, traffic blocked, connection failed, service not running. The menu connects, disconnects, reconnects, switches between your five most recent servers and opens the window.
 - **Memory use in the Windows tray.** Starting with Rosetun 0.10, launching directly into the tray skips window creation. When you hide the window in the tray, Rosetun keeps it ready for 15 seconds, then releases its graphics resources. Reopening can take a little longer. Your VPN stays connected and the tray menu works throughout. Minimizing to the taskbar keeps the window in memory.
 - **Notifications** appear when the VPN drops, comes back or cannot connect. They name no server, since they can show on the lock screen. Turn them off in Settings › General.
