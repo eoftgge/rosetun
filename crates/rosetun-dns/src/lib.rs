@@ -243,12 +243,11 @@ mod tests {
     }
 
     /// A loopback port nobody listens on: the system answers with an ICMP
-    /// unreachable, a reset on Windows and a refusal on Linux.
+    /// unreachable, a reset on Windows and a refusal on Linux. The port is a
+    /// fixed one: a port taken from the system and released again can go to the
+    /// server of a test running beside this one.
     fn closed() -> SocketAddr {
-        UdpSocket::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
+        SocketAddr::from(([127, 0, 0, 1], 1))
     }
 
     const V6: [u8; 16] = [0x20, 0x01, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 7];
