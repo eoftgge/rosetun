@@ -120,7 +120,7 @@ pub(crate) fn tray_view(state: &State, window_shown: bool) -> TrayView {
         .visible_status()
         .and_then(|_| state.config.active_node())
         .map(|(_, node)| node);
-    let server = node.map(|node| menu_text(state, &node.name));
+    let server = node.map(|node| tooltip_server(state, &node.name));
     let warning = state
         .missing_protection()
         .map(|_| tr!("tray-protection-missing"));
@@ -225,6 +225,35 @@ fn menu_text(state: &State, text: &str) -> String {
         .filter(|part| !part.is_empty())
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+/// A server's name in the tooltip. Windows draws neither a picture nor a flag emoji there, so the
+/// flag becomes the country's name, unless the server is called that already.
+fn tooltip_server(state: &State, name: &str) -> String {
+    if state.config.interface.show_country_flags
+        && let (Some(code), rest) = display::leading_flag(name)
+        && widgets::has_flag(&code)
+    {
+        let rest = menu_text(state, rest);
+        #[cfg(not(windows))]
+        return format!("{} {rest}", display::flag_emoji(&code));
+        #[cfg(windows)]
+        if let Some(code) = rosetun_config::CountryCode::parse(&code) {
+            let country = i18n::country_name(&code);
+            let named = [
+                country.clone(),
+                i18n::country_name_in(i18n::Language::English, &code),
+            ]
+            .iter()
+            .any(|name| rest.to_lowercase().contains(&name.to_lowercase()));
+            return if named {
+                rest
+            } else {
+                format!("{country} · {rest}")
+            };
+        }
+    }
+    menu_text(state, name)
 }
 
 fn fit_tooltip(text: &str) -> String {
@@ -695,6 +724,30 @@ mod tests {
         assert_eq!(tray.servers[0].label, "[JP] Japan");
         #[cfg(windows)]
         assert_eq!((&tray.status_flag, &tray.servers[0].flag), (&None, &None));
+        assert!(tray.tooltip.ends_with("\n[JP] Japan"), "{}", tray.tooltip);
+    }
+
+    #[test]
+    fn the_tooltip_names_the_country_instead_of_its_code() {
+        for (language, name, windows) in [
+            (i18n::Language::Russian, "🇯🇵 Япония", "Япония"),
+            (i18n::Language::Russian, "🇯🇵 Japan 2", "Japan 2"),
+            (i18n::Language::Russian, "🇯🇵 VLESS-1", "Япония · VLESS-1"),
+            (i18n::Language::English, "🇯🇵 VLESS-1", "Japan · VLESS-1"),
+            (i18n::Language::English, "VLESS-1", "VLESS-1"),
+        ] {
+            i18n::in_language(language, || {
+                let mut state = State::default();
+                state.helper_available = true;
+                state.config = config_with_server("tooltip", name);
+                state.status.state = ConnectionState::Connected;
+                let expected = if cfg!(windows) { windows } else { name };
+                assert_eq!(
+                    tray_view(&state, true).tooltip,
+                    i18n::tray_tooltip(&tr!("connected"), Some(expected), None)
+                );
+            });
+        }
     }
 
     #[cfg(windows)]

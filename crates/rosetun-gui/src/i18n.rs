@@ -36,8 +36,12 @@ pub(crate) fn resolve_language(setting: LanguageSetting, system: Option<Language
 
 /// The country's short name; every `CountryCode::all` code has a `country-XX` message.
 pub(crate) fn country_name(code: &CountryCode) -> String {
+    country_name_in(language(), code)
+}
+
+pub(crate) fn country_name_in(language: Language, code: &CountryCode) -> String {
     rosetun_i18n::format_opt(
-        language(),
+        language,
         &format!("country-{}", code.as_str()),
         &FluentArgs::new(),
     )
