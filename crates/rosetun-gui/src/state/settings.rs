@@ -178,6 +178,7 @@ fn waits_for_save(action: &Action) -> bool {
         #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
         Action::Settings(
             crate::state::SettingsAction::SetAutostart(_)
+            | crate::state::SettingsAction::HideStartupReminder
             | crate::state::SettingsAction::SetCloseToTray(_)
             | crate::state::SettingsAction::SetOnQuit(_),
         ) => true,
@@ -360,6 +361,17 @@ impl State {
         if self.operations.settings.is_none() || !waits_for_save(&action) {
             return Some(action);
         }
+        self.queue_setting(action);
+        None
+    }
+
+    /// A save runs or waits, so the saved settings are about to change.
+    pub(super) fn settings_pending(&self) -> bool {
+        self.operations.settings.is_some() || !self.settings.queued.is_empty()
+    }
+
+    /// Runs `action` from the next `take_queued_setting`, in place of a queued one of its kind.
+    pub(super) fn queue_setting(&mut self, action: Action) {
         let slot = queue_slot(&action);
         match self
             .settings
@@ -370,7 +382,6 @@ impl State {
             Some(queued) => *queued = action,
             None => self.settings.queued.push(action),
         }
-        None
     }
 
     /// The next queued change, once nothing saves. Each one is checked again against the
@@ -465,8 +476,11 @@ impl State {
                     Ok(enabled) => self.settings.screen.autostart = Some(enabled),
                     Err(error) => {
                         self.settings.screen.autostart = None;
-                        let message = tr!("error-autostart-read", detail = error.to_string());
-                        self.operation_error = Some(self.text(&message));
+                        // It is read at every start too, where nobody asked for it.
+                        if self.screen == Screen::Settings {
+                            let message = tr!("error-autostart-read", detail = error.to_string());
+                            self.operation_error = Some(self.text(&message));
+                        }
                     }
                 }
             }
@@ -677,6 +691,23 @@ impl State {
                     return self.start_settings(Job::Settings(
                         crate::state::SettingsJob::SetAutostart(enabled),
                     ));
+                }
+            }
+            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+            Action::Settings(crate::state::SettingsAction::ConnectAtSignIn) => {
+                self.queue_connect_at_sign_in();
+                return self.take_queued_setting();
+            }
+            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+            Action::Settings(crate::state::SettingsAction::WantConnectAtSignIn(wanted)) => {
+                self.startup.wanted = wanted;
+            }
+            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+            Action::Settings(crate::state::SettingsAction::HideStartupReminder) => {
+                if self.can_edit_settings() && !self.config.interface.startup_reminder_hidden {
+                    return self.start_settings(Job::Settings(crate::state::SettingsJob::Setting(
+                        SettingChange::StartupReminderHidden(true),
+                    )));
                 }
             }
             #[cfg(any(windows, target_os = "linux", target_os = "macos"))]

@@ -30,21 +30,7 @@ impl WorkerDispatcher {
 
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     pub(crate) fn load_autostart(&self) {
-        self.spawn_task("rosetun-load-autostart", move |publisher| {
-            let result = std::env::current_exe()
-                .and_then(|exe| rosetun_shell::autostart_enabled(&exe))
-                .inspect_err(|error| {
-                    #[cfg(target_os = "macos")]
-                    tracing::warn!(%error, "could not read autostart");
-                    #[cfg(not(target_os = "macos"))]
-                    tracing::warn!(code = error.raw_os_error(), "could not read autostart");
-                });
-            emit(
-                &publisher.tx,
-                &publisher.repaint,
-                WorkerEvent::Settings(SettingsEvent::AutostartLoaded(result)),
-            );
-        });
+        self.spawn_task("rosetun-load-autostart", publish_autostart);
     }
 
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
@@ -85,10 +71,11 @@ impl WorkerDispatcher {
 
     /// Moves autostart of an earlier version from the Run value to the
     /// sign-in task, without telling the user. Runs at every start until it
-    /// succeeds; nothing is left to move after that.
+    /// succeeds; nothing is left to move after that. Autostart is read
+    /// afterwards: before the move it would look turned off.
     #[cfg(windows)]
     pub(crate) fn move_autostart_to_task(&self) {
-        self.spawn_task("rosetun-move-autostart", move |_| {
+        self.spawn_task("rosetun-move-autostart", move |publisher| {
             let description = tr!("autostart-task-description");
             let result = std::env::current_exe().and_then(|exe| {
                 rosetun_shell::move_autostart_to_task(&autostart(&exe, &description))
@@ -100,6 +87,7 @@ impl WorkerDispatcher {
                     tracing::warn!(code = error.raw_os_error(), "could not move autostart");
                 }
             }
+            publish_autostart(publisher);
         });
     }
 
@@ -159,6 +147,23 @@ impl WorkerDispatcher {
             );
         });
     }
+}
+
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+fn publish_autostart(publisher: ConfigPublisher) {
+    let result = std::env::current_exe()
+        .and_then(|exe| rosetun_shell::autostart_enabled(&exe))
+        .inspect_err(|error| {
+            #[cfg(target_os = "macos")]
+            tracing::warn!(%error, "could not read autostart");
+            #[cfg(not(target_os = "macos"))]
+            tracing::warn!(code = error.raw_os_error(), "could not read autostart");
+        });
+    emit(
+        &publisher.tx,
+        &publisher.repaint,
+        WorkerEvent::Settings(SettingsEvent::AutostartLoaded(result)),
+    );
 }
 
 #[cfg(any(windows, target_os = "linux"))]

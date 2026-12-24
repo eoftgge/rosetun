@@ -149,6 +149,8 @@ impl App {
         let workers = worker::start(store, tx, repaint.clone());
         #[cfg(windows)]
         workers.move_autostart_to_task();
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        workers.load_autostart();
         let repaint_trace = RepaintTrace::from_env();
         if repaint_trace.is_some() {
             tracing::info!("repaint trace on");

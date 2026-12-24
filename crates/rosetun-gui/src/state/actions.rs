@@ -256,6 +256,14 @@ pub(crate) enum SettingsAction {
     SetDelayUrl(Option<String>),
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     SetAutostart(bool),
+    /// Start with the system and connect, so Lockdown does not leave the computer offline.
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    ConnectAtSignIn,
+    /// The check box in the Lockdown dialog.
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    WantConnectAtSignIn(bool),
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    HideStartupReminder,
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     SetCloseToTray(bool),
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]

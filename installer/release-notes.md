@@ -15,6 +15,7 @@
 - **Notifications on Windows.** Rosetun now really shows a notification when the VPN drops, comes back or cannot connect, and when a new version is out. Before, Windows refused every one of them.
 - **Flags in the tray menu.** Servers in the tray menu show their country flag instead of a code such as [JP]. If you turned flags off in Settings, the codes stay.
 - **Lockdown on the Connection screen.** Turn Lockdown on or off right under **Kill switch**. **Connect at startup** stays in **Settings → Connection**.
+- **No surprise after a restart with Lockdown.** Lockdown keeps the internet closed until Rosetun connects. When you turn it on, Rosetun now offers to start at sign-in and connect. If Lockdown is already on without that, the Connection screen says so until you set it up or dismiss it.
 - **Clearer interface.** List settings show the update interval you chose instead of always saying 12 hours, TLS fragmentation is marked as an Xray feature, **Disconnect** is easier to read and **Reconnect** is less prominent. The winter snowman in the header has twig arms and a clearer hat and face.
 - **Renamed service program.** The background service now runs from `rosetun-helper` (`rosetun-helper.exe` on Windows) instead of `rosetun-helper-privileged`. The installer replaces it. Update any firewall or antivirus exception that names the old file.
 

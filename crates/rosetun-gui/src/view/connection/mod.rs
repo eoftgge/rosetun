@@ -45,6 +45,11 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) 
         upgrade_hold_strip(ui, state, actions);
         ui.add_space(theme::SECTION_GAP);
     }
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    if state.startup_reminder_shown() {
+        startup_strip(ui, state, actions);
+        ui.add_space(theme::SECTION_GAP);
+    }
     if let Some(code) = state.missing_protection() {
         protection_strip(ui, i18n::missing_protection(code));
         ui.add_space(theme::SECTION_GAP);
@@ -283,7 +288,36 @@ fn hold_banner() -> String {
 
 /// The protection is not what it should be. The connection works, so this
 /// informs rather than alarms: no error colour and nothing to press.
-fn protection_strip(ui: &mut egui::Ui, text: String) {
+/// Lockdown is on, but nothing will connect after a restart.
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+fn startup_strip(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) {
+    notice_frame().show(ui, |ui| {
+        ui.set_min_width(ui.available_width());
+        ui.add(
+            egui::Label::new(
+                RichText::new(tr!("lockdown-startup-reminder")).color(theme::palette().text),
+            )
+            .wrap(),
+        );
+        ui.add_space(theme::space::XS);
+        ui.horizontal_wrapped(|ui| {
+            if widgets::outline_button(ui, tr!("connect-at-sign-in"), state.can_edit_settings())
+                .clicked()
+            {
+                actions.push(Action::Settings(
+                    crate::state::SettingsAction::ConnectAtSignIn,
+                ));
+            }
+            if widgets::outline_button(ui, tr!("dismiss"), true).clicked() {
+                actions.push(Action::Settings(
+                    crate::state::SettingsAction::HideStartupReminder,
+                ));
+            }
+        });
+    });
+}
+
+fn notice_frame() -> egui::Frame {
     egui::Frame::new()
         .fill(theme::palette().input)
         .stroke(egui::Stroke::new(
@@ -292,10 +326,13 @@ fn protection_strip(ui: &mut egui::Ui, text: String) {
         ))
         .corner_radius(theme::RADIUS)
         .inner_margin(theme::margin::symmetric(theme::space::L, theme::space::S))
-        .show(ui, |ui| {
-            ui.set_min_width(ui.available_width());
-            ui.add(egui::Label::new(RichText::new(text).color(theme::palette().text)).wrap());
-        });
+}
+
+fn protection_strip(ui: &mut egui::Ui, text: String) {
+    notice_frame().show(ui, |ui| {
+        ui.set_min_width(ui.available_width());
+        ui.add(egui::Label::new(RichText::new(text).color(theme::palette().text)).wrap());
+    });
 }
 
 /// Experimental macOS notice: identifies the build and warns if Kill switch
@@ -621,6 +658,21 @@ pub(crate) fn lockdown_dialog(ctx: &egui::Context, state: &State, actions: &mut 
                     .wrap(),
                 );
             }
+            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+            if state.startup_offered() {
+                ui.add_space(theme::space::M);
+                let mut wanted = state.startup.wanted;
+                let label = if cfg!(windows) {
+                    tr!("lockdown-start-with-windows")
+                } else {
+                    tr!("lockdown-start-at-sign-in")
+                };
+                if widgets::checkbox(ui, &mut wanted, label, !state.operations.lockdown).changed() {
+                    actions.push(Action::Settings(
+                        crate::state::SettingsAction::WantConnectAtSignIn(wanted),
+                    ));
+                }
+            }
             if let Some(error) = &state.operation_error {
                 ui.add(
                     egui::Label::new(RichText::new(state.text(error)).color(theme::error())).wrap(),
@@ -720,6 +772,79 @@ mod conflict_names_tests {
                         );
                     }
                 }
+            });
+        }
+    }
+
+    #[test]
+    fn the_startup_reminder_fits_and_its_buttons_work() {
+        for language in [i18n::Language::English, i18n::Language::Russian] {
+            i18n::in_language(language, || {
+                let mut state = State::default();
+                state.config_ready = true;
+                state.helper_available = true;
+                state.protection = Some(crate::worker::FULL_PROTECTION);
+                state.status.lockdown = true;
+                state.settings.screen.autostart = Some(false);
+                let mut screen = crate::test_ui::TestScreen::new(egui::vec2(640.0, 640.0));
+                let texts = screen.settle(|ui| show(ui, &state, &mut Vec::new()));
+                for wanted in [
+                    tr!("lockdown-startup-reminder"),
+                    tr!("connect-at-sign-in"),
+                    tr!("dismiss"),
+                ] {
+                    let (_, rect) = texts.iter().find(|(text, _)| *text == wanted).unwrap();
+                    assert!(
+                        rect.left() >= 0.0 && rect.right() <= 640.0,
+                        "{language:?}: {wanted} {rect:?}"
+                    );
+                }
+                let mut actions = Vec::new();
+                screen.click_text(&tr!("connect-at-sign-in"), |ui| {
+                    show(ui, &state, &mut actions);
+                });
+                screen.click_text(&tr!("dismiss"), |ui| show(ui, &state, &mut actions));
+                assert!(matches!(
+                    actions.as_slice(),
+                    [
+                        Action::Settings(crate::state::SettingsAction::ConnectAtSignIn),
+                        Action::Settings(crate::state::SettingsAction::HideStartupReminder)
+                    ]
+                ));
+            });
+        }
+    }
+
+    #[test]
+    fn the_lockdown_dialog_offers_startup_only_where_it_is_missing() {
+        for language in [i18n::Language::English, i18n::Language::Russian] {
+            i18n::in_language(language, || {
+                let label = if cfg!(windows) {
+                    tr!("lockdown-start-with-windows")
+                } else {
+                    tr!("lockdown-start-at-sign-in")
+                };
+                let mut state = State::default();
+                state.config_ready = true;
+                state.helper_available = true;
+                state.lockdown_confirmation = Some(true);
+                let mut screen = crate::test_ui::TestScreen::new(egui::vec2(960.0, 640.0));
+                for (autostart, offered) in [(None, false), (Some(false), true)] {
+                    state.settings.screen.autostart = autostart;
+                    let texts =
+                        screen.settle(|ui| lockdown_dialog(ui.ctx(), &state, &mut Vec::new()));
+                    assert_eq!(texts.iter().any(|(text, _)| *text == label), offered);
+                }
+                let mut actions = Vec::new();
+                screen.click_text(&label, |ui| {
+                    lockdown_dialog(ui.ctx(), &state, &mut actions);
+                });
+                assert!(matches!(
+                    actions.as_slice(),
+                    [Action::Settings(
+                        crate::state::SettingsAction::WantConnectAtSignIn(false)
+                    )]
+                ));
             });
         }
     }

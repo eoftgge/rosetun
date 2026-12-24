@@ -740,6 +740,8 @@ impl State {
             }) => {
                 self.operations.lockdown = false;
                 let lan_sync = std::mem::take(&mut self.lockdown_lan_sync);
+                #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+                self.apply_startup_choice(enabled && matches!(result, Ok(LockdownChange::Done)));
                 match result {
                     Ok(change) => {
                         if change == LockdownChange::Done {
@@ -1106,6 +1108,10 @@ impl State {
                 if self.can_set_lockdown(enabled) && enabled != self.lockdown_active() {
                     self.operation_error = None;
                     self.lockdown_confirmation = Some(enabled);
+                    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+                    {
+                        self.startup.wanted = true;
+                    }
                 }
             }
             Action::Connection(crate::state::ConnectionAction::CancelLockdown) => {
@@ -1117,6 +1123,8 @@ impl State {
                 if let Some(enabled) = self.lockdown_confirmation
                     && self.can_set_lockdown(enabled)
                 {
+                    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+                    self.remember_startup_choice();
                     self.operations.lockdown = true;
                     self.lockdown_lan_sync = false;
                     self.operation_error = None;

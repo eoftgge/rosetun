@@ -1578,3 +1578,123 @@ fn a_manual_check_asks_in_the_saved_mode() {
         Some(Job::Connection(ConnectionJob::TunnelDelay(DelayMode::Full)))
     ));
 }
+
+fn state_offline_after_restart(lockdown: bool) -> State {
+    let mut state = state_with_lockdown(lockdown);
+    state.config.interface.connect_on_start = false;
+    state.reduce(WorkerEvent::Settings(
+        crate::worker::SettingsEvent::AutostartLoaded(Ok(false)),
+    ));
+    state
+}
+
+fn confirm_lockdown(state: &mut State, result: LockdownChange) {
+    state.act(Action::Connection(ConnectionAction::ConfirmLockdown));
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::SetLockdown {
+            enabled: true,
+            result: Ok(result),
+        },
+    ));
+}
+
+#[test]
+fn lockdown_sets_up_startup_once_it_is_on() {
+    let mut state = state_offline_after_restart(false);
+    assert!(!state.startup_offered());
+    state.act(Action::Connection(ConnectionAction::RequestLockdown(true)));
+    assert!(state.startup_offered() && state.startup.wanted);
+    state.act(Action::Connection(ConnectionAction::ConfirmLockdown));
+    assert!(state.take_queued_setting().is_none(), "Lockdown is not on");
+    state.reduce(WorkerEvent::Connection(
+        crate::worker::ConnectionEvent::SetLockdown {
+            enabled: true,
+            result: Ok(LockdownChange::Done),
+        },
+    ));
+    assert!(matches!(
+        state.take_queued_setting(),
+        Some(Job::Settings(SettingsJob::Setting(
+            SettingChange::ConnectOnStart(true)
+        )))
+    ));
+    state.config.interface.connect_on_start = true;
+    state.reduce(WorkerEvent::Settings(
+        crate::worker::SettingsEvent::Setting(SettingChange::ConnectOnStart(true), Ok(())),
+    ));
+    assert!(matches!(
+        state.take_queued_setting(),
+        Some(Job::Settings(SettingsJob::SetAutostart(true)))
+    ));
+    state.reduce(WorkerEvent::Settings(
+        crate::worker::SettingsEvent::SetAutostart(Ok(true)),
+    ));
+    assert!(state.take_queued_setting().is_none());
+    assert!(!state.startup_reminder_shown());
+}
+
+#[test]
+fn a_declined_lockdown_leaves_startup_alone() {
+    let mut state = state_offline_after_restart(false);
+    state.act(Action::Connection(ConnectionAction::RequestLockdown(true)));
+    confirm_lockdown(&mut state, LockdownChange::Declined);
+    assert!(state.take_queued_setting().is_none());
+    assert!(!state.config.interface.startup_reminder_hidden);
+}
+
+#[test]
+fn an_unchecked_box_also_hides_the_reminder() {
+    let mut state = state_offline_after_restart(false);
+    state.act(Action::Connection(ConnectionAction::RequestLockdown(true)));
+    state.act(Action::Settings(SettingsAction::WantConnectAtSignIn(false)));
+    confirm_lockdown(&mut state, LockdownChange::Done);
+    assert!(
+        !state.startup_reminder_shown(),
+        "the answer is not saved yet"
+    );
+    assert!(matches!(
+        state.take_queued_setting(),
+        Some(Job::Settings(SettingsJob::Setting(
+            SettingChange::StartupReminderHidden(true)
+        )))
+    ));
+    assert!(!state.startup_reminder_shown(), "the answer is being saved");
+    state.config.interface.startup_reminder_hidden = true;
+    state.reduce(WorkerEvent::Settings(
+        crate::worker::SettingsEvent::Setting(SettingChange::StartupReminderHidden(true), Ok(())),
+    ));
+    assert!(state.take_queued_setting().is_none());
+    assert!(state.lockdown_active() && !state.startup_reminder_shown());
+
+    state.act(Action::Connection(ConnectionAction::RequestLockdown(false)));
+    state.act(Action::Connection(ConnectionAction::CancelLockdown));
+    assert!(state.operations.settings.is_none());
+}
+
+#[test]
+fn the_reminder_needs_lockdown_and_a_known_missing_startup() {
+    assert!(!state_offline_after_restart(false).startup_reminder_shown());
+    let mut state = state_offline_after_restart(true);
+    assert!(state.startup_reminder_shown());
+    for (autostart, connect, shown) in [
+        (Some(true), false, true),
+        (Some(false), true, true),
+        (Some(true), true, false),
+        (None, false, false),
+    ] {
+        state.settings.screen.autostart = autostart;
+        state.config.interface.connect_on_start = connect;
+        assert_eq!(
+            state.startup_reminder_shown(),
+            shown,
+            "{autostart:?}, {connect}"
+        );
+    }
+    // Only what is missing is changed.
+    state.settings.screen.autostart = Some(false);
+    state.config.interface.connect_on_start = true;
+    assert!(matches!(
+        state.act(Action::Settings(SettingsAction::ConnectAtSignIn)),
+        Some(Job::Settings(SettingsJob::SetAutostart(true)))
+    ));
+}

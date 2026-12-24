@@ -50,6 +50,8 @@ fn cases() -> Vec<Case> {
             title: None,
             show: |ctx, state| {
                 state.lockdown_confirmation = Some(true);
+                state.config_ready = true;
+                state.settings.screen.autostart = Some(false);
                 connection::lockdown_dialog(ctx, state, &mut Vec::new());
             },
         },

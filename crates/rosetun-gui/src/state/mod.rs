@@ -31,6 +31,8 @@ mod route_reason;
 mod rules;
 mod session;
 mod settings;
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+mod startup;
 mod subscriptions;
 mod system_checks;
 mod system_proxy;
@@ -213,6 +215,8 @@ pub(crate) struct State {
     pub(crate) outside_scope: bool,
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     pub(crate) quit: QuitState,
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    pub(crate) startup: startup::StartupState,
 }
 
 impl Default for State {
@@ -278,6 +282,8 @@ impl Default for State {
             outside_scope: false,
             #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
             quit: QuitState::default(),
+            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+            startup: startup::StartupState::default(),
         }
     }
 }
