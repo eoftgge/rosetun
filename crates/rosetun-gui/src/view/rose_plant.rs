@@ -429,7 +429,7 @@ fn petal_shapes(bloom: f32, grow: f32) -> Vec<PetalShape> {
             sepal: true,
             outward: 1.15,
             turn: i * 144_f32.to_radians() + 0.84,
-            length: lerp(0.68, 0.56, fall) * (1.0 + 0.07 * (i * 3.1).sin()) * grow,
+            length: lerp(0.68, 0.45, fall) * (1.0 + 0.07 * (i * 3.1).sin()) * grow,
             width: 0.22,
             opening: (fall * (1.0 + 0.42 * (i * 2.3 + 0.4).sin() * (1.0 - fall * 0.5)))
                 .clamp(0.0, 1.05),
@@ -873,57 +873,132 @@ fn flower(pen: &mut Pen, ink: &Ink, neck: Vec2, tilt: f32, roll: f32, bloom: f32
     flower.finish();
 }
 
-fn leaflet(pen: &mut Pen, ink: &Ink, base: Vec2, angle: f32, length: f32, width: f32, alpha: f32) {
-    const STEPS: usize = 16;
-    const BEND: f32 = 0.35;
-    let (mut left, mut right, mut middle) = (Vec::new(), Vec::new(), Vec::new());
-    for i in 0..=STEPS {
-        let t = i as f32 / STEPS as f32;
-        let along = angle + BEND * (t / 2.0 - 0.5);
-        let at = base + vec2(along.sin(), -along.cos()) * length * t;
-        let half = width * (PI * t.powf(0.72)).sin().max(0.0).powf(0.9) * (1.0 - 0.25 * t);
-        let facing = angle + BEND * (t - 0.5);
-        let side = vec2(facing.cos(), facing.sin()) * half;
-        middle.push(at);
-        left.push(at - side);
-        right.push(at + side);
-    }
-    pen.band(&left, &right, |_| color(ink.green, alpha));
-    pen.line(&left, |_| (0.85, ink.stem, alpha));
-    pen.line(&right, |_| (0.85, ink.stem, alpha));
-    let vein = mix(ink.green, ink.stem, 0.75);
-    pen.line(&middle[..STEPS - 1], |_| (0.51, vein, alpha));
+struct Leaflet {
+    foot: Vec2,
+    angle: f32,
+    length: f32,
+    width: f32,
+    /// How far it arches from its foot to its tip.
+    arch: f32,
 }
 
-/// A rose leaf: a stalk with a leaflet at its end and a pair behind it.
-fn leaf(pen: &mut Pen, ink: &Ink, root: Vec2, angle: f32, side: f32, alpha: f32) {
-    const STEPS: usize = 14;
-    const PAIR: usize = 10;
-    const SIZE: f32 = 33.0;
+/// A broad leaflet with a drawn-out tip and a toothed edge, folded along its midrib: the half on
+/// the `lit` side catches the light.
+fn leaflet(pen: &mut Pen, ink: &Ink, shape: &Leaflet, lit: f32, alpha: f32) {
+    const TOOTH: usize = 4;
+    const STEPS: usize = 6 * TOOTH;
+    const VEINS: [usize; 2] = [6, 11];
+    const VEIN_RISE: usize = 4;
+    let along = |i: usize| i as f32 / STEPS as f32;
+    let mut at = shape.foot;
+    let mut midrib = vec![at];
+    for i in 0..STEPS {
+        let heading = shape.angle + shape.arch * (along(i) + 0.5 / STEPS as f32 - 0.5);
+        at += vec2(heading.sin(), -heading.cos()) * shape.length / STEPS as f32;
+        midrib.push(at);
+    }
+    for side in [-1.0, 1.0] {
+        let is_lit = side == lit;
+        let edge: Vec<Vec2> = midrib
+            .iter()
+            .enumerate()
+            .map(|(i, &at)| {
+                let t = along(i);
+                let heading = shape.angle + shape.arch * (t - 0.5);
+                let body = (PI * t.powf(0.74)).sin().max(0.0).powf(0.85);
+                let tooth = if (0.1..0.92).contains(&t) {
+                    1.08 - 0.11 * (i % TOOTH) as f32 / TOOTH as f32
+                } else {
+                    1.0
+                };
+                // The half turned away looks narrower.
+                let fold = if is_lit { 1.0 } else { 0.86 };
+                let half = shape.width * body * tooth * fold;
+                at + vec2(heading.cos(), heading.sin()) * half * side
+            })
+            .collect();
+        let tone = mix(ink.green, ink.stem, if is_lit { 0.24 } else { 0.06 });
+        pen.band(&midrib, &edge, |_| color(tone, alpha));
+        pen.line(&edge, |_| (0.95, ink.stem, alpha));
+        for i in VEINS {
+            let end = i + VEIN_RISE;
+            let tip = midrib[end] + (edge[end] - midrib[end]) * 0.72;
+            let vein = mix(tone, ink.stem, 0.5);
+            pen.line(&[midrib[i], tip], |_| (0.43, vein, alpha));
+        }
+    }
+    let rib = mix(ink.green, ink.stem, 0.85);
+    pen.line(&midrib[..STEPS], |i| {
+        (lerp(0.86, 0.38, along(i)), rib, alpha)
+    });
+}
+
+struct Leaf {
+    /// Where it leaves the stem, from the ring to the flower.
+    height: f32,
+    side: f32,
+    /// From the vertical.
+    angle: f32,
+    size: f32,
+    droop: f32,
+}
+
+/// No two alike, below the sepals of the open flower and clear of the ring.
+const LEAVES: [Leaf; 2] = [
+    Leaf {
+        height: 0.38,
+        side: -1.0,
+        angle: 1.15,
+        size: 36.0,
+        droop: 0.5,
+    },
+    Leaf {
+        height: 0.27,
+        side: 1.0,
+        angle: 1.10,
+        size: 31.0,
+        droop: 0.4,
+    },
+];
+
+/// A rose leaf: a short arching stalk with a leaflet at its end and a smaller pair behind it.
+fn leaf(pen: &mut Pen, ink: &Ink, leaf: &Leaf, root: Vec2, lift: f32, alpha: f32) {
+    const STEPS: usize = 16;
+    const PAIR: usize = 13;
     let mut stalk = vec![root];
-    let (mut at, mut angle) = (root, angle);
+    let (mut at, mut angle) = (root, leaf.side * (leaf.angle - lift));
     let mut pair = (root, angle);
     for i in 1..=STEPS {
-        angle += side * 0.028;
-        at += vec2(angle.sin(), -angle.cos()) * SIZE / STEPS as f32;
+        angle += leaf.side * leaf.droop / STEPS as f32;
+        at += vec2(angle.sin(), -angle.cos()) * leaf.size * 0.46 / STEPS as f32;
         stalk.push(at);
         if i == PAIR {
             pair = (at, angle);
         }
     }
-    pen.line(&stalk, |_| (0.95, ink.stem, alpha));
-    for turn in [-0.95, 0.95] {
-        leaflet(
-            pen,
-            ink,
-            pair.0,
-            pair.1 + turn,
-            SIZE * 0.423,
-            SIZE * 0.135,
-            alpha,
-        );
+    // The light comes from the upper left.
+    let lit = -leaf.side;
+    for turn in [-1.0, 1.0] {
+        let shape = Leaflet {
+            foot: pair.0,
+            angle: pair.1 + turn * 1.05,
+            length: leaf.size * 0.40,
+            width: leaf.size * 0.12,
+            arch: -turn * 0.35,
+        };
+        leaflet(pen, ink, &shape, lit, alpha);
     }
-    leaflet(pen, ink, at, angle, SIZE * 0.52, SIZE * 0.17, alpha);
+    pen.line(&stalk, |i| {
+        (lerp(1.5, 1.0, i as f32 / STEPS as f32), ink.stem, alpha)
+    });
+    let shape = Leaflet {
+        foot: at,
+        angle,
+        length: leaf.size * 0.62,
+        width: leaf.size * 0.19,
+        arch: leaf.side * 0.45,
+    };
+    leaflet(pen, ink, &shape, lit, alpha);
 }
 
 /// The ring turns inwards at the foot and becomes the two sides of the stem, until it closes.
@@ -1027,12 +1102,11 @@ pub(crate) fn paint(
 
     if awake > 0.0 {
         ring(&mut pen, &ink, gate, [left[0], right[0]], awake);
-        for (along, side) in [(0.47, -1.0), (0.33, 1.0)] {
-            let z = along * STEM_STEPS as f32;
+        for shape in &LEAVES {
+            let z = shape.height * STEM_STEPS as f32;
             let i = z as usize;
             let root = line[i] + (line[i + 1] - line[i]) * (z - i as f32);
-            let angle = side * (FRAC_PI_2 - 0.42 - 0.5 * gate);
-            leaf(&mut pen, &ink, root, angle, side, awake);
+            leaf(&mut pen, &ink, shape, root, 0.40 * gate, awake);
         }
     }
     if pose.dormant > 0.0 {
