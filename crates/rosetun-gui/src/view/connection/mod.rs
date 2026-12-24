@@ -46,10 +46,7 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) 
         ui.add_space(theme::SECTION_GAP);
     }
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-    if state.startup_reminder_shown() {
-        startup_strip(ui, state, actions);
-        ui.add_space(theme::SECTION_GAP);
-    }
+    startup_reminder(ui, state, actions);
     if let Some(code) = state.missing_protection() {
         protection_strip(ui, i18n::missing_protection(code));
         ui.add_space(theme::SECTION_GAP);
@@ -153,19 +150,7 @@ fn group_access_banner(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Actio
         egui::Sides::new().shrink_left().wrap().spacing(16.0).show(
             ui,
             |ui| {
-                ui.vertical(|ui| {
-                    ui.label(
-                        RichText::new(tr!("group-access-title"))
-                            .strong()
-                            .color(theme::palette().text),
-                    );
-                    ui.add(
-                        egui::Label::new(
-                            RichText::new(body).small().color(theme::palette().text_dim),
-                        )
-                        .wrap(),
-                    );
-                });
+                banner_text(ui, tr!("group-access-title"), body);
             },
             |ui| {
                 if join != ServiceGroup::Joined
@@ -181,6 +166,15 @@ fn group_access_banner(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Actio
                     ));
                 }
             },
+        );
+    });
+}
+
+fn banner_text(ui: &mut egui::Ui, title: String, body: String) {
+    ui.vertical(|ui| {
+        ui.label(RichText::new(title).strong().color(theme::palette().text));
+        ui.add(
+            egui::Label::new(RichText::new(body).small().color(theme::palette().text_dim)).wrap(),
         );
     });
 }
@@ -288,33 +282,69 @@ fn hold_banner() -> String {
 
 /// The protection is not what it should be. The connection works, so this
 /// informs rather than alarms: no error colour and nothing to press.
-/// Lockdown is on, but nothing will connect after a restart.
-#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-fn startup_strip(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) {
+fn protection_strip(ui: &mut egui::Ui, text: String) {
     notice_frame().show(ui, |ui| {
         ui.set_min_width(ui.available_width());
-        ui.add(
-            egui::Label::new(
-                RichText::new(tr!("lockdown-startup-reminder")).color(theme::palette().text),
-            )
-            .wrap(),
-        );
-        ui.add_space(theme::space::XS);
-        ui.horizontal_wrapped(|ui| {
-            if widgets::outline_button(ui, tr!("connect-at-sign-in"), state.can_edit_settings())
-                .clicked()
-            {
-                actions.push(Action::Settings(
-                    crate::state::SettingsAction::ConnectAtSignIn,
-                ));
-            }
-            if widgets::outline_button(ui, tr!("dismiss"), true).clicked() {
-                actions.push(Action::Settings(
-                    crate::state::SettingsAction::HideStartupReminder,
-                ));
+        ui.add(egui::Label::new(RichText::new(text).color(theme::palette().text)).wrap());
+    });
+}
+
+/// Lockdown is on, but nothing will connect after a restart. It opens and closes in place, so the
+/// hero below does not jump.
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+fn startup_reminder(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) {
+    let id = egui::Id::unique("startup_reminder");
+    let shown = state.startup_reminder_shown();
+    let progress = widgets::reveal_progress(
+        ui.ctx(),
+        id.with("open"),
+        shown,
+        state.config.interface.reduce_motion,
+    );
+    widgets::reveal_full(ui, id, progress, |ui| {
+        widgets::appear(ui, progress, |ui| {
+            let answer = startup_strip(ui, state.can_edit_settings());
+            // Closing, it is already answered.
+            if shown && let Some(answer) = answer {
+                actions.push(Action::Settings(answer));
             }
         });
+        // The section adds the spacing between items below itself.
+        ui.add_space(theme::SECTION_GAP - ui.spacing().item_spacing.y);
     });
+}
+
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+fn startup_strip(ui: &mut egui::Ui, editable: bool) -> Option<crate::state::SettingsAction> {
+    let mut answer = None;
+    widgets::card_frame().show(ui, |ui| {
+        ui.set_min_width(ui.available_width());
+        // As tall as the two lines of text, so the buttons sit on their middle.
+        let height = ui.text_style_height(&egui::TextStyle::Body)
+            + ui.spacing().item_spacing.y
+            + ui.text_style_height(&egui::TextStyle::Small);
+        let sides = egui::Sides::new().height(height).shrink_left().wrap();
+        sides.spacing(16.0).show(
+            ui,
+            |ui| {
+                banner_text(
+                    ui,
+                    tr!("lockdown-startup-reminder"),
+                    tr!("lockdown-startup-reminder-detail"),
+                );
+            },
+            |ui| {
+                // The right side is laid out from the right edge.
+                if widgets::outline_button(ui, tr!("dismiss"), editable).clicked() {
+                    answer = Some(crate::state::SettingsAction::HideStartupReminder);
+                }
+                if widgets::outline_button(ui, tr!("connect-at-sign-in"), editable).clicked() {
+                    answer = Some(crate::state::SettingsAction::ConnectAtSignIn);
+                }
+            },
+        );
+    });
+    answer
 }
 
 fn notice_frame() -> egui::Frame {
@@ -326,13 +356,6 @@ fn notice_frame() -> egui::Frame {
         ))
         .corner_radius(theme::RADIUS)
         .inner_margin(theme::margin::symmetric(theme::space::L, theme::space::S))
-}
-
-fn protection_strip(ui: &mut egui::Ui, text: String) {
-    notice_frame().show(ui, |ui| {
-        ui.set_min_width(ui.available_width());
-        ui.add(egui::Label::new(RichText::new(text).color(theme::palette().text)).wrap());
-    });
 }
 
 /// Experimental macOS notice: identifies the build and warns if Kill switch
@@ -790,6 +813,7 @@ mod conflict_names_tests {
                 let texts = screen.settle(|ui| show(ui, &state, &mut Vec::new()));
                 for wanted in [
                     tr!("lockdown-startup-reminder"),
+                    tr!("lockdown-startup-reminder-detail"),
                     tr!("connect-at-sign-in"),
                     tr!("dismiss"),
                 ] {
@@ -811,6 +835,50 @@ mod conflict_names_tests {
                         Action::Settings(crate::state::SettingsAction::HideStartupReminder)
                     ]
                 ));
+            });
+        }
+    }
+
+    #[test]
+    fn the_startup_reminder_opens_and_closes_without_a_jump() {
+        for reduce_motion in [false, true] {
+            i18n::in_language(i18n::Language::English, || {
+                let mut state = State::default();
+                state.config_ready = true;
+                state.helper_available = true;
+                state.protection = Some(crate::worker::FULL_PROTECTION);
+                state.config.interface.reduce_motion = reduce_motion;
+                state.settings.screen.autostart = Some(false);
+                let mut screen = crate::test_ui::TestScreen::new(egui::vec2(960.0, 640.0));
+                let hero = |texts: &crate::test_ui::Texts| {
+                    let label = tr!("disconnected");
+                    let (_, rect) = texts.iter().find(|(text, _)| *text == label).unwrap();
+                    rect.top()
+                };
+                let closed = hero(&screen.settle(|ui| show(ui, &state, &mut Vec::new())));
+                state.status.lockdown = true;
+                let mut opening = Vec::new();
+                for _ in 0..8 {
+                    opening.push(hero(
+                        &screen.run(Vec::new(), |ui| show(ui, &state, &mut Vec::new())),
+                    ));
+                }
+                let open = opening[7];
+                assert!(open > closed + 40.0, "{closed} {opening:?}");
+                assert!(opening.is_sorted(), "{opening:?}");
+                let between = |top: &f32| *top > closed + 1.0 && *top < open - 1.0;
+                assert_eq!(opening.iter().any(between), !reduce_motion, "{opening:?}");
+
+                state.config.interface.startup_reminder_hidden = true;
+                let mut closing = Vec::new();
+                for _ in 0..8 {
+                    closing.push(hero(
+                        &screen.run(Vec::new(), |ui| show(ui, &state, &mut Vec::new())),
+                    ));
+                }
+                assert!(closing.iter().rev().is_sorted(), "{closing:?}");
+                assert_eq!(closing.iter().any(between), !reduce_motion, "{closing:?}");
+                assert!((closing[7] - closed).abs() < 0.5, "{closed} {closing:?}");
             });
         }
     }

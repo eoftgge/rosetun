@@ -395,6 +395,10 @@ impl State {
         }
         if self.operations.settings.is_none() {
             self.settings.keep_error = false;
+            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+            {
+                self.startup.answering = false;
+            }
         }
         None
     }
@@ -705,6 +709,7 @@ impl State {
             #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
             Action::Settings(crate::state::SettingsAction::HideStartupReminder) => {
                 if self.can_edit_settings() && !self.config.interface.startup_reminder_hidden {
+                    self.startup.answering = true;
                     return self.start_settings(Job::Settings(crate::state::SettingsJob::Setting(
                         SettingChange::StartupReminderHidden(true),
                     )));

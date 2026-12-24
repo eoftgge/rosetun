@@ -1672,6 +1672,36 @@ fn an_unchecked_box_also_hides_the_reminder() {
 }
 
 #[test]
+fn only_its_own_answer_hides_the_reminder_while_it_is_saved() {
+    let mut state = state_offline_after_restart(true);
+    assert!(
+        state
+            .act(Action::Settings(SettingsAction::SetAutoReconnect(
+                !state.config.settings.auto_reconnect
+            )))
+            .is_some()
+    );
+    assert!(state.startup_reminder_shown(), "another setting is saved");
+    state.operations.settings = None;
+    assert!(state.take_queued_setting().is_none());
+
+    assert!(
+        state
+            .act(Action::Settings(SettingsAction::HideStartupReminder))
+            .is_some()
+    );
+    assert!(!state.startup_reminder_shown(), "the answer is being saved");
+    state.reduce(WorkerEvent::Settings(
+        crate::worker::SettingsEvent::Setting(
+            SettingChange::StartupReminderHidden(true),
+            Err(rosetun_core::SettingsError::Store(StoreError::NoConfigDir)),
+        ),
+    ));
+    assert!(state.take_queued_setting().is_none());
+    assert!(state.startup_reminder_shown(), "the answer was not saved");
+}
+
+#[test]
 fn the_reminder_needs_lockdown_and_a_known_missing_startup() {
     assert!(!state_offline_after_restart(false).startup_reminder_shown());
     let mut state = state_offline_after_restart(true);

@@ -8,6 +8,8 @@ pub(crate) struct StartupState {
     pub(crate) wanted: bool,
     /// The answer to that check box, until the confirmed Lockdown is on.
     after_lockdown: Option<bool>,
+    /// The answer to the reminder is being saved.
+    pub(super) answering: bool,
 }
 
 impl Default for StartupState {
@@ -15,6 +17,7 @@ impl Default for StartupState {
         Self {
             wanted: true,
             after_lockdown: None,
+            answering: false,
         }
     }
 }
@@ -34,12 +37,13 @@ impl State {
         self.lockdown_confirmation == Some(true) && self.offline_after_restart()
     }
 
-    /// Waits for saves to end: the answer from the Lockdown dialog is saved right after Lockdown
-    /// turns on, and the reminder must not flash in between.
+    /// Once answered it is gone, although the answer is still being saved: the one from the
+    /// Lockdown dialog is saved right after Lockdown turns on, and the reminder must not flash in
+    /// between. Other saves leave it where it is.
     pub(crate) fn startup_reminder_shown(&self) -> bool {
         self.lockdown_active()
             && !self.config.interface.startup_reminder_hidden
-            && !self.settings_pending()
+            && !(self.startup.answering && self.settings_pending())
             && self.offline_after_restart()
     }
 
@@ -56,6 +60,7 @@ impl State {
         match choice {
             Some(true) => self.queue_connect_at_sign_in(),
             Some(false) => {
+                self.startup.answering = true;
                 self.queue_setting(Action::Settings(SettingsAction::HideStartupReminder));
             }
             None => {}
@@ -63,6 +68,7 @@ impl State {
     }
 
     pub(super) fn queue_connect_at_sign_in(&mut self) {
+        self.startup.answering = true;
         self.queue_setting(Action::Settings(SettingsAction::SetConnectOnStart(true)));
         self.queue_setting(Action::Settings(SettingsAction::SetAutostart(true)));
     }
