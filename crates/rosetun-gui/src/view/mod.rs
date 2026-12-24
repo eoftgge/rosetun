@@ -7,6 +7,7 @@ pub(crate) mod header;
 pub(crate) mod lists;
 pub(crate) mod rose_button;
 mod rose_model;
+mod rose_plant;
 pub(crate) mod rules;
 pub(crate) mod settings;
 pub(crate) mod subscriptions;

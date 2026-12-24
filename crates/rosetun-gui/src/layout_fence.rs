@@ -63,7 +63,7 @@ struct Allowed {
     reason: &'static str,
 }
 
-const ALLOWED: [Allowed; 8] = [
+const ALLOWED: [Allowed; 9] = [
     Allowed {
         file: "view/settings/about.rs",
         call: "set_min_width(",
@@ -91,6 +91,13 @@ const ALLOWED: [Allowed; 8] = [
         function: Some("params"),
         arguments: None,
         reason: "the layers of the rose per phase: an illustration, not interface elements",
+    },
+    Allowed {
+        file: "view/rose_plant.rs",
+        call: "Color32::from_rgba_premultiplied(",
+        function: Some("color"),
+        arguments: None,
+        reason: "the shades of the rose, mixed from the theme colours: an illustration",
     },
     Allowed {
         file: "view/connection/hero.rs",
