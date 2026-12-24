@@ -1,3 +1,5 @@
+#[cfg(windows)]
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
@@ -6,6 +8,10 @@ use std::time::Instant;
 
 use crate::repaint::Repaint;
 use rosetun_config::Selection;
+#[cfg(windows)]
+use rosetun_shell::MenuImage;
+#[cfg(windows)]
+use tray_icon::menu::ContextMenu;
 use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
 use tray_icon::{Icon, TrayIconBuilder};
 #[cfg(windows)]
@@ -18,6 +24,8 @@ use crate::i18n;
 #[cfg(windows)]
 use crate::notices::Notice;
 use crate::rose_icon::{self, RoseIcon, TrayState};
+#[cfg(windows)]
+use crate::widgets;
 use crate::{constants, theme};
 
 const STATUS_ID: &str = "rosetun.tray.status";
@@ -26,6 +34,13 @@ const PRIMARY_ID: &str = "rosetun.tray.primary";
 const RECONNECT_ID: &str = "rosetun.tray.reconnect";
 /// The reconnect item's place in the menu: right after the primary item.
 const RECONNECT_PLACE: usize = 3;
+#[cfg(windows)]
+const STATUS_PLACE: u32 = 0;
+#[cfg(windows)]
+const PRIMARY_PLACE: u32 = 2;
+/// The servers item's place while the reconnect item is not in the menu.
+#[cfg(windows)]
+const SERVERS_PLACE: u32 = 3;
 const SERVERS_ID: &str = "rosetun.tray.servers";
 /// Followed by the server's place in `Tray::choices`.
 const SERVER_ID_PREFIX: &str = "rosetun.tray.server.";
@@ -68,6 +83,71 @@ fn rose(state: TrayState, size: u32) -> Result<Icon, tray_icon::BadIcon> {
     )
 }
 
+/// Flags beside the menu items that name a server. The menu holds only handles, so every flag
+/// drawn so far stays here.
+#[cfg(windows)]
+#[derive(Default)]
+struct MenuFlags {
+    /// The flags' width in the menu now; the taskbar's scale sets it.
+    width: u32,
+    /// By country code and width; `None` when the flag could not be drawn.
+    images: HashMap<(String, u32), Option<MenuImage>>,
+}
+
+#[cfg(windows)]
+impl MenuFlags {
+    /// Wider than the taskbar's square icon, so the 4:3 flag is about as tall as the text.
+    fn width_for(icon_size: u32) -> u32 {
+        icon_size * 5 / 4
+    }
+
+    fn show(&mut self, menu: &Menu, view: &TrayView, width: u32) -> std::io::Result<()> {
+        self.width = width;
+        self.draw_missing(view);
+        let image = |flag: &Option<String>| {
+            let flag = flag.as_ref()?;
+            self.images.get(&(flag.clone(), width))?.as_ref()
+        };
+        let menu = menu.hpopupmenu();
+        rosetun_shell::set_menu_item_image(menu, STATUS_PLACE, image(&view.status_flag))?;
+        rosetun_shell::set_menu_item_image(menu, PRIMARY_PLACE, image(&view.primary_flag))?;
+        // `Submenu::hpopupmenu` is another menu, for showing the servers on their own.
+        let place = SERVERS_PLACE + u32::from(view.reconnect_label.is_some());
+        let servers = rosetun_shell::submenu_at(menu, place)
+            .ok_or_else(|| std::io::Error::other("the servers menu is not in its place"))?;
+        for (place, server) in (0..).zip(&view.servers) {
+            rosetun_shell::set_menu_item_image(servers, place, image(&server.flag))?;
+        }
+        Ok(())
+    }
+
+    fn draw_missing(&mut self, view: &TrayView) {
+        let mut missing: Vec<&str> = [&view.status_flag, &view.primary_flag]
+            .into_iter()
+            .chain(view.servers.iter().map(|server| &server.flag))
+            .flatten()
+            .filter(|code| !self.images.contains_key(&((*code).clone(), self.width)))
+            .map(String::as_str)
+            .collect();
+        missing.sort_unstable();
+        missing.dedup();
+        if missing.is_empty() {
+            return;
+        }
+        for (code, flag) in missing
+            .iter()
+            .zip(widgets::flag_images(&missing, self.width))
+        {
+            let image = flag.and_then(|flag| {
+                MenuImage::from_rgba(flag.as_raw(), flag.width(), flag.height())
+                    .inspect_err(|error| tracing::warn!(%error, "could not draw a menu flag"))
+                    .ok()
+            });
+            self.images.insert(((*code).to_owned(), self.width), image);
+        }
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum TrayError {
     #[error(transparent)]
@@ -99,6 +179,8 @@ pub(crate) struct Tray {
     quit: MenuItem,
     shown: Option<TrayView>,
     slot: IconSlot<Icon>,
+    #[cfg(windows)]
+    flags: MenuFlags,
 }
 
 impl Tray {
@@ -200,6 +282,8 @@ impl Tray {
             quit,
             shown: None,
             slot,
+            #[cfg(windows)]
+            flags: MenuFlags::default(),
         })
     }
 
@@ -222,7 +306,11 @@ impl Tray {
             Err(error) => tracing::warn!(%error, "could not create tray icon"),
         }
         let server_clicked = self.server_clicked.swap(false, Ordering::Relaxed);
-        if self.shown.as_ref() == Some(view) && !server_clicked {
+        #[cfg(windows)]
+        let flags_resized = self.flags.width != MenuFlags::width_for(self.slot.size);
+        #[cfg(not(windows))]
+        let flags_resized = false;
+        if self.shown.as_ref() == Some(view) && !server_clicked && !flags_resized {
             return;
         }
         let servers_changed = self.shown.as_ref().is_none_or(|shown| {
@@ -309,6 +397,14 @@ impl Tray {
             .is_none_or(|shown| shown.quit_label != view.quit_label)
         {
             self.quit.set_text(view.quit_label.as_str());
+        }
+        // Last: the items above have to be in their places.
+        #[cfg(windows)]
+        {
+            let width = MenuFlags::width_for(self.slot.size);
+            if let Err(error) = self.flags.show(&self.menu, view, width) {
+                tracing::warn!(%error, "could not show flags in the tray menu");
+            }
         }
         self.shown = Some(view.clone());
     }
@@ -407,6 +503,55 @@ mod tests {
         }
         assert_eq!(icon_size(0), 32, "a failed lookup");
         assert_eq!(icon_size(-1), 32);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn flags_find_their_items_with_and_without_the_reconnect_item() {
+        use tray_icon::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
+
+        use super::{MenuFlags, RECONNECT_PLACE};
+        use crate::state::State;
+        use crate::tray::{TrayServer, tray_view};
+
+        let item = || MenuItem::new("item", true, None);
+        let servers = Submenu::new("servers", true);
+        let menu = Menu::with_items(&[
+            &item(),
+            &PredefinedMenuItem::separator(),
+            &item(),
+            &servers,
+            &item(),
+        ])
+        .unwrap();
+        let mut view = tray_view(&State::default(), true);
+        view.status_flag = Some("JP".to_owned());
+        view.primary_flag = Some("DE".to_owned());
+        let selection = rosetun_config::Selection {
+            subscription: rosetun_config::SubscriptionId::new("provider"),
+            node: rosetun_config::NodeId::new("server"),
+        };
+        for flag in [Some("NL".to_owned()), None] {
+            servers
+                .append(&CheckMenuItem::new("server", true, true, None))
+                .unwrap();
+            view.servers.push(TrayServer {
+                selection: selection.clone(),
+                label: "server".to_owned(),
+                flag,
+                current: true,
+            });
+        }
+        let mut flags = MenuFlags::default();
+        flags.show(&menu, &view, 20).unwrap();
+        assert_eq!(flags.images.len(), 3);
+        assert!(flags.images.values().all(Option::is_some));
+
+        menu.insert(&item(), RECONNECT_PLACE).unwrap();
+        assert!(flags.show(&menu, &view, 20).is_err(), "the servers moved");
+        view.reconnect_label = Some("Reconnect".to_owned());
+        flags.show(&menu, &view, 25).unwrap();
+        assert_eq!(flags.images.len(), 6, "drawn again for the new size");
     }
 
     #[test]

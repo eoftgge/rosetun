@@ -12,7 +12,7 @@ use rosetun_core::MAX_RECENT_SERVERS;
 use crate::actions::PrimaryAction;
 use crate::rose_icon::TrayState;
 use crate::state::{State, primary_label};
-use crate::{i18n, view};
+use crate::{display, i18n, view, widgets};
 
 #[cfg(target_os = "linux")]
 pub(crate) use linux::Tray;
@@ -28,7 +28,12 @@ pub(crate) struct TrayView {
     pub(crate) icon: TrayState,
     pub(crate) tooltip: String,
     pub(crate) status_label: String,
+    /// The country code of the server that the status line names.
+    #[cfg(windows)]
+    pub(crate) status_flag: Option<String>,
     pub(crate) primary_label: String,
+    #[cfg(windows)]
+    pub(crate) primary_flag: Option<String>,
     pub(crate) primary_enabled: bool,
     /// While a tunnel is up or coming back.
     pub(crate) reconnect_label: Option<String>,
@@ -49,7 +54,44 @@ pub(crate) struct TrayView {
 pub(crate) struct TrayServer {
     pub(crate) selection: Selection,
     pub(crate) label: String,
+    #[cfg(windows)]
+    pub(crate) flag: Option<String>,
     pub(crate) current: bool,
+}
+
+/// A server's name as a menu item.
+struct MenuServer {
+    label: String,
+    /// The country code to draw as a flag beside the item: Windows menus have no flag emoji.
+    #[cfg(windows)]
+    flag: Option<String>,
+}
+
+impl MenuServer {
+    fn new(state: &State, name: &str) -> Self {
+        if state.config.interface.show_country_flags
+            && let (Some(code), rest) = display::leading_flag(name)
+            && widgets::has_flag(&code)
+        {
+            let label = menu_label(&menu_text(state, rest));
+            if !label.is_empty() {
+                #[cfg(windows)]
+                return Self {
+                    label,
+                    flag: Some(code),
+                };
+                #[cfg(not(windows))]
+                return Self {
+                    label: format!("{} {label}", display::flag_emoji(&code)),
+                };
+            }
+        }
+        Self {
+            label: menu_label(&menu_text(state, name)),
+            #[cfg(windows)]
+            flag: None,
+        }
+    }
 }
 
 pub(crate) fn tray_view(state: &State, window_shown: bool) -> TrayView {
@@ -74,26 +116,31 @@ pub(crate) fn tray_view(state: &State, window_shown: bool) -> TrayView {
             (state.tray_stage_label().unwrap_or(label), icon)
         },
     );
-    let server = state
+    let node = state
         .visible_status()
         .and_then(|_| state.config.active_node())
-        .map(|(_, node)| menu_text(state, &node.name));
+        .map(|(_, node)| node);
+    let server = node.map(|node| menu_text(state, &node.name));
     let warning = state
         .missing_protection()
         .map(|_| tr!("tray-protection-missing"));
-    let menu_server = server.as_deref().map(menu_label);
-    let status_label = match (icon, &menu_server) {
-        (TrayState::Blocked, _) => tr!("tray-blocked"),
-        (TrayState::Connected, Some(server)) => format!("{status} · {server}"),
-        _ => status.clone(),
+    let menu_server = node.map(|node| MenuServer::new(state, &node.name));
+    let status_server = menu_server
+        .as_ref()
+        .filter(|_| icon == TrayState::Connected);
+    let status_label = match status_server {
+        Some(server) => format!("{status} · {}", server.label),
+        None if icon == TrayState::Blocked => tr!("tray-blocked"),
+        None => status.clone(),
     };
     let primary_action = state.primary_action();
-    let primary_label = match &menu_server {
-        Some(server) if primary_action == PrimaryAction::Connect => {
-            tr!("tray-connect-to", server = server.as_str())
-        }
-        _ => primary_label(state),
-    };
+    let primary_server = menu_server
+        .as_ref()
+        .filter(|_| primary_action == PrimaryAction::Connect);
+    let primary_label = primary_server.map_or_else(
+        || primary_label(state),
+        |server| tr!("tray-connect-to", server = server.label.as_str()),
+    );
     let servers = state
         .config
         .interface
@@ -101,9 +148,12 @@ pub(crate) fn tray_view(state: &State, window_shown: bool) -> TrayView {
         .iter()
         .filter_map(|selection| {
             let (_, node) = state.config.node_at(selection)?;
+            let server = MenuServer::new(state, &node.name);
             Some(TrayServer {
                 selection: selection.clone(),
-                label: menu_label(&menu_text(state, &node.name)),
+                label: server.label,
+                #[cfg(windows)]
+                flag: server.flag,
                 current: state.config.active.as_ref() == Some(selection),
             })
         })
@@ -117,7 +167,11 @@ pub(crate) fn tray_view(state: &State, window_shown: bool) -> TrayView {
             warning.as_deref(),
         )),
         status_label,
+        #[cfg(windows)]
+        status_flag: status_server.and_then(|server| server.flag.clone()),
         primary_label,
+        #[cfg(windows)]
+        primary_flag: primary_server.and_then(|server| server.flag.clone()),
         primary_enabled: primary_action != PrimaryAction::Disabled,
         reconnect_label: state
             .visible_status()
@@ -603,6 +657,44 @@ mod tests {
                 .collect::<Vec<_>>(),
             [("b", false), ("a", true)]
         );
+    }
+
+    #[test]
+    fn a_country_flag_replaces_its_code_unless_flags_are_off() {
+        let mut state = State::default();
+        state.helper_available = true;
+        state.config = config_with_server("flag", "🇯🇵 Japan");
+        state.config.interface.recent_servers = vec![pick("server")];
+        let name = if cfg!(windows) {
+            "Japan"
+        } else {
+            "🇯🇵 Japan"
+        };
+
+        let tray = tray_view(&state, true);
+        assert_eq!(tray.primary_label, tr!("tray-connect-to", server = name));
+        assert_eq!(tray.servers[0].label, name);
+        #[cfg(windows)]
+        {
+            assert_eq!(tray.primary_flag.as_deref(), Some("JP"));
+            assert_eq!(tray.servers[0].flag.as_deref(), Some("JP"));
+            assert_eq!(tray.status_flag, None, "the line names no server");
+        }
+
+        state.status.state = ConnectionState::Connected;
+        let tray = tray_view(&state, true);
+        assert_eq!(tray.status_label, format!("{} · {name}", tr!("connected")));
+        #[cfg(windows)]
+        {
+            assert_eq!(tray.status_flag.as_deref(), Some("JP"));
+            assert_eq!(tray.primary_flag, None, "Disconnect names no server");
+        }
+
+        state.config.interface.show_country_flags = false;
+        let tray = tray_view(&state, true);
+        assert_eq!(tray.servers[0].label, "[JP] Japan");
+        #[cfg(windows)]
+        assert_eq!((&tray.status_flag, &tray.servers[0].flag), (&None, &None));
     }
 
     #[cfg(windows)]

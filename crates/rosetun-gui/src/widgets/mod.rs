@@ -34,6 +34,10 @@ pub(crate) use chips_field::chips_input_id;
 pub(crate) use chips_field::{Chip, ChipsEvent, ChipsField};
 pub(crate) use choice_card::{choice_card, radio_card};
 pub(crate) use combo::{drop_down, filter_combo, filter_combo_icon};
+#[cfg(windows)]
+pub(crate) use country_badge::flag_images;
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+pub(crate) use country_badge::has_flag;
 pub(crate) use country_badge::{country_badge, country_label, globe_badge, spoken_with_country};
 pub(crate) use dialogs::{
     ConfirmModal, Dialog, DialogFooter, DialogWidth, FooterChoice, ModalChoice, NameModal,

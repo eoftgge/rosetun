@@ -42,6 +42,54 @@ fn flag_atlas(ctx: &egui::Context) -> Option<egui::TextureHandle> {
     atlas
 }
 
+/// Whether the bundled artwork has a flag for `code`.
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+pub(crate) fn has_flag(code: &str) -> bool {
+    flag_index(code).is_some()
+}
+
+/// Flags for a system menu, `width` pixels wide and 4:3, in the order of `codes`. The artwork
+/// is unpacked once per call and not kept, so ask for all missing flags together.
+#[cfg(windows)]
+pub(crate) fn flag_images(codes: &[&str], width: u32) -> Vec<Option<image::RgbaImage>> {
+    let atlas = image::load_from_memory_with_format(FLAGS, image::ImageFormat::Png)
+        .ok()
+        .map(image::DynamicImage::into_rgba8);
+    codes
+        .iter()
+        .map(|code| Some(menu_flag(atlas.as_ref()?, flag_index(code)?, width)))
+        .collect()
+}
+
+#[cfg(windows)]
+fn menu_flag(atlas: &image::RgbaImage, index: usize, width: u32) -> image::RgbaImage {
+    let artwork = image::imageops::crop_imm(
+        atlas,
+        (index % FLAG_COLUMNS * TILE_WIDTH + FLAG_PADDING) as u32,
+        (index / FLAG_COLUMNS * TILE_HEIGHT + FLAG_PADDING) as u32,
+        FLAG_WIDTH as u32,
+        FLAG_HEIGHT as u32,
+    )
+    .to_image();
+    let width = width.max(4);
+    let height = (width * 3 + 2) / 4;
+    let mut flag = image::imageops::resize(
+        &artwork,
+        width,
+        height,
+        image::imageops::FilterType::Triangle,
+    );
+    // A darker edge keeps a white flag visible on a white menu.
+    for (x, y, pixel) in flag.enumerate_pixels_mut() {
+        if x == 0 || y == 0 || x + 1 == width || y + 1 == height {
+            for channel in &mut pixel.0[..3] {
+                *channel = (u16::from(*channel) * 3 / 4) as u8;
+            }
+        }
+    }
+    flag
+}
+
 fn flag_uv(index: usize, atlas: egui::Vec2, badge: egui::Vec2) -> egui::Rect {
     let left = (index % FLAG_COLUMNS * TILE_WIDTH + FLAG_PADDING) as f32;
     let top = (index / FLAG_COLUMNS * TILE_HEIGHT + FLAG_PADDING) as f32;
@@ -198,6 +246,33 @@ mod tests {
                 FLAG_COLUMNS * TILE_WIDTH,
                 codes.len().div_ceil(FLAG_COLUMNS) * TILE_HEIGHT
             ]
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn menu_flags_have_the_asked_size_and_an_edge_on_white() {
+        let flags = flag_images(&["JP", "ZZ", "de"], 20);
+        assert!(flags[1].is_none(), "no artwork for an unknown code");
+        let japan = flags[0].as_ref().unwrap();
+        assert_eq!(japan.dimensions(), (20, 15));
+        let [red, green, blue, alpha] = japan.get_pixel(10, 7).0;
+        assert!(red > 150 && green < 60 && blue < 90 && alpha == 255);
+        assert!(
+            japan.get_pixel(2, 2).0[..3]
+                .iter()
+                .all(|&value| value > 240)
+        );
+        assert!(
+            japan.get_pixel(0, 7).0[..3]
+                .iter()
+                .all(|&value| value < 200)
+        );
+        let germany = flags[2].as_ref().unwrap();
+        assert!(
+            germany.get_pixel(10, 2).0[..3]
+                .iter()
+                .all(|&value| value < 40)
         );
     }
 

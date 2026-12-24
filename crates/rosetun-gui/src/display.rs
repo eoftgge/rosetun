@@ -88,6 +88,14 @@ pub(crate) fn leading_flag(name: &str) -> (Option<String>, &str) {
     (Some(code), rest)
 }
 
+/// The flag emoji of an uppercase two-letter code.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(crate) fn flag_emoji(code: &str) -> String {
+    code.bytes()
+        .filter_map(|letter| char::from_u32(REGIONAL_START + u32::from(letter.checked_sub(b'A')?)))
+        .collect()
+}
+
 const REGIONAL_START: u32 = 0x1f1e6;
 const REGIONAL_END: u32 = 0x1f1ff;
 

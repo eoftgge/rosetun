@@ -99,6 +99,12 @@ mod language;
     unsafe_code,
     reason = "Win32 FFI; every unsafe block carries a SAFETY comment"
 )]
+mod menu_image;
+#[cfg(windows)]
+#[expect(
+    unsafe_code,
+    reason = "Win32 FFI; every unsafe block carries a SAFETY comment"
+)]
 mod screen_clip;
 #[cfg(windows)]
 #[expect(
@@ -187,6 +193,8 @@ pub use link_frame::MAX_LINK_BYTES;
 #[cfg(windows)]
 pub use link_pipe::{LinkListener, send_link};
 pub use mapped_file::{MappedFile, map_protected_file};
+#[cfg(windows)]
+pub use menu_image::{MenuImage, set_menu_item_image, submenu_at};
 #[cfg(windows)]
 pub use program_icon::ComApartment;
 pub use program_icon::{IconImage, program_icon};
