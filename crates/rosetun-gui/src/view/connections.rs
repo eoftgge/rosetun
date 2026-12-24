@@ -19,7 +19,7 @@ const PROGRAM_ICON_SIDE: f32 = 20.0;
 const PROGRAM_COLUMNS: [f32; 4] = [96.0, 56.0, 92.0, 76.0];
 /// Chevron and letter tile with their gaps; connection rows start after it.
 const PROGRAM_LEAD: f32 = 16.0 + theme::space::S + 24.0 + theme::space::S;
-const ROUTE_FILTER_WIDTH: f32 = 180.0;
+const ROUTE_FILTER_WIDTH: f32 = 200.0;
 const LIST_HEIGHT: f32 = 360.0;
 const DETAIL_LABEL_WIDTH: f32 = 88.0;
 /// The programs keep their places this long after the pointer left the list:
@@ -507,7 +507,8 @@ fn route_filter(
         RouteFilter::Any => tr!("connections-route-any"),
         RouteFilter::Proxy => tr!("proxy"),
         RouteFilter::Direct => tr!("direct"),
-        RouteFilter::Exit(id) => state.connection_route_label(&ConnectionRoute::Exit(id.clone())),
+        RouteFilter::Exit(id) => super::rules::exit_name(&state.config.exits, id)
+            .unwrap_or_else(|| state.connection_route_label(&ConnectionRoute::Exit(id.clone()))),
     };
     let active_color = |filter: &RouteFilter| match filter {
         RouteFilter::Any => None,
@@ -524,22 +525,22 @@ fn route_filter(
     };
     let mut choice = None;
     let mut menu = |ui: &mut egui::Ui| {
-        let options = [RouteFilter::Any, RouteFilter::Proxy, RouteFilter::Direct]
-            .into_iter()
-            .chain(
-                state
-                    .config
-                    .exits
-                    .iter()
-                    .map(|exit| RouteFilter::Exit(exit.id.clone())),
-            );
-        for option in options {
-            if ui
-                .selectable_label(&option == selected, text(&option))
-                .clicked()
-            {
+        for option in [RouteFilter::Any, RouteFilter::Proxy, RouteFilter::Direct] {
+            let color = active_color(&option);
+            if super::rules::filter_choice(ui, &label(&option), &option == selected, color) {
                 choice = Some(option);
             }
+        }
+        if state.config.exits.is_empty() {
+            return;
+        }
+        widgets::menu_section(ui, tr!("where-section-exits"));
+        let current = match selected {
+            RouteFilter::Exit(id) => Some(id),
+            _ => None,
+        };
+        if let Some(exit) = super::rules::exit_filter_choices(ui, &state.config, current) {
+            choice = Some(RouteFilter::Exit(exit));
         }
     };
     let rect = if compact {

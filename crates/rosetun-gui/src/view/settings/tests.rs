@@ -308,6 +308,37 @@ mod drop_down_tests {
             )));
         });
     }
+
+    #[cfg(any(windows, target_os = "linux"))]
+    #[test]
+    fn quit_choices_are_shown_whole() {
+        for language in [Language::English, Language::Russian] {
+            i18n::in_language(language, || {
+                for action in [
+                    QuitAction::Ask,
+                    QuitAction::Disconnect,
+                    QuitAction::KeepConnected,
+                ] {
+                    let mut state = State::default();
+                    state.config_ready = true;
+                    state.config.interface.quit_action = action;
+                    let show = |ui: &mut egui::Ui| {
+                        egui::CentralPanel::default()
+                            .show(ui, |ui| desktop(ui, &state, &mut Vec::new()));
+                    };
+                    let mut screen = screen();
+                    screen.settle(show);
+                    let closed = crate::test_ui::cut_labels(&screen.paint(Vec::new(), show));
+                    let label = quit_action_label(action);
+                    let shown = screen.click_text(&label, show);
+                    let copies = shown.iter().filter(|(text, _)| *text == label).count();
+                    assert_eq!(copies, 2, "the menu is open: {shown:?}");
+                    let open = crate::test_ui::cut_labels(&screen.paint(Vec::new(), show));
+                    assert_eq!((closed, open), (Vec::new(), Vec::new()));
+                }
+            });
+        }
+    }
 }
 
 mod fragment_tests {

@@ -129,6 +129,18 @@ impl TestScreen {
     }
 }
 
+/// The texts shortened with an ellipsis among `shapes`.
+pub(crate) fn cut_labels(shapes: &[egui::Shape]) -> Vec<String> {
+    shapes
+        .iter()
+        .flat_map(|shape| match shape {
+            egui::Shape::Vec(shapes) => cut_labels(shapes),
+            egui::Shape::Text(text) if text.galley.elided => vec![text.galley.text().to_owned()],
+            _ => Vec::new(),
+        })
+        .collect()
+}
+
 /// A wheel turn by `delta` points, from an unknown source as egui-winit reports it on Windows,
 /// so a test scrolls the way the user's wheel does.
 pub(crate) fn wheel(delta: egui::Vec2) -> egui::Event {

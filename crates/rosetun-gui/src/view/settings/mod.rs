@@ -33,6 +33,9 @@ use connection::{connection, connection_mode, delay_mode, dns};
 #[cfg(test)]
 use connection::{local_proxy_note, parse_local_proxy_port};
 
+/// The narrowest drop-down of a settings row; longer choices widen it.
+const MIN_CHOICE_WIDTH: f32 = 200.0;
+
 pub(crate) fn show(ui: &mut egui::Ui, state: &mut State, actions: &mut Vec<Action>) {
     if !state.config_ready {
         ui.colored_label(theme::palette().text_dim, tr!("loading"));
@@ -151,17 +154,23 @@ fn general(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) {
         card.row(tr!("language-title"), None, |ui| {
             let saved = state.config.interface.language;
             let mut selected = saved;
+            let languages: Vec<_> = std::iter::once(LanguageSetting::System)
+                .chain(
+                    i18n::LANGUAGES
+                        .iter()
+                        .map(|info| LanguageSetting::from_language(info.language)),
+                )
+                .collect();
+            let labels = languages.iter().map(|language| language_label(*language));
+            let width = widgets::drop_down_width(ui, labels, MIN_CHOICE_WIDTH);
             ui.add_enabled_ui(state.can_edit_settings(), |ui| {
                 widgets::drop_down(
                     ui,
                     "interface_language",
-                    Some(200.0),
+                    Some(width),
                     language_label(selected),
                     |ui| {
-                        let languages = i18n::LANGUAGES
-                            .iter()
-                            .map(|info| LanguageSetting::from_language(info.language));
-                        for language in std::iter::once(LanguageSetting::System).chain(languages) {
+                        for language in languages {
                             ui.selectable_value(&mut selected, language, language_label(language));
                         }
                     },
@@ -326,18 +335,21 @@ fn desktop(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) {
         card.row(tr!("quit-action"), None, |ui| {
             let saved = state.config.interface.quit_action;
             let mut selected = saved;
+            let choices = [
+                QuitAction::Ask,
+                QuitAction::Disconnect,
+                QuitAction::KeepConnected,
+            ];
+            let labels = choices.map(quit_action_label);
+            let width = widgets::drop_down_width(ui, labels, MIN_CHOICE_WIDTH);
             ui.add_enabled_ui(editable, |ui| {
                 widgets::drop_down(
                     ui,
                     "quit_action",
-                    Some(240.0),
+                    Some(width),
                     quit_action_label(selected),
                     |ui| {
-                        for action in [
-                            QuitAction::Ask,
-                            QuitAction::Disconnect,
-                            QuitAction::KeepConnected,
-                        ] {
+                        for action in choices {
                             ui.selectable_value(&mut selected, action, quit_action_label(action));
                         }
                     },

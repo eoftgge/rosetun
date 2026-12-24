@@ -126,7 +126,7 @@ impl TargetChoice {
 }
 
 /// A rule row's choices: the plain targets, then "Your exits". New exits are made in the dialog.
-pub(super) fn rule_target_choices(config: &rosetun_config::AppConfig) -> Vec<TargetChoice> {
+pub(super) fn rule_target_choices(config: &AppConfig) -> Vec<TargetChoice> {
     let exits = &config.exits;
     let mut choices: Vec<_> = [RuleTarget::Proxy, RuleTarget::Direct, RuleTarget::Block]
         .into_iter()
@@ -324,24 +324,18 @@ fn target_picker(
                 } else {
                     widgets::MenuMarker::Dot(choice.color)
                 };
-                let item = ui
-                    .scope(|ui| {
-                        ui.set_min_width(width);
-                        ui.spacing_mut().button_padding.x = TARGET_TEXT_X;
-                        ui.visuals_mut().override_text_color = Some(choice.color);
-                        widgets::menu_item_with_marker(
-                            ui,
-                            widgets::MenuItem {
-                                label: &choice.label,
-                                enabled: true,
-                                selected: choice.destination == current.destination,
-                                danger: false,
-                                note: None,
-                            },
-                            Some(marker),
-                        )
-                    })
-                    .inner;
+                let item = widgets::menu_choice(
+                    ui,
+                    widgets::MenuItem {
+                        label: &choice.label,
+                        enabled: true,
+                        selected: choice.destination == current.destination,
+                        danger: false,
+                        note: None,
+                    },
+                    choice.color,
+                    Some(marker),
+                );
                 if item.clicked() {
                     selected = (choice.destination != current.destination)
                         .then(|| choice.destination.clone());

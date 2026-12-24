@@ -33,7 +33,7 @@ pub(crate) use checkbox::checkbox;
 pub(crate) use chips_field::chips_input_id;
 pub(crate) use chips_field::{Chip, ChipsEvent, ChipsField};
 pub(crate) use choice_card::{choice_card, radio_card};
-pub(crate) use combo::{drop_down, filter_combo, filter_combo_icon};
+pub(crate) use combo::{drop_down, drop_down_width, filter_combo, filter_combo_icon};
 #[cfg(windows)]
 pub(crate) use country_badge::flag_images;
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
@@ -50,8 +50,8 @@ pub(crate) use frames::{
     error_with_actions, modal_frame,
 };
 pub(crate) use menu::{
-    MenuItem, MenuMarker, MenuWidth, context_menu_popup, menu_choice_width, menu_content_width,
-    menu_item, menu_item_with_marker, menu_popup, menu_submenu, menu_width,
+    MenuItem, MenuMarker, MenuWidth, context_menu_popup, menu_choice, menu_choice_width,
+    menu_content_width, menu_item, menu_popup, menu_section, menu_submenu, menu_width,
 };
 pub(crate) use search::{
     MIN_SEARCH_WIDTH, SEARCH_WIDTH, search_field, search_field_with_suffix, search_width_beside,

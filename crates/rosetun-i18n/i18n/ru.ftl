@@ -1063,6 +1063,7 @@ where-exit-back = ← Назад
 where-exit-search = Найти направление
 target-exit = Через VPN · { $name }
 target-exit-any = Через направление
+any-exit = Все направления
 exit-node-missing = сервер пропал · правило блокирует
 exits-title = Направления
 exits-subtitle = Куда ведут правила «Через VPN · …»: страна или конкретный сервер.

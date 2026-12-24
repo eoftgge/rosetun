@@ -78,7 +78,7 @@ fn render_toolbar(
                         rects = Some(filter_controls(
                             ui,
                             &mut filter,
-                            &[],
+                            &AppConfig::default(),
                             set,
                             &[],
                             &mut Vec::new(),
@@ -730,13 +730,119 @@ fn pending_apply_notice_shows_apply_before_revert_in_bottom_pill() {
 }
 
 #[test]
+fn action_filter_lists_exits_by_name_without_scrolling() {
+    use crate::destinations::tests::{config, exit};
+    use rosetun_config::{CountryCode, ExitTarget};
+
+    let exits = [
+        ("1", "Japan", "JP"),
+        ("2", "Germany", "DE"),
+        ("3", "Singapore", "SG"),
+    ]
+    .map(|(id, name, code)| {
+        let country = ExitTarget::Country(CountryCode::parse(code).unwrap());
+        Exit {
+            name: name.into(),
+            ..exit(id, country)
+        }
+    })
+    .to_vec();
+    let config = config(&[], exits);
+    for language in [i18n::Language::English, i18n::Language::Russian] {
+        i18n::in_language(language, || {
+            let size = egui::vec2(960.0, 640.0);
+            let mut screen = crate::test_ui::TestScreen::new(size);
+            let mut filter = RuleFilter::default();
+            let mut actions = Vec::new();
+            let show = |filter: &RuleFilter, actions: &mut Vec<Action>, ui: &mut egui::Ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    target_filter(ui, filter, &config, false, actions);
+                });
+            };
+            let open = screen.click_text(&tr!("any-action"), |ui| show(&filter, &mut actions, ui));
+            let bottom = |label: &str| {
+                let row = open.iter().rfind(|(text, _)| text == label);
+                row.unwrap_or_else(|| panic!("no {label:?} in {open:?}"))
+                    .1
+                    .bottom()
+            };
+            let labels = [
+                tr!("any-action"),
+                tr!("proxy"),
+                tr!("direct"),
+                tr!("block"),
+                tr!("where-section-exits"),
+                tr!("any-exit"),
+                "Japan".to_owned(),
+                "Germany".to_owned(),
+                "Singapore".to_owned(),
+            ];
+            for pair in labels.windows(2) {
+                assert!(bottom(&pair[0]) < bottom(&pair[1]), "{pair:?}: {open:?}");
+            }
+            assert!(bottom("Singapore") < size.y);
+
+            screen.click_text("Germany", |ui| show(&filter, &mut actions, ui));
+            assert!(matches!(
+                actions.as_slice(),
+                [Action::Rules(crate::state::RulesAction::SetRuleExitFilter(id))]
+                    if id.as_str() == "2"
+            ));
+            filter.target = Some(RuleTarget::Exit);
+            filter.exit = Some(ExitId::new("2"));
+            let closed = screen.settle(|ui| show(&filter, &mut actions, ui));
+            assert_eq!(closed.len(), 1, "{closed:?}");
+            assert_eq!(closed[0].0, "Germany");
+        });
+    }
+}
+
+#[test]
+fn action_filter_labels_are_never_cut() {
+    use crate::destinations::tests::{config, exit};
+    use rosetun_config::{CountryCode, ExitTarget};
+
+    let country = ExitTarget::Country(CountryCode::parse("JP").unwrap());
+    let config = config(&[], vec![exit("1", country)]);
+    for language in [i18n::Language::English, i18n::Language::Russian] {
+        i18n::in_language(language, || {
+            for (target, label) in [
+                (None, tr!("any-action")),
+                (Some(RuleTarget::Proxy), tr!("proxy")),
+                (Some(RuleTarget::Direct), tr!("direct")),
+                (Some(RuleTarget::Block), tr!("block")),
+                (Some(RuleTarget::Exit), tr!("any-exit")),
+            ] {
+                let filter = RuleFilter {
+                    target,
+                    ..RuleFilter::default()
+                };
+                let show = |ui: &mut egui::Ui| {
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        target_filter(ui, &filter, &config, false, &mut Vec::new());
+                    });
+                };
+                let mut screen = crate::test_ui::TestScreen::new(egui::vec2(960.0, 640.0));
+                let open = screen.click_text(&label, show);
+                assert!(open.len() > 5, "{label}: {open:?}");
+                assert_eq!(
+                    crate::test_ui::cut_labels(&screen.paint(Vec::new(), show)),
+                    [""; 0]
+                );
+            }
+        });
+    }
+}
+
+#[test]
 fn action_filter_button_matches_the_search_field_height() {
+    let config = AppConfig::default();
     let ctx = egui::Context::default();
     theme::apply(&ctx);
     let mut output = ctx.run_ui(egui::RawInput::default(), |ctx| {
         egui::CentralPanel::default().show(ctx, |ui| {
-            let full = target_filter(ui, &RuleFilter::default(), &[], false, &mut Vec::new());
-            let compact = target_filter(ui, &RuleFilter::default(), &[], true, &mut Vec::new());
+            let full = target_filter(ui, &RuleFilter::default(), &config, false, &mut Vec::new());
+            let compact = target_filter(ui, &RuleFilter::default(), &config, true, &mut Vec::new());
             let mut query = String::new();
             let search = widgets::search_field(ui, &mut query, "", widgets::SEARCH_WIDTH);
             let height = widgets::field_height(ui);

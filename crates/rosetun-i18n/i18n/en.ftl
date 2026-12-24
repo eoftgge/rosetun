@@ -1044,6 +1044,7 @@ where-exit-back = ← Back
 where-exit-search = Search exits
 target-exit = Through VPN · { $name }
 target-exit-any = Through an exit
+any-exit = Any exit
 exit-node-missing = server is gone · rule blocks
 exits-title = Exits
 exits-subtitle = Where “Through VPN · …” rules lead: a country or a specific server.

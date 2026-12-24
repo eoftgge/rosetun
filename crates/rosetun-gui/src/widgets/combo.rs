@@ -8,6 +8,19 @@ use super::text_field::{field_height, style_field};
 
 /// Radius of the active-filter mark in the corner of a compact filter button.
 const ACTIVE_DOT_RADIUS: f32 = 2.5;
+/// Space kept between a filter's menu and the window edge.
+const FILTER_MENU_MARGIN: f32 = theme::space::XL;
+const MIN_FILTER_MENU: f32 = 120.0;
+
+/// The height a filter's menu may take on the roomier side of the filter about to be placed, so
+/// that it scrolls only when the window is too low for its choices.
+fn filter_menu_height(ui: &egui::Ui) -> f32 {
+    let screen = ui.ctx().content_rect();
+    let top = ui.cursor().top();
+    let below = screen.bottom() - top - field_height(ui);
+    let room = below.max(top - screen.top());
+    (room - FILTER_MENU_MARGIN).max(MIN_FILTER_MENU)
+}
 
 /// A drop-down as high as a field, in the field's fill, border and corners, with the chevron at
 /// the right inside. `width` is its width, the whole row when `None`; `menu` adds the choices.
@@ -78,6 +91,29 @@ pub(crate) fn drop_down<'a>(
     .inner
 }
 
+/// The width a drop-down needs to show any of its `labels` whole, at least `minimum`.
+pub(crate) fn drop_down_width(
+    ui: &egui::Ui,
+    labels: impl IntoIterator<Item = String>,
+    minimum: f32,
+) -> f32 {
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let longest = labels
+        .into_iter()
+        .map(|label| {
+            ui.painter()
+                .layout_no_wrap(label, font.clone(), theme::palette().text)
+                .size()
+                .x
+        })
+        .fold(0.0, f32::max);
+    let spacing = ui.spacing();
+    let chevron = spacing.icon_width + spacing.item_spacing.x;
+    (longest + 2.0 * spacing.button_padding.x + chevron)
+        .ceil()
+        .max(minimum)
+}
+
 /// A drop-down for a filter row, with a hint. `menu` adds the choices.
 pub(crate) fn filter_combo(
     ui: &mut egui::Ui,
@@ -87,7 +123,13 @@ pub(crate) fn filter_combo(
     hover: String,
     menu: impl FnOnce(&mut egui::Ui),
 ) -> egui::Response {
-    drop_down(ui, id_salt, Some(width), selected_text, menu).on_hover_text(hover)
+    let height = filter_menu_height(ui);
+    ui.scope(|ui| {
+        ui.spacing_mut().combo_height = height;
+        drop_down(ui, id_salt, Some(width), selected_text, menu)
+    })
+    .inner
+    .on_hover_text(hover)
 }
 
 /// A square icon button for a filter row when width is tight, as high as a field.
@@ -103,6 +145,7 @@ pub(crate) fn filter_combo_icon(
 ) -> egui::Response {
     ui.push_id(id_salt, |ui| {
         let side = field_height(ui);
+        let max_height = filter_menu_height(ui);
         let enabled = ui.is_enabled();
         let sense = if enabled {
             egui::Sense::click()
@@ -159,7 +202,6 @@ pub(crate) fn filter_combo_icon(
         }
         response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, enabled, &hover));
         if enabled {
-            let max_height = ui.spacing().combo_height;
             popup.show(|ui| {
                 egui::ScrollArea::vertical()
                     .max_height(max_height)

@@ -1,5 +1,7 @@
 use eframe::egui::{self, Color32, RichText, Stroke};
-use rosetun_config::{Exit, Rule, RuleId, RuleMatcher, RuleSet, RuleTarget, RuleTemplate};
+use rosetun_config::{
+    AppConfig, Exit, ExitId, Rule, RuleId, RuleMatcher, RuleSet, RuleTarget, RuleTemplate,
+};
 use rosetun_core::{NewExit, RuleDestination};
 
 use crate::icons::{self, Icon};
@@ -27,7 +29,7 @@ const HANDLE_GAP: f32 = theme::space::S;
 const ICON_GAP: f32 = theme::space::M;
 const TARGET_GAP: f32 = theme::space::L;
 const MENU_GAP: f32 = theme::space::M;
-const TARGET_FILTER_WIDTH: f32 = 166.0;
+const TARGET_FILTER_WIDTH: f32 = 200.0;
 
 #[cfg_attr(
     not(test),
@@ -390,7 +392,7 @@ fn tab_body(ui: &mut egui::Ui, state: &mut State, actions: &mut Vec<Action>) {
     filter_controls(
         ui,
         &mut state.rules.screen.filter,
-        &state.config.exits,
+        &state.config,
         set,
         temporary,
         actions,
@@ -594,7 +596,7 @@ fn rules_heading(ui: &mut egui::Ui, can_add: bool, actions: &mut Vec<Action>) ->
 fn filter_controls(
     ui: &mut egui::Ui,
     filter: &mut RuleFilter,
-    exits: &[Exit],
+    config: &AppConfig,
     set: &RuleSet,
     temporary: &[Rule],
     actions: &mut Vec<Action>,
@@ -669,7 +671,7 @@ fn filter_controls(
             })
             .response
             .rect;
-        let filter = target_filter(ui, filter, exits, compact_controls, actions).rect;
+        let filter = target_filter(ui, filter, config, compact_controls, actions).rect;
         ToolbarRects {
             search,
             tabs,
@@ -683,16 +685,15 @@ fn filter_controls(
 fn target_filter(
     ui: &mut egui::Ui,
     filter: &RuleFilter,
-    exits: &[Exit],
+    config: &AppConfig,
     compact: bool,
     actions: &mut Vec<Action>,
 ) -> egui::Response {
     let mut selected = filter.target;
     let mut selected_exit = filter.exit.clone();
-    let exit_label =
-        |id: &rosetun_config::ExitId| destination_label(&RuleDestination::Exit(id.clone()), exits);
     let selected_label = match (&selected_exit, selected) {
-        (Some(id), _) => Some(exit_label(id)),
+        (Some(id), _) => Some(exit_name(&config.exits, id).unwrap_or_else(|| tr!("any-exit"))),
+        (None, Some(RuleTarget::Exit)) => Some(tr!("any-exit")),
         (None, Some(target)) => Some(target_label(target)),
         (None, None) => None,
     };
@@ -703,38 +704,39 @@ fn target_filter(
     );
     let hover = selected_label.unwrap_or_else(|| tr!("any-action"));
     let mut menu = |ui: &mut egui::Ui| {
-        if ui
-            .selectable_label(selected.is_none(), tr!("any-action"))
-            .clicked()
-        {
+        if filter_choice(ui, &tr!("any-action"), selected.is_none(), None) {
             selected = None;
             selected_exit = None;
         }
-        for target in [
-            RuleTarget::Proxy,
-            RuleTarget::Direct,
-            RuleTarget::Block,
-            RuleTarget::Exit,
-        ] {
-            let picked = selected == Some(target) && selected_exit.is_none();
-            let label = RichText::new(target_label(target)).color(target_color(target));
-            if ui.selectable_label(picked, label).clicked() {
+        for target in [RuleTarget::Proxy, RuleTarget::Direct, RuleTarget::Block] {
+            let picked = selected == Some(target);
+            if filter_choice(
+                ui,
+                &target_label(target),
+                picked,
+                Some(target_color(target)),
+            ) {
                 selected = Some(target);
                 selected_exit = None;
             }
         }
-        for exit in exits {
-            let picked = selected_exit.as_ref() == Some(&exit.id);
-            let full = exit_label(&exit.id);
-            let label = RichText::new(&full).color(target_color(RuleTarget::Exit));
-            if ui
-                .selectable_label(picked, label)
-                .on_hover_text(&full)
-                .clicked()
-            {
-                selected = Some(RuleTarget::Exit);
-                selected_exit = Some(exit.id.clone());
-            }
+        if config.exits.is_empty() {
+            return;
+        }
+        widgets::menu_section(ui, tr!("where-section-exits"));
+        let any = selected == Some(RuleTarget::Exit) && selected_exit.is_none();
+        if filter_choice(
+            ui,
+            &tr!("any-exit"),
+            any,
+            Some(target_color(RuleTarget::Exit)),
+        ) {
+            selected = Some(RuleTarget::Exit);
+            selected_exit = None;
+        }
+        if let Some(exit) = exit_filter_choices(ui, config, selected_exit.as_ref()) {
+            selected = Some(RuleTarget::Exit);
+            selected_exit = Some(exit);
         }
     };
     let response = if compact {
@@ -763,6 +765,70 @@ fn target_filter(
         });
     }
     response
+}
+
+/// A row of a filter's menu; a coloured one has a dot, as the same choice has on a rule.
+pub(crate) fn filter_choice(
+    ui: &mut egui::Ui,
+    label: &str,
+    selected: bool,
+    color: Option<Color32>,
+) -> bool {
+    widgets::menu_choice(
+        ui,
+        widgets::MenuItem {
+            label,
+            enabled: true,
+            selected,
+            danger: false,
+            note: None,
+        },
+        color.unwrap_or(theme::palette().text),
+        color.map(widgets::MenuMarker::Dot),
+    )
+    .clicked()
+}
+
+/// The exits as rows of a filter's menu, by name alone: the section title says what they are.
+pub(crate) fn exit_filter_choices(
+    ui: &mut egui::Ui,
+    config: &AppConfig,
+    selected: Option<&ExitId>,
+) -> Option<ExitId> {
+    let mut chosen = None;
+    for exit in &config.exits {
+        let name = crate::display::safe_text(&exit.name);
+        let country = crate::destinations::exit_display_country(config, exit);
+        let marker = country
+            .as_deref()
+            .map_or(widgets::MenuMarker::Globe, |code| {
+                widgets::MenuMarker::Country {
+                    code,
+                    show_flag: config.interface.show_country_flags,
+                }
+            });
+        let row = widgets::menu_choice(
+            ui,
+            widgets::MenuItem {
+                label: &name,
+                enabled: true,
+                selected: selected == Some(&exit.id),
+                danger: false,
+                note: None,
+            },
+            theme::exit(),
+            Some(marker),
+        );
+        if row.on_hover_text(name.as_str()).clicked() {
+            chosen = Some(exit.id.clone());
+        }
+    }
+    chosen
+}
+
+pub(crate) fn exit_name(exits: &[Exit], id: &ExitId) -> Option<String> {
+    let exit = exits.iter().find(|exit| &exit.id == id)?;
+    Some(crate::display::safe_text(&exit.name))
 }
 
 pub(crate) fn target_label(target: RuleTarget) -> String {

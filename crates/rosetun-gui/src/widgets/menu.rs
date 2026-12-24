@@ -8,6 +8,7 @@ const ITEM_RADIUS_PX: f32 = theme::RADIUS_INNER as f32;
 const ITEM_SIDE_PADDING: f32 = theme::space::M;
 const CHECK_SPACE: f32 = 24.0;
 const DOT_X: f32 = 14.0;
+const CHOICE_LABEL_X: f32 = 26.0;
 
 pub(crate) enum MenuMarker<'a> {
     /// A small status dot in the given colour.
@@ -174,6 +175,39 @@ pub(crate) fn menu_item_with_marker(
     } else {
         response
     }
+}
+
+/// A menu row in its own colour, its label in line with the rows that have a marker.
+pub(crate) fn menu_choice(
+    ui: &mut egui::Ui,
+    item: MenuItem<'_>,
+    color: egui::Color32,
+    marker: Option<MenuMarker<'_>>,
+) -> egui::Response {
+    // `menu_item` takes the width its ui already spans, and a scope starts empty.
+    let width = ui.min_rect().width().max(ui.available_width());
+    ui.scope(|ui| {
+        ui.set_min_width(width);
+        ui.spacing_mut().button_padding.x = CHOICE_LABEL_X;
+        ui.visuals_mut().override_text_color = Some(color);
+        menu_item_with_marker(ui, item, marker)
+    })
+    .inner
+}
+
+/// A line and a quiet title above a group of menu rows.
+pub(crate) fn menu_section(ui: &mut egui::Ui, title: String) {
+    ui.add_space(theme::space::XS);
+    ui.separator();
+    ui.add_space(theme::space::XXS);
+    ui.horizontal(|ui| {
+        ui.add_space(theme::space::M);
+        ui.label(
+            egui::RichText::new(title)
+                .small()
+                .color(theme::palette().text_dim),
+        );
+    });
 }
 
 fn item_radius(pixels_per_point: f32) -> egui::CornerRadius {

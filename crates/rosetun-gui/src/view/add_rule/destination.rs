@@ -167,26 +167,18 @@ struct DestinationItem<'a> {
 }
 
 fn destination_item(ui: &mut egui::Ui, item: DestinationItem<'_>) -> bool {
-    // `menu_item` takes the width its ui already spans, and a scope starts empty.
-    let width = ui.min_rect().width().max(ui.available_width());
-    let response = ui
-        .scope(|ui| {
-            ui.set_min_width(width);
-            ui.spacing_mut().button_padding.x = 26.0;
-            ui.visuals_mut().override_text_color = Some(item.color);
-            widgets::menu_item_with_marker(
-                ui,
-                widgets::MenuItem {
-                    label: item.label,
-                    enabled: item.enabled,
-                    selected: item.selected,
-                    danger: false,
-                    note: None,
-                },
-                Some(item.marker),
-            )
-        })
-        .inner;
+    let response = widgets::menu_choice(
+        ui,
+        widgets::MenuItem {
+            label: item.label,
+            enabled: item.enabled,
+            selected: item.selected,
+            danger: false,
+            note: None,
+        },
+        item.color,
+        Some(item.marker),
+    );
     let response = match item.hint {
         Some(hint) => response.on_hover_text(hint),
         None => response,
@@ -196,20 +188,6 @@ fn destination_item(ui: &mut egui::Ui, item: DestinationItem<'_>) -> bool {
         return true;
     }
     false
-}
-
-fn destination_section(ui: &mut egui::Ui, title: String) {
-    ui.add_space(theme::space::XS);
-    ui.separator();
-    ui.add_space(theme::space::XXS);
-    ui.horizontal(|ui| {
-        ui.add_space(theme::space::M);
-        ui.label(
-            RichText::new(title)
-                .small()
-                .color(theme::palette().text_dim),
-        );
-    });
 }
 
 fn destination_search(ui: &mut egui::Ui, value: &mut String, hint: &str, enabled: bool) {
@@ -276,7 +254,7 @@ fn destination_menu(
         }
     }
     if !config.exits.is_empty() {
-        destination_section(ui, tr!("where-section-exits"));
+        widgets::menu_section(ui, tr!("where-section-exits"));
         let show_search = config.exits.len() > 6;
         if show_search {
             destination_search(ui, &mut dialog.node_search, &tr!("where-exit-search"), true);
@@ -397,7 +375,7 @@ fn new_exit_menu(
         .iter()
         .any(|exit| matches!(exit.target, ExitTarget::Country(_)));
     if !countries.is_empty() || has_country_exit {
-        destination_section(ui, tr!("where-section-country"));
+        widgets::menu_section(ui, tr!("where-section-country"));
         if full {
             exits_full_note(ui);
         }
@@ -433,7 +411,7 @@ fn new_exit_menu(
         .iter()
         .any(|subscription| !subscription.nodes.is_empty())
     {
-        destination_section(ui, tr!("where-section-node"));
+        widgets::menu_section(ui, tr!("where-section-node"));
         if full {
             exits_full_note(ui);
         }
