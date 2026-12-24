@@ -31,11 +31,13 @@ const SERVERS_ID: &str = "rosetun.tray.servers";
 const SERVER_ID_PREFIX: &str = "rosetun.tray.server.";
 const ALL_SERVERS_ID: &str = "rosetun.tray.all-servers";
 const UPDATE_ID: &str = "rosetun.tray.update";
-/// The `uID` the icon was added with: tray-icon numbers its icons from 1 in
-/// the order they are made (its `COUNTER`, 0.26) and hides the number, and
-/// Rosetun makes one. Were it wrong, a notice fails with a warning only.
+/// The `uID` the icon was added with. tray-icon hides it: its `COUNTER` (0.26)
+/// starts at 1, `TrayIconBuilder::new` takes the first number for its own string
+/// id and the icon gets the next, and Rosetun makes one icon. Were it wrong, a
+/// notice fails with a warning only. Windows keys "always show" on this number,
+/// so building the icon in a way that changes it would lose the user's choice.
 #[cfg(windows)]
-const TRAY_ICON_ID: u32 = 1;
+const TRAY_ICON_ID: u32 = 2;
 const QUIT_ID: &str = "rosetun.tray.quit";
 
 #[cfg(any(windows, test))]
