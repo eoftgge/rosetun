@@ -311,9 +311,8 @@ fn visit_process_sockets(mut visit: impl FnMut(i32, &SocketInfo)) -> Option<()> 
                 proc_fdtype: 0,
             },
         );
-        let byte_len = match c_int::try_from(fds.len() * fd_size) {
-            Ok(len) => len,
-            Err(_) => continue,
+        let Ok(byte_len) = c_int::try_from(fds.len() * fd_size) else {
+            continue;
         };
         // SAFETY: `fds` is writable for `byte_len` bytes.
         let actual = unsafe {
