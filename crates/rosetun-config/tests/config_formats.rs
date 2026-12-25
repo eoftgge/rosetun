@@ -308,7 +308,7 @@ fn migration_from_fourteen_remaps_accents_to_format_fifteen() {
 fn released_configurations_migrate_to_the_expected_configuration() {
     assert_eq!(
         CONFIG_VERSION, 17,
-        "update the current fixture when bumping the settings format"
+        "add a fixture when bumping the settings format; v17.json and older are frozen"
     );
     let expected = expected_migrated_legacy_config();
 
@@ -577,7 +577,7 @@ fn current_configuration_fixture_guards_the_serialized_format() {
     assert_eq!(
         serde_json::to_value(&expected).expect("serialize expected configuration"),
         value(V17),
-        "the serialized configuration shape changed; keep the current fixture in sync"
+        "the serialized configuration shape changed; format 17 is frozen, so open the next one"
     );
 }
 
