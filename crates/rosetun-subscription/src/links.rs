@@ -3,7 +3,7 @@ use url::{Host, Url};
 
 use crate::common::{
     Fields, build, clean, decode_base64, hysteria_ports, is_service_address, parse_bool,
-    percent_decode, truth,
+    percent_decode, put_link_tls_limits, truth,
 };
 use crate::{Entry, Record, SkipReason, UnsupportedTransport};
 
@@ -87,7 +87,24 @@ fn ordinary(line: &str, protocol: &str) -> Result<rosetun_config::Node, SkipReas
     {
         fields.insert("insecure".to_owned(), "true".to_owned());
     }
-    build(protocol, &fields)
+    put_link_tls_limits(&mut fields, &query);
+    with_finalmask(
+        build(protocol, &fields)?,
+        query.get("fm").map(String::as_str),
+    )
+}
+
+/// `fm` is Xray's `finalmask` object as JSON text.
+fn with_finalmask(
+    mut node: rosetun_config::Node,
+    text: Option<&str>,
+) -> Result<rosetun_config::Node, SkipReason> {
+    let Some(text) = text.filter(|text| !text.trim().is_empty()) else {
+        return Ok(node);
+    };
+    let value: Value = serde_json::from_str(text).map_err(|_| SkipReason::UnsupportedFinalmask)?;
+    crate::json::put_finalmask(&mut node, Some(&value))?;
+    Ok(node)
 }
 
 fn endpoint_host(url: &Url) -> Result<String, SkipReason> {
@@ -165,9 +182,14 @@ fn tuic(line: &str) -> Result<rosetun_config::Node, SkipReason> {
                     return Err(SkipReason::UnsupportedOption);
                 }
             }
-            "pinSHA256" | "hpkp" | "pcs" => {
+            "pinSHA256" | "hpkp" | "pcs" | "vcn" => {
                 if !value.is_empty() {
                     return Err(SkipReason::UnsupportedPin);
+                }
+            }
+            "ech" => {
+                if !value.is_empty() {
+                    return Err(SkipReason::UnsupportedEch);
                 }
             }
             "pbk" | "sid" => {
@@ -267,9 +289,14 @@ fn anytls(line: &str) -> Result<rosetun_config::Node, SkipReason> {
                     return Err(SkipReason::UnsupportedOption);
                 }
             }
-            "pinSHA256" | "hpkp" | "pcs" => {
+            "pinSHA256" | "hpkp" | "pcs" | "vcn" => {
                 if !value.is_empty() {
                     return Err(SkipReason::UnsupportedPin);
+                }
+            }
+            "ech" => {
+                if !value.is_empty() {
+                    return Err(SkipReason::UnsupportedEch);
                 }
             }
             "tfo" | "fastopen" | "tcp_fast_open" => {
@@ -358,6 +385,7 @@ fn hysteria2(rest: &str) -> Result<rosetun_config::Node, SkipReason> {
     if query.get("insecure").is_some_and(|value| truth(value)) {
         fields.insert("insecure".into(), "true".into());
     }
+    put_link_tls_limits(&mut fields, &query);
     build("hysteria2", &fields)
 }
 
@@ -403,6 +431,13 @@ fn vmess(rest: &str) -> Result<rosetun_config::Node, SkipReason> {
     if let Some(value) = scalar(value.get("allowInsecure")) {
         fields.insert("insecure".to_owned(), value);
     }
+    let options: Fields = value
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter_map(|(key, value)| Some((key.clone(), scalar(Some(value))?)))
+        .collect();
+    put_link_tls_limits(&mut fields, &options);
     match fields.get("transport").map(String::as_str) {
         Some("grpc") => {
             if let Some(path) = fields.get("path").cloned() {
@@ -420,7 +455,10 @@ fn vmess(rest: &str) -> Result<rosetun_config::Node, SkipReason> {
         }
         _ => {}
     }
-    build("vmess", &fields)
+    with_finalmask(
+        build("vmess", &fields)?,
+        options.get("fm").map(String::as_str),
+    )
 }
 
 fn shadowsocks(rest: &str) -> Result<rosetun_config::Node, SkipReason> {

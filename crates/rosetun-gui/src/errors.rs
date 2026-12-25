@@ -633,6 +633,14 @@ pub(crate) fn skip_reason(language: Language, reason: &SkipReason) -> String {
         SkipReason::UnsupportedPin => {
             tr_in(language, "error-skip-unsupported-pin", &FluentArgs::new())
         }
+        SkipReason::UnsupportedEch => {
+            tr_in(language, "error-skip-unsupported-ech", &FluentArgs::new())
+        }
+        SkipReason::UnsupportedFinalmask => tr_in(
+            language,
+            "error-skip-unsupported-finalmask",
+            &FluentArgs::new(),
+        ),
         SkipReason::UnsupportedOption => tr_in(
             language,
             "error-skip-unsupported-option",
@@ -1004,6 +1012,8 @@ mod tests {
             SkipReason::UnsupportedShadowsocksMethod,
             SkipReason::UnsupportedObfs,
             SkipReason::UnsupportedPin,
+            SkipReason::UnsupportedEch,
+            SkipReason::UnsupportedFinalmask,
             SkipReason::UnsupportedOption,
             SkipReason::ServiceRecord,
         ] {

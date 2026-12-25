@@ -478,6 +478,7 @@ fn parse_xray_outbound(outbound: &Value, remarks: Option<&Value>) -> Result<Node
     ] {
         put(&mut fields, target, tls.get(source));
     }
+    put_tls_limits(&mut fields, tls, XRAY_CERTIFICATE_CHECKS, "echConfigList");
     if fields
         .get("security")
         .is_some_and(|value| value == "reality")
@@ -550,18 +551,59 @@ fn parse_xray_outbound(outbound: &Value, remarks: Option<&Value>) -> Result<Node
         _ => {}
     }
 
-    let finalmask = match stream.get("finalmask").filter(|v| !v.is_null()) {
-        Some(value) => Some(parse_finalmask(value)?),
-        None => None,
-    };
-
     let mut node = build(scheme, &fields)?;
-    node.stream.finalmask = finalmask;
-    if node.stream.finalmask.is_some() {
-        node.validate_proxy()
-            .map_err(|_| SkipReason::InvalidRecord)?;
-    }
+    put_finalmask(&mut node, stream.get("finalmask"))?;
     Ok(node)
+}
+
+/// Xray and sing-box settings that decide which certificate is accepted.
+const XRAY_CERTIFICATE_CHECKS: &[&str] = &[
+    "pinnedPeerCertSha256",
+    "pinnedPeerCertificateSha256",
+    "pinnedPeerCertificateChainSha256",
+    "pinnedPeerCertificatePublicKeySha256",
+    "verifyPeerCertByName",
+    "verifyPeerCertInNames",
+    "disableSystemRoot",
+    "certificates",
+];
+const SING_BOX_CERTIFICATE_CHECKS: &[&str] = &[
+    "certificate_public_key_sha256",
+    "certificate",
+    "certificate_path",
+];
+
+/// Notes the certificate checks and ECH the settings ask for, so that `build` can refuse them.
+fn put_tls_limits(fields: &mut Fields, tls: &Value, checks: &[&str], ech: &str) {
+    if checks.iter().any(|key| is_set(tls.get(key))) {
+        fields.insert("pin".to_owned(), "true".to_owned());
+    }
+    if is_set(tls.get(ech)) {
+        fields.insert("ech".to_owned(), "true".to_owned());
+    }
+}
+
+/// Exporters write options nobody set as empty values.
+fn is_set(value: Option<&Value>) -> bool {
+    match value {
+        None | Some(Value::Null) => false,
+        Some(Value::Bool(value)) => *value,
+        Some(Value::String(value)) => !value.is_empty(),
+        Some(Value::Array(values)) => !values.is_empty(),
+        Some(Value::Object(object)) => match object.get("enabled") {
+            Some(enabled) => enabled.as_bool() != Some(false),
+            None => !object.is_empty(),
+        },
+        Some(Value::Number(_)) => true,
+    }
+}
+
+pub(crate) fn put_finalmask(node: &mut Node, value: Option<&Value>) -> Result<(), SkipReason> {
+    let Some(value) = value.filter(|value| !value.is_null()) else {
+        return Ok(());
+    };
+    node.stream.finalmask = Some(parse_finalmask(value)?);
+    node.validate_proxy().map_err(|_| SkipReason::InvalidRecord)
 }
 
 fn parse_finalmask(value: &Value) -> Result<FinalMask, SkipReason> {
@@ -572,12 +614,12 @@ fn parse_finalmask(value: &Value) -> Result<FinalMask, SkipReason> {
         .is_some_and(|list| !list.is_empty())
         || object.get("quicParams").is_some_and(|v| !v.is_null())
     {
-        return Err(SkipReason::UnsupportedOption);
+        return Err(SkipReason::UnsupportedFinalmask);
     }
     let tcp_list = object
         .get("tcp")
         .and_then(Value::as_array)
-        .ok_or(SkipReason::UnsupportedOption)?;
+        .ok_or(SkipReason::UnsupportedFinalmask)?;
     let mut tcp = Vec::with_capacity(tcp_list.len());
     for entry in tcp_list {
         let entry = entry.as_object().ok_or(SkipReason::InvalidRecord)?;
@@ -598,7 +640,7 @@ fn parse_finalmask(value: &Value) -> Result<FinalMask, SkipReason> {
                 };
                 tcp.push(TcpFinalMask::HeaderCustom(custom));
             }
-            _ => return Err(SkipReason::UnsupportedOption),
+            _ => return Err(SkipReason::UnsupportedFinalmask),
         }
     }
     let finalmask = FinalMask { tcp };
@@ -1218,15 +1260,6 @@ fn sing_box(outbound: &Value) -> Record {
                 Entry::Skip(SkipReason::UnsupportedSecurity),
             );
         }
-        if tls
-            .get("certificate_public_key_sha256")
-            .is_some_and(|value| !value.is_null())
-        {
-            return (
-                Some(scheme.to_owned()),
-                Entry::Skip(SkipReason::UnsupportedPin),
-            );
-        }
         if protocol == "tuic" {
             if tls.pointer("/reality/enabled").and_then(Value::as_bool) == Some(true) {
                 return (
@@ -1244,12 +1277,13 @@ fn sing_box(outbound: &Value) -> Record {
                 fields.insert("disable_sni".to_owned(), flag.to_string());
             }
         }
-        if protocol == "anytls" && tls.get("disable_sni").and_then(Value::as_bool) == Some(true) {
-            return (
-                Some(scheme.to_owned()),
-                Entry::Skip(SkipReason::UnsupportedOption),
-            );
-        }
+    }
+    // Without it the server name would go out in the open.
+    if protocol != "tuic" && tls.get("disable_sni").and_then(Value::as_bool) == Some(true) {
+        return (
+            Some(scheme.to_owned()),
+            Entry::Skip(SkipReason::UnsupportedOption),
+        );
     }
     if matches!(protocol, "hysteria2" | "tuic" | "anytls")
         || tls.get("enabled").and_then(Value::as_bool) == Some(true)
@@ -1262,6 +1296,7 @@ fn sing_box(outbound: &Value) -> Record {
         ] {
             put(&mut fields, target, tls.get(source));
         }
+        put_tls_limits(&mut fields, tls, SING_BOX_CERTIFICATE_CHECKS, "ech");
         put(&mut fields, "fingerprint", tls.pointer("/utls/fingerprint"));
         if tls.pointer("/reality/enabled").and_then(Value::as_bool) == Some(true) {
             fields.insert("security".to_owned(), "reality".to_owned());

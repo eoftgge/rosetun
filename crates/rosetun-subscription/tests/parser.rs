@@ -1931,5 +1931,120 @@ fn xray_json_balancer_array_parses_members_observatory_finalmask_and_distinct_id
             }}]
         }}"#
     );
-    assert_eq!(only_skip(&bad_mask), SkipReason::UnsupportedOption);
+    assert_eq!(only_skip(&bad_mask), SkipReason::UnsupportedFinalmask);
+}
+
+fn vmess(options: &str) -> String {
+    let json = format!(
+        r#"{{"v":"2","ps":"a","add":"example.com","port":443,"id":"{UUID}","aid":0,"net":"tcp"{options}}}"#
+    );
+    format!("vmess://{}", STANDARD.encode(json))
+}
+
+fn xray_tls(options: &str) -> String {
+    format!(
+        r#"{{"outbounds":[{{"tag":"proxy","protocol":"vless","settings":{{"vnext":[{{"address":"example.com","port":443,"users":[{{"id":"{UUID}","encryption":"none"}}]}}]}},"streamSettings":{{"network":"tcp","security":"tls","tlsSettings":{{"serverName":"example.com"{options}}}}}}}]}}"#
+    )
+}
+
+fn sing_box_tls(protocol: &str, options: &str) -> String {
+    let user = if protocol == "vless" {
+        format!(r#""uuid":"{UUID}""#)
+    } else {
+        r#""password":"pw""#.to_owned()
+    };
+    format!(
+        r#"{{"outbounds":[{{"type":"{protocol}","tag":"a","server":"example.com","server_port":443,{user},"tls":{{"enabled":true{options}}}}}]}}"#
+    )
+}
+
+#[test]
+fn a_pinned_certificate_is_refused_and_never_becomes_any_certificate() {
+    for body in [
+        vless("security=tls&pcs=aabb&allowInsecure=1", "a"),
+        vless("security=tls&vcn=other.example.com", "a"),
+        "trojan://pw@example.com:443?pcs=aabb&allowInsecure=1#a".to_owned(),
+        "hy2://pw@example.com:443?pcs=aabb&insecure=1#a".to_owned(),
+        "anytls://pw@example.com:443?vcn=other.example.com#a".to_owned(),
+        vmess(r#","tls":"tls","pcs":"aabb","allowInsecure":true"#),
+        xray_tls(r#","allowInsecure":true,"pinnedPeerCertSha256":"aabb""#),
+        xray_tls(r#","pinnedPeerCertificateChainSha256":["aabb"]"#),
+        xray_tls(r#","verifyPeerCertByName":"other.example.com""#),
+        xray_tls(r#","disableSystemRoot":true"#),
+        sing_box_tls(
+            "vless",
+            r#","insecure":true,"certificate_public_key_sha256":["aa"]"#,
+        ),
+        sing_box_tls("trojan", r#","certificate":["test"]"#),
+        sing_box_tls("hysteria2", r#","certificate_path":"ca.pem""#),
+    ] {
+        assert_eq!(only_skip(&body), SkipReason::UnsupportedPin, "{body}");
+    }
+}
+
+#[test]
+fn a_server_that_hides_its_name_is_refused_instead_of_showing_it() {
+    for body in [
+        vless("security=tls&ech=AAAA", "a"),
+        "trojan://pw@example.com:443?ech=AAAA#a".to_owned(),
+        "hy2://pw@example.com:443?ech=AAAA#a".to_owned(),
+        format!("tuic://{UUID}:pw@example.com:443?ech=AAAA#a"),
+        "anytls://pw@example.com:443?ech=AAAA#a".to_owned(),
+        vmess(r#","tls":"tls","ech":"AAAA""#),
+        xray_tls(r#","echConfigList":"AAAA""#),
+        sing_box_tls("vless", r#","ech":{"enabled":true}"#),
+        sing_box_tls("hysteria2", r#","ech":{"enabled":true}"#),
+    ] {
+        assert_eq!(only_skip(&body), SkipReason::UnsupportedEch, "{body}");
+    }
+    assert_eq!(
+        only_skip(&sing_box_tls("vless", r#","disable_sni":true"#)),
+        SkipReason::UnsupportedOption
+    );
+}
+
+#[test]
+fn empty_checks_and_checks_without_tls_do_not_cost_a_server() {
+    for body in [
+        vless("security=tls&pcs=&ech=&vcn=&fm=&unknown=1", "a"),
+        // Panels leave the options of another security mode behind.
+        vless("security=reality&pbk=key&pcs=aabb&ech=AAAA", "a"),
+        vless("security=none&pcs=aabb", "a"),
+        vmess(r#","tls":"tls","pcs":"","ech":"""#),
+        xray_tls(
+            r#","pinnedPeerCertSha256":"","certificates":[],"disableSystemRoot":false,"echConfigList":"""#,
+        ),
+        sing_box_tls(
+            "vless",
+            r#","ech":{"enabled":false},"certificate":[],"disable_sni":false"#,
+        ),
+        sing_box_tls("hysteria2", r#","certificate_public_key_sha256":[]"#),
+    ] {
+        let result = parsed(&body);
+        assert_eq!(result.nodes.len(), 1, "{body}");
+        assert!(result.skipped.is_empty(), "{body}");
+    }
+}
+
+#[test]
+fn a_link_carries_the_same_finalmask_as_xray_json() {
+    let mask = r#"{"tcp":[{"type":"header-custom","settings":{"clients":[[{"type":"str","packet":"test"}]]}}]}"#;
+    let encode =
+        |mask: &str| url::form_urlencoded::byte_serialize(mask.as_bytes()).collect::<String>();
+    let json = format!(
+        r#"{{"outbounds":[{{"tag":"proxy","protocol":"vless","settings":{{"vnext":[{{"address":"example.com","port":443,"users":[{{"id":"{UUID}","encryption":"none"}}]}}]}},"streamSettings":{{"network":"tcp","security":"tls","finalmask":{mask}}}}}]}}"#
+    );
+    let expected = parsed(&json).nodes[0].stream.finalmask.clone();
+    assert!(expected.is_some());
+    let link = parsed(&vless(&format!("security=tls&fm={}", encode(mask)), "a"));
+    assert_eq!(link.nodes[0].stream.finalmask, expected);
+
+    for unsupported in [
+        r#"{"udp":[{"type":"salamander"}]}"#,
+        r#"{"tcp":[{"type":"new"}]}"#,
+        "not json",
+    ] {
+        let link = vless(&format!("security=tls&fm={}", encode(unsupported)), "a");
+        assert_eq!(only_skip(&link), SkipReason::UnsupportedFinalmask);
+    }
 }

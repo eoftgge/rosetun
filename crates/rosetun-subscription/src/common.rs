@@ -109,6 +109,24 @@ fn valid_port(value: &str) -> Result<u16, SkipReason> {
         .ok_or(SkipReason::InvalidPort)
 }
 
+/// Link options that name the only certificate to accept.
+const LINK_PINS: &[&str] = &["pcs", "vcn", "pinSHA256", "hpkp"];
+
+/// Notes the certificate checks and ECH a link asks for, so that `tls` can refuse them.
+pub(crate) fn put_link_tls_limits(fields: &mut Fields, options: &Fields) {
+    for (key, value) in options {
+        let is = |name: &str| key.eq_ignore_ascii_case(name);
+        if value.is_empty() {
+            continue;
+        }
+        if LINK_PINS.iter().any(|pin| is(pin)) {
+            fields.insert("pin".to_owned(), value.clone());
+        } else if is("ech") {
+            fields.insert("ech".to_owned(), value.clone());
+        }
+    }
+}
+
 pub(crate) fn build(protocol: &str, fields: &Fields) -> Result<Node, SkipReason> {
     let server = field(fields, "server");
     if server.is_empty()
@@ -371,6 +389,14 @@ fn tls(protocol: &str, fields: &Fields) -> Result<TlsMode, SkipReason> {
         }
         "" | "none" => Ok(TlsMode::Plain),
         "tls" => {
+            // Dropping these would connect with less protection than the provider set up:
+            // a pin often comes with `insecure`, and alone that accepts any certificate.
+            if !field(fields, "pin").is_empty() {
+                return Err(SkipReason::UnsupportedPin);
+            }
+            if !field(fields, "ech").is_empty() {
+                return Err(SkipReason::UnsupportedEch);
+            }
             let enable_session_resumption = match field(fields, "enable_session_resumption") {
                 "" => None,
                 value => Some(parse_bool(value)?),
