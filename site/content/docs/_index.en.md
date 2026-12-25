@@ -14,6 +14,7 @@ toc_labels = { "history" = "History" }
 - Up to 8,192 TCP connections through the tunnel at once, and steadier UDP under load.
 - [Rules by domain](../docs/rules/) apply to more QUIC traffic. **Low** [priority](../docs/rules/#priority) now also slows outgoing UDP while **High** traffic is active.
 - The connect button is now [a rose that opens](../docs/everyday/) as the VPN connects.
+- The app and website now use Alice for the Rosetun logo and Golos Text for interface text.
 - **Lockdown** is also on the connection screen, under **Kill switch**. Rosetun tells you if a restart would leave you without internet. [Connection and protection](../docs/protection/)
 - On Windows, connecting to a VPN server in your own network now works with [Local network](../docs/local-network/) on.
 - [Notifications](../docs/everyday/) now appear on Windows, and servers in the tray menu show country flags.
