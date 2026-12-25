@@ -2,6 +2,8 @@ use eframe::egui::{self, Color32, CornerRadius, Stroke, TextStyle};
 
 use crate::theme::{self, RADIUS, RADIUS_INNER};
 
+pub(crate) const SEGMENTED_HEIGHT: f32 = 38.0;
+
 /// Natural widths are the text plus 14 on each side. With `fill`, every
 /// segment gets an equal share of the inner width, but never less than the
 /// widest text needs.
@@ -96,7 +98,8 @@ pub(crate) fn segmented_options<T: Copy + PartialEq>(
         2.0,
     );
     let width = widths.iter().sum::<f32>() + 2.0 * (options.len() - 1) as f32 + 8.0;
-    let (track, _) = ui.allocate_exact_size(egui::vec2(width, 38.0), egui::Sense::hover());
+    let (track, _) =
+        ui.allocate_exact_size(egui::vec2(width, SEGMENTED_HEIGHT), egui::Sense::hover());
     let fade = |color: Color32, is_enabled: bool| {
         if is_enabled {
             color

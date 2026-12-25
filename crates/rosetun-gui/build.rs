@@ -5,9 +5,9 @@ use std::path::Path;
 mod windows_resources;
 
 const COMPRESSED_FONTS: &[&str] = &[
-    "Manrope-Regular.ttf",
-    "Manrope-SemiBold.ttf",
-    "CormorantGaramond-SemiBold.ttf",
+    "GolosText-Regular.ttf",
+    "GolosText-SemiBold.ttf",
+    "Alice-Regular.ttf",
 ];
 
 fn compress_fonts(manifest_dir: &Path, out_dir: &Path) {

@@ -5,10 +5,10 @@ use eframe::egui::{self, FontFamily, FontId};
 use super::*;
 use crate::theme;
 
-const MANROPE: &[u8] = include_bytes!("../../assets/fonts/Manrope-Regular.ttf");
-const CORMORANT: &[u8] = include_bytes!("../../assets/fonts/CormorantGaramond-SemiBold.ttf");
-/// In Cormorant Garamond, but not in Manrope or egui's fonts.
-const ONLY_IN_CORMORANT: char = '\u{1E0C}';
+const GOLOS_TEXT: &[u8] = include_bytes!("../../assets/fonts/GolosText-Regular.ttf");
+const ALICE: &[u8] = include_bytes!("../../assets/fonts/Alice-Regular.ttf");
+/// In Alice, but not in Golos Text or egui's fonts.
+const ONLY_IN_ALICE: char = '\u{046A}';
 
 /// Held by every test that reads fonts: tracing caches whether anyone listens at a log line
 /// when it first runs, and a run on another thread without a subscriber can hide the line
@@ -121,13 +121,13 @@ fn missing_and_broken_files_are_skipped() {
     let _serial = READS_FONTS.lock().unwrap_or_else(PoisonError::into_inner);
     let folder = FontsFolder::new(
         "skipped",
-        &[("msyh.ttc", b"not a font"), ("segoeui.ttf", CORMORANT)],
+        &[("msyh.ttc", b"not a font"), ("segoeui.ttf", ALICE)],
     );
     let fonts = SystemFonts::in_folder(&folder.0);
     assert!(request(&fonts, '东').is_none());
-    let found = request(&fonts, ONLY_IN_CORMORANT).unwrap();
+    let found = request(&fonts, ONLY_IN_ALICE).unwrap();
     assert_eq!(found.name, "system-1");
-    assert_eq!(found.data.bytes(), CORMORANT);
+    assert_eq!(found.data.bytes(), ALICE);
     assert_eq!(found.data.index, 0);
     assert!(request(&fonts, 'ה').is_none());
     let loaded = fonts.loaded.lock().unwrap();
@@ -137,7 +137,7 @@ fn missing_and_broken_files_are_skipped() {
 #[test]
 fn a_font_in_two_scripts_is_read_once() {
     let _serial = READS_FONTS.lock().unwrap_or_else(PoisonError::into_inner);
-    let folder = FontsFolder::new("shared", &[("segoeui.ttf", MANROPE)]);
+    let folder = FontsFolder::new("shared", &[("segoeui.ttf", GOLOS_TEXT)]);
     let fonts = SystemFonts::in_folder(&folder.0);
     for c in ['Ж', 'Ä', 'Ж'] {
         assert_eq!(request(&fonts, c).unwrap().name, "system-1");
@@ -146,13 +146,13 @@ fn a_font_in_two_scripts_is_read_once() {
 }
 
 #[test]
-fn a_fallback_comes_after_manrope_and_egui_fonts_in_every_family() {
+fn a_fallback_comes_after_golos_text_and_egui_fonts_in_every_family() {
     let _serial = READS_FONTS.lock().unwrap_or_else(PoisonError::into_inner);
-    let folder = FontsFolder::new("order", &[("segoeui.ttf", CORMORANT)]);
+    let folder = FontsFolder::new("order", &[("segoeui.ttf", ALICE)]);
     let ctx = egui::Context::default();
     theme::apply(&ctx);
     ctx.add_font_provider(Arc::new(SystemFonts::in_folder(&folder.0)));
-    let text = format!("A{ONLY_IN_CORMORANT}");
+    let text = format!("A{ONLY_IN_ALICE}");
     let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
         ui.label(&text);
         ui.label(egui::RichText::new(&text).family(FontFamily::Name(theme::UI_SEMIBOLD.into())));
@@ -160,9 +160,9 @@ fn a_fallback_comes_after_manrope_and_egui_fonts_in_every_family() {
     });
     output.textures_delta.clear();
     let primary = |family: &FontFamily| match family {
-        FontFamily::Proportional => "manrope-regular",
+        FontFamily::Proportional => "golos-text-regular",
         FontFamily::Monospace => "Hack",
-        _ => "manrope-semibold",
+        _ => "golos-text-semibold",
     };
     ctx.fonts_mut(|fonts| {
         for family in [
@@ -171,9 +171,9 @@ fn a_fallback_comes_after_manrope_and_egui_fonts_in_every_family() {
             FontFamily::Monospace,
         ] {
             let font = FontId::new(14.0, family.clone());
-            assert!(fonts.has_glyph(&font, ONLY_IN_CORMORANT), "{family:?}");
+            assert!(fonts.has_glyph(&font, ONLY_IN_ALICE), "{family:?}");
             let characters = fonts.characters(&family);
-            assert_eq!(characters[&ONLY_IN_CORMORANT], ["system-1"], "{family:?}");
+            assert_eq!(characters[&ONLY_IN_ALICE], ["system-1"], "{family:?}");
             let latin = &characters[&'A'];
             assert_eq!(latin.first().map(String::as_str), Some(primary(&family)));
             assert_eq!(latin.last().map(String::as_str), Some("system-1"));
@@ -187,7 +187,7 @@ fn the_log_has_the_count_of_fallback_fonts_and_no_paths() {
     let _serial = READS_FONTS.lock().unwrap_or_else(PoisonError::into_inner);
     let folder = FontsFolder::new(
         "private-user",
-        &[("msyh.ttc", b"not a font"), ("segoeui.ttf", CORMORANT)],
+        &[("msyh.ttc", b"not a font"), ("segoeui.ttf", ALICE)],
     );
     let captured = Captured::default();
     let writer = captured.clone();
@@ -199,7 +199,7 @@ fn the_log_has_the_count_of_fallback_fonts_and_no_paths() {
     tracing::subscriber::with_default(subscriber, || {
         let fonts = SystemFonts::in_folder(&folder.0);
         assert!(request(&fonts, '东').is_none());
-        assert!(request(&fonts, ONLY_IN_CORMORANT).is_some());
+        assert!(request(&fonts, ONLY_IN_ALICE).is_some());
     });
     let log = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();
     assert!(log.contains("fallback_fonts=1"), "{log}");
@@ -256,11 +256,11 @@ fn fontconfig_answers_are_parsed_into_a_face_of_a_file() {
 
 #[test]
 fn macos_finder_checks_script_fonts_across_folders_before_general_ones() {
-    let primary = FontsFolder::new("macos-primary", &[("SFNS.ttf", CORMORANT)]);
-    let supplemental = FontsFolder::new("macos-supplemental", &[("Thonburi.ttc", MANROPE)]);
+    let primary = FontsFolder::new("macos-primary", &[("SFNS.ttf", ALICE)]);
+    let supplemental = FontsFolder::new("macos-supplemental", &[("Thonburi.ttc", GOLOS_TEXT)]);
     let fonts = SystemFonts::in_macos_folders(vec![primary.0.clone(), supplemental.0.clone()]);
 
-    let face = request(&fonts, ONLY_IN_CORMORANT).expect("general SFNS fallback");
+    let face = request(&fonts, ONLY_IN_ALICE).expect("general SFNS fallback");
     assert_eq!(face.name, "system-1");
     assert_eq!(
         macos_locations(&[primary.0.clone(), supplemental.0.clone()], HAN.macos)[0],

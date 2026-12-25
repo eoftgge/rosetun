@@ -18,7 +18,7 @@ To add a language:
 
 Right-to-left languages (Arabic, Persian, Hebrew) are not supported as interface languages: egui lays text out left to right without shaping, so their letters would show reversed and unjoined. `Direction` has only `LeftToRight`, and a test keeps every language there. Names in these scripts, such as server names, are still shown with that limitation.
 
-The interface bundles only Manrope (Latin and Cyrillic) and egui's fonts. Chinese, Japanese, Korean, Thai, Indic and other scripts come from system fonts found on demand (`src/system_fonts.rs`): known fonts in the Windows fonts folder, or fontconfig on Linux (the Noto fonts). A language in such a script needs those fonts on the user's system, or its text shows as squares.
+The interface bundles only Golos Text (Latin and Cyrillic) and egui's fonts. Chinese, Japanese, Korean, Thai, Indic and other scripts come from system fonts found on demand (`src/system_fonts.rs`): known fonts in the Windows fonts folder, or fontconfig on Linux (the Noto fonts). A language in such a script needs those fonts on the user's system, or its text shows as squares.
 
 Keep existing copy byte-for-byte when moving it. Do not use an em dash (`—`); separate parts with `·`, and write waiting text with `…` rather than `...`. Escape literal Fluent braces and leading/trailing spaces, and check multiline text for unintended whitespace. Nontranslated labels and placeholders live in `src/constants.rs`; punctuation-only formatting helpers remain in `src/i18n/format.rs`.
 

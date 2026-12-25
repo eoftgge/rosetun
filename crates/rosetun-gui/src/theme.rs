@@ -39,12 +39,12 @@ fn inflate_font(compressed: &[u8], size: usize) -> std::sync::Arc<egui::FontData
 fn fonts() -> egui::FontDefinitions {
     let mut fonts = egui::FontDefinitions::default();
     fonts.font_data.insert(
-        "manrope-regular".to_owned(),
-        bundled_font!("Manrope-Regular.ttf"),
+        "golos-text-regular".to_owned(),
+        bundled_font!("GolosText-Regular.ttf"),
     );
     fonts.font_data.insert(
-        "manrope-semibold".to_owned(),
-        bundled_font!("Manrope-SemiBold.ttf"),
+        "golos-text-semibold".to_owned(),
+        bundled_font!("GolosText-SemiBold.ttf"),
     );
     fonts.font_data.insert(
         EMOJI_FONT.to_owned(),
@@ -60,9 +60,9 @@ fn fonts() -> egui::FontDefinitions {
         .get_mut(&FontFamily::Proportional)
         .expect("default proportional font family");
     proportional.insert(0, EMOJI_FONT.to_owned());
-    let mut semibold = vec!["manrope-semibold".to_owned()];
+    let mut semibold = vec!["golos-text-semibold".to_owned()];
     semibold.extend(proportional.iter().cloned());
-    proportional.insert(0, "manrope-regular".to_owned());
+    proportional.insert(0, "golos-text-regular".to_owned());
     let monospace = fonts
         .families
         .get_mut(&FontFamily::Monospace)
@@ -72,12 +72,12 @@ fn fonts() -> egui::FontDefinitions {
         .families
         .insert(FontFamily::Name(UI_SEMIBOLD.into()), semibold);
     fonts.font_data.insert(
-        "cormorant-garamond-semibold".to_owned(),
-        bundled_font!("CormorantGaramond-SemiBold.ttf"),
+        "alice-regular".to_owned(),
+        bundled_font!("Alice-Regular.ttf"),
     );
     fonts.families.insert(
         FontFamily::Name(BRAND_FONT.into()),
-        vec!["cormorant-garamond-semibold".to_owned()],
+        vec!["alice-regular".to_owned()],
     );
     fonts
 }
@@ -721,7 +721,7 @@ mod tests {
     fn bundled_fonts_are_released_with_the_window() {
         let ctx = egui::Context::default();
         let definitions = fonts();
-        let inflated = std::sync::Arc::downgrade(&definitions.font_data["manrope-regular"]);
+        let inflated = std::sync::Arc::downgrade(&definitions.font_data["golos-text-regular"]);
         ctx.set_fonts(definitions);
         assert!(inflated.upgrade().is_some());
         drop(ctx);

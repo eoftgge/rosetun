@@ -29,7 +29,7 @@ const HANDLE_GAP: f32 = theme::space::S;
 const ICON_GAP: f32 = theme::space::M;
 const TARGET_GAP: f32 = theme::space::L;
 const MENU_GAP: f32 = theme::space::M;
-const TARGET_FILTER_WIDTH: f32 = 200.0;
+const TARGET_FILTER_WIDTH: f32 = 216.0;
 
 #[cfg_attr(
     not(test),
@@ -656,29 +656,40 @@ fn filter_controls(
     };
     let beside = widgets::segmented_width(ui, &options) + filter_width + 2.0 * gap;
     let search_width = (available - beside).max(widgets::MIN_SEARCH_WIDTH);
-    ui.horizontal(|ui| {
-        let search =
-            widgets::search_field(ui, &mut filter.search, &tr!("search-rules"), search_width).rect;
-        let tabs = ui
-            .scope(|ui| {
-                if let Some(kind) =
-                    widgets::segmented(ui, "rule_type_filter", filter.kind, &options, false, true)
-                {
-                    actions.push(Action::Rules(crate::state::RulesAction::SetRuleTypeFilter(
-                        kind,
-                    )));
-                }
-            })
-            .response
-            .rect;
-        let filter = target_filter(ui, filter, config, compact_controls, actions).rect;
-        ToolbarRects {
-            search,
-            tabs,
-            filter,
-            compact_controls,
-        }
-    })
+    let height = widgets::SEGMENTED_HEIGHT.max(side);
+    ui.allocate_ui_with_layout(
+        egui::vec2(available, height),
+        egui::Layout::left_to_right(egui::Align::Center),
+        |ui| {
+            let search =
+                widgets::search_field(ui, &mut filter.search, &tr!("search-rules"), search_width)
+                    .rect;
+            let tabs = ui
+                .scope(|ui| {
+                    if let Some(kind) = widgets::segmented(
+                        ui,
+                        "rule_type_filter",
+                        filter.kind,
+                        &options,
+                        false,
+                        true,
+                    ) {
+                        actions.push(Action::Rules(crate::state::RulesAction::SetRuleTypeFilter(
+                            kind,
+                        )));
+                    }
+                })
+                .response
+                .rect;
+            let filter = target_filter(ui, filter, config, compact_controls, actions).rect;
+            ToolbarRects {
+                search,
+                tabs,
+                filter,
+                compact_controls,
+            }
+        },
+    )
     .inner
 }
 

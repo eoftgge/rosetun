@@ -271,8 +271,10 @@ fn list_card(
                     ui.spacing_mut().item_spacing.x = theme::space::S;
                     icons::icon_badge(ui, Icon::List, 32.0);
                     let width = (ui.available_width() - 170.0).max(100.0);
+                    let text_height = ui.text_style_height(&egui::TextStyle::Body)
+                        + ui.text_style_height(&egui::TextStyle::Small);
                     ui.allocate_ui_with_layout(
-                        egui::vec2(width, 40.0),
+                        egui::vec2(width, text_height),
                         egui::Layout::top_down(egui::Align::Min),
                         |ui| {
                             ui.set_width(width);

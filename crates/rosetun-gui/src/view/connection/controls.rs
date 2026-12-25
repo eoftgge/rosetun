@@ -316,7 +316,7 @@ pub(super) fn routing_pending_notice(
 }
 
 /// Fewest characters of a rule's value kept before its target gives way.
-const MIN_VALUE_CHARS: usize = 4;
+const MIN_VALUE_CHARS: usize = 3;
 
 /// One rule: the value on the left, cut with "…" when short of room, and the target on the
 /// right. The target is measured first, so the value gets what it leaves; only when even
@@ -351,7 +351,8 @@ fn rule_row(ui: &mut egui::Ui, state: &State, rule: &Rule) -> (egui::Rect, egui:
         } else {
             format!("{kept}…")
         };
-        let value_width = (total - gap - measure(&target))
+        // Leave room for pixel rounding when the two columns share a fractional width.
+        let value_width = (total - gap - measure(&target) - ui.ctx().pixels_per_point().recip())
             .max(measure(&kept))
             .min((total - gap).max(0.0));
         let target_width = (total - gap - value_width).max(0.0);

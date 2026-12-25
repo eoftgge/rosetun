@@ -1,10 +1,10 @@
-//! Fallback fonts from the system for scripts that Manrope and egui's fonts lack: names of
+//! Fallback fonts from the system for scripts that Golos Text and egui's fonts lack: names of
 //! servers, subscriptions and lists in Chinese, Japanese, Korean, Thai, Indic scripts,
 //! Arabic or Hebrew.
 //!
 //! Nothing is read at start. egui asks [`SystemFonts`] the first time a character has no
 //! glyph in any configured font of a family, and appends the font found then to that family,
-//! after Manrope and egui's fonts, so the look of Latin, Cyrillic and egui's symbols stays.
+//! after Golos Text and egui's fonts, so the look of Latin, Cyrillic and egui's symbols stays.
 //! System font files are mapped into memory, not copied, and their paths are not logged.
 
 use std::collections::HashMap;

@@ -56,7 +56,9 @@ pub(crate) use menu::{
 pub(crate) use search::{
     MIN_SEARCH_WIDTH, SEARCH_WIDTH, search_field, search_field_with_suffix, search_width_beside,
 };
-pub(crate) use segmented::{SegmentOption, segmented, segmented_options, segmented_width};
+pub(crate) use segmented::{
+    SEGMENTED_HEIGHT, SegmentOption, segmented, segmented_options, segmented_width,
+};
 pub(crate) use settings_card::{RowOptions, SettingsCard, row_detail, settings_card};
 pub(crate) use status_pill::{status_pill, status_pill_width};
 pub(crate) use swatches::{Swatch, swatches};

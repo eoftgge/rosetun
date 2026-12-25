@@ -30,8 +30,8 @@ Files: usr/lib/rosetun/rosetun-gui
 Copyright: Rosetun contributors
 License: GPL-3+ and OFL-1.1 and MIT
 Comment:
- The GUI embeds Manrope, Cormorant Garamond and Noto Color Emoji under OFL-1.1.
- See licenses/OFL-Manrope.txt, licenses/OFL-CormorantGaramond.txt and
+ The GUI embeds Golos Text, Alice and Noto Color Emoji under OFL-1.1.
+ See licenses/OFL-GolosText.txt, licenses/OFL-Alice.txt and
  licenses/OFL-NotoColorEmoji.txt. The flag artwork is from flag-icons by
  Panayiotis Lipiridis under the MIT License. Like the helper and the CLI,
  the GUI is built with Rust crates under the licences in licenses/third-party.html.
@@ -51,7 +51,7 @@ License: MPL-2.0
 
 License: OFL-1.1
  The complete text of the SIL Open Font License 1.1 is in
- /usr/share/doc/rosetun/licenses/OFL-Manrope.txt, OFL-CormorantGaramond.txt
+ /usr/share/doc/rosetun/licenses/OFL-GolosText.txt, OFL-Alice.txt
  and OFL-NotoColorEmoji.txt.
 
 License: MIT

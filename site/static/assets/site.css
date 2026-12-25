@@ -1,21 +1,14 @@
 @font-face {
-    font-family: Manrope;
-    src: url("fonts/Manrope-Regular.woff2") format("woff2");
+    font-family: "Golos Text";
+    src: url("fonts/GolosText.woff2") format("woff2");
+    font-weight: 400 900;
+    font-display: swap;
+}
+
+@font-face {
+    font-family: Alice;
+    src: url("fonts/Alice-Regular.woff2") format("woff2");
     font-weight: 400;
-    font-display: swap;
-}
-
-@font-face {
-    font-family: Manrope;
-    src: url("fonts/Manrope-SemiBold.woff2") format("woff2");
-    font-weight: 600 800;
-    font-display: swap;
-}
-
-@font-face {
-    font-family: Cormorant;
-    src: url("fonts/CormorantGaramond-SemiBold.woff2") format("woff2");
-    font-weight: 600;
     font-display: swap;
 }
 
@@ -54,7 +47,7 @@ body {
     margin: 0;
     background: var(--bg);
     color: var(--text);
-    font: 16px/1.7 Manrope,
+    font: 16px/1.7 "Golos Text",
     system-ui,
     sans-serif;
 }
@@ -89,7 +82,7 @@ header {
 }
 
 .brand {
-    font: 600 34px Cormorant,
+    font: 400 34px Alice,
     Georgia,
     serif;
     display: flex;
@@ -122,8 +115,8 @@ h3 {
 
 h1,
 h2 {
-    font-family: Cormorant, Georgia, serif;
-    font-weight: 600;
+    font-family: Alice, Georgia, serif;
+    font-weight: 400;
 }
 
 h1 {
@@ -222,7 +215,7 @@ figure {
 }
 
 .placeholder span {
-    font: 600 64px Cormorant,
+    font: 400 64px Alice,
     Georgia,
     serif;
     color: var(--muted);
