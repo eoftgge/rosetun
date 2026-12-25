@@ -3,10 +3,10 @@ use rosetun_config::{
 };
 use rosetun_core::exit_rule_count;
 
-use super::{Action, Job, RulesTab, State};
+use super::{ExitsAction, Job, RulesAction, RulesTab, State};
 use crate::errors;
 use crate::rules::{RuleFilter, TypeFilter};
-use crate::worker::WorkerEvent;
+use crate::worker::ExitsEvent;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ExitKind {
@@ -215,7 +215,7 @@ impl State {
                 .iter()
                 .any(|rule| rule.target == RuleTarget::Exit && rule.exit.as_ref() == Some(&id))
         };
-        let job = self.act_rules(Action::Rules(crate::state::RulesAction::OpenRules));
+        let job = self.act_rules(RulesAction::OpenRules);
         self.lists.tab = RulesTab::Rules;
         if !self.selected_rules().is_some_and(has_rules)
             && let Some(set) = self
@@ -249,22 +249,22 @@ impl State {
         self.refresh_cached_request();
     }
 
-    pub(super) fn act_exits(&mut self, action: Action) -> Option<Job> {
+    pub(super) fn act_exits(&mut self, action: ExitsAction) -> Option<Job> {
         let can_edit = self.can_edit_rules();
         match action {
-            Action::Exits(crate::state::ExitsAction::ShowExits) => {
+            ExitsAction::ShowExits => {
                 self.lists.tab = RulesTab::Exits;
-                return self.act_rules(Action::Rules(crate::state::RulesAction::OpenRules));
+                return self.act_rules(RulesAction::OpenRules);
             }
-            Action::Exits(crate::state::ExitsAction::ShowExitRules(id)) => {
+            ExitsAction::ShowExitRules(id) => {
                 return self.show_exit_rules(id);
             }
-            Action::Exits(crate::state::ExitsAction::OpenNewExit) => {
+            ExitsAction::OpenNewExit => {
                 if can_edit && self.exits.dialog.is_none() {
                     self.exits.dialog = Some(ExitDialog::new());
                 }
             }
-            Action::Exits(crate::state::ExitsAction::OpenEditExit(id)) => {
+            ExitsAction::OpenEditExit(id) => {
                 if can_edit
                     && self.exits.dialog.is_none()
                     && let Some(exit) = self.exit(&id)
@@ -272,7 +272,7 @@ impl State {
                     self.exits.dialog = Some(ExitDialog::edit(exit));
                 }
             }
-            Action::Exits(crate::state::ExitsAction::CancelExitDialog) => {
+            ExitsAction::CancelExitDialog => {
                 if self
                     .exits
                     .dialog
@@ -282,7 +282,7 @@ impl State {
                     self.exits.dialog = None;
                 }
             }
-            Action::Exits(crate::state::ExitsAction::SubmitExitDialog) => {
+            ExitsAction::SubmitExitDialog => {
                 let full = crate::destinations::exits_full(&self.config);
                 let dialog = self.exits.dialog.as_mut()?;
                 if !can_edit || !dialog.can_save(full) {
@@ -308,7 +308,7 @@ impl State {
                 });
                 return self.start_rule_edit(job);
             }
-            Action::Exits(crate::state::ExitsAction::OpenRenameExit(id)) => {
+            ExitsAction::OpenRenameExit(id) => {
                 if can_edit
                     && self.exits.rename.is_none()
                     && let Some(exit) = self.exit(&id)
@@ -322,7 +322,7 @@ impl State {
                     });
                 }
             }
-            Action::Exits(crate::state::ExitsAction::CancelRenameExit) => {
+            ExitsAction::CancelRenameExit => {
                 if self
                     .exits
                     .rename
@@ -332,7 +332,7 @@ impl State {
                     self.exits.rename = None;
                 }
             }
-            Action::Exits(crate::state::ExitsAction::SubmitRenameExit) => {
+            ExitsAction::SubmitRenameExit => {
                 let dialog = self.exits.rename.as_mut()?;
                 if !can_edit || dialog.busy || dialog.name.trim().is_empty() {
                     return None;
@@ -344,7 +344,7 @@ impl State {
                 ));
                 return self.start_rule_edit(job);
             }
-            Action::Exits(crate::state::ExitsAction::RequestDeleteExit(id)) => {
+            ExitsAction::RequestDeleteExit(id) => {
                 if !can_edit || self.exits.delete.is_some() || self.exit(&id).is_none() {
                     return None;
                 }
@@ -367,7 +367,7 @@ impl State {
                     error: None,
                 });
             }
-            Action::Exits(crate::state::ExitsAction::CancelDeleteExit) => {
+            ExitsAction::CancelDeleteExit => {
                 if self
                     .exits
                     .delete
@@ -377,7 +377,7 @@ impl State {
                     self.exits.delete = None;
                 }
             }
-            Action::Exits(crate::state::ExitsAction::ConfirmDeleteExit) => {
+            ExitsAction::ConfirmDeleteExit => {
                 let dialog = self.exits.delete.as_mut()?;
                 if !can_edit || dialog.busy {
                     return None;
@@ -391,15 +391,14 @@ impl State {
                 let job = Job::Exits(crate::state::ExitsJob::Delete(dialog.id.clone()));
                 return self.start_rule_edit(job);
             }
-            _ => unreachable!("only exit actions are dispatched here"),
         }
         None
     }
 
-    pub(super) fn reduce_exits(&mut self, event: WorkerEvent) {
+    pub(super) fn reduce_exits(&mut self, event: ExitsEvent) {
         self.operations.rules_edit = false;
         match event {
-            WorkerEvent::Exits(crate::worker::ExitsEvent::Save(result)) => {
+            ExitsEvent::Save(result) => {
                 let result = result.map_err(|error| self.exit_error(&error));
                 if let Some(dialog) = &mut self.exits.dialog {
                     match result {
@@ -413,7 +412,7 @@ impl State {
                     self.operation_error = result.err();
                 }
             }
-            WorkerEvent::Exits(crate::worker::ExitsEvent::Rename(result)) => {
+            ExitsEvent::Rename(result) => {
                 let result = result.map_err(|error| self.exit_error(&error));
                 if let Some(dialog) = &mut self.exits.rename {
                     match result {
@@ -427,7 +426,7 @@ impl State {
                     self.operation_error = result.err();
                 }
             }
-            WorkerEvent::Exits(crate::worker::ExitsEvent::Delete { id, result }) => match result {
+            ExitsEvent::Delete { id, result } => match result {
                 Ok(_) => {
                     self.block_temporary_exit_rules(&id);
                     self.exits.delete = None;
@@ -443,7 +442,6 @@ impl State {
                     }
                 }
             },
-            _ => unreachable!("only exit events are dispatched here"),
         }
     }
 

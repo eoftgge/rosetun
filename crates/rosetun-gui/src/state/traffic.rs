@@ -6,8 +6,8 @@ use rosetun_config::{
 };
 use rosetun_ipc::{ClientError, ErrorCode, HelperError};
 
-use super::{Action, Job, Screen, State};
-use crate::worker::HelperCommandError;
+use super::{Job, Screen, State, TrafficAction};
+use crate::worker::{HelperCommandError, TrafficEvent};
 
 pub(super) const TRAFFIC_HISTORY: usize = 900;
 
@@ -585,36 +585,55 @@ impl State {
         }
     }
 
-    pub(super) fn act_traffic(&mut self, action: Action) -> Option<Job> {
-        match action {
-            Action::Traffic(crate::state::TrafficAction::OpenTraffic) => {
-                self.show_screen(Screen::Traffic)
+    pub(super) fn reduce_traffic(&mut self, event: TrafficEvent) {
+        match event {
+            TrafficEvent::Connections {
+                result,
+                received_ms,
+            } => self.reduce_connections(result, received_ms),
+            TrafficEvent::ProgramNames(names) => {
+                self.reduce_program_names(names);
             }
-            Action::Traffic(crate::state::TrafficAction::SetTrafficRange(range)) => {
+            TrafficEvent::SessionLists { request, result } => {
+                self.reduce_session_lists(request, result);
+            }
+            TrafficEvent::CheckLists { request, result } => {
+                self.reduce_check_lists(request, result);
+            }
+            TrafficEvent::CloseConnection(result) => {
+                self.reduce_close_connection(result);
+            }
+        }
+    }
+
+    pub(super) fn act_traffic(&mut self, action: TrafficAction) -> Option<Job> {
+        match action {
+            TrafficAction::OpenTraffic => self.show_screen(Screen::Traffic),
+            TrafficAction::SetTrafficRange(range) => {
                 self.traffic.traffic_range = range;
                 None
             }
-            Action::Traffic(crate::state::TrafficAction::SetConnectionsTab(tab)) => {
+            TrafficAction::SetConnectionsTab(tab) => {
                 self.traffic.connections.tab = tab;
                 self.traffic.connections.held_order = None;
                 None
             }
-            Action::Traffic(crate::state::TrafficAction::SetConnectionsFilter(filter)) => {
+            TrafficAction::SetConnectionsFilter(filter) => {
                 self.traffic.connections.filter = filter;
                 self.traffic.connections.held_order = None;
                 None
             }
-            Action::Traffic(crate::state::TrafficAction::SetConnectionsView(view)) => {
+            TrafficAction::SetConnectionsView(view) => {
                 self.traffic.connections.view = view;
                 self.traffic.connections.held_order = None;
                 None
             }
-            Action::Traffic(crate::state::TrafficAction::SetConnectionsRoute(route)) => {
+            TrafficAction::SetConnectionsRoute(route) => {
                 self.traffic.connections.route = route;
                 self.traffic.connections.held_order = None;
                 None
             }
-            Action::Traffic(crate::state::TrafficAction::SelectConnection(id)) => {
+            TrafficAction::SelectConnection(id) => {
                 let list = &mut self.traffic.connections;
                 list.selected = id.filter(|id| {
                     !id.is_empty()
@@ -626,7 +645,7 @@ impl State {
                 });
                 None
             }
-            Action::Traffic(crate::state::TrafficAction::CloseConnection(id)) => {
+            TrafficAction::CloseConnection(id) => {
                 let list = &mut self.traffic.connections;
                 if !self.helper_available
                     || list.closing.is_some()
@@ -638,18 +657,17 @@ impl State {
                 list.closing = Some(id.clone());
                 Some(Job::Traffic(crate::state::TrafficJob::CloseConnection(id)))
             }
-            Action::Traffic(crate::state::TrafficAction::HoldConnectionOrder(hold)) => {
+            TrafficAction::HoldConnectionOrder(hold) => {
                 self.traffic.connections.hold_order(hold);
                 None
             }
-            Action::Traffic(crate::state::TrafficAction::ToggleProgramGroup(path)) => {
+            TrafficAction::ToggleProgramGroup(path) => {
                 let expanded = &mut self.traffic.connections.expanded;
                 if !expanded.remove(&path) {
                     expanded.insert(path);
                 }
                 None
             }
-            _ => unreachable!("only traffic actions are dispatched here"),
         }
     }
 }

@@ -8,8 +8,8 @@ use rosetun_config::{ConnectionState, RuleMatcher, RuleSetId};
 use rosetun_core::{RestoredRuleSets, RuleSetError, RuleSetsSnapshot, SetSnapshot};
 
 use crate::errors;
-use crate::state::{Action, Job, SessionPart, State};
-use crate::worker::WorkerEvent;
+use crate::state::{Job, SessionPart, State};
+use crate::worker::{ConnectionEvent, RulesEvent, WorkerEvent};
 
 pub(crate) const MAX_UNDO_STEPS: usize = 50;
 /// All steps together keep no more rules than this; the oldest steps go first.
@@ -98,35 +98,32 @@ impl RuleHistory {
 
 fn step_outcome(event: &WorkerEvent) -> Option<StepOutcome> {
     let ok = match event {
-        WorkerEvent::Rules(crate::worker::RulesEvent::CreateRuleSet(result)) => {
+        WorkerEvent::Rules(RulesEvent::CreateRuleSet(result)) => {
             return Some(match result {
                 Ok(set) => StepOutcome::Created(set.id.clone()),
                 Err(_) => StepOutcome::Failed,
             });
         }
-        WorkerEvent::Connection(crate::worker::ConnectionEvent::SelectRuleSet(result)) => {
-            result.is_ok()
-        }
-        WorkerEvent::Rules(crate::worker::RulesEvent::ImportRules(result)) => result.is_ok(),
-        WorkerEvent::Rules(crate::worker::RulesEvent::AddRule(result)) => result.is_ok(),
-        WorkerEvent::Rules(crate::worker::RulesEvent::AddRules(result)) => result.is_ok(),
+        WorkerEvent::Connection(ConnectionEvent::SelectRuleSet(result)) => result.is_ok(),
+        WorkerEvent::Rules(RulesEvent::ImportRules(result)) => result.is_ok(),
+        WorkerEvent::Rules(RulesEvent::AddRule(result)) => result.is_ok(),
+        WorkerEvent::Rules(RulesEvent::AddRules(result)) => result.is_ok(),
         WorkerEvent::Rules(
-            crate::worker::RulesEvent::GroupRules(result)
-            | crate::worker::RulesEvent::AddRulesToGroup(result),
+            RulesEvent::GroupRules(result) | RulesEvent::AddRulesToGroup(result),
         ) => result.is_ok(),
-        WorkerEvent::Rules(crate::worker::RulesEvent::UngroupRule(result)) => result.is_ok(),
+        WorkerEvent::Rules(RulesEvent::UngroupRule(result)) => result.is_ok(),
         WorkerEvent::Rules(
-            crate::worker::RulesEvent::RenameRuleSet(result)
-            | crate::worker::RulesEvent::DeleteRuleSet(result)
-            | crate::worker::RulesEvent::SetDefaultTarget(result)
-            | crate::worker::RulesEvent::UpdateRule(result)
-            | crate::worker::RulesEvent::SetRuleTarget(result)
-            | crate::worker::RulesEvent::SetRuleEnabled(result)
-            | crate::worker::RulesEvent::MoveRule(result)
-            | crate::worker::RulesEvent::MoveRules(result)
-            | crate::worker::RulesEvent::RemoveRule(result)
-            | crate::worker::RulesEvent::RemoveRules(result)
-            | crate::worker::RulesEvent::RemoveGroupItem(result),
+            RulesEvent::RenameRuleSet(result)
+            | RulesEvent::DeleteRuleSet(result)
+            | RulesEvent::SetDefaultTarget(result)
+            | RulesEvent::UpdateRule(result)
+            | RulesEvent::SetRuleTarget(result)
+            | RulesEvent::SetRuleEnabled(result)
+            | RulesEvent::MoveRule(result)
+            | RulesEvent::MoveRules(result)
+            | RulesEvent::RemoveRule(result)
+            | RulesEvent::RemoveRules(result)
+            | RulesEvent::RemoveGroupItem(result),
         ) => result.is_ok(),
         _ => return None,
     };
@@ -328,24 +325,31 @@ impl State {
         self.can_restore_rules() && self.can_show_revert_rules()
     }
 
-    pub(in crate::state) fn act_rule_history(&mut self, action: Action) -> Option<Job> {
-        let (kind, snapshot) = match action {
-            Action::Rules(crate::state::RulesAction::UndoRules) if self.can_undo_rules() => {
-                (Restore::Undo, self.rules.history.undo.pop_back()?)
-            }
-            Action::Rules(crate::state::RulesAction::RedoRules) if self.can_redo_rules() => {
-                (Restore::Redo, self.rules.history.redo.pop()?)
-            }
-            Action::Rules(crate::state::RulesAction::RevertRules) if self.can_revert_rules() => {
-                (Restore::Revert, self.revert_snapshot()?)
-            }
-            Action::Rules(
-                crate::state::RulesAction::UndoRules
-                | crate::state::RulesAction::RedoRules
-                | crate::state::RulesAction::RevertRules,
-            ) => return None,
-            _ => unreachable!("only rule history actions are dispatched here"),
-        };
+    pub(in crate::state) fn undo_rules(&mut self) -> Option<Job> {
+        if !self.can_undo_rules() {
+            return None;
+        }
+        let snapshot = self.rules.history.undo.pop_back()?;
+        self.start_rule_restore(Restore::Undo, snapshot)
+    }
+
+    pub(in crate::state) fn redo_rules(&mut self) -> Option<Job> {
+        if !self.can_redo_rules() {
+            return None;
+        }
+        let snapshot = self.rules.history.redo.pop()?;
+        self.start_rule_restore(Restore::Redo, snapshot)
+    }
+
+    pub(in crate::state) fn revert_rules(&mut self) -> Option<Job> {
+        if !self.can_revert_rules() {
+            return None;
+        }
+        let snapshot = self.revert_snapshot()?;
+        self.start_rule_restore(Restore::Revert, snapshot)
+    }
+
+    fn start_rule_restore(&mut self, kind: Restore, snapshot: RuleSetsSnapshot) -> Option<Job> {
         self.rules.history.notice = None;
         self.rules.history.pending = Some(Pending::Restore {
             kind,

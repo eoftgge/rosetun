@@ -4,9 +4,9 @@ use std::path::{Path, PathBuf};
 use rosetun_config::{AppConfig, ListFormat, ListId, ListSource, Rule, RuleMatcher};
 use rosetun_core::{HappRouting, ListError, MissingListCategory};
 
-use super::{Action, Job, Screen, State};
+use super::{Job, ListsAction, RulesAction, Screen, State};
 use crate::errors;
-use crate::worker::WorkerEvent;
+use crate::worker::ListsEvent;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub(crate) enum RulesTab {
@@ -259,12 +259,9 @@ impl State {
         }
     }
 
-    pub(super) fn reduce_lists(&mut self, event: WorkerEvent) {
+    pub(super) fn reduce_lists(&mut self, event: ListsEvent) {
         match event {
-            WorkerEvent::Lists(crate::worker::ListsEvent::ListAvailability {
-                revision,
-                result,
-            }) => {
+            ListsEvent::ListAvailability { revision, result } => {
                 if self.lists.scan_in_flight != Some(revision) {
                     return;
                 }
@@ -281,7 +278,7 @@ impl State {
                     }
                 }
             }
-            WorkerEvent::Lists(crate::worker::ListsEvent::BrowsedListFile(path)) => {
+            ListsEvent::BrowsedListFile(path) => {
                 if let Some(dialog) = &mut self.lists.add {
                     dialog.browsing = false;
                     if let Some(path) = path {
@@ -289,14 +286,14 @@ impl State {
                     }
                 }
             }
-            WorkerEvent::Lists(crate::worker::ListsEvent::FileDialogUnavailable) => {
+            ListsEvent::FileDialogUnavailable => {
                 if let Some(dialog) = &mut self.lists.add {
                     dialog.dialog_missing = true;
                 } else {
                     self.lists.error = Some(tr!("error-file-dialog-unavailable"));
                 }
             }
-            WorkerEvent::Lists(crate::worker::ListsEvent::AddList(result)) => {
+            ListsEvent::AddList(result) => {
                 if self.lists.adding_preset.take().is_some() {
                     if let Err(error) = result {
                         self.lists.error =
@@ -313,7 +310,7 @@ impl State {
                     }
                 }
             }
-            WorkerEvent::Lists(crate::worker::ListsEvent::UpdateList { id, result, manual }) => {
+            ListsEvent::UpdateList { id, result, manual } => {
                 self.operations.updating_lists.remove(&id);
                 if manual
                     && result.is_ok()
@@ -332,10 +329,10 @@ impl State {
                     },
                 );
             }
-            WorkerEvent::Lists(crate::worker::ListsEvent::FileListUpdateCancelled(id)) => {
+            ListsEvent::FileListUpdateCancelled(id) => {
                 self.operations.updating_lists.remove(&id);
             }
-            WorkerEvent::Lists(crate::worker::ListsEvent::RenameList(result)) => {
+            ListsEvent::RenameList(result) => {
                 let result = result
                     .map_err(|error| self.text(&errors::list(crate::i18n::language(), &error)));
                 if let Some(dialog) = &mut self.lists.rename {
@@ -346,7 +343,7 @@ impl State {
                     }
                 }
             }
-            WorkerEvent::Lists(crate::worker::ListsEvent::RemoveList(result)) => {
+            ListsEvent::RemoveList(result) => {
                 let result = result
                     .map_err(|error| self.text(&errors::list(crate::i18n::language(), &error)));
                 if let Some(dialog) = &mut self.lists.remove {
@@ -357,7 +354,7 @@ impl State {
                     }
                 }
             }
-            WorkerEvent::Lists(crate::worker::ListsEvent::ImportHappRouting(result)) => {
+            ListsEvent::ImportHappRouting(result) => {
                 self.lists.importing_happ_routing = false;
                 match result {
                     Ok(report) => {
@@ -373,25 +370,24 @@ impl State {
                     }
                 }
             }
-            _ => unreachable!("only list events are dispatched here"),
         }
     }
 
-    pub(super) fn act_lists(&mut self, action: Action) -> Option<Job> {
+    pub(super) fn act_lists(&mut self, action: ListsAction) -> Option<Job> {
         match action {
-            Action::Lists(crate::state::ListsAction::ShowLists) => {
+            ListsAction::ShowLists => {
                 self.lists.tab = RulesTab::Lists;
-                return self.act_rules(Action::Rules(crate::state::RulesAction::OpenRules));
+                return self.act_rules(RulesAction::OpenRules);
             }
-            Action::Lists(crate::state::ListsAction::ShowRuleSets) => {
+            ListsAction::ShowRuleSets => {
                 self.lists.tab = RulesTab::Rules;
             }
-            Action::Lists(crate::state::ListsAction::OpenAddList) => {
+            ListsAction::OpenAddList => {
                 if self.config_ready && self.lists.add.is_none() {
                     self.lists.add = Some(AddListDialog::default());
                 }
             }
-            Action::Lists(crate::state::ListsAction::CancelAddList) => {
+            ListsAction::CancelAddList => {
                 if self
                     .lists
                     .add
@@ -401,7 +397,7 @@ impl State {
                     self.lists.add = None;
                 }
             }
-            Action::Lists(crate::state::ListsAction::BrowseListFile) => {
+            ListsAction::BrowseListFile => {
                 if let Some(dialog) = &mut self.lists.add
                     && !dialog.busy
                     && !dialog.browsing
@@ -411,7 +407,7 @@ impl State {
                     return Some(Job::Lists(crate::state::ListsJob::BrowseListFile));
                 }
             }
-            Action::Lists(crate::state::ListsAction::SubmitAddList) => {
+            ListsAction::SubmitAddList => {
                 if let Some(dialog) = &mut self.lists.add
                     && !dialog.busy
                     && !dialog.browsing
@@ -448,33 +444,9 @@ impl State {
                     }
                 }
             }
-            action @ Action::Lists(
-                crate::state::ListsAction::UpdateListManual(_)
-                | crate::state::ListsAction::UpdateListFile(_),
-            ) => {
-                let (id, choose_file) = match action {
-                    Action::Lists(crate::state::ListsAction::UpdateListManual(id)) => (id, false),
-                    Action::Lists(crate::state::ListsAction::UpdateListFile(id)) => (id, true),
-                    _ => unreachable!(),
-                };
-                if self.config_ready
-                    && !self.operations.update_all
-                    && !self.operations.updating_lists.contains(&id)
-                    && let Some(list) = self.config.lists.iter().find(|list| list.id == id)
-                {
-                    let file = matches!(list.source, ListSource::File { .. });
-                    if file == choose_file {
-                        self.operations.updating_lists.insert(id.clone());
-                        self.lists.outcomes.remove(&id);
-                        return Some(if file {
-                            Job::Lists(crate::state::ListsJob::UpdateListFile(id))
-                        } else {
-                            Job::Lists(crate::state::ListsJob::UpdateListManual(id))
-                        });
-                    }
-                }
-            }
-            Action::Lists(crate::state::ListsAction::OpenRenameList(id)) => {
+            ListsAction::UpdateListManual(id) => return self.update_list(id, false),
+            ListsAction::UpdateListFile(id) => return self.update_list(id, true),
+            ListsAction::OpenRenameList(id) => {
                 if self.lists.rename.is_none()
                     && let Some(list) = self.config.lists.iter().find(|list| list.id == id)
                 {
@@ -492,7 +464,7 @@ impl State {
                     });
                 }
             }
-            Action::Lists(crate::state::ListsAction::CancelRenameList) => {
+            ListsAction::CancelRenameList => {
                 if self
                     .lists
                     .rename
@@ -502,7 +474,7 @@ impl State {
                     self.lists.rename = None;
                 }
             }
-            Action::Lists(crate::state::ListsAction::SubmitRenameList) => {
+            ListsAction::SubmitRenameList => {
                 if let Some(dialog) = &mut self.lists.rename
                     && !dialog.busy
                 {
@@ -522,7 +494,7 @@ impl State {
                     }
                 }
             }
-            Action::Lists(crate::state::ListsAction::OpenRemoveList(id)) => {
+            ListsAction::OpenRemoveList(id) => {
                 if self.lists.remove.is_none()
                     && self.config.lists.iter().any(|list| list.id == id)
                     && used_by(&self.config, &id).is_empty()
@@ -534,7 +506,7 @@ impl State {
                     });
                 }
             }
-            Action::Lists(crate::state::ListsAction::CancelRemoveList) => {
+            ListsAction::CancelRemoveList => {
                 if self
                     .lists
                     .remove
@@ -544,7 +516,7 @@ impl State {
                     self.lists.remove = None;
                 }
             }
-            Action::Lists(crate::state::ListsAction::ConfirmRemoveList) => {
+            ListsAction::ConfirmRemoveList => {
                 if let Some(dialog) = &mut self.lists.remove
                     && !dialog.busy
                     && used_by(&self.config, &dialog.id).is_empty()
@@ -556,7 +528,7 @@ impl State {
                     )));
                 }
             }
-            Action::Lists(crate::state::ListsAction::RequestListPreset(preset_id)) => {
+            ListsAction::RequestListPreset(preset_id) => {
                 if self.config_ready
                     && self.lists.adding_preset.is_none()
                     && self.lists.confirm_preset.is_none()
@@ -571,10 +543,10 @@ impl State {
                     self.lists.confirm_preset = Some(preset.id);
                 }
             }
-            Action::Lists(crate::state::ListsAction::CancelListPreset) => {
+            ListsAction::CancelListPreset => {
                 self.lists.confirm_preset = None;
             }
-            Action::Lists(crate::state::ListsAction::ConfirmListPreset) => {
+            ListsAction::ConfirmListPreset => {
                 if self.config_ready
                     && self.lists.adding_preset.is_none()
                     && let Some(preset_id) = self.lists.confirm_preset.take()
@@ -593,7 +565,7 @@ impl State {
                     )));
                 }
             }
-            Action::Lists(crate::state::ListsAction::ImportHappRouting) => {
+            ListsAction::ImportHappRouting => {
                 if self.config_ready
                     && !self.lists.importing_happ_routing
                     && let Some((name, routing)) = self.lists.pending_happ_routing.clone()
@@ -607,13 +579,33 @@ impl State {
                     }));
                 }
             }
-            Action::Lists(crate::state::ListsAction::DismissHappRouting) => {
+            ListsAction::DismissHappRouting => {
                 if !self.lists.importing_happ_routing {
                     self.lists.pending_happ_routing = None;
                 }
             }
-            Action::Lists(crate::state::ListsAction::DismissListsError) => self.lists.error = None,
-            _ => unreachable!("only list actions are dispatched here"),
+            ListsAction::DismissListsError => self.lists.error = None,
+        }
+        None
+    }
+
+    /// Reads one list again: from its address or, when `choose_file`, from a file picked anew.
+    fn update_list(&mut self, id: ListId, choose_file: bool) -> Option<Job> {
+        if self.config_ready
+            && !self.operations.update_all
+            && !self.operations.updating_lists.contains(&id)
+            && let Some(list) = self.config.lists.iter().find(|list| list.id == id)
+        {
+            let file = matches!(list.source, ListSource::File { .. });
+            if file == choose_file {
+                self.operations.updating_lists.insert(id.clone());
+                self.lists.outcomes.remove(&id);
+                return Some(if file {
+                    Job::Lists(crate::state::ListsJob::UpdateListFile(id))
+                } else {
+                    Job::Lists(crate::state::ListsJob::UpdateListManual(id))
+                });
+            }
         }
         None
     }

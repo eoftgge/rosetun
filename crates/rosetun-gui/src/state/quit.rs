@@ -2,7 +2,7 @@
 
 use rosetun_config::{ConnectionState, QuitAction};
 
-use super::{Action, Job, State};
+use super::{Action, ConnectionAction, Job, QuitUiAction, SettingsAction, State};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum QuitDecision {
@@ -76,9 +76,9 @@ impl State {
             return None;
         }
         match self.status.state {
-            ConnectionState::Connecting | ConnectionState::Reconnecting => self.act_connection(
-                Action::Connection(crate::state::ConnectionAction::CancelConnection),
-            ),
+            ConnectionState::Connecting | ConnectionState::Reconnecting => {
+                self.act_connection(ConnectionAction::CancelConnection)
+            }
             ConnectionState::Connected | ConnectionState::FailedProtected { .. } => {
                 self.operations.helper = true;
                 self.operation_error = None;
@@ -100,13 +100,13 @@ impl State {
         self.operations.settings.is_some() || !self.settings.queued.is_empty()
     }
 
-    pub(super) fn act_quit(&mut self, action: Action) -> Option<Job> {
+    pub(super) fn act_quit(&mut self, action: QuitUiAction) -> Option<Job> {
         match action {
-            Action::Quit(crate::state::QuitUiAction::SetRemember(remember)) => {
+            QuitUiAction::SetRemember(remember) => {
                 self.quit.remember = remember;
             }
-            Action::Quit(crate::state::QuitUiAction::Cancel) => self.quit = QuitState::default(),
-            Action::Quit(crate::state::QuitUiAction::Confirm { disconnect }) => {
+            QuitUiAction::Cancel => self.quit = QuitState::default(),
+            QuitUiAction::Confirm { disconnect } => {
                 if !self.quit.asking {
                     return None;
                 }
@@ -121,12 +121,9 @@ impl State {
                     } else {
                         QuitAction::KeepConnected
                     };
-                    return self.act(Action::Settings(crate::state::SettingsAction::SetOnQuit(
-                        action,
-                    )));
+                    return self.act(Action::Settings(SettingsAction::SetOnQuit(action)));
                 }
             }
-            _ => unreachable!("only quit actions are dispatched here"),
         }
         None
     }

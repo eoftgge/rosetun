@@ -6,7 +6,7 @@ use rosetun_config::{
 };
 use rosetun_core::{IpCidrError, RuleDestination};
 
-use super::super::{Action, Job, State};
+use super::super::{Job, State};
 use crate::errors;
 use crate::rules::{ProcessMatchMode, RuleFilter, same_program_name};
 
@@ -420,226 +420,246 @@ fn same_group_item(a: &RuleMatcher, b: &RuleMatcher) -> bool {
 }
 
 impl State {
-    pub(super) fn act_rule_groups(&mut self, action: Action) -> Option<Job> {
-        match action {
-            Action::Rules(crate::state::RulesAction::OpenTemplatesCatalog) => {
-                if self.config_ready && self.selected_rules().is_some() {
-                    self.rules
-                        .screen
-                        .templates_catalog
-                        .get_or_insert_with(TemplatesCatalogDialog::default);
+    pub(super) fn open_templates_catalog(&mut self) {
+        if self.config_ready && self.selected_rules().is_some() {
+            self.rules
+                .screen
+                .templates_catalog
+                .get_or_insert_with(TemplatesCatalogDialog::default);
+        }
+    }
+
+    pub(super) fn close_templates_catalog(&mut self) {
+        self.rules.screen.templates_catalog = None;
+    }
+
+    pub(super) fn add_preset_group(
+        &mut self,
+        template: RuleTemplate,
+        destination: RuleDestination,
+    ) -> Option<Job> {
+        if self.can_edit_rules()
+            && let Some(set) = self.selected_rules()
+        {
+            let name = crate::i18n::template_name(template);
+            let matcher = template.to_group(name);
+            return self.start_rule_edit(Job::Rules(crate::state::RulesJob::AddRule(
+                set.id.clone(),
+                matcher,
+                destination,
+                rosetun_config::FlowPriority::Normal,
+            )));
+        }
+        None
+    }
+
+    pub(super) fn toggle_group_expanded(&mut self, id: RuleId) {
+        let expanded = &mut self.rules.screen.expanded_groups;
+        if !expanded.insert(id.clone()) {
+            expanded.remove(&id);
+        }
+    }
+
+    pub(super) fn open_group_selection(&mut self) {
+        if self.can_edit_rules()
+            && self.rules.screen.group_selection.is_none()
+            && let Some(set) = self.selected_rules()
+        {
+            let ids = self.selected_rule_ids();
+            if ids.len() >= 2 {
+                let first_target = set
+                    .rules
+                    .iter()
+                    .find(|rule| rule.id == ids[0])
+                    .map_or(RuleDestination::Proxy, RuleDestination::of);
+                let mixed_targets = ids.iter().any(|id| {
+                    set.rules
+                        .iter()
+                        .find(|rule| &rule.id == id)
+                        .is_some_and(|rule| RuleDestination::of(rule) != first_target)
+                });
+                self.rules.screen.group_selection = Some(GroupSelectionDialog {
+                    set: set.id.clone(),
+                    rules: ids,
+                    name: String::new(),
+                    target: first_target,
+                    mixed_targets,
+                    error: None,
+                    focus: true,
+                });
+            }
+        }
+    }
+
+    pub(super) fn cancel_group_selection(&mut self) {
+        if !self.operations.rules_edit {
+            self.rules.screen.group_selection = None;
+        }
+    }
+
+    pub(super) fn submit_group_selection(&mut self) -> Option<Job> {
+        if self.can_edit_rules()
+            && let Some(dialog) = &mut self.rules.screen.group_selection
+        {
+            let name = dialog.name.trim().to_owned();
+            if name.is_empty() || name.chars().count() > RULE_GROUP_NAME_LIMIT {
+                dialog.error = Some(tr!("group-name-empty-error"));
+                return None;
+            }
+            let job = Job::Rules(crate::state::RulesJob::GroupRules(
+                dialog.set.clone(),
+                dialog.rules.clone(),
+                name,
+                dialog.target.clone(),
+            ));
+            dialog.error = None;
+            return self.start_rule_edit(job);
+        }
+        None
+    }
+
+    pub(super) fn add_rules_to_group(
+        &mut self,
+        rules: Vec<RuleId>,
+        target_group: RuleId,
+    ) -> Option<Job> {
+        if self.can_edit_rules()
+            && let Some(set) = self.selected_rules()
+            && set.rules.iter().any(|item| {
+                item.id == target_group && matches!(item.matcher, RuleMatcher::Group { .. })
+            })
+        {
+            let sources: Vec<RuleId> = rules
+                .into_iter()
+                .filter(|id| id != &target_group && set.rules.iter().any(|item| item.id == *id))
+                .collect();
+            if !sources.is_empty() {
+                let set_id = set.id.clone();
+                for id in &sources {
+                    self.rules.screen.expanded_groups.remove(id);
                 }
+                return self.start_rule_edit(Job::Rules(crate::state::RulesJob::AddRulesToGroup(
+                    set_id,
+                    sources,
+                    target_group,
+                )));
             }
-            Action::Rules(crate::state::RulesAction::CloseTemplatesCatalog) => {
-                self.rules.screen.templates_catalog = None;
-            }
-            Action::Rules(crate::state::RulesAction::AddPresetGroup(template, destination)) => {
-                if self.can_edit_rules()
-                    && let Some(set) = self.selected_rules()
-                {
-                    let name = crate::i18n::template_name(template);
-                    let matcher = template.to_group(name);
-                    return self.start_rule_edit(Job::Rules(crate::state::RulesJob::AddRule(
-                        set.id.clone(),
-                        matcher,
-                        destination,
-                        rosetun_config::FlowPriority::Normal,
-                    )));
-                }
-            }
-            Action::Rules(crate::state::RulesAction::ToggleGroupExpanded(id)) => {
-                let expanded = &mut self.rules.screen.expanded_groups;
-                if !expanded.insert(id.clone()) {
-                    expanded.remove(&id);
-                }
-            }
-            Action::Rules(crate::state::RulesAction::OpenGroupSelection) => {
-                if self.can_edit_rules()
-                    && self.rules.screen.group_selection.is_none()
-                    && let Some(set) = self.selected_rules()
-                {
-                    let ids = self.selected_rule_ids();
-                    if ids.len() >= 2 {
-                        let first_target = set
-                            .rules
-                            .iter()
-                            .find(|rule| rule.id == ids[0])
-                            .map_or(RuleDestination::Proxy, RuleDestination::of);
-                        let mixed_targets = ids.iter().any(|id| {
-                            set.rules
-                                .iter()
-                                .find(|rule| &rule.id == id)
-                                .is_some_and(|rule| RuleDestination::of(rule) != first_target)
-                        });
-                        self.rules.screen.group_selection = Some(GroupSelectionDialog {
-                            set: set.id.clone(),
-                            rules: ids,
-                            name: String::new(),
-                            target: first_target,
-                            mixed_targets,
-                            error: None,
-                            focus: true,
-                        });
-                    }
-                }
-            }
-            Action::Rules(crate::state::RulesAction::CancelGroupSelection) => {
-                if !self.operations.rules_edit {
-                    self.rules.screen.group_selection = None;
-                }
-            }
-            Action::Rules(crate::state::RulesAction::SubmitGroupSelection) => {
-                if self.can_edit_rules()
-                    && let Some(dialog) = &mut self.rules.screen.group_selection
-                {
-                    let name = dialog.name.trim().to_owned();
-                    if name.is_empty() || name.chars().count() > RULE_GROUP_NAME_LIMIT {
-                        dialog.error = Some(tr!("group-name-empty-error"));
-                        return None;
-                    }
-                    let job = Job::Rules(crate::state::RulesJob::GroupRules(
-                        dialog.set.clone(),
-                        dialog.rules.clone(),
-                        name,
-                        dialog.target.clone(),
-                    ));
-                    dialog.error = None;
-                    return self.start_rule_edit(job);
-                }
-            }
-            Action::Rules(crate::state::RulesAction::AddRulesToGroup(rules, target_group)) => {
-                if self.can_edit_rules()
-                    && let Some(set) = self.selected_rules()
-                    && set.rules.iter().any(|item| {
-                        item.id == target_group && matches!(item.matcher, RuleMatcher::Group { .. })
+        }
+        None
+    }
+
+    pub(super) fn ungroup_rule(&mut self, rule: RuleId) -> Option<Job> {
+        if self.can_edit_rules()
+            && let Some(set_id) = self.selected_rules().and_then(|set| {
+                set.rules
+                    .iter()
+                    .any(|item| {
+                        item.id == rule && matches!(item.matcher, RuleMatcher::Group { .. })
                     })
-                {
-                    let sources: Vec<RuleId> = rules
-                        .into_iter()
-                        .filter(|id| {
-                            id != &target_group && set.rules.iter().any(|item| item.id == *id)
-                        })
-                        .collect();
-                    if !sources.is_empty() {
-                        let set_id = set.id.clone();
-                        for id in &sources {
-                            self.rules.screen.expanded_groups.remove(id);
-                        }
-                        return self.start_rule_edit(Job::Rules(
-                            crate::state::RulesJob::AddRulesToGroup(set_id, sources, target_group),
-                        ));
-                    }
-                }
-            }
-            Action::Rules(crate::state::RulesAction::UngroupRule(rule)) => {
-                if self.can_edit_rules()
-                    && let Some(set_id) = self.selected_rules().and_then(|set| {
-                        set.rules
-                            .iter()
-                            .any(|item| {
-                                item.id == rule && matches!(item.matcher, RuleMatcher::Group { .. })
-                            })
-                            .then(|| set.id.clone())
+                    .then(|| set.id.clone())
+            })
+        {
+            self.rules.screen.expanded_groups.remove(&rule);
+            return self.start_rule_edit(Job::Rules(crate::state::RulesJob::UngroupRule(
+                set_id, rule,
+            )));
+        }
+        None
+    }
+
+    pub(super) fn remove_group_item(&mut self, rule: RuleId, index: usize) -> Option<Job> {
+        if self.can_edit_rules()
+            && let Some(set_id) = self.selected_rules().and_then(|set| {
+                set.rules
+                    .iter()
+                    .any(|item| {
+                        item.id == rule
+                            && matches!(
+                                &item.matcher,
+                                RuleMatcher::Group { items, .. }
+                                    if items.len() > 1 && index < items.len()
+                            )
                     })
-                {
-                    self.rules.screen.expanded_groups.remove(&rule);
-                    return self.start_rule_edit(Job::Rules(crate::state::RulesJob::UngroupRule(
-                        set_id, rule,
-                    )));
+                    .then(|| set.id.clone())
+            })
+        {
+            return self.start_rule_edit(Job::Rules(crate::state::RulesJob::RemoveGroupItem(
+                set_id, rule, index,
+            )));
+        }
+        None
+    }
+
+    pub(super) fn open_new_group(&mut self) {
+        if self.can_edit_rules()
+            && self.rules.screen.group_editor.is_none()
+            && let Some(set_id) = self.selected_rules().map(|set| set.id.clone())
+        {
+            self.rules.screen.templates_catalog = None;
+            self.rules.screen.group_editor = Some(GroupEditorDialog::new(set_id));
+        }
+    }
+
+    pub(super) fn cancel_group_editor(&mut self) {
+        if !self.operations.rules_edit {
+            self.rules.screen.group_editor = None;
+        }
+    }
+
+    pub(super) fn submit_group_editor(&mut self) -> Option<Job> {
+        if self.can_edit_rules()
+            && let Some(dialog) = &mut self.rules.screen.group_editor
+        {
+            if dialog.has_pending_text_input() {
+                dialog.commit_input();
+                if dialog.input_error.is_some() {
+                    return None;
                 }
             }
-            Action::Rules(crate::state::RulesAction::RemoveGroupItem(rule, index)) => {
-                if self.can_edit_rules()
-                    && let Some(set_id) = self.selected_rules().and_then(|set| {
-                        set.rules
-                            .iter()
-                            .any(|item| {
-                                item.id == rule
-                                    && matches!(
-                                        &item.matcher,
-                                        RuleMatcher::Group { items, .. }
-                                            if items.len() > 1 && index < items.len()
-                                    )
-                            })
-                            .then(|| set.id.clone())
-                    })
-                {
-                    return self.start_rule_edit(Job::Rules(
-                        crate::state::RulesJob::RemoveGroupItem(set_id, rule, index),
-                    ));
-                }
+            let name = dialog.name.trim().to_owned();
+            if name.is_empty() || name.chars().count() > RULE_GROUP_NAME_LIMIT {
+                dialog.error = Some(tr!("group-name-empty-error"));
+                return None;
             }
-            Action::Rules(crate::state::RulesAction::OpenNewGroup) => {
-                if self.can_edit_rules()
-                    && self.rules.screen.group_editor.is_none()
-                    && let Some(set_id) = self.selected_rules().map(|set| set.id.clone())
-                {
-                    self.rules.screen.templates_catalog = None;
-                    self.rules.screen.group_editor = Some(GroupEditorDialog::new(set_id));
-                }
+            if dialog.items.is_empty() {
+                dialog.error = Some(tr!("group-empty-error"));
+                return None;
             }
-            Action::Rules(crate::state::RulesAction::CancelGroupEditor) => {
-                if !self.operations.rules_edit {
+            let matcher = RuleMatcher::Group {
+                name,
+                items: dialog.items.clone(),
+            };
+            let target = dialog.target.clone();
+            let priority = if target == RuleDestination::Block {
+                rosetun_config::FlowPriority::Normal
+            } else {
+                dialog.priority
+            };
+            let set_id = dialog.set.clone();
+            let editing = dialog.editing.clone();
+            dialog.error = None;
+            let job = if let Some(id) = editing {
+                let unchanged = self
+                    .selected_rules()
+                    .and_then(|set| set.rules.iter().find(|rule| rule.id == id))
+                    .is_some_and(|current| {
+                        current.matcher == matcher
+                            && RuleDestination::of(current) == target
+                            && current.priority == priority
+                    });
+                if unchanged {
                     self.rules.screen.group_editor = None;
+                    return None;
                 }
-            }
-            Action::Rules(crate::state::RulesAction::SubmitGroupEditor) => {
-                if self.can_edit_rules()
-                    && let Some(dialog) = &mut self.rules.screen.group_editor
-                {
-                    if dialog.has_pending_text_input() {
-                        dialog.commit_input();
-                        if dialog.input_error.is_some() {
-                            return None;
-                        }
-                    }
-                    let name = dialog.name.trim().to_owned();
-                    if name.is_empty() || name.chars().count() > RULE_GROUP_NAME_LIMIT {
-                        dialog.error = Some(tr!("group-name-empty-error"));
-                        return None;
-                    }
-                    if dialog.items.is_empty() {
-                        dialog.error = Some(tr!("group-empty-error"));
-                        return None;
-                    }
-                    let matcher = RuleMatcher::Group {
-                        name,
-                        items: dialog.items.clone(),
-                    };
-                    let target = dialog.target.clone();
-                    let priority = if target == RuleDestination::Block {
-                        rosetun_config::FlowPriority::Normal
-                    } else {
-                        dialog.priority
-                    };
-                    let set_id = dialog.set.clone();
-                    let editing = dialog.editing.clone();
-                    dialog.error = None;
-                    let job = if let Some(id) = editing {
-                        let unchanged = self
-                            .selected_rules()
-                            .and_then(|set| set.rules.iter().find(|rule| rule.id == id))
-                            .is_some_and(|current| {
-                                current.matcher == matcher
-                                    && RuleDestination::of(current) == target
-                                    && current.priority == priority
-                            });
-                        if unchanged {
-                            self.rules.screen.group_editor = None;
-                            return None;
-                        }
-                        Job::Rules(crate::state::RulesJob::UpdateRule(
-                            set_id, id, matcher, target, priority,
-                        ))
-                    } else {
-                        Job::Rules(crate::state::RulesJob::AddRule(
-                            set_id, matcher, target, priority,
-                        ))
-                    };
-                    return self.start_rule_edit(job);
-                }
-            }
-            _ => unreachable!("only group rule actions are dispatched here"),
+                Job::Rules(crate::state::RulesJob::UpdateRule(
+                    set_id, id, matcher, target, priority,
+                ))
+            } else {
+                Job::Rules(crate::state::RulesJob::AddRule(
+                    set_id, matcher, target, priority,
+                ))
+            };
+            return self.start_rule_edit(job);
         }
         None
     }

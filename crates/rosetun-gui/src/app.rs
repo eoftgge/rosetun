@@ -16,8 +16,8 @@ use crate::repaint_trace::RepaintTrace;
 #[cfg(any(windows, target_os = "linux"))]
 use crate::state::OpenedLink;
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-use crate::state::{Action, QuitDecision};
-use crate::state::{Job, State};
+use crate::state::QuitDecision;
+use crate::state::{Action, Job, State};
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 use crate::tray;
 #[cfg(windows)]
@@ -878,9 +878,7 @@ impl eframe::App for App {
             ) {
                 self.window_minimized = true;
             }
-            if let Some(job) = self.state.act(action) {
-                self.dispatch(job);
-            }
+            self.act(action);
         }
         if let Some(delay) = repaint_delay(
             !self.window_hidden() && view::shows_clock(&self.state),
@@ -899,6 +897,47 @@ impl App {
     /// One pass of everything that runs with or without a window on screen.
     fn tick(&mut self, ctx: &egui::Context) {
         #[cfg(windows)]
+        self.maximize_when_due(ctx);
+        self.state.set_frame_time(display::monotonic_ms());
+        while let Ok(event) = self.events.try_recv() {
+            self.state.reduce(event);
+        }
+        #[cfg(target_os = "linux")]
+        self.relaunch_if_replaced();
+        #[cfg(target_os = "macos")]
+        self.relaunch_if_updated(ctx);
+        for job in self.state.take_first_jobs() {
+            self.dispatch(job);
+        }
+        #[cfg(any(windows, target_os = "linux"))]
+        self.show_upgrade_hold(ctx);
+        self.state.set_window_hidden(self.window_hidden());
+        for job in self.state.take_due_jobs(display::now_unix()) {
+            self.dispatch(job);
+        }
+        self.request_wakes(ctx);
+        self.apply_interface_settings(ctx);
+        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+        {
+            #[cfg(target_os = "linux")]
+            self.wait_for_host(ctx);
+            #[cfg(any(windows, target_os = "linux"))]
+            self.open_pending_web_link(ctx);
+            self.handle_shell_events(ctx);
+            self.advance_quit(ctx);
+            self.sync_tray(ctx);
+        }
+        #[cfg(windows)]
+        if self.window_hidden && !self.quitting && self.life.release_due(ctx, Instant::now()) {
+            send_leaving(ctx, Leave::Close, || self.cloak_before_leaving());
+        }
+        if ctx.input(|input| input.viewport().close_requested()) {
+            self.handle_close_request(ctx);
+        }
+    }
+
+    #[cfg(windows)]
+    fn maximize_when_due(&mut self, ctx: &egui::Context) {
         if let Some(frames) = self.maximize_in.as_mut() {
             if *frames == 0 {
                 // Maximizing before the first onscreen frame can make Windows show it early.
@@ -909,13 +948,10 @@ impl App {
                 ctx.request_repaint();
             }
         }
-        self.state.set_frame_time(display::monotonic_ms());
-        while let Ok(event) = self.events.try_recv() {
-            self.state.reduce(event);
-        }
-        #[cfg(target_os = "linux")]
-        self.relaunch_if_replaced();
-        #[cfg(target_os = "macos")]
+    }
+
+    #[cfg(target_os = "macos")]
+    fn relaunch_if_updated(&mut self, ctx: &egui::Context) {
         if self.state.take_update_installed() {
             match rosetun_shell::relaunch_installed_app() {
                 Ok(()) => {
@@ -925,16 +961,18 @@ impl App {
                 Err(error) => tracing::warn!(%error, "could not start the upgraded macOS app"),
             }
         }
-        while let Some(job) = self.state.take_queued_setting() {
+    }
+
+    /// Carries out `action` and starts the work it asks for.
+    fn act(&mut self, action: Action) {
+        if let Some(job) = self.state.act(action) {
             self.dispatch(job);
         }
-        if let Some(job) = self.state.take_restore() {
-            self.dispatch(job);
-        }
-        if let Some(job) = self.state.take_auto_connect() {
-            self.dispatch(job);
-        }
-        #[cfg(any(windows, target_os = "linux"))]
+    }
+
+    /// Brings the window up when the connection did not come back after an upgrade.
+    #[cfg(any(windows, target_os = "linux"))]
+    fn show_upgrade_hold(&mut self, ctx: &egui::Context) {
         if self.state.take_upgrade_attention() {
             if self.window_hidden
                 && self.state.config.interface.notifications
@@ -944,76 +982,9 @@ impl App {
             }
             self.show_window(ctx);
         }
-        if let Some(job) = self.state.take_choice_connect() {
-            self.dispatch(job);
-        }
-        if let Some(job) = self.state.take_xray_connect() {
-            self.dispatch(job);
-        }
-        if let Some(job) = self.state.take_temporary_load(display::now_unix()) {
-            self.dispatch(job);
-        }
-        if let Some(job) = self.state.take_list_inspection() {
-            self.dispatch(job);
-        }
-        if let Some(job) = self.state.take_rule_resubmit() {
-            self.dispatch(job);
-        }
-        if let Some(job) = self.state.take_keep_apply() {
-            self.dispatch(job);
-        }
-        if let Some(job) = self.state.take_favorites_save() {
-            self.dispatch(job);
-        }
-        if let Some(job) = self.state.take_auto_update(display::now_unix()) {
-            self.dispatch(job);
-        }
-        if let Some(job) = self.state.take_update_check(display::now_unix()) {
-            self.dispatch(job);
-        }
-        if let Some(job) = self.state.take_apply() {
-            self.dispatch(job);
-        }
-        if let Some(job) = self.state.take_exit_lookup() {
-            self.dispatch(job);
-        }
-        if let Some(job) = self.state.take_failure_interference() {
-            self.dispatch(job);
-        }
-        if let Some(job) = self.state.take_system_check() {
-            self.dispatch(job);
-        }
-        if let Some(job) = self.state.take_tunnel_delay(display::now_unix()) {
-            self.dispatch(job);
-        }
-        self.state.set_window_hidden(self.window_hidden());
-        if let Some(job) = self.state.take_connections(display::now_unix()) {
-            self.dispatch(job);
-        }
-        if let Some(job) = self.state.take_program_names() {
-            self.dispatch(job);
-        }
-        if let Some(job) = self.state.take_session_lists() {
-            self.dispatch(job);
-        }
-        if let Some(job) = self.state.take_check_lists() {
-            self.dispatch(job);
-        }
-        if let Some(job) = self.state.take_system_proxy() {
-            self.dispatch(job);
-        }
-        if let Some(job) = self.state.take_local_proxy_apply() {
-            self.dispatch(job);
-        }
-        if let Some(job) = self.state.take_lan_address() {
-            self.dispatch(job);
-        }
-        if let Some(job) = self.state.take_lockdown_lan() {
-            self.dispatch(job);
-        }
-        if let Some(job) = self.state.take_screen_clip_poll(display::now_unix()) {
-            self.dispatch(job);
-        }
+    }
+
+    fn request_wakes(&self, ctx: &egui::Context) {
         // A hidden window runs `logic` only, so the schedule must be requested here, not in `ui`.
         if let Some(delay) = repaint_delay(false, self.state.next_wake(display::now_unix())) {
             ctx.request_repaint_after(delay);
@@ -1021,6 +992,10 @@ impl App {
         if let Some(delay) = self.state.settings_busy_wake() {
             ctx.request_repaint_after(delay);
         }
+    }
+
+    /// Language, motion and accent follow the saved settings.
+    fn apply_interface_settings(&mut self, ctx: &egui::Context) {
         let language =
             i18n::resolve_language(self.state.config.interface.language, self.system_language);
         if self.state.config_ready && language != i18n::language() {
@@ -1041,218 +1016,205 @@ impl App {
             }
             ctx.request_repaint();
         }
-        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    }
+
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    fn handle_shell_events(&mut self, ctx: &egui::Context) {
+        while let Some(event) = self
+            .shell_events
+            .as_ref()
+            .and_then(|events| events.try_recv().ok())
         {
-            #[cfg(target_os = "linux")]
-            self.wait_for_host(ctx);
-            #[cfg(any(windows, target_os = "linux"))]
-            self.open_pending_web_link(ctx);
-            while let Some(event) = self
-                .shell_events
-                .as_ref()
-                .and_then(|events| events.try_recv().ok())
-            {
-                if self.quitting {
-                    continue;
+            if self.quitting {
+                continue;
+            }
+            // The event may make a `take_*` due on the next pass.
+            ctx.request_repaint();
+            match event {
+                ShellEvent::Show => self.show_window(ctx),
+                #[cfg(any(windows, target_os = "linux"))]
+                ShellEvent::OpenLink(link) => {
+                    self.act(Action::Subscriptions(
+                        crate::state::SubscriptionsAction::OpenLink(link),
+                    ));
                 }
-                // The event may make a `take_*` due on the next pass.
-                ctx.request_repaint();
-                match event {
-                    ShellEvent::Show => self.show_window(ctx),
-                    #[cfg(any(windows, target_os = "linux"))]
-                    ShellEvent::OpenLink(link) => {
-                        if let Some(job) = self.state.act(Action::Subscriptions(
-                            crate::state::SubscriptionsAction::OpenLink(link),
-                        )) {
-                            self.dispatch(job);
-                        }
-                    }
-                    ShellEvent::Hide => self.hide_window(ctx),
-                    ShellEvent::Primary => {
-                        if let Some(job) = self
-                            .state
-                            .act(Action::Connection(crate::state::ConnectionAction::Primary))
-                        {
-                            self.dispatch(job);
-                        }
-                    }
-                    ShellEvent::Reconnect => {
-                        if let Some(job) = self.state.act(Action::Connection(
-                            crate::state::ConnectionAction::Reconnect,
-                        )) {
-                            self.dispatch(job);
-                        }
-                    }
-                    ShellEvent::SelectServer(selection) => {
-                        let action =
-                            Action::Connection(crate::state::ConnectionAction::SelectNodeFromTray(
-                                selection.subscription,
-                                selection.node,
-                            ));
-                        if let Some(job) = self.state.act(action) {
-                            self.dispatch(job);
-                        }
-                    }
-                    ShellEvent::ShowServers => {
-                        if let Some(job) = self.state.act(Action::Connection(
-                            crate::state::ConnectionAction::ShowConnection,
-                        )) {
-                            self.dispatch(job);
-                        }
-                        self.show_window(ctx);
-                    }
-                    ShellEvent::OpenUpdate => {
+                ShellEvent::Hide => self.hide_window(ctx),
+                ShellEvent::Primary => {
+                    self.act(Action::Connection(crate::state::ConnectionAction::Primary));
+                }
+                ShellEvent::Reconnect => {
+                    self.act(Action::Connection(
+                        crate::state::ConnectionAction::Reconnect,
+                    ));
+                }
+                ShellEvent::SelectServer(selection) => {
+                    let action =
+                        Action::Connection(crate::state::ConnectionAction::SelectNodeFromTray(
+                            selection.subscription,
+                            selection.node,
+                        ));
+                    self.act(action);
+                }
+                ShellEvent::ShowServers => {
+                    self.act(Action::Connection(
+                        crate::state::ConnectionAction::ShowConnection,
+                    ));
+                    self.show_window(ctx);
+                }
+                ShellEvent::OpenUpdate => {
+                    #[cfg(target_os = "macos")]
+                    self.show_window(ctx);
+                    if let Some(release) = self.state.available_update() {
                         #[cfg(target_os = "macos")]
+                        display::open_web_link(ctx, &release.url);
+                        #[cfg(any(windows, target_os = "linux"))]
+                        {
+                            let url = release.url.clone();
+                            self.open_web_link(ctx, url);
+                        }
+                    }
+                }
+                #[cfg(target_os = "linux")]
+                ShellEvent::AfterUpgrade => self.state.start_after_upgrade(),
+                ShellEvent::Quit => match self.state.quit_decision(session_ending()) {
+                    QuitDecision::Ask => {
                         self.show_window(ctx);
-                        if let Some(release) = self.state.available_update() {
-                            #[cfg(target_os = "macos")]
-                            display::open_web_link(ctx, &release.url);
-                            #[cfg(any(windows, target_os = "linux"))]
-                            {
-                                let url = release.url.clone();
-                                self.open_web_link(ctx, url);
-                            }
-                        }
+                        self.state.open_quit_dialog();
                     }
-                    #[cfg(target_os = "linux")]
-                    ShellEvent::AfterUpgrade => self.state.start_after_upgrade(),
-                    ShellEvent::Quit => match self.state.quit_decision(session_ending()) {
-                        QuitDecision::Ask => {
-                            self.show_window(ctx);
-                            self.state.open_quit_dialog();
-                        }
-                        QuitDecision::Disconnect => self.quit(ctx, true),
-                        QuitDecision::Leave => self.quit(ctx, false),
-                    },
-                }
+                    QuitDecision::Disconnect => self.quit(ctx, true),
+                    QuitDecision::Leave => self.quit(ctx, false),
+                },
             }
-            if let Some(disconnect) = self.state.take_quit()
-                && !self.quitting
-            {
-                self.quit(ctx, disconnect);
-            }
-            if let Some(deadline) = self.quit_apply_deadline {
-                if self.state.quit_settled(self.quit_disconnecting) || Instant::now() >= deadline {
-                    self.quit_apply_deadline = None;
-                    self.leave_window(ctx, Leave::Close);
-                } else {
-                    ctx.request_repaint_after(
-                        deadline
-                            .saturating_duration_since(Instant::now())
-                            .min(Duration::from_millis(100)),
-                    );
-                }
-            }
-            let (minimized, focused) = ctx.input(|input| {
-                let viewport = input.viewport();
-                (
-                    viewport.minimized.unwrap_or(false),
-                    viewport.focused.unwrap_or(false),
-                )
-            });
-            let window_shown = !self.window_hidden && !minimized;
-            if let Some(tray) = &mut self.tray {
-                tray.sync(&tray::tray_view(&self.state, window_shown));
-            }
-            #[cfg(any(windows, target_os = "linux"))]
-            {
-                let notice = self.notices.observe(
-                    self.state.visible_status().map(|status| &status.state),
-                    self.state.operations.helper,
-                    window_shown && focused,
-                    Instant::now(),
-                );
-                if let Some(notice) = notice
-                    && self.state.config.interface.notifications
-                    && let Some(tray) = &self.tray
-                {
-                    tray.notify(notice);
-                }
-                let interface = &self.state.config.interface;
-                let bypass_notice = self.notices.observe_bypass(
-                    self.state
-                        .visible_status()
-                        .is_some_and(|status| status.bypass_detected),
-                    window_shown && focused,
-                );
-                if let Some(notice) = bypass_notice
-                    && interface.notifications
-                    && let Some(tray) = &self.tray
-                {
-                    tray.notify(notice);
-                }
-                let announce = self.notices.observe_update(
-                    self.state
-                        .available_update()
-                        .map(|release| release.version.as_str()),
-                    interface.announced_update.as_deref(),
-                    interface.skipped_version.as_deref(),
-                    interface.notifications && self.tray.is_some(),
-                    window_shown && focused,
-                );
-                if let Some(version) = announce {
-                    if let Some(tray) = &self.tray {
-                        tray.notify_update(&version);
-                    }
-                    if let Some(job) =
-                        self.state
-                            .act(Action::Updates(crate::state::UpdatesAction::Announce(
-                                version,
-                            )))
-                    {
-                        self.dispatch(job);
-                    }
-                }
-            }
-            #[cfg(target_os = "macos")]
-            self.refresh_autostart_on_focus(focused);
-            self.window_minimized = minimized;
         }
-        #[cfg(windows)]
-        if self.window_hidden && !self.quitting && self.life.release_due(ctx, Instant::now()) {
-            send_leaving(ctx, Leave::Close, || self.cloak_before_leaving());
+    }
+
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    fn advance_quit(&mut self, ctx: &egui::Context) {
+        if let Some(disconnect) = self.state.take_quit()
+            && !self.quitting
+        {
+            self.quit(ctx, disconnect);
         }
-        if ctx.input(|input| input.viewport().close_requested()) {
-            #[cfg(any(windows, target_os = "linux"))]
-            if self.life.leaving() {
-                return;
-            }
-            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-            if self.quit_apply_deadline.is_some() {
-                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-                return;
-            }
-            if self.hides_on_close() {
-                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-                #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-                self.hide_window(ctx);
+        if let Some(deadline) = self.quit_apply_deadline {
+            if self.state.quit_settled(self.quit_disconnecting) || Instant::now() >= deadline {
+                self.quit_apply_deadline = None;
+                self.leave_window(ctx, Leave::Close);
             } else {
-                #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-                {
-                    let decision = if self.quitting {
-                        QuitDecision::Leave
-                    } else {
-                        self.state.quit_decision(session_ending())
-                    };
-                    match decision {
-                        QuitDecision::Ask => {
-                            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-                            self.state.open_quit_dialog();
+                ctx.request_repaint_after(
+                    deadline
+                        .saturating_duration_since(Instant::now())
+                        .min(Duration::from_millis(100)),
+                );
+            }
+        }
+    }
+
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    fn sync_tray(&mut self, ctx: &egui::Context) {
+        let (minimized, focused) = ctx.input(|input| {
+            let viewport = input.viewport();
+            (
+                viewport.minimized.unwrap_or(false),
+                viewport.focused.unwrap_or(false),
+            )
+        });
+        let window_shown = !self.window_hidden && !minimized;
+        if let Some(tray) = &mut self.tray {
+            tray.sync(&tray::tray_view(&self.state, window_shown));
+        }
+        #[cfg(any(windows, target_os = "linux"))]
+        self.send_notices(window_shown && focused);
+        #[cfg(target_os = "macos")]
+        self.refresh_autostart_on_focus(focused);
+        self.window_minimized = minimized;
+    }
+
+    #[cfg(any(windows, target_os = "linux"))]
+    fn send_notices(&mut self, window_active: bool) {
+        let notice = self.notices.observe(
+            self.state.visible_status().map(|status| &status.state),
+            self.state.operations.helper,
+            window_active,
+            Instant::now(),
+        );
+        if let Some(notice) = notice
+            && self.state.config.interface.notifications
+            && let Some(tray) = &self.tray
+        {
+            tray.notify(notice);
+        }
+        let interface = &self.state.config.interface;
+        let bypass_notice = self.notices.observe_bypass(
+            self.state
+                .visible_status()
+                .is_some_and(|status| status.bypass_detected),
+            window_active,
+        );
+        if let Some(notice) = bypass_notice
+            && interface.notifications
+            && let Some(tray) = &self.tray
+        {
+            tray.notify(notice);
+        }
+        let announce = self.notices.observe_update(
+            self.state
+                .available_update()
+                .map(|release| release.version.as_str()),
+            interface.announced_update.as_deref(),
+            interface.skipped_version.as_deref(),
+            interface.notifications && self.tray.is_some(),
+            window_active,
+        );
+        if let Some(version) = announce {
+            if let Some(tray) = &self.tray {
+                tray.notify_update(&version);
+            }
+            self.act(Action::Updates(crate::state::UpdatesAction::Announce(
+                version,
+            )));
+        }
+    }
+
+    fn handle_close_request(&mut self, ctx: &egui::Context) {
+        #[cfg(any(windows, target_os = "linux"))]
+        if self.life.leaving() {
+            return;
+        }
+        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+        if self.quit_apply_deadline.is_some() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            return;
+        }
+        if self.hides_on_close() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+            self.hide_window(ctx);
+        } else {
+            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+            {
+                let decision = if self.quitting {
+                    QuitDecision::Leave
+                } else {
+                    self.state.quit_decision(session_ending())
+                };
+                match decision {
+                    QuitDecision::Ask => {
+                        ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                        self.state.open_quit_dialog();
+                    }
+                    QuitDecision::Disconnect => {
+                        ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                        self.quit(ctx, true);
+                    }
+                    QuitDecision::Leave => {
+                        #[cfg(any(windows, target_os = "linux"))]
+                        if !self.quitting {
+                            self.workers.restore_system_proxy();
                         }
-                        QuitDecision::Disconnect => {
-                            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-                            self.quit(ctx, true);
-                        }
-                        QuitDecision::Leave => {
-                            #[cfg(any(windows, target_os = "linux"))]
-                            if !self.quitting {
-                                self.workers.restore_system_proxy();
-                            }
-                            #[cfg(windows)]
-                            self.closing_for_good();
-                            #[cfg(target_os = "linux")]
-                            self.remember_shape(ctx);
-                        }
+                        #[cfg(windows)]
+                        self.closing_for_good();
+                        #[cfg(target_os = "linux")]
+                        self.remember_shape(ctx);
                     }
                 }
             }

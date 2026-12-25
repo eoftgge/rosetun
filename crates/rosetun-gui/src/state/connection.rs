@@ -5,10 +5,10 @@ use rosetun_config::{
 use rosetun_core::AppliedSnapshot;
 use rosetun_ipc::{ClientError, ErrorCode, ExitOutcome, HelperError, ProbeOutcome, TunnelDelays};
 
-use super::{Action, Job, Screen, ServiceGroup, State};
+use super::{Action, ConnectionAction, Job, Screen, ServiceGroup, State};
 use crate::actions::{self, PrimaryAction};
 use crate::errors;
-use crate::worker::{HelperCommandError, LockdownChange, ServiceGroupResult, WorkerEvent};
+use crate::worker::{ConnectionEvent, HelperCommandError, LockdownChange, ServiceGroupResult};
 
 /// The engine check after a cold boot can wait for an antivirus; past this
 /// the connection screen says why.
@@ -364,7 +364,7 @@ impl State {
         self.connect_after_choice = false;
         match self.primary_action() {
             PrimaryAction::Connect | PrimaryAction::Retry => {
-                self.act(Action::Connection(crate::state::ConnectionAction::Primary))
+                self.act(Action::Connection(ConnectionAction::Primary))
             }
             _ => None,
         }
@@ -525,12 +525,12 @@ impl State {
             .map(|error| self.text(&errors::helper_command(crate::i18n::language(), &error)));
     }
 
-    pub(super) fn reduce_connection(&mut self, event: WorkerEvent) {
+    pub(super) fn reduce_connection(&mut self, event: ConnectionEvent) {
         match event {
-            WorkerEvent::Connection(crate::worker::ConnectionEvent::HelperAvailable {
+            ConnectionEvent::HelperAvailable {
                 version,
                 protection,
-            }) => {
+            } => {
                 #[cfg(any(target_os = "linux", test))]
                 {
                     self.helper_answered = true;
@@ -545,7 +545,7 @@ impl State {
                 self.delay_last_auto = None;
                 self.refresh_cached_request();
             }
-            WorkerEvent::Connection(crate::worker::ConnectionEvent::HelperUnavailable(error)) => {
+            ConnectionEvent::HelperUnavailable(error) => {
                 #[cfg(any(target_os = "linux", test))]
                 if matches!(
                     &error,
@@ -577,16 +577,13 @@ impl State {
                 self.deferred_connect = None;
             }
             #[cfg(test)]
-            WorkerEvent::Connection(crate::worker::ConnectionEvent::Status(status)) => {
+            ConnectionEvent::Status(status) => {
                 self.reduce_status_event(status, None);
             }
-            WorkerEvent::Connection(crate::worker::ConnectionEvent::StatusAt(status, at_ms)) => {
+            ConnectionEvent::StatusAt(status, at_ms) => {
                 self.reduce_status_event(status, Some(at_ms));
             }
-            WorkerEvent::Connection(crate::worker::ConnectionEvent::FailureInterference {
-                request,
-                hints,
-            }) => {
+            ConnectionEvent::FailureInterference { request, hints } => {
                 if self.failure_interference_checked
                     && request == self.failure_interference_request
                     && self.helper_available
@@ -595,11 +592,11 @@ impl State {
                     self.failure_interference = Some(hints);
                 }
             }
-            WorkerEvent::Connection(crate::worker::ConnectionEvent::Exit {
+            ConnectionEvent::Exit {
                 generation,
                 route,
                 result,
-            }) => {
+            } => {
                 if generation != self.exit_generation
                     || !matches!(&self.exit, ExitLookup::Pending(pending) if *pending == route)
                 {
@@ -611,12 +608,12 @@ impl State {
                 };
                 self.exit_revealed = false;
             }
-            WorkerEvent::Connection(crate::worker::ConnectionEvent::ConnectSnapshot(snapshot)) => {
+            ConnectionEvent::ConnectSnapshot(snapshot) => {
                 if self.connect_in_flight {
                     self.session.connect_snapshot = Some(snapshot);
                 }
             }
-            WorkerEvent::Connection(crate::worker::ConnectionEvent::Connect(result)) => {
+            ConnectionEvent::Connect(result) => {
                 self.connect_in_flight = false;
                 #[cfg(any(windows, target_os = "linux", test))]
                 if std::mem::take(&mut self.after_upgrade_connect)
@@ -657,7 +654,7 @@ impl State {
                     Err(error) => self.helper_result(Err(error)),
                 }
             }
-            WorkerEvent::Connection(crate::worker::ConnectionEvent::Disconnect(result)) => {
+            ConnectionEvent::Disconnect(result) => {
                 let cancelling = std::mem::take(&mut self.cancel_in_flight);
                 self.operations.helper = cancelling && self.connect_in_flight;
                 if result.is_ok() {
@@ -687,7 +684,7 @@ impl State {
                 }
                 self.helper_result(result);
             }
-            WorkerEvent::Connection(crate::worker::ConnectionEvent::SelectNode(result)) => {
+            ConnectionEvent::SelectNode(result) => {
                 self.operations.selection = false;
                 self.connect_after_choice &= result.is_ok();
                 let apply_from_tray = std::mem::take(&mut self.apply_after_tray_choice);
@@ -703,20 +700,20 @@ impl State {
                     .err()
                     .map(|error| self.text(&errors::select_node(crate::i18n::language(), &error)));
             }
-            WorkerEvent::Connection(crate::worker::ConnectionEvent::SelectRuleSet(result)) => {
+            ConnectionEvent::SelectRuleSet(result) => {
                 self.operations.rules = false;
                 self.operation_error = result.err().map(|error| {
                     self.text(&errors::select_rule_set(crate::i18n::language(), &error))
                 });
             }
-            WorkerEvent::Connection(crate::worker::ConnectionEvent::SetKillSwitch(result)) => {
+            ConnectionEvent::SetKillSwitch(result) => {
                 self.operations.kill_switch = false;
                 self.operation_error = result
                     .err()
                     .map(|error| self.text(&errors::store(crate::i18n::language(), &error)));
             }
             #[cfg(windows)]
-            WorkerEvent::Connection(crate::worker::ConnectionEvent::VirtualNetworks(result)) => {
+            ConnectionEvent::VirtualNetworks(result) => {
                 self.operations.lockdown = false;
                 self.operation_error = result.err().map(|error| {
                     tracing::warn!(%error, "could not change virtual network access");
@@ -724,7 +721,7 @@ impl State {
                 });
             }
             #[cfg(windows)]
-            WorkerEvent::Connection(crate::worker::ConnectionEvent::ServerPorts(result)) => {
+            ConnectionEvent::ServerPorts(result) => {
                 self.operations.lockdown = false;
                 match result {
                     Ok(_) => self.operation_error = None,
@@ -734,10 +731,7 @@ impl State {
                     }
                 }
             }
-            WorkerEvent::Connection(crate::worker::ConnectionEvent::SetLockdown {
-                enabled,
-                result,
-            }) => {
+            ConnectionEvent::SetLockdown { enabled, result } => {
                 self.operations.lockdown = false;
                 let lan_sync = std::mem::take(&mut self.lockdown_lan_sync);
                 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
@@ -756,7 +750,7 @@ impl State {
                     Err(error) => self.helper_result(Err(error)),
                 }
             }
-            WorkerEvent::Connection(crate::worker::ConnectionEvent::Reconnect(result)) => {
+            ConnectionEvent::Reconnect(result) => {
                 self.operations.helper = self.cancel_in_flight;
                 match result {
                     Ok(applied) => {
@@ -773,14 +767,13 @@ impl State {
                     Err(error) => self.helper_result(Err(error)),
                 }
             }
-            WorkerEvent::Connection(crate::worker::ConnectionEvent::SystemProxy {
-                wish,
-                outcome,
-            }) => self.reduce_system_proxy(wish, outcome),
-            WorkerEvent::Connection(crate::worker::ConnectionEvent::LanAddress(address)) => {
+            ConnectionEvent::SystemProxy { wish, outcome } => {
+                self.reduce_system_proxy(wish, outcome);
+            }
+            ConnectionEvent::LanAddress(address) => {
                 self.reduce_lan_address(address);
             }
-            WorkerEvent::Connection(crate::worker::ConnectionEvent::OpenNetwork(result)) => {
+            ConnectionEvent::OpenNetwork(result) => {
                 self.operations.helper = false;
                 match result {
                     Ok(()) => {
@@ -790,14 +783,14 @@ impl State {
                     Err(error) => self.helper_result(Err(error)),
                 }
             }
-            WorkerEvent::Connection(crate::worker::ConnectionEvent::JoinServiceGroup(result)) => {
+            ConnectionEvent::JoinServiceGroup(result) => {
                 self.service_group = match result {
                     ServiceGroupResult::Joined => ServiceGroup::Joined,
                     ServiceGroupResult::Declined => ServiceGroup::Offered,
                     ServiceGroupResult::Failed => ServiceGroup::Failed,
                 };
             }
-            WorkerEvent::Connection(crate::worker::ConnectionEvent::TunnelDelay(mode, result)) => {
+            ConnectionEvent::TunnelDelay(mode, result) => {
                 // An answer to a question the user has since changed.
                 if mode != self.tunnel_delay_mode
                     || !self.status_received
@@ -821,7 +814,6 @@ impl State {
                     }),
                 };
             }
-            _ => unreachable!("only connection events are dispatched here"),
         }
     }
 
@@ -877,12 +869,12 @@ impl State {
         self.status = status;
     }
 
-    pub(super) fn act_connection(&mut self, action: Action) -> Option<Job> {
+    pub(super) fn act_connection(&mut self, action: ConnectionAction) -> Option<Job> {
         match action {
-            Action::Connection(crate::state::ConnectionAction::ShowConnection) => {
+            ConnectionAction::ShowConnection => {
                 return self.show_screen(Screen::Connection);
             }
-            Action::Connection(crate::state::ConnectionAction::Primary) => {
+            ConnectionAction::Primary => {
                 let job = match self.primary_action() {
                     PrimaryAction::Connect | PrimaryAction::Retry | PrimaryAction::Reconnect => {
                         Job::Connection(crate::state::ConnectionJob::Connect(self.request_inputs()))
@@ -906,14 +898,14 @@ impl State {
                 self.operation_error = None;
                 return Some(job);
             }
-            Action::Connection(crate::state::ConnectionAction::OpenNetwork) => {
+            ConnectionAction::OpenNetwork => {
                 if self.can_open_network() {
                     self.operations.helper = true;
                     self.operation_error = None;
                     return Some(Job::Connection(crate::state::ConnectionJob::OpenNetwork));
                 }
             }
-            Action::Connection(crate::state::ConnectionAction::JoinServiceGroup) => {
+            ConnectionAction::JoinServiceGroup => {
                 if self.service_socket_denied()
                     && matches!(
                         self.service_group,
@@ -926,7 +918,7 @@ impl State {
                     ));
                 }
             }
-            Action::Connection(crate::state::ConnectionAction::CancelConnection) => {
+            ConnectionAction::CancelConnection => {
                 if self.helper_available
                     && self.status.state.is_transitional()
                     && !self.cancel_in_flight
@@ -938,7 +930,7 @@ impl State {
                     return Some(Job::Connection(crate::state::ConnectionJob::Disconnect));
                 }
             }
-            Action::Connection(crate::state::ConnectionAction::RequestProtectionOff) => {
+            ConnectionAction::RequestProtectionOff => {
                 if self.helper_available
                     && !self.operations.helper
                     && matches!(self.status.state, ConnectionState::FailedProtected { .. })
@@ -946,12 +938,12 @@ impl State {
                     self.protection_confirmation = true;
                 }
             }
-            Action::Connection(crate::state::ConnectionAction::KeepBlocked) => {
+            ConnectionAction::KeepBlocked => {
                 if !self.operations.helper {
                     self.protection_confirmation = false;
                 }
             }
-            Action::Connection(crate::state::ConnectionAction::ConfirmProtectionOff) => {
+            ConnectionAction::ConfirmProtectionOff => {
                 if self.protection_confirmation
                     && self.helper_available
                     && !self.operations.helper
@@ -962,7 +954,7 @@ impl State {
                     return Some(Job::Connection(crate::state::ConnectionJob::Disconnect));
                 }
             }
-            Action::Connection(crate::state::ConnectionAction::SelectNode(subscription, node)) => {
+            ConnectionAction::SelectNode(subscription, node) => {
                 if self.config_ready && !self.operations.selection && !self.operations.helper {
                     self.operations.selection = true;
                     self.operation_error = None;
@@ -972,7 +964,7 @@ impl State {
                     )));
                 }
             }
-            Action::Connection(crate::state::ConnectionAction::Reconnect) => {
+            ConnectionAction::Reconnect => {
                 if self.can_reconnect() {
                     self.operations.helper = true;
                     self.operation_error = None;
@@ -983,10 +975,7 @@ impl State {
                 }
             }
             #[cfg(any(windows, target_os = "linux", target_os = "macos", test))]
-            Action::Connection(crate::state::ConnectionAction::SelectNodeFromTray(
-                subscription,
-                node,
-            )) => {
+            ConnectionAction::SelectNodeFromTray(subscription, node) => {
                 let disconnected = matches!(
                     self.visible_status().map(|status| &status.state),
                     Some(ConnectionState::Disconnected | ConnectionState::Failed { .. })
@@ -995,26 +984,24 @@ impl State {
                     self.visible_status().map(|status| &status.state),
                     Some(ConnectionState::Connected)
                 );
-                let job = self.act_connection(Action::Connection(
-                    crate::state::ConnectionAction::SelectNode(subscription, node),
-                ));
+                let job = self.act_connection(ConnectionAction::SelectNode(subscription, node));
                 if job.is_some() {
                     self.connect_after_choice = disconnected;
                     self.apply_after_tray_choice = connected;
                 }
                 return job;
             }
-            Action::Connection(crate::state::ConnectionAction::ToggleExitReveal) => {
+            ConnectionAction::ToggleExitReveal => {
                 if matches!(self.exit, ExitLookup::Known { .. }) {
                     self.exit_revealed = !self.exit_revealed;
                 }
             }
-            Action::Connection(crate::state::ConnectionAction::ToggleFailureDetails) => {
+            ConnectionAction::ToggleFailureDetails => {
                 if self.failure_details().is_some() {
                     self.failure_details_open = !self.failure_details_open;
                 }
             }
-            Action::Connection(crate::state::ConnectionAction::MeasureDelay) => {
+            ConnectionAction::MeasureDelay => {
                 if self.status_received
                     && matches!(
                         self.visible_status().map(|status| &status.state),
@@ -1025,7 +1012,7 @@ impl State {
                     return Some(self.start_tunnel_delay());
                 }
             }
-            Action::Connection(crate::state::ConnectionAction::SelectRuleSet(id)) => {
+            ConnectionAction::SelectRuleSet(id) => {
                 if self.config_ready
                     && !self.operations.rules
                     && !self.operations.rules_edit
@@ -1038,7 +1025,7 @@ impl State {
                     )));
                 }
             }
-            Action::Connection(crate::state::ConnectionAction::SetKillSwitch(enabled)) => {
+            ConnectionAction::SetKillSwitch(enabled) => {
                 if self.config_ready
                     && !self.operations.kill_switch
                     && !self.operations.helper
@@ -1057,7 +1044,7 @@ impl State {
                     )));
                 }
             }
-            Action::Connection(crate::state::ConnectionAction::ConfirmProxyKillSwitch) => {
+            ConnectionAction::ConfirmProxyKillSwitch => {
                 self.proxy_kill_switch_confirmation = false;
                 if self.config_ready
                     && !self.operations.kill_switch
@@ -1072,15 +1059,15 @@ impl State {
                     )));
                 }
             }
-            Action::Connection(crate::state::ConnectionAction::CancelProxyKillSwitch) => {
+            ConnectionAction::CancelProxyKillSwitch => {
                 self.proxy_kill_switch_confirmation = false;
             }
             #[cfg(windows)]
-            Action::Connection(crate::state::ConnectionAction::EditServerPorts(value)) => {
+            ConnectionAction::EditServerPorts(value) => {
                 self.settings.screen.server_ports = Some(value);
             }
             #[cfg(windows)]
-            Action::Connection(crate::state::ConnectionAction::SetVirtualNetworks(enabled)) => {
+            ConnectionAction::SetVirtualNetworks(enabled) => {
                 if self.can_change_lockdown() && self.virtual_networks() == Some(!enabled) {
                     self.operations.lockdown = true;
                     self.operation_error = None;
@@ -1090,7 +1077,7 @@ impl State {
                 }
             }
             #[cfg(windows)]
-            Action::Connection(crate::state::ConnectionAction::SetServerPorts(ports)) => {
+            ConnectionAction::SetServerPorts(ports) => {
                 if self.can_change_lockdown()
                     && rosetun_ipc::valid_server_ports(&ports)
                     && self
@@ -1104,7 +1091,7 @@ impl State {
                     ));
                 }
             }
-            Action::Connection(crate::state::ConnectionAction::RequestLockdown(enabled)) => {
+            ConnectionAction::RequestLockdown(enabled) => {
                 if self.can_set_lockdown(enabled) && enabled != self.lockdown_active() {
                     self.operation_error = None;
                     self.lockdown_confirmation = Some(enabled);
@@ -1114,12 +1101,12 @@ impl State {
                     }
                 }
             }
-            Action::Connection(crate::state::ConnectionAction::CancelLockdown) => {
+            ConnectionAction::CancelLockdown => {
                 if !self.operations.lockdown {
                     self.lockdown_confirmation = None;
                 }
             }
-            Action::Connection(crate::state::ConnectionAction::ConfirmLockdown) => {
+            ConnectionAction::ConfirmLockdown => {
                 if let Some(enabled) = self.lockdown_confirmation
                     && self.can_set_lockdown(enabled)
                 {
@@ -1133,7 +1120,6 @@ impl State {
                     )));
                 }
             }
-            _ => unreachable!("only connection actions are dispatched here"),
         }
         None
     }

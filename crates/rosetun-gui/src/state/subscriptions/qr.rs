@@ -1,7 +1,6 @@
 use super::AddDialog;
 use crate::qr::QrError;
-use crate::state::{Action, Job, State};
-use crate::worker::WorkerEvent;
+use crate::state::{Job, State};
 
 /// How long the add dialog waits for a screen clip to reach the clipboard.
 pub(crate) const SCREEN_CLIP_TIMEOUT: u64 = 60;
@@ -46,73 +45,67 @@ impl QrImport {
 }
 
 impl State {
-    pub(in crate::state) fn act_qr(&mut self, action: Action) -> Option<Job> {
+    pub(super) fn read_qr(&mut self, source: QrSource) -> Option<Job> {
         let dialog = self.subscriptions.add.as_mut()?;
-        match action {
-            Action::Subscriptions(crate::state::SubscriptionsAction::ReadQr(source)) => {
-                if dialog.busy || dialog.qr.busy() {
-                    return None;
-                }
-                self.subscriptions.qr_request += 1;
-                let request = self.subscriptions.qr_request;
-                dialog.qr.error = None;
-                dialog.qr.choices.clear();
-                dialog.qr.stage = if source == QrSource::ScreenClip {
-                    QrStage::ScreenClip(ScreenClip::default())
-                } else {
-                    QrStage::Reading
-                };
-                return Some(Job::Subscriptions(crate::state::SubscriptionsJob::ReadQr {
-                    request,
-                    source,
-                }));
-            }
-            Action::Subscriptions(crate::state::SubscriptionsAction::CancelQr) => {
-                if matches!(dialog.qr.stage, QrStage::ScreenClip(_)) {
-                    dialog.qr.stage = QrStage::Idle;
-                    self.subscriptions.qr_request += 1;
-                }
-            }
-            Action::Subscriptions(crate::state::SubscriptionsAction::ChooseQrLink(index))
-                if index < dialog.qr.choices.len() =>
-            {
-                let link = dialog.qr.choices.swap_remove(index);
-                dialog.qr.choices.clear();
-                put_link(dialog, link);
-            }
-            _ => {}
+        if dialog.busy || dialog.qr.busy() {
+            return None;
         }
-        None
+        self.subscriptions.qr_request += 1;
+        let request = self.subscriptions.qr_request;
+        dialog.qr.error = None;
+        dialog.qr.choices.clear();
+        dialog.qr.stage = if source == QrSource::ScreenClip {
+            QrStage::ScreenClip(ScreenClip::default())
+        } else {
+            QrStage::Reading
+        };
+        Some(Job::Subscriptions(crate::state::SubscriptionsJob::ReadQr {
+            request,
+            source,
+        }))
     }
 
-    pub(in crate::state) fn reduce_qr(&mut self, event: WorkerEvent) {
-        let current = self.subscriptions.qr_request;
-        let Some(dialog) = self.subscriptions.add.as_mut() else {
-            return;
-        };
-        match event {
-            WorkerEvent::Subscriptions(crate::worker::SubscriptionsEvent::Qr {
-                request,
-                result,
-            }) if request == current && dialog.qr.busy() => {
-                dialog.qr.stage = QrStage::Idle;
-                match result {
-                    None => {}
-                    Some(Ok(mut links)) if links.len() == 1 => put_link(dialog, links.remove(0)),
-                    Some(Ok(links)) => dialog.qr.choices = links,
-                    Some(Err(error)) => dialog.qr.error = Some(error),
-                }
+    pub(super) fn cancel_qr(&mut self) {
+        if let Some(dialog) = &mut self.subscriptions.add
+            && matches!(dialog.qr.stage, QrStage::ScreenClip(_))
+        {
+            dialog.qr.stage = QrStage::Idle;
+            self.subscriptions.qr_request += 1;
+        }
+    }
+
+    pub(super) fn choose_qr_link(&mut self, index: usize) {
+        if let Some(dialog) = &mut self.subscriptions.add
+            && index < dialog.qr.choices.len()
+        {
+            let link = dialog.qr.choices.swap_remove(index);
+            dialog.qr.choices.clear();
+            put_link(dialog, link);
+        }
+    }
+
+    pub(super) fn reduce_qr(&mut self, request: u64, result: Option<Result<Vec<String>, QrError>>) {
+        if let Some(dialog) = &mut self.subscriptions.add
+            && request == self.subscriptions.qr_request
+            && dialog.qr.busy()
+        {
+            dialog.qr.stage = QrStage::Idle;
+            match result {
+                None => {}
+                Some(Ok(mut links)) if links.len() == 1 => put_link(dialog, links.remove(0)),
+                Some(Ok(links)) => dialog.qr.choices = links,
+                Some(Err(error)) => dialog.qr.error = Some(error),
             }
-            WorkerEvent::Subscriptions(crate::worker::SubscriptionsEvent::QrScreenClip {
-                request,
-                sequence,
-            }) if request == current => {
-                if let QrStage::ScreenClip(clip) = &mut dialog.qr.stage {
-                    clip.sequence = Some(sequence);
-                    clip.polling = false;
-                }
-            }
-            _ => {}
+        }
+    }
+
+    pub(super) fn reduce_qr_screen_clip(&mut self, request: u64, sequence: u32) {
+        if let Some(dialog) = &mut self.subscriptions.add
+            && request == self.subscriptions.qr_request
+            && let QrStage::ScreenClip(clip) = &mut dialog.qr.stage
+        {
+            clip.sequence = Some(sequence);
+            clip.polling = false;
         }
     }
 

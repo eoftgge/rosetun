@@ -9,10 +9,10 @@ use rosetun_ipc::{
 };
 
 use super::subscriptions::PingResult;
-use super::{Action, Job, Screen, State, TunnelDelay};
+use super::{Action, Job, Screen, SessionAction, State, TunnelDelay};
 use crate::errors;
 use crate::rules::RuleFilter;
-use crate::worker::{HelperCommandError, WorkerEvent};
+use crate::worker::{HelperCommandError, SessionEvent};
 
 #[derive(Clone, Copy)]
 pub(crate) enum SessionPart {
@@ -499,7 +499,7 @@ impl State {
             return None;
         }
         self.session.apply_after_choice = false;
-        self.act(Action::Session(crate::state::SessionAction::Apply))
+        self.act(Action::Session(SessionAction::Apply))
     }
 
     pub(super) fn temporary_load_due(&self) -> Option<u64> {
@@ -538,9 +538,7 @@ impl State {
             return None;
         }
         let id = self.session.keep_apply.take()?;
-        self.act(Action::Session(
-            crate::state::SessionAction::RemoveTemporary(id),
-        ))
+        self.act(Action::Session(SessionAction::RemoveTemporary(id)))
     }
 
     pub(super) fn clear_applied_state(&mut self) {
@@ -631,12 +629,9 @@ impl State {
         }
     }
 
-    pub(super) fn reduce_session(&mut self, event: WorkerEvent) {
+    pub(super) fn reduce_session(&mut self, event: SessionEvent) {
         match event {
-            WorkerEvent::Session(crate::worker::SessionEvent::TemporaryRules {
-                request,
-                result,
-            }) => {
+            SessionEvent::TemporaryRules { request, result } => {
                 if self.session.temporary_load != Some(request)
                     || !self.helper_available
                     || matches!(
@@ -688,7 +683,7 @@ impl State {
                     }
                 }
             }
-            WorkerEvent::Session(crate::worker::SessionEvent::Apply(result)) => {
+            SessionEvent::Apply(result) => {
                 if !self.helper_available || !self.session.flow.applying() {
                     return;
                 }
@@ -766,7 +761,7 @@ impl State {
                     }
                 }
             }
-            WorkerEvent::Session(crate::worker::SessionEvent::RestoreApplied(result)) => {
+            SessionEvent::RestoreApplied(result) => {
                 if !self.session.flow.restore_pending() {
                     return;
                 }
@@ -800,7 +795,7 @@ impl State {
                     }
                 }
             }
-            WorkerEvent::Session(crate::worker::SessionEvent::RestoreEdits(result)) => {
+            SessionEvent::RestoreEdits(result) => {
                 if !self.session.flow.restore_pending() {
                     return;
                 }
@@ -824,22 +819,16 @@ impl State {
                     }
                 }
             }
-            _ => unreachable!("only session events are dispatched here"),
         }
     }
 
-    pub(super) fn act_session(&mut self, action: Action) -> Option<Job> {
-        let action = self.defer_setting(action)?;
+    pub(super) fn act_session(&mut self, action: SessionAction) -> Option<Job> {
         match action {
             #[cfg(windows)]
-            Action::Session(crate::state::SessionAction::WindowMinimized) => {
+            SessionAction::WindowMinimized => {
                 return None;
             }
-            Action::Session(crate::state::SessionAction::AddTemporary(
-                matchers,
-                target,
-                priority,
-            )) => {
+            SessionAction::AddTemporary(matchers, target, priority) => {
                 if self.can_change_temporary()
                     && self.can_edit_rules()
                     && let Some(dialog) = &self.rules.screen.add
@@ -887,7 +876,7 @@ impl State {
                     self.refresh_cached_request();
                 }
             }
-            Action::Session(crate::state::SessionAction::RemoveTemporary(id)) => {
+            SessionAction::RemoveTemporary(id) => {
                 if self.can_change_temporary()
                     && !self.operations.rules_edit
                     && let Some(index) = self
@@ -909,7 +898,7 @@ impl State {
                     self.refresh_cached_request();
                 }
             }
-            Action::Session(crate::state::SessionAction::KeepTemporary(id)) => {
+            SessionAction::KeepTemporary(id) => {
                 if self.can_change_temporary()
                     && self.can_edit_rules()
                     && self.session.keep_apply.is_none()
@@ -931,7 +920,7 @@ impl State {
                     return self.start_rule_edit(job);
                 }
             }
-            Action::Session(crate::state::SessionAction::ApplyConnectionMode) => {
+            SessionAction::ApplyConnectionMode => {
                 if self.can_change_temporary()
                     && self.config_ready
                     && !self.saving_config()
@@ -945,7 +934,7 @@ impl State {
                     ))));
                 }
             }
-            Action::Session(crate::state::SessionAction::Apply) => {
+            SessionAction::Apply => {
                 if self.can_apply()
                     && let Some(request) = self.apply_request()
                 {
@@ -955,7 +944,7 @@ impl State {
                     ))));
                 }
             }
-            Action::Session(crate::state::SessionAction::RestoreMyEdits) => {
+            SessionAction::RestoreMyEdits => {
                 if self.can_restore_edits() {
                     self.session.flow = ApplyFlow::RestoringEdits;
                     return self
@@ -966,10 +955,9 @@ impl State {
                         .map(|v| Job::Session(crate::state::SessionJob::RestoreEdits(v)));
                 }
             }
-            Action::Session(crate::state::SessionAction::DismissApplyFailure) => {
+            SessionAction::DismissApplyFailure => {
                 self.session.recovery.clear_message();
             }
-            _ => unreachable!("only session actions are dispatched here"),
         }
         None
     }

@@ -320,6 +320,43 @@ impl State {
         .map(|due| Duration::from_secs(due.saturating_sub(now)))
     }
 
+    /// What comes before everything else on a pass: saves that waited, then the connect after start.
+    pub(crate) fn take_first_jobs(&mut self) -> Vec<Job> {
+        let mut jobs: Vec<Job> = std::iter::from_fn(|| self.take_queued_setting()).collect();
+        jobs.extend(self.take_restore());
+        jobs.extend(self.take_auto_connect());
+        jobs
+    }
+
+    /// Everything else that is due. The order matters: an earlier job may hold back a later one.
+    pub(crate) fn take_due_jobs(&mut self, now: u64) -> Vec<Job> {
+        let mut jobs = Vec::new();
+        jobs.extend(self.take_choice_connect());
+        jobs.extend(self.take_xray_connect());
+        jobs.extend(self.take_temporary_load(now));
+        jobs.extend(self.take_list_inspection());
+        jobs.extend(self.take_rule_resubmit());
+        jobs.extend(self.take_keep_apply());
+        jobs.extend(self.take_favorites_save());
+        jobs.extend(self.take_auto_update(now));
+        jobs.extend(self.take_update_check(now));
+        jobs.extend(self.take_apply());
+        jobs.extend(self.take_exit_lookup());
+        jobs.extend(self.take_failure_interference());
+        jobs.extend(self.take_system_check());
+        jobs.extend(self.take_tunnel_delay(now));
+        jobs.extend(self.take_connections(now));
+        jobs.extend(self.take_program_names());
+        jobs.extend(self.take_session_lists());
+        jobs.extend(self.take_check_lists());
+        jobs.extend(self.take_system_proxy());
+        jobs.extend(self.take_local_proxy_apply());
+        jobs.extend(self.take_lan_address());
+        jobs.extend(self.take_lockdown_lan());
+        jobs.extend(self.take_screen_clip_poll(now));
+        jobs
+    }
+
     /// No result will come for what was just asked, and which task it was does
     /// not matter here: a button left waiting would stay disabled for good. A
     /// task still running elsewhere reports as usual.
@@ -374,52 +411,20 @@ impl State {
             WorkerEvent::SystemChecks { request, results } => {
                 self.reduce_system_checks(request, results);
             }
-            event @ WorkerEvent::Connection(_) => self.reduce_connection(event),
-            event @ WorkerEvent::Session(_) => self.reduce_session(event),
-            WorkerEvent::Traffic(event) => match event {
-                crate::worker::TrafficEvent::Connections {
-                    result,
-                    received_ms,
-                } => self.reduce_connections(result, received_ms),
-                crate::worker::TrafficEvent::ProgramNames(names) => {
-                    self.reduce_program_names(names);
-                }
-                crate::worker::TrafficEvent::SessionLists { request, result } => {
-                    self.reduce_session_lists(request, result);
-                }
-                crate::worker::TrafficEvent::CheckLists { request, result } => {
-                    self.reduce_check_lists(request, result);
-                }
-                crate::worker::TrafficEvent::CloseConnection(result) => {
-                    self.reduce_close_connection(result);
-                }
-            },
-            WorkerEvent::Rules(crate::worker::RulesEvent::RulesRead(result)) => {
-                self.reduce_rules_read(result);
-            }
-            WorkerEvent::Rules(crate::worker::RulesEvent::RulesWritten(result)) => {
-                self.reduce_rules_written(result);
-            }
-            WorkerEvent::Rules(crate::worker::RulesEvent::ImportRules(result)) => {
-                self.finish_import_rules(result);
-            }
-            event @ WorkerEvent::Rules(_) => self.reduce_rules(event),
-            event @ WorkerEvent::Exits(_) => self.reduce_exits(event),
-            event @ WorkerEvent::Settings(_) => self.reduce_settings(event),
-            WorkerEvent::Updates(crate::worker::UpdatesEvent::Check { checked_at, result }) => {
-                self.reduce_updates(result, checked_at);
-            }
-            event @ WorkerEvent::Updates(_) => self.reduce_update_download(event),
-            event @ WorkerEvent::Subscriptions(
-                crate::worker::SubscriptionsEvent::Qr { .. }
-                | crate::worker::SubscriptionsEvent::QrScreenClip { .. },
-            ) => self.reduce_qr(event),
-            event @ WorkerEvent::Subscriptions(_) => self.reduce_subscriptions(event),
-            event @ WorkerEvent::Lists(_) => self.reduce_lists(event),
+            WorkerEvent::Connection(event) => self.reduce_connection(event),
+            WorkerEvent::Session(event) => self.reduce_session(event),
+            WorkerEvent::Traffic(event) => self.reduce_traffic(event),
+            WorkerEvent::Rules(event) => self.reduce_rules(event),
+            WorkerEvent::Exits(event) => self.reduce_exits(event),
+            WorkerEvent::Settings(event) => self.reduce_settings(event),
+            WorkerEvent::Updates(event) => self.reduce_updates(event),
+            WorkerEvent::Subscriptions(event) => self.reduce_subscriptions(event),
+            WorkerEvent::Lists(event) => self.reduce_lists(event),
         }
     }
 
     pub(crate) fn act(&mut self, action: Action) -> Option<Job> {
+        let action = self.defer_setting(action)?;
         let job = self.act_area(action);
         if let Some(job) = &job {
             self.begin_rule_step(job);
@@ -429,35 +434,19 @@ impl State {
 
     fn act_area(&mut self, action: Action) -> Option<Job> {
         match action {
-            action @ (Action::CheckSystem | Action::ShowSystemChecks) => {
-                self.act_system_checks(action)
-            }
-            action @ Action::Connection(_) => self.act_connection(action),
-            action @ Action::Session(_) => self.act_session(action),
-            action @ Action::Traffic(_) => self.act_traffic(action),
+            Action::CheckSystem => self.check_system(),
+            Action::ShowSystemChecks => self.show_system_checks(),
+            Action::Connection(action) => self.act_connection(action),
+            Action::Session(action) => self.act_session(action),
+            Action::Traffic(action) => self.act_traffic(action),
             #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-            action @ Action::Quit(_) => self.act_quit(action),
-            action @ Action::Settings(_) => self.act_settings(action),
-            action @ Action::Updates(_) => self.act_updates(action),
-            action @ Action::Lists(_) => self.act_lists(action),
-            action @ Action::Exits(_) => self.act_exits(action),
-            action @ Action::Rules(
-                RulesAction::OpenRulesExport(_)
-                | RulesAction::ConfirmRulesExport(_)
-                | RulesAction::ReadRulesImport(_)
-                | RulesAction::ConfirmRulesImport(_)
-                | RulesAction::CancelRulesExchange,
-            ) => self.act_rules_exchange(action),
-            action @ Action::Rules(
-                RulesAction::UndoRules | RulesAction::RedoRules | RulesAction::RevertRules,
-            ) => self.act_rule_history(action),
-            action @ Action::Rules(_) => self.act_rules(action),
-            action @ Action::Subscriptions(
-                SubscriptionsAction::ReadQr(_)
-                | SubscriptionsAction::CancelQr
-                | SubscriptionsAction::ChooseQrLink(_),
-            ) => self.act_qr(action),
-            action @ Action::Subscriptions(_) => self.act_subscriptions(action),
+            Action::Quit(action) => self.act_quit(action),
+            Action::Settings(action) => self.act_settings(action),
+            Action::Updates(action) => self.act_updates(action),
+            Action::Lists(action) => self.act_lists(action),
+            Action::Exits(action) => self.act_exits(action),
+            Action::Rules(action) => self.act_rules(action),
+            Action::Subscriptions(action) => self.act_subscriptions(action),
             Action::DismissOperationError => {
                 self.operation_error = None;
                 None

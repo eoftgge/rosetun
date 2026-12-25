@@ -1,7 +1,7 @@
 use rosetun_config::{ConnectionState, FailureKind, SubscriptionId};
 use rosetun_core::{CheckKind, CheckResult, CheckStatus, FetchError, UpdateSubscriptionError};
 
-use super::{Action, Job, Screen, State, now_unix};
+use super::{Job, Screen, SettingsAction, State, now_unix};
 
 #[derive(Default)]
 pub(crate) struct SystemChecksState {
@@ -48,34 +48,29 @@ impl State {
         })
     }
 
-    pub(super) fn act_system_checks(&mut self, action: Action) -> Option<Job> {
-        match action {
-            Action::CheckSystem => {
-                let checks = &mut self.system_checks;
-                if checks.checking {
-                    return None;
-                }
-                checks.checking = true;
-                checks.request = checks.request.wrapping_add(1);
-                checks.failure_request = failed(&self.status.state).then_some(checks.request);
-                if checks.failure_request.is_some() {
-                    checks.auto_checked = true;
-                }
-                Some(Job::CheckSystem {
-                    request: checks.request,
-                    own_alias: self.config.settings.tun.name.clone(),
-                    guarded: self.traffic_guarded(),
-                })
-            }
-            Action::ShowSystemChecks => {
-                let job =
-                    self.act_settings(Action::Settings(crate::state::SettingsAction::OpenSettings));
-                self.settings.screen.section = super::SettingsSection::Service;
-                self.screen = Screen::Settings;
-                job
-            }
-            _ => None,
+    pub(super) fn check_system(&mut self) -> Option<Job> {
+        let checks = &mut self.system_checks;
+        if checks.checking {
+            return None;
         }
+        checks.checking = true;
+        checks.request = checks.request.wrapping_add(1);
+        checks.failure_request = failed(&self.status.state).then_some(checks.request);
+        if checks.failure_request.is_some() {
+            checks.auto_checked = true;
+        }
+        Some(Job::CheckSystem {
+            request: checks.request,
+            own_alias: self.config.settings.tun.name.clone(),
+            guarded: self.traffic_guarded(),
+        })
+    }
+
+    pub(super) fn show_system_checks(&mut self) -> Option<Job> {
+        let job = self.act_settings(SettingsAction::OpenSettings);
+        self.settings.screen.section = super::SettingsSection::Service;
+        self.screen = Screen::Settings;
+        job
     }
 
     pub(super) fn reduce_system_checks(&mut self, request: u64, results: Vec<CheckResult>) {

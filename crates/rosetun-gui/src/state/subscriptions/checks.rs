@@ -6,7 +6,7 @@ use rosetun_ipc::{ClientError, ErrorCode, HelperError, ProbeOutcome, ProbeResult
 
 use super::super::{Job, State};
 use crate::errors;
-use crate::worker::{HelperCommandError, WorkerEvent};
+use crate::worker::HelperCommandError;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PingResult {
@@ -112,95 +112,89 @@ impl State {
         })
     }
 
-    pub(super) fn reduce_subscription_check(&mut self, event: WorkerEvent) {
-        match event {
-            WorkerEvent::Subscriptions(crate::worker::SubscriptionsEvent::Ping {
-                subscription,
-                node,
-                result,
-            }) => {
-                if self.operations.pinging.contains(&subscription)
-                    && self.can_ping()
-                    && self
+    pub(super) fn reduce_ping(&mut self, subscription: SubscriptionId, node: NodeId, result: Ping) {
+        if self.operations.pinging.contains(&subscription)
+            && self.can_ping()
+            && self
+                .config
+                .subscriptions
+                .iter()
+                .any(|sub| sub.id == subscription && sub.node(&node).is_some())
+        {
+            let result = match result {
+                Ping::Answered(elapsed) => PingResult::Answered(elapsed),
+                Ping::NoAnswer => PingResult::NoAnswer,
+                Ping::Unsupported => PingResult::Unsupported,
+            };
+            self.subscriptions
+                .pings
+                .insert((subscription, node), result);
+        }
+        self.refresh_cached_request();
+    }
+
+    pub(super) fn reduce_ping_done(&mut self, subscription: &SubscriptionId) {
+        self.operations.pinging.remove(subscription);
+        let finished = self.can_ping();
+        self.subscriptions.pings.retain(|(id, _), result| {
+            if id != subscription || *result != PingResult::Pending {
+                return true;
+            }
+            *result = PingResult::NoAnswer;
+            finished
+        });
+        self.refresh_cached_request();
+    }
+
+    pub(super) fn reduce_full_check(
+        &mut self,
+        subscription: &SubscriptionId,
+        result: Result<Vec<ProbeResult>, HelperCommandError>,
+    ) {
+        if !self.operations.pinging.remove(subscription) {
+            return;
+        }
+        self.subscriptions
+            .pings
+            .retain(|(id, _), ping| id != subscription || *ping != PingResult::Pending);
+        match result {
+            Ok(results) => {
+                for ProbeResult { node, outcome } in results {
+                    if self
                         .config
                         .subscriptions
                         .iter()
-                        .any(|sub| sub.id == subscription && sub.node(&node).is_some())
-                {
-                    let result = match result {
-                        Ping::Answered(elapsed) => PingResult::Answered(elapsed),
-                        Ping::NoAnswer => PingResult::NoAnswer,
-                        Ping::Unsupported => PingResult::Unsupported,
-                    };
-                    self.subscriptions
-                        .pings
-                        .insert((subscription, node), result);
-                }
-            }
-            WorkerEvent::Subscriptions(crate::worker::SubscriptionsEvent::PingDone(
-                subscription,
-            )) => {
-                self.operations.pinging.remove(&subscription);
-                let finished = self.can_ping();
-                self.subscriptions.pings.retain(|(id, _), result| {
-                    if id != &subscription || *result != PingResult::Pending {
-                        return true;
-                    }
-                    *result = PingResult::NoAnswer;
-                    finished
-                });
-            }
-            WorkerEvent::Subscriptions(crate::worker::SubscriptionsEvent::FullCheck {
-                subscription,
-                result,
-            }) => {
-                if !self.operations.pinging.remove(&subscription) {
-                    return;
-                }
-                self.subscriptions
-                    .pings
-                    .retain(|(id, _), ping| id != &subscription || *ping != PingResult::Pending);
-                match result {
-                    Ok(results) => {
-                        for ProbeResult { node, outcome } in results {
-                            if self
-                                .config
-                                .subscriptions
-                                .iter()
-                                .any(|sub| sub.id == subscription && sub.node(&node).is_some())
-                            {
-                                let ping = match outcome {
-                                    ProbeOutcome::Works { millis } => {
-                                        PingResult::Works(Duration::from_millis(u64::from(millis)))
-                                    }
-                                    ProbeOutcome::Fails => PingResult::Fails,
-                                    ProbeOutcome::Unresolved => PingResult::Unresolved,
-                                    ProbeOutcome::Unsupported => PingResult::Unsupported,
-                                };
-                                self.subscriptions
-                                    .pings
-                                    .insert((subscription.clone(), node), ping);
+                        .any(|sub| sub.id == *subscription && sub.node(&node).is_some())
+                    {
+                        let ping = match outcome {
+                            ProbeOutcome::Works { millis } => {
+                                PingResult::Works(Duration::from_millis(u64::from(millis)))
                             }
-                        }
-                    }
-                    Err(error) => {
-                        self.operation_error = Some(
-                            if matches!(
-                                &error,
-                                HelperCommandError::Client(ClientError::Helper(HelperError {
-                                    code: ErrorCode::Busy,
-                                    ..
-                                }))
-                            ) {
-                                tr!("full-check-busy").to_owned()
-                            } else {
-                                self.text(&errors::helper_command(crate::i18n::language(), &error))
-                            },
-                        );
+                            ProbeOutcome::Fails => PingResult::Fails,
+                            ProbeOutcome::Unresolved => PingResult::Unresolved,
+                            ProbeOutcome::Unsupported => PingResult::Unsupported,
+                        };
+                        self.subscriptions
+                            .pings
+                            .insert((subscription.clone(), node), ping);
                     }
                 }
             }
-            _ => unreachable!("only server checks are dispatched here"),
+            Err(error) => {
+                self.operation_error = Some(
+                    if matches!(
+                        &error,
+                        HelperCommandError::Client(ClientError::Helper(HelperError {
+                            code: ErrorCode::Busy,
+                            ..
+                        }))
+                    ) {
+                        tr!("full-check-busy").to_owned()
+                    } else {
+                        self.text(&errors::helper_command(crate::i18n::language(), &error))
+                    },
+                );
+            }
         }
         self.refresh_cached_request();
     }
