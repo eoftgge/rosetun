@@ -22,7 +22,7 @@ Rosetun is a native VPN client for Windows and Linux, with experimental support 
 
 Native TUN, routing, system DNS, Kill Switch and Lockdown run inside a dedicated system service, separate from the interface and proxy cores. Xray and sing-box run as isolated transport workers.
 
-Rosetun is maintained by one developer with help from coding agents. Problems can be reported in [Issues](https://github.com/eoftgge/rosetun/issues).
+Rosetun is maintained by one developer with help from coding agents. Problems can be reported in [Issues](https://github.com/eoftgge/rosetun/issues). The source code is mirrored on [Codeberg](https://codeberg.org/eoftgge/rosetun).
 
 ## Features
 

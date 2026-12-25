@@ -43,7 +43,7 @@ systemd restarts the service after a crash without a start rate limit. Package u
 
 Rosetun is a native VPN client for Windows, Linux and macOS (experimental). The system service manages TUN, routing, rules and DNS-over-HTTPS, while Xray and sing-box run as isolated outbound workers. The kill switch and DNS protection work at the OS firewall level.
 
-Rosetun is maintained by one developer with help from coding agents. Problems can be reported in [Issues](https://github.com/eoftgge/rosetun/issues).
+Rosetun is maintained by one developer with help from coding agents. Problems can be reported in [Issues](https://github.com/eoftgge/rosetun/issues). The source code is mirrored on [Codeberg](https://codeberg.org/eoftgge/rosetun).
 
 ## Security {#security}
 
