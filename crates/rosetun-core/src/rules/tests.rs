@@ -1253,6 +1253,16 @@ fn template_contents_pass_rule_input_validation() {
                     parse_domain_input(&format!("*.{domain}")),
                     Ok(DomainMatch::Suffix(domain))
                 ),
+                RuleMatcher::Domain(DomainMatch::Exact(domain)) => {
+                    assert_eq!(parse_domain_input(&domain), Ok(DomainMatch::Exact(domain)));
+                }
+                RuleMatcher::Domain(DomainMatch::Regex(pattern)) => {
+                    assert!(
+                        rosetun_config::compile_rule_regex(&pattern).is_some(),
+                        "invalid regex in {}: {pattern}",
+                        template.key()
+                    );
+                }
                 RuleMatcher::Process(ProcessMatch::Name(name)) => {
                     assert_eq!(parse_process_input(&name), Ok(ProcessMatch::Name(name)));
                 }

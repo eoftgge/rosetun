@@ -7,7 +7,10 @@ pub(super) fn preset_icon(template: RuleTemplate) -> Icon {
         RuleTemplate::Messengers => Icon::Chat,
         RuleTemplate::Youtube => Icon::Play,
         RuleTemplate::Torrents => Icon::Download,
-        RuleTemplate::AiServices => Icon::Sparkle,
+        RuleTemplate::AiServices
+        | RuleTemplate::Claude
+        | RuleTemplate::Gemini
+        | RuleTemplate::ChatGpt => Icon::Sparkle,
         RuleTemplate::Social => Icon::Chat,
         RuleTemplate::Streaming => Icon::Play,
         RuleTemplate::Gaming => Icon::App,

@@ -76,18 +76,24 @@ pub enum RuleTemplate {
     Youtube,
     Torrents,
     AiServices,
+    Claude,
+    Gemini,
+    ChatGpt,
     Social,
     Streaming,
     Gaming,
 }
 
 impl RuleTemplate {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 11] = [
         Self::RussianSites,
         Self::Messengers,
         Self::Youtube,
         Self::Torrents,
         Self::AiServices,
+        Self::Claude,
+        Self::Gemini,
+        Self::ChatGpt,
         Self::Social,
         Self::Streaming,
         Self::Gaming,
@@ -109,6 +115,9 @@ impl RuleTemplate {
             Self::Youtube => "youtube",
             Self::Torrents => "torrents",
             Self::AiServices => "ai_services",
+            Self::Claude => "claude",
+            Self::Gemini => "gemini",
+            Self::ChatGpt => "chatgpt",
             Self::Social => "social",
             Self::Streaming => "streaming",
             Self::Gaming => "gaming",
@@ -127,6 +136,9 @@ impl RuleTemplate {
             Self::Youtube => "youtube-name",
             Self::Torrents => "torrents-name",
             Self::AiServices => "ai-services-name",
+            Self::Claude => "claude-name",
+            Self::Gemini => "gemini-name",
+            Self::ChatGpt => "chatgpt-name",
             Self::Social => "social-name",
             Self::Streaming => "streaming-name",
             Self::Gaming => "gaming-name",
@@ -141,6 +153,9 @@ impl RuleTemplate {
             Self::Youtube => "youtube-description",
             Self::Torrents => "torrents-description",
             Self::AiServices => "ai-services-description",
+            Self::Claude => "claude-description",
+            Self::Gemini => "gemini-description",
+            Self::ChatGpt => "chatgpt-description",
             Self::Social => "social-description",
             Self::Streaming => "streaming-description",
             Self::Gaming => "gaming-description",
@@ -158,6 +173,9 @@ impl RuleTemplate {
             Self::Messengers
             | Self::Youtube
             | Self::AiServices
+            | Self::Claude
+            | Self::Gemini
+            | Self::ChatGpt
             | Self::Social
             | Self::Streaming => RuleTarget::Proxy,
         }
@@ -173,173 +191,345 @@ impl RuleTemplate {
 
     /// The plain matchers the preset supplies when creating a rule group.
     pub fn matchers(self) -> Vec<RuleMatcher> {
-        let (processes, domains): (&[&str], &[&str]) = match self {
-            Self::RussianSites => (
-                &[],
-                &[
-                    "ru",
-                    "su",
-                    "xn--p1ai",
-                    "vk.com",
-                    "vk.me",
-                    "userapi.com",
-                    "vkuser.net",
-                    "mycdn.me",
-                    "yandex.com",
-                    "yandex.net",
-                    "yastatic.net",
-                ],
-            ),
-            Self::Messengers => {
-                let processes: &[&str] = if cfg!(windows) {
+        let (processes, suffixes, exacts, regexes): (&[&str], &[&str], &[&str], &[&str]) =
+            match self {
+                Self::RussianSites => (
+                    &[],
                     &[
-                        "Telegram.exe",
-                        "Discord.exe",
-                        "DiscordPTB.exe",
-                        "DiscordCanary.exe",
-                        // Current WhatsApp for Windows uses WhatsApp.Root.exe; older releases use
-                        // WhatsApp.exe. Its shared msedgewebview2.exe processes cannot be listed:
-                        // doing so would route every WebView2 app through the VPN. The domains
-                        // below catch the traffic those processes carry instead.
-                        "WhatsApp.exe",
-                        "WhatsApp.Root.exe",
-                    ]
-                } else {
-                    &[
-                        "Telegram",
-                        "telegram-desktop",
-                        "Discord",
-                        "DiscordPTB",
-                        "DiscordCanary",
-                    ]
-                };
-                (
-                    processes,
-                    &[
-                        "telegram.org",
-                        "t.me",
-                        "telegram.me",
-                        "telesco.pe",
-                        "tdesktop.com",
-                        "telegra.ph",
-                        "discord.com",
-                        "discord.gg",
-                        "discordapp.com",
-                        "discordapp.net",
-                        "discord.media",
-                        "whatsapp.com",
-                        "whatsapp.net",
-                        "wa.me",
+                        "ru",
+                        "su",
+                        "xn--p1ai",
+                        "vk.com",
+                        "vk.me",
+                        "userapi.com",
+                        "vkuser.net",
+                        "mycdn.me",
+                        "yandex.com",
+                        "yandex.net",
+                        "yastatic.net",
                     ],
-                )
-            }
-            Self::Youtube => (
-                &[],
-                &[
-                    "youtube.com",
-                    "youtu.be",
-                    "googlevideo.com",
-                    "ytimg.com",
-                    "ggpht.com",
-                    "youtube-nocookie.com",
-                    "youtubei.googleapis.com",
-                ],
-            ),
-            Self::Torrents => {
-                let processes: &[&str] = if cfg!(windows) {
+                    &[],
+                    &[],
+                ),
+                Self::Messengers => {
+                    let processes: &[&str] = if cfg!(windows) {
+                        &[
+                            "Telegram.exe",
+                            "Discord.exe",
+                            "DiscordPTB.exe",
+                            "DiscordCanary.exe",
+                            // Current WhatsApp for Windows uses WhatsApp.Root.exe; older releases use
+                            // WhatsApp.exe. Its shared msedgewebview2.exe processes cannot be listed:
+                            // doing so would route every WebView2 app through the VPN. The domains
+                            // below catch the traffic those processes carry instead.
+                            "WhatsApp.exe",
+                            "WhatsApp.Root.exe",
+                        ]
+                    } else {
+                        &[
+                            "Telegram",
+                            "telegram-desktop",
+                            "Discord",
+                            "DiscordPTB",
+                            "DiscordCanary",
+                        ]
+                    };
+                    (
+                        processes,
+                        &[
+                            "telegram.org",
+                            "t.me",
+                            "telegram.me",
+                            "telesco.pe",
+                            "tdesktop.com",
+                            "telegra.ph",
+                            "discord.com",
+                            "discord.gg",
+                            "discordapp.com",
+                            "discordapp.net",
+                            "discord.media",
+                            "whatsapp.com",
+                            "whatsapp.net",
+                            "wa.me",
+                        ],
+                        &[],
+                        &[],
+                    )
+                }
+                Self::Youtube => (
+                    &[],
                     &[
-                        "qbittorrent.exe",
-                        "utorrent.exe",
-                        "bittorrent.exe",
-                        "transmission-qt.exe",
-                        "tixati.exe",
-                        "deluge.exe",
-                        "biglybt.exe",
-                    ]
-                } else {
+                        "youtube.com",
+                        "youtu.be",
+                        "googlevideo.com",
+                        "ytimg.com",
+                        "ggpht.com",
+                        "youtube-nocookie.com",
+                        "youtubei.googleapis.com",
+                    ],
+                    &[],
+                    &[],
+                ),
+                Self::Torrents => {
+                    let processes: &[&str] = if cfg!(windows) {
+                        &[
+                            "qbittorrent.exe",
+                            "utorrent.exe",
+                            "bittorrent.exe",
+                            "transmission-qt.exe",
+                            "tixati.exe",
+                            "deluge.exe",
+                            "biglybt.exe",
+                        ]
+                    } else {
+                        &[
+                            "qbittorrent",
+                            "qbittorrent-nox",
+                            "transmission-gtk",
+                            "transmission-qt",
+                            "transmission-daemon",
+                            "deluge",
+                            "deluged",
+                            "ktorrent",
+                            "rtorrent",
+                        ]
+                    };
+                    (processes, &[], &[], &[])
+                }
+                Self::AiServices => (
+                    &[],
                     &[
-                        "qbittorrent",
-                        "qbittorrent-nox",
-                        "transmission-gtk",
-                        "transmission-qt",
-                        "transmission-daemon",
-                        "deluge",
-                        "deluged",
-                        "ktorrent",
-                        "rtorrent",
-                    ]
-                };
-                (processes, &[])
-            }
-            Self::AiServices => (
-                &[],
-                &[
-                    "openai.com",
-                    "chatgpt.com",
-                    "oaistatic.com",
-                    "oaiusercontent.com",
-                    "claude.ai",
-                    "anthropic.com",
-                    "gemini.google.com",
-                    "aistudio.google.com",
-                    "perplexity.ai",
-                    "copilot.microsoft.com",
-                    "githubcopilot.com",
-                ],
-            ),
-            Self::Social => (
-                &[],
-                &[
-                    "instagram.com",
-                    "cdninstagram.com",
-                    "x.com",
-                    "twitter.com",
-                    "twimg.com",
-                    "t.co",
-                    "facebook.com",
-                    "fbcdn.net",
-                    "linkedin.com",
-                    "reddit.com",
-                    "redd.it",
-                    "redditmedia.com",
-                ],
-            ),
-            Self::Streaming => (
-                &[],
-                &[
-                    "spotify.com",
-                    "scdn.co",
-                    "netflix.com",
-                    "nflxvideo.net",
-                    "twitch.tv",
-                    "ttvnw.net",
-                    "jtvnw.net",
-                    "soundcloud.com",
-                ],
-            ),
-            Self::Gaming => {
-                let processes: &[&str] = if cfg!(windows) {
+                        "openai.com",
+                        "chatgpt.com",
+                        "oaistatic.com",
+                        "oaiusercontent.com",
+                        "claude.ai",
+                        "anthropic.com",
+                        "gemini.google.com",
+                        "aistudio.google.com",
+                        "perplexity.ai",
+                        "copilot.microsoft.com",
+                        "githubcopilot.com",
+                    ],
+                    &[],
+                    &[],
+                ),
+                Self::Claude => {
+                    let processes: &[&str] = if cfg!(windows) {
+                        // Process matching is case-insensitive on Windows, so Claude.exe covers claude.exe too.
+                        &["Claude.exe"]
+                    } else {
+                        &["Claude", "claude", "claude-desktop"]
+                    };
+                    (
+                        processes,
+                        &[
+                            "ant.dev",
+                            "anthropic.com",
+                            "anthropic.team",
+                            "antspace.dev",
+                            "chatbotclaude.com",
+                            "clau.de",
+                            "claude.ai",
+                            "claude.app",
+                            "claude.com",
+                            "claude.dev",
+                            "claude.new",
+                            "claude.site",
+                            "claudeacademy.com",
+                            "claudemcpclient.com",
+                            "claudemcpcontent.com",
+                            "claudepages.dev",
+                            "claudestudio.com",
+                            "claudeusercontent.com",
+                        ],
+                        &["servd-anthropic-website.b-cdn.net"],
+                        &[],
+                    )
+                }
+                Self::Gemini => {
+                    let processes: &[&str] = if cfg!(windows) {
+                        &["Gemini.exe", "GeminiAppLauncher.exe", "GeminiConnector.exe"]
+                    } else {
+                        &["Gemini", "gemini"]
+                    };
+                    // Keep only Gemini-specific hosts; broad google.com or googleapis.com suffixes
+                    // would pull unrelated Google services into the rule.
+                    (
+                        processes,
+                        &[
+                            "deepmind.com",
+                            "deepmind.google",
+                            "gemma.ai",
+                            "ai.dev",
+                            "ai.google.dev",
+                            "ai.studio",
+                            "aistudio.google.com",
+                            "generativeai.google",
+                            "makersuite.google.com",
+                            "bard.google.com",
+                            "gemini.google",
+                            "gemini.google.com",
+                            "gemini.gstatic.com",
+                            "g.ai",
+                            "antigravity-unleash.goog",
+                            "antigravity.google",
+                            "antigravity.google.com",
+                            "jules.google",
+                            "jules.google.com",
+                            "notebook.google",
+                            "notebook.google.com",
+                            "notebooklm.google",
+                            "notebooklm.google.com",
+                            "flow.google",
+                            "flow.google.com",
+                            "labs.google",
+                            "labs.google.com",
+                            "opal.google",
+                            "opal.google.com",
+                            "stitch.withgoogle.com",
+                        ],
+                        &[
+                            "alkalicore-pa.clients.google.com",
+                            "alkalicore-pa.clients6.google.com",
+                            "alkalimakersuite-pa.clients.google.com",
+                            "alkalimakersuite-pa.clients6.google.com",
+                            "alkalimakersuiteapplets.pa.clients.google.com",
+                            "alkalimakersuiteapplets.pa.clients6.google.com",
+                            "webchannel-alkalimakersuite-pa.clients.google.com",
+                            "webchannel-alkalimakersuite-pa.clients6.google.com",
+                            "geller-pa.googleapis.com",
+                            "geminiweb-pa.clients.google.com",
+                            "geminiweb-pa.clients6.google.com",
+                            "generativelanguage.googleapis.com",
+                            "proactivebackend-pa.googleapis.com",
+                            "robinfrontend-pa.googleapis.com",
+                            "appsgenaiserver-pa.clients.google.com",
+                            "appsgenaiserver-pa.clients6.google.com",
+                            "appsgenaiserver-pa.googleapis.com",
+                            "cloudaicompanion.googleapis.com",
+                            "cloudcode-pa.googleapis.com",
+                            "daily-cloudcode-pa.googleapis.com",
+                            "aicode.clients.google.com",
+                            "aicode.clients6.google.com",
+                            "aicode.googleapis.com",
+                            "aida.googleapis.com",
+                            "antigravity-pa.googleapis.com",
+                            "antigravity.googleapis.com",
+                            "antigravity.static.usercontent.goog",
+                            "labstailwind.pa.googleapis.com",
+                            "notebooklm-pa.googleapis.com",
+                            "notebooklm.googleapis.com",
+                            "aisandbox-pa.googleapis.com",
+                        ],
+                        &[],
+                    )
+                }
+                Self::ChatGpt => {
+                    let processes: &[&str] = if cfg!(windows) {
+                        &["ChatGPT.exe", "codex.exe"]
+                    } else {
+                        &["ChatGPT", "chatgpt", "codex"]
+                    };
+                    (
+                        processes,
+                        &[
+                            "chat.com",
+                            "chatgpt.com",
+                            "chatgpt.site",
+                            "crixet.com",
+                            "oaistatic.com",
+                            "oaistatsig.com",
+                            "oaiusercontent.com",
+                            "openai.com",
+                            "openai.org",
+                            "openaifoundation.org",
+                            "openaimerge.com",
+                            "searchgpt.com",
+                            "sora.com",
+                            "openai.com.cdn.cloudflare.net",
+                            "chatgpt.livekit.cloud",
+                            "host.livekit.cloud",
+                            "turn.livekit.cloud",
+                        ],
+                        &[
+                            "openaiapi-site.azureedge.net",
+                            "openaiassets.blob.core.windows.net",
+                            "openaicom-api-bdcpf8c6d2e9atf6.z01.azurefd.net",
+                            "openaicom.imgix.net",
+                            "openaicomproductionae4b.blob.core.windows.net",
+                            "production-openaicom-storage.azureedge.net",
+                        ],
+                        &[r"^chatgpt-async-webps-prod-\S+-\d+\.webpubsub\.azure\.com$"],
+                    )
+                }
+                Self::Social => (
+                    &[],
                     &[
-                        "steam.exe",
-                        "EpicGamesLauncher.exe",
-                        "Battle.net.exe",
-                        "RiotClientServices.exe",
-                        "EADesktop.exe",
-                        "upc.exe",
-                    ]
-                } else {
-                    &["steam", "heroic", "lutris", "bottles"]
-                };
-                (processes, &[])
-            }
-        };
+                        "instagram.com",
+                        "cdninstagram.com",
+                        "x.com",
+                        "twitter.com",
+                        "twimg.com",
+                        "t.co",
+                        "facebook.com",
+                        "fbcdn.net",
+                        "linkedin.com",
+                        "reddit.com",
+                        "redd.it",
+                        "redditmedia.com",
+                    ],
+                    &[],
+                    &[],
+                ),
+                Self::Streaming => (
+                    &[],
+                    &[
+                        "spotify.com",
+                        "scdn.co",
+                        "netflix.com",
+                        "nflxvideo.net",
+                        "twitch.tv",
+                        "ttvnw.net",
+                        "jtvnw.net",
+                        "soundcloud.com",
+                    ],
+                    &[],
+                    &[],
+                ),
+                Self::Gaming => {
+                    let processes: &[&str] = if cfg!(windows) {
+                        &[
+                            "steam.exe",
+                            "EpicGamesLauncher.exe",
+                            "Battle.net.exe",
+                            "RiotClientServices.exe",
+                            "EADesktop.exe",
+                            "upc.exe",
+                        ]
+                    } else {
+                        &["steam", "heroic", "lutris", "bottles"]
+                    };
+                    (processes, &[], &[], &[])
+                }
+            };
         processes
             .iter()
             .map(|name| RuleMatcher::Process(ProcessMatch::Name((*name).to_owned())))
             .chain(
-                domains
+                suffixes
                     .iter()
                     .map(|domain| RuleMatcher::Domain(DomainMatch::Suffix((*domain).to_owned()))),
+            )
+            .chain(
+                exacts
+                    .iter()
+                    .map(|domain| RuleMatcher::Domain(DomainMatch::Exact((*domain).to_owned()))),
+            )
+            .chain(
+                regexes
+                    .iter()
+                    .map(|pattern| RuleMatcher::Domain(DomainMatch::Regex((*pattern).to_owned()))),
             )
             .collect()
     }

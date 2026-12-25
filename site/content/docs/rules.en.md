@@ -25,7 +25,7 @@ group = "Setup"
 
 A group combines several websites, programs, IP addresses or lists: one name, one toggle, one route. It takes a single row in the table. You can reorder it, disable it, export it and undo with Ctrl+Z.
 
-- **Templates.** The **Templates** button next to **+ Add rule** opens ready-made sets: Russian sites, Messengers, YouTube, Torrents, AI services, Social media, Streaming & music, Games & launchers. You can preview what is inside and pick a route right away. Once added, a template is an ordinary group.
+- **Templates.** The **Templates** button next to **+ Add rule** opens ready-made sets: Russian sites, Messengers, YouTube, Torrents, AI services, Claude, Gemini, ChatGPT, Social media, Streaming & music, Games & launchers. You can preview what is inside and pick a route right away. Once added, a template is an ordinary group.
 - **Custom groups.** Select two or more rules and click **Group**. Or click **New group** in the Templates dialog.
 - **Editing.** The arrow on a group (or a double-click on its row) expands its conditions in the table. You can remove one condition, open the group editor or ungroup it.
 
