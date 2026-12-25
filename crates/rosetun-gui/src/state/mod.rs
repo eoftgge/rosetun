@@ -350,7 +350,6 @@ impl State {
         jobs.extend(self.take_session_lists());
         jobs.extend(self.take_check_lists());
         jobs.extend(self.take_system_proxy());
-        jobs.extend(self.take_local_proxy_apply());
         jobs.extend(self.take_lan_address());
         jobs.extend(self.take_lockdown_lan());
         jobs.extend(self.take_screen_clip_poll(now));

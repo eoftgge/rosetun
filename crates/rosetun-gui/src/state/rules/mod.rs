@@ -390,10 +390,13 @@ impl State {
             }
             RulesEvent::AddRules(result) => {
                 if let Some(id) = self.session.keep_temporary.take() {
-                    let success = result.is_ok();
+                    let saved = result
+                        .as_ref()
+                        .ok()
+                        .and_then(|rules| rules.added.first().cloned());
                     self.finish_rule_edit(result.map(|_| ()));
-                    if success && self.session.temporary_rules_loaded {
-                        self.session.keep_apply = Some(id);
+                    if self.session.temporary_rules_loaded {
+                        self.session.keep_apply = saved.map(|rule| (id, rule));
                     }
                 } else {
                     self.finish_dialog_rule_edit(result.map(|_| ()));

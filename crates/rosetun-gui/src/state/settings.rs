@@ -3,8 +3,8 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use rosetun_config::{
-    ConnectionState, DnsSettings, LocalProxySettings, Node, Outbound, Settings, TlsFragment,
-    TlsMode, XrayUse,
+    ConnectionMode, ConnectionState, DnsSettings, LocalProxySettings, Node, Outbound, Settings,
+    TlsFragment, TlsMode, XrayUse,
 };
 use rosetun_core::{DnsPreset, SettingChange};
 
@@ -240,6 +240,16 @@ impl State {
         self.differs_from_session(|running, saved| running.connection_mode != saved.connection_mode)
     }
 
+    /// The service restarts the session for a new port or sharing, so they wait for the user.
+    /// In the TUN mode there is no proxy to change.
+    pub(crate) fn local_proxy_next_connect(&self) -> bool {
+        self.differs_from_session(|running, saved| {
+            running.connection_mode == ConnectionMode::SystemProxy
+                && saved.connection_mode == ConnectionMode::SystemProxy
+                && running.local_proxy != saved.local_proxy
+        })
+    }
+
     pub(crate) fn settings_have_live_apply(&self) -> bool {
         self.session_up()
             && self.can_apply()
@@ -256,7 +266,7 @@ impl State {
             || self.waits_for_next_connect(SessionPart::Protection)
             || self.waits_for_next_connect(SessionPart::Dns)
             || self.waits_for_next_connect(SessionPart::Fragment)
-            || self.waits_for_next_connect(SessionPart::LocalProxy)
+            || self.local_proxy_next_connect()
     }
 
     pub(crate) fn xray_next_connect(&self) -> bool {
@@ -753,7 +763,7 @@ impl State {
             SettingsAction::SetConnectionMode(mode) => {
                 if self.can_edit_settings()
                     && self.config.settings.connection_mode != mode
-                    && !(mode == rosetun_config::ConnectionMode::SystemProxy
+                    && !(mode == ConnectionMode::SystemProxy
                         && self.system_proxy_blocked_by_rules())
                 {
                     return self.start_settings(Job::Settings(crate::state::SettingsJob::Setting(
@@ -766,7 +776,6 @@ impl State {
                     && LocalProxySettings::port_is_valid(port)
                     && self.config.settings.local_proxy.port != port
                 {
-                    self.system_proxy.follow_session();
                     return self.start_settings(Job::Settings(crate::state::SettingsJob::Setting(
                         SettingChange::LocalProxyPort(port),
                     )));
@@ -776,7 +785,6 @@ impl State {
                 if self.can_edit_settings()
                     && self.config.settings.local_proxy.share_on_lan != enabled
                 {
-                    self.system_proxy.follow_session();
                     return self.start_settings(Job::Settings(crate::state::SettingsJob::Setting(
                         SettingChange::ShareOnLan(enabled),
                     )));

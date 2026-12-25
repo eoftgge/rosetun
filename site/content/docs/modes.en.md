@@ -7,7 +7,7 @@ group = "Getting started"
 overview = "TUN and System proxy"
 +++
 
-Changing the connection mode saves it for the next connection, including a connection from the tray or on startup. The current session keeps its mode. Reconnect whenever you are ready to switch to the saved mode.
+Changing the connection mode saves it for the next connection, including a connection from the tray or on startup. The current session keeps its mode. Reconnect whenever you are ready to switch to the saved mode. The proxy port and **Access from the local network** wait for a reconnect too.
 
 **Connection mode** (Settings → Connection) chooses how traffic reaches the VPN. **TUN**, the default, takes all of this computer's traffic. **System proxy** starts a local proxy (HTTP and SOCKS5 on one port, 10808 unless you change it) and points your desktop's proxy settings at it, for when TUN gets in the way of another VPN, an anti-cheat or an antivirus, or when you only need the browser.
 

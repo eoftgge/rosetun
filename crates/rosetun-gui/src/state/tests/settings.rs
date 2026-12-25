@@ -1711,7 +1711,6 @@ fn the_kill_switch_of_the_tunnel_mode_and_turning_it_off_ask_nothing() {
 #[test]
 fn a_change_of_mode_waits_until_an_explicit_protected_apply() {
     let mut state = connected_state_for_apply();
-    assert!(state.take_local_proxy_apply().is_none());
     let job = state.act(Action::Settings(SettingsAction::SetConnectionMode(
         ConnectionMode::SystemProxy,
     )));
@@ -1721,12 +1720,9 @@ fn a_change_of_mode_waits_until_an_explicit_protected_apply() {
             SettingChange::ConnectionMode(_)
         )))
     ));
-    // Still saving: the new mode is not in the config yet.
-    assert!(state.take_local_proxy_apply().is_none());
 
     state.operations.settings = None;
     proxy_config(&mut state, 100);
-    assert!(state.take_local_proxy_apply().is_none());
     assert!(state.connection_mode_next_connect());
     assert!(state.act(Action::Session(SessionAction::Apply)).is_none());
     assert_eq!(
@@ -1746,7 +1742,6 @@ fn a_change_of_mode_waits_until_an_explicit_protected_apply() {
         Ok(*request),
     )));
     assert!(!state.connection_mode_next_connect());
-    assert!(state.take_local_proxy_apply().is_none(), "only once");
 }
 
 #[test]
@@ -1801,14 +1796,46 @@ fn system_proxy_mode_is_blocked_while_program_rules_are_enabled() {
 }
 
 #[test]
-fn a_change_of_mode_without_a_session_waits_for_the_next_connect() {
-    let mut state = State {
-        config_ready: true,
-        ..State::default()
+fn a_new_proxy_port_or_sharing_waits_for_a_reconnect() {
+    let mut state = connected_state_for_apply();
+    proxy_config(&mut state, 100);
+    state.session.session_request = Some(ConnectRequest::from_config(&state.config).unwrap());
+    state.config.settings.local_proxy.share_on_lan = true;
+    state.config.settings.local_proxy.port = 20808;
+    state.cache_config_request();
+
+    assert!(state.settings_need_reconnect());
+    assert!(!state.has_pending_apply());
+    assert!(state.take_due_jobs(0).iter().all(|job| !matches!(
+        job,
+        Job::Session(SessionJob::Apply(_)) | Job::Connection(ConnectionJob::Reconnect(_))
+    )));
+
+    state.config.settings.dns = DnsPreset::Google.settings();
+    state.cache_config_request();
+    let running = state.session.session_request.clone().unwrap().settings;
+    let request = state.apply_request().unwrap();
+    assert_eq!(request.settings.dns, state.config.settings.dns);
+    assert_eq!(request.settings.local_proxy, running.local_proxy);
+
+    let Some(Job::Connection(ConnectionJob::Reconnect(Some(request)))) =
+        state.act(Action::Connection(ConnectionAction::Reconnect))
+    else {
+        panic!("the reconnect takes the saved proxy settings");
     };
-    state.system_proxy.follow_session();
-    assert!(state.take_local_proxy_apply().is_none());
-    assert!(state.take_local_proxy_apply().is_none());
+    assert_eq!(
+        request.settings.local_proxy,
+        state.config.settings.local_proxy
+    );
+}
+
+#[test]
+fn proxy_settings_do_not_matter_to_a_tunnel() {
+    let mut state = connected_state_for_apply();
+    state.config.settings.local_proxy.port = 20808;
+    state.cache_config_request();
+    assert!(!state.settings_need_reconnect());
+    assert!(!state.has_pending_apply());
 }
 
 #[test]

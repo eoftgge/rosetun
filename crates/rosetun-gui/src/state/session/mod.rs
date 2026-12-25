@@ -9,7 +9,7 @@ use rosetun_ipc::{
 };
 
 use super::subscriptions::PingResult;
-use super::{Action, Job, Screen, SessionAction, State, TunnelDelay};
+use super::{Job, Screen, SessionAction, State, TunnelDelay};
 use crate::errors;
 use crate::rules::RuleFilter;
 use crate::worker::{HelperCommandError, SessionEvent};
@@ -21,7 +21,6 @@ pub(crate) enum SessionPart {
     Dns,
     Fragment,
     Protection,
-    LocalProxy,
 }
 
 enum ApplyFlow {
@@ -166,7 +165,8 @@ pub(crate) struct SessionState {
     pub(super) temporary_last_load: Option<u64>,
     pub(super) temporary_error_reported: bool,
     pub(super) keep_temporary: Option<RuleId>,
-    pub(super) keep_apply: Option<RuleId>,
+    /// The temporary rule to drop and its saved copy, which takes its place in the session.
+    pub(super) keep_apply: Option<(RuleId, Rule)>,
     pub(super) session_snapshot_checked: bool,
 }
 
@@ -348,22 +348,97 @@ impl State {
             SessionPart::Dns => session.settings.dns != current.settings.dns,
             SessionPart::Fragment => session.settings.tls_fragment != current.settings.tls_fragment,
             SessionPart::Protection => session.settings.kill_switch != current.settings.kill_switch,
-            SessionPart::LocalProxy => {
-                session.settings.connection_mode != current.settings.connection_mode
-                    || session.settings.local_proxy != current.settings.local_proxy
-            }
         }
     }
 
     pub(in crate::state) fn apply_request(&self) -> Option<ConnectRequest> {
         let session = self.session.session_request.as_ref()?;
-        ConnectRequest::for_session_update(
+        let mut request = ConnectRequest::for_session_update(
             &self.config,
             Some(&session.settings),
             self.session.temporary_rules.clone(),
             self.request_inputs().context(),
         )
-        .ok()
+        .ok()?;
+        // Apply promises no reconnect, and a new port or sharing needs one.
+        request.settings.local_proxy = session.settings.local_proxy;
+        Some(request)
+    }
+
+    /// What the session already runs with, for a change that applies at once: edits that
+    /// wait for "Apply now" stay out of it. `applied` holds the running rules, and a `server`
+    /// of `None` keeps the running one. Returns the snapshot of what the request applies.
+    fn running_request(
+        &self,
+        applied: AppliedSnapshot,
+        server: Option<Selection>,
+    ) -> Option<(ConnectRequest, AppliedSnapshot)> {
+        let running = self.session.session_request.as_ref()?;
+        let mut config = self.config.clone();
+        config.settings = running.settings.clone();
+        config.active_rule_set = applied.rule_set.as_ref().map(|set| set.id.clone());
+        if let Some(set) = applied.rule_set {
+            config.rule_sets.retain(|other| other.id != set.id);
+            config.rule_sets.push(set);
+        }
+        // A temporary rule may use an exit created since.
+        let mut exits = applied.exits;
+        for exit in std::mem::take(&mut config.exits) {
+            if exits.iter().all(|known| known.id != exit.id) {
+                exits.push(exit);
+            }
+        }
+        config.exits = exits;
+        let keeps_server = server.is_none();
+        config.active = Some(server.unwrap_or_else(|| running.selection.clone()));
+        if keeps_server
+            && let Some(subscription) = config
+                .subscriptions
+                .iter_mut()
+                .find(|subscription| subscription.id == running.selection.subscription)
+        {
+            // An update may have changed or removed the server the session uses.
+            subscription.via = None;
+            let node = running.node.clone();
+            match subscription.nodes.iter_mut().find(|n| n.id == node.id) {
+                Some(current) => *current = node,
+                None => subscription.nodes.push(node),
+            }
+        }
+        let mut request = ConnectRequest::for_session_update(
+            &config,
+            Some(&running.settings),
+            self.session.temporary_rules.clone(),
+            self.request_inputs().context(),
+        )
+        .ok()?;
+        if keeps_server {
+            request.primary_via = running.primary_via.clone();
+        }
+        Some((request, AppliedSnapshot::from_config(&config)))
+    }
+
+    /// Applies `rules` as the session's temporary rules, and nothing else but `applied`.
+    fn apply_temporary(&mut self, rules: Vec<Rule>, applied: AppliedSnapshot) -> Option<Job> {
+        let before = std::mem::replace(&mut self.session.temporary_rules, rules);
+        self.refresh_cached_request();
+        let Some((request, applied)) = self.running_request(applied, None) else {
+            self.session.temporary_rules = before;
+            self.refresh_cached_request();
+            return None;
+        };
+        self.start_running_apply(applied, Some(before));
+        Some(Job::Session(crate::state::SessionJob::Apply(Box::new(
+            request,
+        ))))
+    }
+
+    /// The temporary rules without `id`, or `None` when it is not among them.
+    fn temporary_without(&self, id: &RuleId) -> Option<Vec<Rule>> {
+        let mut rules = self.session.temporary_rules.clone();
+        let index = rules.iter().position(|rule| &rule.id == id)?;
+        rules.remove(index);
+        Some(rules)
     }
 
     pub(crate) fn can_change_temporary(&self) -> bool {
@@ -407,7 +482,6 @@ impl State {
             || session.extra_nodes != current.extra_nodes
             || session.settings.dns != current.settings.dns
             || session.settings.tls_fragment != current.settings.tls_fragment
-            || session.settings.local_proxy != current.settings.local_proxy
     }
 
     fn saving_config(&self) -> bool {
@@ -452,13 +526,32 @@ impl State {
             && !self.saving_config_shown()
     }
 
-    pub(super) fn start_apply(&mut self, temporary_before: Option<Vec<Rule>>) {
-        self.operations.helper = true;
-        self.session.flow = ApplyFlow::Applying {
+    /// Applies the saved edits; a failure puts the running ones back into the config.
+    fn start_apply(&mut self) {
+        self.begin_apply(ApplyFlow::Applying {
             baseline: self.session.applied_snapshot.clone(),
             candidate: Some(AppliedSnapshot::from_config(&self.config)),
+            temporary_before: None,
+        });
+    }
+
+    /// Applies a change of the session alone: with no baseline, a failure leaves the edits
+    /// that still wait in the config as they are.
+    fn start_running_apply(
+        &mut self,
+        applied: AppliedSnapshot,
+        temporary_before: Option<Vec<Rule>>,
+    ) {
+        self.begin_apply(ApplyFlow::Applying {
+            baseline: None,
+            candidate: Some(applied),
             temporary_before,
-        };
+        });
+    }
+
+    fn begin_apply(&mut self, flow: ApplyFlow) {
+        self.operations.helper = true;
+        self.session.flow = flow;
         self.session.recovery.clear_message();
         self.session.recovery.clear_block();
         self.operation_error = None;
@@ -489,6 +582,7 @@ impl State {
             && !self.operations.rules_edit
     }
 
+    /// The server picked in the tray, once it is saved.
     pub(crate) fn take_apply(&mut self) -> Option<Job> {
         if !self.session.apply_after_choice
             || !self.session.temporary_rules_loaded
@@ -499,7 +593,15 @@ impl State {
             return None;
         }
         self.session.apply_after_choice = false;
-        self.act(Action::Session(SessionAction::Apply))
+        if !self.can_apply() || !self.pending_reconnect(SessionPart::Server) {
+            return None;
+        }
+        let applied = self.session.applied_snapshot.clone()?;
+        let (request, applied) = self.running_request(applied, self.config.active.clone())?;
+        self.start_running_apply(applied, None);
+        Some(Job::Session(crate::state::SessionJob::Apply(Box::new(
+            request,
+        ))))
     }
 
     pub(super) fn temporary_load_due(&self) -> Option<u64> {
@@ -534,11 +636,20 @@ impl State {
     }
 
     pub(crate) fn take_keep_apply(&mut self) -> Option<Job> {
-        if !self.can_change_temporary() {
+        if !self.can_change_temporary() || self.operations.rules_edit {
             return None;
         }
-        let id = self.session.keep_apply.take()?;
-        self.act(Action::Session(SessionAction::RemoveTemporary(id)))
+        let (id, saved) = self.session.keep_apply.take()?;
+        let rules = self.temporary_without(&id)?;
+        let mut applied = self.session.applied_snapshot.clone()?;
+        // Saved into a set the session does not run yet, the rule would stop working here:
+        // then the temporary one stays until the disconnect.
+        let set = applied.rule_set.as_mut().filter(|set| {
+            self.config.active_rule_set.as_ref() == Some(&set.id)
+                && set.rules.iter().all(|rule| rule.id != saved.id)
+        })?;
+        set.rules.insert(0, saved);
+        self.apply_temporary(rules, applied)
     }
 
     pub(super) fn clear_applied_state(&mut self) {
@@ -859,43 +970,25 @@ impl State {
                         }
                         return None;
                     }
-                    let before = std::mem::take(&mut self.session.temporary_rules);
-                    self.session.temporary_rules =
-                        added.into_iter().chain(before.iter().cloned()).collect();
-                    self.refresh_cached_request();
-                    if let Some(request) = self.apply_request() {
-                        self.start_apply(Some(before));
-                        self.rules.screen.add = None;
-                        self.rules.screen.filter = RuleFilter::default();
-                        self.rules.screen.clear_selection();
-                        return Some(Job::Session(crate::state::SessionJob::Apply(Box::new(
-                            request,
-                        ))));
-                    }
-                    self.session.temporary_rules = before;
-                    self.refresh_cached_request();
+                    let rules = added
+                        .into_iter()
+                        .chain(self.session.temporary_rules.iter().cloned())
+                        .collect();
+                    let applied = self.session.applied_snapshot.clone()?;
+                    let job = self.apply_temporary(rules, applied)?;
+                    self.rules.screen.add = None;
+                    self.rules.screen.filter = RuleFilter::default();
+                    self.rules.screen.clear_selection();
+                    return Some(job);
                 }
             }
             SessionAction::RemoveTemporary(id) => {
                 if self.can_change_temporary()
                     && !self.operations.rules_edit
-                    && let Some(index) = self
-                        .session
-                        .temporary_rules
-                        .iter()
-                        .position(|rule| rule.id == id)
+                    && let Some(rules) = self.temporary_without(&id)
                 {
-                    let before = self.session.temporary_rules.clone();
-                    self.session.temporary_rules.remove(index);
-                    self.refresh_cached_request();
-                    if let Some(request) = self.apply_request() {
-                        self.start_apply(Some(before));
-                        return Some(Job::Session(crate::state::SessionJob::Apply(Box::new(
-                            request,
-                        ))));
-                    }
-                    self.session.temporary_rules = before;
-                    self.refresh_cached_request();
+                    let applied = self.session.applied_snapshot.clone()?;
+                    return self.apply_temporary(rules, applied);
                 }
             }
             SessionAction::KeepTemporary(id) => {
@@ -928,7 +1021,8 @@ impl State {
                     && let Some(mut request) = self.apply_request()
                 {
                     request.settings.connection_mode = self.config.settings.connection_mode;
-                    self.start_apply(None);
+                    request.settings.local_proxy = self.config.settings.local_proxy;
+                    self.start_apply();
                     return Some(Job::Session(crate::state::SessionJob::Apply(Box::new(
                         request,
                     ))));
@@ -938,7 +1032,7 @@ impl State {
                 if self.can_apply()
                     && let Some(request) = self.apply_request()
                 {
-                    self.start_apply(None);
+                    self.start_apply();
                     return Some(Job::Session(crate::state::SessionJob::Apply(Box::new(
                         request,
                     ))));

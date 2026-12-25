@@ -5,7 +5,7 @@ use std::net::IpAddr;
 
 use rosetun_config::{ConnectionMode, ConnectionState};
 
-use super::{Action, Job, State};
+use super::{Job, State};
 use crate::display;
 use crate::worker::{SystemProxyOutcome, SystemProxyWish};
 
@@ -23,19 +23,10 @@ pub(crate) struct SystemProxySync {
     /// This desktop's settings cannot be changed: the user points programs at
     /// the proxy by hand.
     pub(crate) manual: bool,
-    /// A change of port or sharing is saved, and the running session
-    /// should take it, once the save is through.
-    session_follows: bool,
     /// The computer's address for other devices.
     pub(crate) lan_address: Option<IpAddr>,
     lan_address_read_ms: Option<u64>,
     lan_address_in_flight: bool,
-}
-
-impl SystemProxySync {
-    pub(super) fn follow_session(&mut self) {
-        self.session_follows = true;
-    }
 }
 
 /// What the status asks of the desktop. `None` keeps what is there: an engine
@@ -81,25 +72,6 @@ impl State {
         Some(Job::Connection(
             crate::state::ConnectionJob::SyncSystemProxy(wish),
         ))
-    }
-
-    /// Port and sharing changes follow the session under its standing protection.
-    pub(crate) fn take_local_proxy_apply(&mut self) -> Option<Job> {
-        if !self.system_proxy.session_follows {
-            return None;
-        }
-        if !self.session_up() {
-            self.system_proxy.session_follows = false;
-            return None;
-        }
-        if self.connection_mode_next_connect()
-            || !self.can_apply()
-            || !self.pending_reconnect(super::SessionPart::LocalProxy)
-        {
-            return None;
-        }
-        self.system_proxy.session_follows = false;
-        self.act(Action::Session(crate::state::SessionAction::Apply))
     }
 
     /// The kill switch's caption: in the proxy mode it holds all the time.

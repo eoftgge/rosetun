@@ -271,7 +271,7 @@ fn adding_temporary_rule_applies_immediately_without_saving() {
     assert_eq!(state.session.temporary_rules, request.temporary_rules);
     assert!(state.rules.screen.add.is_none());
     assert_eq!(state.config.rule_sets, config.rule_sets);
-    assert_eq!(request.settings.dns, state.config.settings.dns);
+    assert_ne!(request.settings.dns, state.config.settings.dns);
     assert!(!state.pending_reconnect(SessionPart::Rules));
     assert!(state.operations.helper);
     state.reduce(WorkerEvent::Session(crate::worker::SessionEvent::Apply(
@@ -283,7 +283,7 @@ fn adding_temporary_rule_applies_immediately_without_saving() {
     );
     assert_eq!(state.session.temporary_rules, request.temporary_rules);
     assert!(!state.pending_reconnect(SessionPart::Rules));
-    assert!(!state.pending_reconnect(SessionPart::Dns));
+    assert!(state.pending_reconnect(SessionPart::Dns), "still waits");
 }
 
 #[test]
@@ -1707,4 +1707,202 @@ fn can_show_apply_stays_true_while_apply_is_in_flight() {
         !state.can_apply(),
         "apply button itself stays disabled while helper is busy"
     );
+}
+
+/// Edits of every kind that waits for "Apply now".
+fn leave_edits_waiting(state: &mut State) {
+    state.config.rule_sets[0].rules[0].target = RuleTarget::Direct;
+    state.config.settings.dns = DnsPreset::Google.settings();
+    assert!(state.pending_reconnect(SessionPart::Rules));
+    assert!(state.pending_reconnect(SessionPart::Dns));
+}
+
+fn assert_edits_still_wait(state: &State, edited: &AppConfig) {
+    assert_eq!(state.config.rule_sets, edited.rule_sets);
+    assert_eq!(state.config.settings, edited.settings);
+    assert!(state.pending_reconnect(SessionPart::Rules));
+    assert!(state.pending_reconnect(SessionPart::Dns));
+}
+
+#[test]
+fn a_temporary_rule_leaves_waiting_edits_out_of_the_session() {
+    let mut state = connected_state_for_apply();
+    let running = state.session.session_request.clone().unwrap();
+    temporary_dialog(&mut state, "session.example");
+    leave_edits_waiting(&mut state);
+    let edited = state.config.clone();
+    let Some(Job::Session(SessionJob::Apply(request))) =
+        state.act(Action::Rules(RulesAction::SubmitAddRule))
+    else {
+        panic!("a temporary rule applies at once");
+    };
+    assert_eq!(request.temporary_rules.len(), 1);
+    assert_eq!(
+        ConnectRequest {
+            temporary_rules: Vec::new(),
+            ..*request.clone()
+        },
+        running
+    );
+    state.reduce(WorkerEvent::Session(crate::worker::SessionEvent::Apply(
+        Ok(*request),
+    )));
+    assert_edits_still_wait(&state, &edited);
+    assert!(state.can_show_revert_rules());
+
+    let id = state.session.temporary_rules[0].id.clone();
+    let Some(Job::Session(SessionJob::Apply(request))) =
+        state.act(Action::Session(SessionAction::RemoveTemporary(id)))
+    else {
+        panic!("removing a temporary rule applies at once");
+    };
+    assert_eq!(*request, running);
+}
+
+#[test]
+fn a_failed_temporary_rule_leaves_waiting_edits_in_the_config() {
+    let mut state = connected_state_for_apply();
+    temporary_dialog(&mut state, "session.example");
+    leave_edits_waiting(&mut state);
+    let edited = state.config.clone();
+    assert!(
+        state
+            .act(Action::Rules(RulesAction::SubmitAddRule))
+            .is_some()
+    );
+    state.reduce(WorkerEvent::Session(crate::worker::SessionEvent::Apply(
+        Err(HelperCommandError::Client(ClientError::Helper(
+            HelperError::new(ErrorCode::Busy, "busy"),
+        ))),
+    )));
+    assert!(state.take_restore().is_none());
+    assert!(state.session.temporary_rules.is_empty());
+    assert!(state.operation_error.is_some());
+    assert_edits_still_wait(&state, &edited);
+}
+
+#[test]
+fn a_temporary_rule_keeps_the_server_the_session_uses() {
+    let mut state = connected_state_for_apply();
+    let running = state.session.session_request.clone().unwrap();
+    temporary_dialog(&mut state, "session.example");
+    // The user picked another server, and an update removed the running one.
+    let mut other = state.config.subscriptions[0].nodes[0].clone();
+    other.id = NodeId::new("other");
+    state.config.subscriptions[0].nodes = vec![other];
+    state.config.active.as_mut().unwrap().node = NodeId::new("other");
+    let Some(Job::Session(SessionJob::Apply(request))) =
+        state.act(Action::Rules(RulesAction::SubmitAddRule))
+    else {
+        panic!("a temporary rule applies at once");
+    };
+    assert_eq!(request.selection, running.selection);
+    assert_eq!(request.node, running.node);
+}
+
+#[test]
+fn a_tray_server_leaves_waiting_edits_out_of_the_session() {
+    let mut state = connected_state_for_apply();
+    let running = state.session.session_request.clone().unwrap();
+    leave_edits_waiting(&mut state);
+    let mut other = state.config.subscriptions[0].nodes[0].clone();
+    other.id = NodeId::new("other");
+    state.config.subscriptions[0].nodes.push(other);
+    let pick = |state: &mut State, node: &str| {
+        let selection = Selection {
+            subscription: SubscriptionId::new("1"),
+            node: NodeId::new(node),
+        };
+        state.act(Action::Connection(ConnectionAction::SelectNodeFromTray(
+            selection.subscription.clone(),
+            selection.node.clone(),
+        )));
+        state.config.active = Some(selection);
+        state.reduce(WorkerEvent::Connection(
+            crate::worker::ConnectionEvent::SelectNode(Ok("Other".into())),
+        ));
+        state.take_apply()
+    };
+    assert!(
+        pick(&mut state, "node").is_none(),
+        "the running server again applies nothing"
+    );
+    let Some(Job::Session(SessionJob::Apply(request))) = pick(&mut state, "other") else {
+        panic!("a tray server applies at once");
+    };
+    assert_eq!(request.selection.node, NodeId::new("other"));
+    assert_eq!(request.node.id, NodeId::new("other"));
+    assert_eq!(request.rule_set, running.rule_set);
+    assert_eq!(request.settings, running.settings);
+    let edited = state.config.clone();
+    state.reduce(WorkerEvent::Session(crate::worker::SessionEvent::Apply(
+        Ok(*request),
+    )));
+    assert!(!state.pending_reconnect(SessionPart::Server));
+    assert_edits_still_wait(&state, &edited);
+}
+
+/// Saves the temporary rule `t1` as `saved` in the active set and hands back what applies.
+fn keep_temporary(state: &mut State, saved: &Rule) -> Option<Job> {
+    let rule = temporary_rule("t1", "session.example");
+    state.session.temporary_rules = vec![rule.clone()];
+    state
+        .session
+        .session_request
+        .as_mut()
+        .unwrap()
+        .temporary_rules = vec![rule.clone()];
+    state.rules.screen.selected_set = state.config.active_rule_set.clone();
+    assert!(
+        state
+            .act(Action::Session(SessionAction::KeepTemporary(rule.id)))
+            .is_some()
+    );
+    let active = state.config.active_rule_set.clone();
+    state
+        .config
+        .rule_sets
+        .iter_mut()
+        .find(|set| Some(&set.id) == active.as_ref())
+        .unwrap()
+        .rules
+        .insert(0, saved.clone());
+    state.reduce(WorkerEvent::Rules(crate::worker::RulesEvent::AddRules(Ok(
+        rosetun_core::AddedRules {
+            added: vec![saved.clone()],
+            skipped: 0,
+        },
+    ))));
+    state.take_keep_apply()
+}
+
+#[test]
+fn a_kept_rule_goes_on_working_while_other_edits_wait() {
+    let mut state = connected_state_for_apply();
+    let running = state.session.session_request.clone().unwrap();
+    leave_edits_waiting(&mut state);
+    let saved = temporary_rule("4", "session.example");
+    let Some(Job::Session(SessionJob::Apply(request))) = keep_temporary(&mut state, &saved) else {
+        panic!("a kept rule applies at once");
+    };
+    assert!(request.temporary_rules.is_empty());
+    assert_eq!(request.rule_set.rules[0], saved);
+    assert_eq!(request.rule_set.rules[1..], running.rule_set.rules[..]);
+    assert_eq!(request.settings, running.settings);
+    let edited = state.config.clone();
+    state.reduce(WorkerEvent::Session(crate::worker::SessionEvent::Apply(
+        Ok(*request),
+    )));
+    assert_edits_still_wait(&state, &edited);
+}
+
+#[test]
+fn a_rule_kept_in_a_set_that_waits_stays_temporary_in_the_session() {
+    let mut state = connected_state_for_apply();
+    state.config.rule_sets.push(rule_set("2"));
+    state.config.active_rule_set = Some(RuleSetId::new("2"));
+    let saved = temporary_rule("4", "session.example");
+    assert!(keep_temporary(&mut state, &saved).is_none());
+    assert_eq!(state.session.temporary_rules.len(), 1);
+    assert!(!state.operations.helper);
 }
