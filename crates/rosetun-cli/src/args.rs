@@ -152,6 +152,19 @@ pub(crate) enum SubCommand {
         #[arg(long, conflicts_with = "subscription")]
         none: bool,
     },
+    /// Show server options Rosetun does not know, and decide about their servers
+    Options {
+        id: String,
+        /// Option names; all of them by default
+        #[arg(value_name = "NAME")]
+        names: Vec<String>,
+        /// Import the servers without these options
+        #[arg(long, conflicts_with = "skip")]
+        keep: bool,
+        /// Leave the servers out, now and in later updates
+        #[arg(long)]
+        skip: bool,
+    },
     /// Remove a subscription and its servers
     Remove { id: String },
 }

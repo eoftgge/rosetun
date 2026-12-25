@@ -57,7 +57,9 @@ pub use settings::{
     ConnectionMode, DnsSettings, EngineKind, FragmentError, FragmentPackets, FragmentRange,
     LocalProxySettings, LogLevel, Settings, TlsFragment, TunSettings, XrayUse,
 };
-pub use subscription::{HwidScope, Selection, Subscription, SubscriptionInfo};
+pub use subscription::{
+    HwidScope, OptionChoice, Selection, Subscription, SubscriptionInfo, UnknownOption,
+};
 pub use uploaded_list::{ListRef, UploadedListFormat, list_tag};
 
 use serde::{Deserialize, Serialize};

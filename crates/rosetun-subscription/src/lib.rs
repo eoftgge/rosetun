@@ -6,13 +6,14 @@ mod json;
 mod links;
 mod meta;
 mod proxy;
+mod unknown;
 mod wireguard;
 mod xhttp;
 
 use std::collections::BTreeMap;
 use std::fmt;
 
-use rosetun_config::{Node, SubscriptionInfo};
+use rosetun_config::{Node, NodeId, SubscriptionInfo};
 
 pub use happ::{
     HappBucket, HappRouteOrder, HappRouting, parse_happ_routing_base64, parse_happ_routing_uri,
@@ -31,6 +32,8 @@ pub struct Parsed {
     pub format: Format,
     pub nodes: Vec<Node>,
     pub skipped: Vec<Skipped>,
+    /// Options the parser does not know, with the servers that carry them.
+    pub unknown_options: BTreeMap<String, Vec<NodeId>>,
     pub meta: SubscriptionMeta,
 }
 
@@ -40,6 +43,7 @@ impl fmt::Debug for Parsed {
             .field("format", &self.format)
             .field("node_count", &self.nodes.len())
             .field("skipped", &self.skipped)
+            .field("unknown_option_count", &self.unknown_options.len())
             .field("meta", &self.meta)
             .finish()
     }
@@ -346,6 +350,7 @@ fn parse_text(
     let mut nodes = Vec::new();
     let mut skipped = Vec::new();
     let mut ids = BTreeMap::<String, usize>::new();
+    let mut unknown_options = BTreeMap::<String, Vec<NodeId>>::new();
 
     let records = match format {
         Format::Links { .. } => {
@@ -372,11 +377,11 @@ fn parse_text(
 
     for (offset, (scheme, entry)) in records.into_iter().enumerate() {
         let entry = match entry {
-            Entry::Node(node) if common::is_service(&node) => Entry::Notice(node.name),
+            Entry::Node(node, _) if common::is_service(&node) => Entry::Notice(node.name),
             entry => entry,
         };
         match entry {
-            Entry::Node(mut node) => {
+            Entry::Node(mut node, unknown) => {
                 let base = common::stable_id(&node);
                 let count = ids.entry(base.clone()).or_default();
                 *count += 1;
@@ -385,6 +390,12 @@ fn parse_text(
                 } else {
                     format!("{base}-{count}").into()
                 };
+                for name in unknown {
+                    unknown_options
+                        .entry(name)
+                        .or_default()
+                        .push(node.id.clone());
+                }
                 nodes.push(*node);
             }
             Entry::Notice(text) => {
@@ -416,12 +427,14 @@ fn parse_text(
         format,
         nodes,
         skipped,
+        unknown_options,
         meta: std::mem::take(metadata),
     })
 }
 
 pub(crate) enum Entry {
-    Node(Box<Node>),
+    /// A server and the names of its options that the parser does not know.
+    Node(Box<Node>, Vec<String>),
     Notice(String),
     Skip(SkipReason),
 }
@@ -429,8 +442,17 @@ pub(crate) enum Entry {
 impl From<Result<Node, SkipReason>> for Entry {
     fn from(result: Result<Node, SkipReason>) -> Self {
         match result {
-            Ok(node) => Self::Node(Box::new(node)),
+            Ok(node) => Self::Node(Box::new(node), Vec::new()),
             Err(reason) => Self::Skip(reason),
+        }
+    }
+}
+
+impl Entry {
+    fn with_unknown(self, names: impl FnOnce() -> Vec<String>) -> Self {
+        match self {
+            Self::Node(node, _) => Self::Node(node, names()),
+            entry => entry,
         }
     }
 }

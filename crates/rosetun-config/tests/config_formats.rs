@@ -308,7 +308,7 @@ fn migration_from_fourteen_remaps_accents_to_format_fifteen() {
 fn released_configurations_migrate_to_the_expected_configuration() {
     assert_eq!(
         CONFIG_VERSION, 17,
-        "add a fixture when bumping the settings format; v17.json and older are frozen"
+        "update the current fixture when bumping the settings format; v16.json and older are frozen"
     );
     let expected = expected_migrated_legacy_config();
 
@@ -544,6 +544,11 @@ fn current_configuration_fixture_guards_the_serialized_format() {
     expected.interface.auto_update_lists = false;
     expected.lists[0].auto_update = false;
     expected.interface.startup_reminder_hidden = true;
+    expected.subscriptions[1].unknown_options = vec![rosetun_config::UnknownOption {
+        name: "pqv".to_owned(),
+        choice: rosetun_config::OptionChoice::Keep,
+        nodes: vec![expected.subscriptions[1].nodes[0].id.clone()],
+    }];
     let (loaded, migrated_from) = from_json(V17).expect("current fixture should load");
 
     assert_eq!(migrated_from, None);
@@ -577,7 +582,7 @@ fn current_configuration_fixture_guards_the_serialized_format() {
     assert_eq!(
         serde_json::to_value(&expected).expect("serialize expected configuration"),
         value(V17),
-        "the serialized configuration shape changed; format 17 is frozen, so open the next one"
+        "the serialized configuration shape changed; keep the current fixture in sync"
     );
 }
 

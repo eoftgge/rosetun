@@ -781,6 +781,16 @@ impl App {
             Job::Subscriptions(crate::state::SubscriptionsJob::MoveSubscription(id, to_index)) => {
                 self.workers.move_subscription(id, to_index);
             }
+            Job::Subscriptions(crate::state::SubscriptionsJob::AnswerOptions(
+                id,
+                names,
+                choice,
+            )) => {
+                self.workers.answer_options(id, names, choice);
+            }
+            Job::Subscriptions(crate::state::SubscriptionsJob::ReturnServers(id, names)) => {
+                self.workers.return_servers(id, names);
+            }
         }
     }
 }

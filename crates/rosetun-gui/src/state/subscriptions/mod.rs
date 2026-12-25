@@ -464,6 +464,10 @@ impl State {
                     .is_some_and(|dialog| &dialog.id == id))
     }
 
+    pub(crate) fn can_answer_options(&self, id: &SubscriptionId) -> bool {
+        self.config_ready && !self.operations.answering_options && !self.subscription_busy(id)
+    }
+
     pub(crate) fn can_reorder_subscriptions(&self) -> bool {
         self.config_ready
             && !self.operations.update_all
@@ -716,6 +720,12 @@ impl State {
                 self.operations.moving_subscription = false;
                 self.operation_error = result.err().map(|error| {
                     self.text(&errors::move_subscription(crate::i18n::language(), &error))
+                });
+            }
+            SubscriptionsEvent::AnswerOptions(result) => {
+                self.operations.answering_options = false;
+                self.operation_error = result.err().map(|error| {
+                    self.text(&errors::answer_options(crate::i18n::language(), &error))
                 });
             }
         }
@@ -1056,6 +1066,23 @@ impl State {
             }
             SubscriptionsAction::DismissOutcome(id) => {
                 self.subscriptions.outcomes.remove(&id);
+            }
+            SubscriptionsAction::AnswerOptions(id, names, choice) => {
+                if self.can_answer_options(&id) {
+                    self.operations.answering_options = true;
+                    return Some(Job::Subscriptions(
+                        crate::state::SubscriptionsJob::AnswerOptions(id, names, choice),
+                    ));
+                }
+            }
+            SubscriptionsAction::ReturnServers(id, names) => {
+                if self.can_answer_options(&id) {
+                    self.operations.updating.insert(id.clone());
+                    self.subscriptions.outcomes.remove(&id);
+                    return Some(Job::Subscriptions(
+                        crate::state::SubscriptionsJob::ReturnServers(id, names),
+                    ));
+                }
             }
             SubscriptionsAction::ReadQr(source) => return self.read_qr(source),
             SubscriptionsAction::CancelQr => self.cancel_qr(),

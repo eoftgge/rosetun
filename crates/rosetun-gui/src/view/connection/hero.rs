@@ -60,6 +60,7 @@ mod tests {
             web_page_url: None,
             announce: None,
             notices: vec![],
+            unknown_options: Vec::new(),
             via: None,
         });
         state.status.state = if protected {

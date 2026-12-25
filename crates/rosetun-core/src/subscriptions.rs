@@ -98,6 +98,7 @@ pub fn prepare_subscription(
         web_page_url: None,
         announce: None,
         notices: Vec::new(),
+        unknown_options: Vec::new(),
         via: None,
     };
     Ok(PreparedSubscription {
@@ -327,6 +328,49 @@ pub fn remove_subscription(
         }
 
         Ok(())
+    })
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum AnswerOptionsError {
+    #[error(transparent)]
+    Store(#[from] StoreError),
+    #[error("subscription does not exist")]
+    NotFound,
+    #[error("no server of the subscription has such an unknown option")]
+    UnknownName,
+}
+
+/// Saves the user's decision about unknown server options by name and returns how
+/// many servers it removed. Accepted servers come back with the next update.
+pub fn answer_unknown_options(
+    store: &Store,
+    id: &SubscriptionId,
+    names: &[String],
+    choice: rosetun_config::OptionChoice,
+) -> Result<usize, AnswerOptionsError> {
+    store.modify(|config| {
+        let subscription = config
+            .subscriptions
+            .iter_mut()
+            .find(|subscription| &subscription.id == id)
+            .ok_or(AnswerOptionsError::NotFound)?;
+        for name in names {
+            subscription
+                .unknown_options
+                .iter_mut()
+                .find(|option| &option.name == name)
+                .ok_or(AnswerOptionsError::UnknownName)?
+                .choice = choice;
+        }
+        let left_out = crate::left_out_nodes(&subscription.unknown_options);
+        let before = subscription.nodes.len();
+        subscription
+            .nodes
+            .retain(|node| !left_out.contains(&node.id));
+        let removed = before - subscription.nodes.len();
+        crate::update::drop_missing_node_references(config, id);
+        Ok(removed)
     })
 }
 
@@ -581,6 +625,7 @@ pub fn import_local_subscription(
                 web_page_url: None,
                 announce: None,
                 notices: Vec::new(),
+                unknown_options: Vec::new(),
                 via: None,
             };
             let index = config.subscriptions.len();
@@ -660,6 +705,7 @@ pub fn save_proxy(
             web_page_url: None,
             announce: None,
             notices: Vec::new(),
+            unknown_options: Vec::new(),
             via: None,
         };
         config.subscriptions.push(subscription.clone());

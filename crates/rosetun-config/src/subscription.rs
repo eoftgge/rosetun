@@ -35,9 +35,35 @@ pub struct Subscription {
     pub announce: Option<String>,
     #[serde(default)]
     pub notices: Vec<String>,
+    /// Server options the import does not know, with the user's answers.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unknown_options: Vec<UnknownOption>,
     /// Optional first-hop server for a local proxy subscription (two-hop primary chain).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub via: Option<Selection>,
+}
+
+/// A server option the import does not know and what the user decided about it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UnknownOption {
+    pub name: String,
+    #[serde(default)]
+    pub choice: OptionChoice,
+    /// The servers that carry the option in the last import, left out ones too.
+    #[serde(default)]
+    pub nodes: Vec<NodeId>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum OptionChoice {
+    /// Not answered: the servers are imported and the user is asked.
+    #[default]
+    Ask,
+    /// Import the servers without the option.
+    Keep,
+    /// Leave the servers out.
+    Skip,
 }
 
 /// Which device ID requests for a subscription carry.

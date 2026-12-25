@@ -1157,10 +1157,6 @@ fn tuic_links_and_sing_box_json_parse_supported_fields_and_skip_unsupported_opti
             SkipReason::UnsupportedOption,
         ),
         (
-            format!("tuic://{UUID}:pw@example.com:443?unknown_required=1"),
-            SkipReason::UnsupportedOption,
-        ),
-        (
             format!("tuic://{UUID}:pw@example.com:443?pinSHA256=abc"),
             SkipReason::UnsupportedPin,
         ),
@@ -1294,10 +1290,6 @@ fn anytls_links_and_sing_box_json_parse_supported_fields_and_skip_unsupported_op
         ),
         (
             "anytls://secret@example.com:443?client_metadata=foo",
-            SkipReason::UnsupportedOption,
-        ),
-        (
-            "anytls://secret@example.com:443?unknown_param=1",
             SkipReason::UnsupportedOption,
         ),
         (
@@ -2047,4 +2039,106 @@ fn a_link_carries_the_same_finalmask_as_xray_json() {
         let link = vless(&format!("security=tls&fm={}", encode(unsupported)), "a");
         assert_eq!(only_skip(&link), SkipReason::UnsupportedFinalmask);
     }
+}
+
+fn unknown(body: &str) -> Vec<String> {
+    let result = parsed(body);
+    assert_eq!(result.nodes.len(), 1, "{body}");
+    for nodes in result.unknown_options.values() {
+        assert_eq!(nodes, &[result.nodes[0].id.clone()], "{body}");
+    }
+    result.unknown_options.into_keys().collect()
+}
+
+#[test]
+fn unknown_options_are_named_in_every_format() {
+    let ss = STANDARD.encode("aes-256-gcm:pw");
+    let reality = xray_tls("").replace(
+        r#""security":"tls","tlsSettings":{"serverName":"example.com"}"#,
+        r#""security":"reality","sockopt":{"dialerProxy":"other","mark":255},"realitySettings":{"publicKey":"key","spiderX":"/","mldsa65Verify":"test"}"#,
+    );
+    for (body, names) in [
+        (
+            vless("security=tls&new=1&pqv=test", "a"),
+            vec!["new", "pqv"],
+        ),
+        (
+            vless("security=tls&type=xhttp&extra=%7B%22new%22%3A1%7D", "a"),
+            vec!["extra.new"],
+        ),
+        (
+            "trojan://pw@example.com:443?new=1#a".to_owned(),
+            vec!["new"],
+        ),
+        ("hy2://pw@example.com:443?new=1#a".to_owned(), vec!["new"]),
+        (
+            format!("tuic://{UUID}:pw@example.com:443?new=1#a"),
+            vec!["new"],
+        ),
+        (
+            "anytls://pw@example.com:443?new=1#a".to_owned(),
+            vec!["new"],
+        ),
+        (format!("ss://{ss}@example.com:443?type=ws#a"), vec!["type"]),
+        (vmess(r#","new":"1""#), vec!["new"]),
+        (xray_tls(r#","new":true"#), vec!["tlsSettings.new"]),
+        (
+            reality,
+            vec!["realitySettings.mldsa65Verify", "sockopt.dialerProxy"],
+        ),
+        (
+            sing_box_tls("vless", r#","fragment":true},"detour":"other","x":{"y":1"#),
+            vec!["detour", "tls.fragment", "x"],
+        ),
+    ] {
+        assert_eq!(unknown(&body), names, "{body}");
+    }
+}
+
+#[test]
+fn unset_and_local_options_raise_no_question() {
+    for body in [
+        vless(
+            "security=reality&pbk=key&spx=%2F&pqv=&new=0&other=none",
+            "a",
+        ),
+        "hy2://pw@example.com:443?security=tls&new=false#a".to_owned(),
+        vmess(r#","v":"2","class":1,"new":"","other":0"#),
+        xray_tls(r#","new":"","other":[],"settings":{"allowInsecure":true}"#),
+        sing_box_tls(
+            "vless",
+            r#"},"multiplex":{"enabled":true},"packet_encoding":"xudp","x":{"enabled":false"#,
+        ),
+    ] {
+        assert!(unknown(&body).is_empty(), "{body}");
+    }
+    for body in [LINKS, include_str!("fixtures/xray-3x-ui.json")] {
+        assert!(parsed(body).unknown_options.is_empty());
+    }
+}
+
+#[test]
+fn unknown_options_list_every_server_and_hold_no_values() {
+    let first = vless("security=tls&new=test-secret", "a");
+    let second = "trojan://pw@example.com:443?new=test-secret&other=1#b";
+    let result = parsed(&format!(
+        "{first}\n{second}\n{}",
+        vless("security=tls", "c")
+    ));
+    assert_eq!(result.nodes.len(), 3);
+    assert_eq!(
+        result.unknown_options["new"],
+        [result.nodes[0].id.clone(), result.nodes[1].id.clone()]
+    );
+    assert_eq!(
+        result.unknown_options["other"],
+        [result.nodes[1].id.clone()]
+    );
+    assert!(!format!("{:?}", result.unknown_options).contains("test-secret"));
+
+    let hostile = unknown(&vless(
+        &format!("security=tls&{}%0A%E2%80%AE=1", "n".repeat(200)),
+        "a",
+    ));
+    assert_eq!(hostile, ["n".repeat(64)]);
 }

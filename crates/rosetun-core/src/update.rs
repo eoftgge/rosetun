@@ -1,7 +1,7 @@
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 
-use rosetun_config::{AppConfig, SubscriptionId};
+use rosetun_config::{AppConfig, NodeId, OptionChoice, SubscriptionId, UnknownOption};
 use rosetun_subscription::{HappRouting, Parsed, SkipReason, Skipped, protocol_display_name};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -59,7 +59,7 @@ pub fn group_unsupported_protocols(skipped: &[Skipped]) -> UnsupportedProtocolCo
 pub(crate) fn apply_update(
     config: &mut AppConfig,
     id: &SubscriptionId,
-    parsed: Parsed,
+    mut parsed: Parsed,
     now_unix: u64,
 ) -> UpdateReport {
     let subscription = config
@@ -67,6 +67,13 @@ pub(crate) fn apply_update(
         .iter_mut()
         .find(|subscription| &subscription.id == id)
         .expect("apply_update requires an existing subscription");
+
+    subscription.unknown_options = merge_unknown_options(
+        std::mem::take(&mut subscription.unknown_options),
+        parsed.unknown_options,
+    );
+    let left_out = left_out_nodes(&subscription.unknown_options);
+    parsed.nodes.retain(|node| !left_out.contains(&node.id));
 
     let previous_ids: BTreeSet<_> = subscription
         .nodes
@@ -103,9 +110,53 @@ pub(crate) fn apply_update(
     subscription.notices = parsed.meta.notices;
     subscription.updated_at_unix = Some(now_unix);
 
-    if selection_cleared {
-        config.active = None;
-    }
+    drop_missing_node_references(config, id);
+    report
+}
+
+/// Bounds what a provider can add to the settings file.
+const MAX_UNKNOWN_OPTIONS: usize = 64;
+
+/// Keeps the answers, also for options that are gone for now, and adds the new
+/// options unanswered.
+fn merge_unknown_options(
+    previous: Vec<UnknownOption>,
+    mut found: BTreeMap<String, Vec<NodeId>>,
+) -> Vec<UnknownOption> {
+    let mut merged: Vec<UnknownOption> = previous
+        .into_iter()
+        .filter_map(|option| {
+            let nodes = found.remove(&option.name).unwrap_or_default();
+            (option.choice != OptionChoice::Ask || !nodes.is_empty())
+                .then_some(UnknownOption { nodes, ..option })
+        })
+        .collect();
+    merged.extend(found.into_iter().map(|(name, nodes)| UnknownOption {
+        name,
+        choice: OptionChoice::Ask,
+        nodes,
+    }));
+    merged.truncate(MAX_UNKNOWN_OPTIONS);
+    merged
+}
+
+/// Servers with at least one option the user refused.
+pub fn left_out_nodes(options: &[UnknownOption]) -> BTreeSet<NodeId> {
+    option_nodes(options, OptionChoice::Skip)
+}
+
+/// Servers with at least one option answered this way.
+pub fn option_nodes(options: &[UnknownOption], choice: OptionChoice) -> BTreeSet<NodeId> {
+    options
+        .iter()
+        .filter(|option| option.choice == choice)
+        .flat_map(|option| option.nodes.iter().cloned())
+        .collect()
+}
+
+/// Clears the selection and the proxy hops that name a server the subscription
+/// no longer has.
+pub(crate) fn drop_missing_node_references(config: &mut AppConfig, id: &SubscriptionId) {
     let kept_nodes: BTreeSet<String> = config
         .subscriptions
         .iter()
@@ -126,8 +177,11 @@ pub(crate) fn apply_update(
             other.via = None;
         }
     }
-
-    report
+    if config.active.as_ref().is_some_and(|selection| {
+        &selection.subscription == id && !kept_nodes.contains(selection.node.as_str())
+    }) {
+        config.active = None;
+    }
 }
 
 #[cfg(test)]
@@ -426,6 +480,7 @@ mod tests {
                 web_page_url: None,
                 announce: None,
                 notices: vec!["Old notice".to_owned()],
+                unknown_options: Vec::new(),
                 via: None,
             }],
             active: selected.map(|node_id| Selection {
@@ -457,6 +512,7 @@ mod tests {
                     reason: SkipReason::UnsupportedFlow,
                 },
             ],
+            unknown_options: BTreeMap::new(),
             meta: SubscriptionMeta {
                 title: Some("New provider title".to_owned()),
                 info: Some(SubscriptionInfo {
@@ -540,6 +596,106 @@ mod tests {
         assert_eq!(report.skipped.get(&SkipReason::UnsupportedFlow), Some(&1));
     }
 
+    fn parsed_with_unknown(options: &[(&str, &[&str])]) -> Parsed {
+        let mut parsed = parsed();
+        parsed.unknown_options = options
+            .iter()
+            .map(|(name, nodes)| {
+                let nodes = nodes.iter().map(|id| NodeId::new(*id)).collect();
+                ((*name).to_owned(), nodes)
+            })
+            .collect();
+        parsed
+    }
+
+    fn node_ids(config: &AppConfig) -> Vec<&str> {
+        config.subscriptions[0]
+            .nodes
+            .iter()
+            .map(|node| node.id.as_str())
+            .collect()
+    }
+
+    #[test]
+    fn a_refused_option_keeps_its_servers_out_of_every_later_update() {
+        let directory = TestDirectory::new();
+        let store = directory.store();
+        initialize(&store, config(Some("keep")));
+        let id = SubscriptionId::new("1");
+        let requested = store.load().unwrap().subscriptions[0].clone();
+        let update = |options: &[(&str, &[&str])]| {
+            commit_subscription_update(&store, &requested, parsed_with_unknown(options), 42)
+                .unwrap()
+                .1
+        };
+
+        // Until the user answers, the servers stay.
+        update(&[("new", &["keep"]), ("other", &["add"])]);
+        let saved = store.load().unwrap();
+        assert_eq!(node_ids(&saved), ["keep", "add"]);
+        assert!(saved.active.is_some());
+        assert_eq!(saved.subscriptions[0].unknown_options.len(), 2);
+
+        let removed =
+            crate::answer_unknown_options(&store, &id, &["new".to_owned()], OptionChoice::Skip)
+                .unwrap();
+        assert_eq!(removed, 1);
+        let saved = store.load().unwrap();
+        assert_eq!(node_ids(&saved), ["add"]);
+        assert!(saved.active.is_none());
+        let options = &saved.subscriptions[0].unknown_options;
+        assert_eq!(left_out_nodes(options), [NodeId::new("keep")].into());
+
+        let report = update(&[("new", &["keep"]), ("other", &["add"])]);
+        assert_eq!((report.added, report.removed, report.retained), (0, 0, 1));
+        assert_eq!(node_ids(&store.load().unwrap()), ["add"]);
+
+        // The answer outlives an update without the option; an unanswered one does not.
+        update(&[]);
+        let saved = store.load().unwrap();
+        assert_eq!(node_ids(&saved), ["keep", "add"]);
+        assert_eq!(
+            saved.subscriptions[0].unknown_options,
+            [UnknownOption {
+                name: "new".to_owned(),
+                choice: OptionChoice::Skip,
+                nodes: Vec::new(),
+            }]
+        );
+        update(&[("new", &["keep"])]);
+        assert_eq!(node_ids(&store.load().unwrap()), ["add"]);
+
+        // Taking the answer back returns the server with the next update.
+        crate::answer_unknown_options(&store, &id, &["new".to_owned()], OptionChoice::Keep)
+            .unwrap();
+        update(&[("new", &["keep"])]);
+        let saved = store.load().unwrap();
+        assert_eq!(node_ids(&saved), ["keep", "add"]);
+        assert!(left_out_nodes(&saved.subscriptions[0].unknown_options).is_empty());
+    }
+
+    #[test]
+    fn an_accepted_option_does_not_accept_the_next_one() {
+        let options = |names: &[&str]| -> BTreeMap<String, Vec<NodeId>> {
+            names
+                .iter()
+                .map(|name| ((*name).to_owned(), vec![NodeId::new("keep")]))
+                .collect()
+        };
+        let mut merged = merge_unknown_options(Vec::new(), options(&["first"]));
+        merged[0].choice = OptionChoice::Keep;
+        let merged = merge_unknown_options(merged, options(&["first", "second"]));
+        let choices: Vec<_> = merged.iter().map(|option| option.choice).collect();
+        assert_eq!(choices, [OptionChoice::Keep, OptionChoice::Ask]);
+
+        let many: Vec<String> = (0..200).map(|index| format!("new{index}")).collect();
+        let many: Vec<&str> = many.iter().map(String::as_str).collect();
+        let merged = merge_unknown_options(merged, options(&many));
+        assert_eq!(merged.len(), MAX_UNKNOWN_OPTIONS);
+        // The cut falls on new options, never on an answer.
+        assert_eq!(merged[0].choice, OptionChoice::Keep);
+    }
+
     #[test]
     fn missing_metadata_clears_previous_metadata() {
         let mut config = config(None);
@@ -549,6 +705,7 @@ mod tests {
             format: Format::Links { base64: false },
             nodes: vec![node("keep")],
             skipped: Vec::new(),
+            unknown_options: BTreeMap::new(),
             meta: SubscriptionMeta::default(),
         };
         apply_update(&mut config, &SubscriptionId::new("1"), next, 43);

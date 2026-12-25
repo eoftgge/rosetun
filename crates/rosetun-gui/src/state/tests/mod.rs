@@ -55,6 +55,7 @@ fn subscription(id: &str) -> rosetun_config::Subscription {
         web_page_url: None,
         announce: None,
         notices: vec![],
+        unknown_options: Vec::new(),
         via: None,
     }
 }

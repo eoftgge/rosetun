@@ -545,6 +545,15 @@
       "notices": [
         "Secondary notice",
         "Maintenance notice"
+      ],
+      "unknown_options": [
+        {
+          "name": "pqv",
+          "choice": "keep",
+          "nodes": [
+            "trojan-grpc"
+          ]
+        }
       ]
     }
   ],

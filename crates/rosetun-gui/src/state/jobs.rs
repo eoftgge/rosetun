@@ -196,6 +196,8 @@ pub(crate) enum SubscriptionsJob {
     Remove(SubscriptionId),
     RenameSubscription(SubscriptionId, String, Option<String>),
     MoveSubscription(SubscriptionId, usize),
+    AnswerOptions(SubscriptionId, Vec<String>, rosetun_config::OptionChoice),
+    ReturnServers(SubscriptionId, Vec<String>),
 }
 
 pub(crate) enum SettingsJob {

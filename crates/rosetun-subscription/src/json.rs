@@ -127,8 +127,9 @@ fn xray(config: &Value) -> Record {
         return xray_wireguard(config, outbound);
     }
     let scheme = normalize_protocol(protocol);
-    let result = parse_xray_outbound(outbound, config.get("remarks"));
-    (Some(scheme.to_owned()), result.into())
+    let entry = Entry::from(parse_xray_outbound(outbound, config.get("remarks")))
+        .with_unknown(|| crate::unknown::in_xray(outbound));
+    (Some(scheme.to_owned()), entry)
 }
 
 fn active_xray_balancer(config: &Value) -> Option<&Value> {
@@ -165,6 +166,7 @@ fn active_xray_balancer(config: &Value) -> Option<&Value> {
 }
 
 fn xray_balanced(config: &Value, outbounds: &[Value], balancer: &Value) -> Record {
+    let mut unknown = std::collections::BTreeSet::new();
     let result = (|| -> Result<Node, SkipReason> {
         let selector = balancer
             .get("selector")
@@ -206,6 +208,7 @@ fn xray_balanced(config: &Value, outbounds: &[Value], balancer: &Value) -> Recor
                 return Err(SkipReason::UnsupportedOption);
             }
             let parsed = parse_xray_outbound(outbound, None)?;
+            unknown.extend(crate::unknown::in_xray(outbound));
             members.push(BalancerMember {
                 tag: tag.to_owned(),
                 server: parsed.server,
@@ -259,7 +262,8 @@ fn xray_balanced(config: &Value, outbounds: &[Value], balancer: &Value) -> Recor
         Ok(node)
     })();
 
-    (Some("xray".to_owned()), result.into())
+    let entry = Entry::from(result).with_unknown(|| unknown.into_iter().collect());
+    (Some("xray".to_owned()), entry)
 }
 
 fn parse_balancer_strategy(value: Option<&Value>) -> Result<BalancerStrategy, SkipReason> {
@@ -557,7 +561,7 @@ fn parse_xray_outbound(outbound: &Value, remarks: Option<&Value>) -> Result<Node
 }
 
 /// Xray and sing-box settings that decide which certificate is accepted.
-const XRAY_CERTIFICATE_CHECKS: &[&str] = &[
+pub(crate) const XRAY_CERTIFICATE_CHECKS: &[&str] = &[
     "pinnedPeerCertSha256",
     "pinnedPeerCertificateSha256",
     "pinnedPeerCertificateChainSha256",
@@ -567,7 +571,7 @@ const XRAY_CERTIFICATE_CHECKS: &[&str] = &[
     "disableSystemRoot",
     "certificates",
 ];
-const SING_BOX_CERTIFICATE_CHECKS: &[&str] = &[
+pub(crate) const SING_BOX_CERTIFICATE_CHECKS: &[&str] = &[
     "certificate_public_key_sha256",
     "certificate",
     "certificate_path",
@@ -584,7 +588,7 @@ fn put_tls_limits(fields: &mut Fields, tls: &Value, checks: &[&str], ech: &str) 
 }
 
 /// Exporters write options nobody set as empty values.
-fn is_set(value: Option<&Value>) -> bool {
+pub(crate) fn is_set(value: Option<&Value>) -> bool {
     match value {
         None | Some(Value::Null) => false,
         Some(Value::Bool(value)) => *value,
@@ -1326,7 +1330,9 @@ fn sing_box(outbound: &Value) -> Record {
             .or_else(|| transport.pointer("/headers/Host")),
     );
 
-    (Some(scheme.to_owned()), build(scheme, &fields).into())
+    let entry =
+        Entry::from(build(scheme, &fields)).with_unknown(|| crate::unknown::in_sing_box(outbound));
+    (Some(scheme.to_owned()), entry)
 }
 
 fn normalize_protocol(protocol: &str) -> &str {

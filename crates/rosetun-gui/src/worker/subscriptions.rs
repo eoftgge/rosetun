@@ -279,6 +279,45 @@ impl WorkerDispatcher {
             WorkerEvent::Subscriptions(SubscriptionsEvent::MoveSubscription(result))
         });
     }
+
+    pub(crate) fn answer_options(
+        &self,
+        id: SubscriptionId,
+        names: Vec<String>,
+        choice: rosetun_config::OptionChoice,
+    ) {
+        self.spawn_complete("rosetun-answer-options", move |store| {
+            let result = rosetun_core::answer_unknown_options(store, &id, &names, choice);
+            if let Err(error) = &result {
+                log_subscription_error("answer options", error);
+            }
+            WorkerEvent::Subscriptions(SubscriptionsEvent::AnswerOptions(result.map(|_| ())))
+        });
+    }
+
+    pub(crate) fn return_servers(&self, id: SubscriptionId, names: Vec<String>) {
+        self.spawn_complete("rosetun-return-servers", move |store| {
+            // The servers are gone from the settings, so only a new fetch brings them back.
+            let result = rosetun_core::answer_unknown_options(
+                store,
+                &id,
+                &names,
+                rosetun_config::OptionChoice::Keep,
+            )
+            .map_err(|error| match error {
+                rosetun_core::AnswerOptionsError::Store(error) => error.into(),
+                rosetun_core::AnswerOptionsError::NotFound
+                | rosetun_core::AnswerOptionsError::UnknownName => {
+                    rosetun_core::UpdateSubscriptionError::NotFound
+                }
+            })
+            .and_then(|_| update_subscription(store, &id, Timeouts::default()));
+            if let Err(error) = &result {
+                log_subscription_error("update", error);
+            }
+            WorkerEvent::Subscriptions(SubscriptionsEvent::Update { id, result })
+        });
+    }
 }
 
 fn check_nodes<'a>(subscription: &'a Subscription, selected: Option<&NodeId>) -> Vec<&'a Node> {
@@ -354,6 +393,7 @@ mod tests {
             web_page_url: None,
             announce: None,
             notices: vec![],
+            unknown_options: Vec::new(),
             via: None,
         };
         assert_eq!(check_nodes(&subscription, None).len(), 2);

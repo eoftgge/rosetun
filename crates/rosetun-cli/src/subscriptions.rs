@@ -1,7 +1,7 @@
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use rosetun_config::{NodeId, Selection, Subscription, SubscriptionId};
+use rosetun_config::{NodeId, OptionChoice, Selection, Subscription, SubscriptionId};
 use rosetun_core::{
     Timeouts, UpdateReport, expiry_text, provider_link, provider_text, skipped_lines,
     terminal_text, traffic_text, updated_text,
@@ -44,6 +44,19 @@ pub(crate) fn run(command: SubCommand) -> Result<(), String> {
             println!("saved");
             Ok(())
         }
+        SubCommand::Options {
+            id,
+            names,
+            keep,
+            skip,
+        } => {
+            let choice = match (keep, skip) {
+                (true, _) => Some(OptionChoice::Keep),
+                (_, true) => Some(OptionChoice::Skip),
+                _ => None,
+            };
+            options(&SubscriptionId::new(id), names, choice)
+        }
         SubCommand::Remove { id } => remove(&id),
     }
 }
@@ -80,7 +93,7 @@ fn import(path: &Path, name: Option<String>) -> Result<(), String> {
             .map_err(|error| error.to_string())?;
     println!("configuration imported:");
     print_subscription(&subscription, subscription.updated_at_unix.unwrap_or(0));
-    print_details(&report, &subscription.url);
+    print_details(&report, &subscription);
     Ok(())
 }
 
@@ -120,7 +133,7 @@ fn add(
 
     println!("subscription added:");
     print_subscription(&subscription, subscription.updated_at_unix.unwrap_or(0));
-    print_details(&report, &subscription.url);
+    print_details(&report, &subscription);
 
     Ok(())
 }
@@ -185,7 +198,7 @@ fn update_subscriptions(id: Option<&str>) -> Result<(), String> {
         if report.selection_cleared {
             println!("active node selection cleared: the selected node was removed");
         }
-        print_details(&report, &subscription.url);
+        print_details(&report, &subscription);
         print_info(&subscription, now);
     }
 
@@ -205,6 +218,65 @@ fn list() -> Result<(), String> {
     }
     for subscription in &config.subscriptions {
         print_subscription(subscription, now);
+    }
+    Ok(())
+}
+
+fn options(
+    id: &SubscriptionId,
+    mut names: Vec<String>,
+    choice: Option<OptionChoice>,
+) -> Result<(), String> {
+    let (store, config) = load()?;
+    let subscription = config
+        .subscriptions
+        .iter()
+        .find(|subscription| &subscription.id == id)
+        .ok_or("subscription does not exist")?;
+    let options = &subscription.unknown_options;
+
+    let Some(choice) = choice else {
+        if options.is_empty() {
+            println!("no unknown options");
+        }
+        for option in options {
+            if names.is_empty() || names.contains(&option.name) {
+                let answer = match option.choice {
+                    OptionChoice::Ask => "not decided, imported",
+                    OptionChoice::Keep => "keep",
+                    OptionChoice::Skip => "skip",
+                };
+                println!(
+                    "{}: {answer} | {} nodes",
+                    terminal_text(&option.name),
+                    option.nodes.len()
+                );
+            }
+        }
+        return Ok(());
+    };
+
+    if names.is_empty() {
+        names = options.iter().map(|option| option.name.clone()).collect();
+    }
+    let returning = choice == OptionChoice::Keep
+        && options.iter().any(|option| {
+            option.choice == OptionChoice::Skip
+                && !option.nodes.is_empty()
+                && names.contains(&option.name)
+        });
+    let removed = rosetun_core::answer_unknown_options(&store, id, &names, choice)
+        .map_err(|error| error.to_string())?;
+    println!("saved; {removed} nodes removed");
+    if returning {
+        if rosetun_core::is_local_subscription(subscription) {
+            println!("import the configuration again to bring its nodes back");
+        } else {
+            println!(
+                "bring the nodes back with `rosetun sub update {}`",
+                terminal_text(id.as_str())
+            );
+        }
     }
     Ok(())
 }
@@ -270,11 +342,39 @@ fn print_info(subscription: &Subscription, now: u64) {
     }
 }
 
-fn print_details(report: &UpdateReport, subscription_url: &str) {
+fn print_details(report: &UpdateReport, subscription: &Subscription) {
     for line in skipped_lines(&report.skipped, &report.unsupported_protocols) {
         println!("  {line}");
     }
     for notice in &report.notices {
-        println!("  notice: {}", provider_text(notice, subscription_url));
+        println!("  notice: {}", provider_text(notice, &subscription.url));
+    }
+    let names = |choice| {
+        subscription
+            .unknown_options
+            .iter()
+            .filter(|option| option.choice == choice && !option.nodes.is_empty())
+            .map(|option| terminal_text(&option.name))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let nodes = |choice| rosetun_core::option_nodes(&subscription.unknown_options, choice).len();
+    if nodes(OptionChoice::Skip) > 0 {
+        println!(
+            "  left out {} nodes with options: {}",
+            nodes(OptionChoice::Skip),
+            names(OptionChoice::Skip)
+        );
+    }
+    if nodes(OptionChoice::Ask) > 0 {
+        println!(
+            "  warning: {} nodes have unknown options that are not applied: {}",
+            nodes(OptionChoice::Ask),
+            names(OptionChoice::Ask)
+        );
+        println!(
+            "  decide with `rosetun sub options {} --keep` or `--skip`",
+            terminal_text(subscription.id.as_str())
+        );
     }
 }

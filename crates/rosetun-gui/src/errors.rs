@@ -757,6 +757,20 @@ pub(crate) fn move_subscription(language: Language, error: &MoveSubscriptionErro
     }
 }
 
+pub(crate) fn answer_options(
+    language: Language,
+    error: &rosetun_core::AnswerOptionsError,
+) -> String {
+    use rosetun_core::AnswerOptionsError;
+    match error {
+        AnswerOptionsError::Store(error) => store(language, error),
+        // Another update has changed the list meanwhile; the card shows the new one.
+        AnswerOptionsError::NotFound | AnswerOptionsError::UnknownName => {
+            tr_in(language, "error-subscription-not-found", &FluentArgs::new())
+        }
+    }
+}
+
 pub(crate) fn process_list(language: Language, error: &ProcessListError) -> String {
     match error {
         ProcessListError::Snapshot(error) => tr_in(

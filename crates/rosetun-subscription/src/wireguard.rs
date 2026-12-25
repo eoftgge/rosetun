@@ -335,7 +335,10 @@ pub(crate) fn parse_link(rest: &str) -> Record {
 
     let result = parse_link_params(raw_private_key, server, port, name, query);
     match result {
-        Ok(node) => (Some("wireguard".to_owned()), Entry::Node(Box::new(node))),
+        Ok(node) => (
+            Some("wireguard".to_owned()),
+            Entry::Node(Box::new(node), Vec::new()),
+        ),
         Err((scheme, reason)) => (Some(scheme.to_owned()), Entry::Skip(reason)),
     }
 }

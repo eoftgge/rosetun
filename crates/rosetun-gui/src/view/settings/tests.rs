@@ -512,6 +512,7 @@ mod pending_notice_tests {
             web_page_url: None,
             announce: None,
             notices: vec![],
+            unknown_options: Vec::new(),
             via: None,
         });
         config.active = Some(Selection {

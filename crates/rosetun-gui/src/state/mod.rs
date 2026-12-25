@@ -109,6 +109,7 @@ pub(crate) struct Operations {
     pub(crate) removing: bool,
     pub(crate) renaming: bool,
     pub(crate) moving_subscription: bool,
+    pub(crate) answering_options: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]

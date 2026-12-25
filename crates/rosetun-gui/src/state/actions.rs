@@ -240,6 +240,10 @@ pub(crate) enum SubscriptionsAction {
     CancelRename,
     SubmitRename,
     DismissOutcome(SubscriptionId),
+    /// The user's decision about the named options Rosetun does not know.
+    AnswerOptions(SubscriptionId, Vec<String>, rosetun_config::OptionChoice),
+    /// Accepts the refused options and fetches the servers left out because of them.
+    ReturnServers(SubscriptionId, Vec<String>),
 }
 
 pub(crate) enum SettingsAction {

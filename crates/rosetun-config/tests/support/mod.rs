@@ -181,6 +181,7 @@ pub(crate) fn legacy_config() -> AppConfig {
                 web_page_url: Some("https://sub.example.com/account".to_owned()),
                 announce: Some("Provider announcement".to_owned()),
                 notices: vec!["Provider notice".to_owned()],
+                unknown_options: Vec::new(),
                 via: None,
             },
             Subscription {
@@ -207,6 +208,7 @@ pub(crate) fn legacy_config() -> AppConfig {
                     "Secondary notice".to_owned(),
                     "Maintenance notice".to_owned(),
                 ],
+                unknown_options: Vec::new(),
                 via: None,
             },
         ],

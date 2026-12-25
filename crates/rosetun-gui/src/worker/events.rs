@@ -245,6 +245,7 @@ pub(crate) enum SubscriptionsEvent {
     },
     RenameSubscription(Result<(), RenameSubscriptionError>),
     MoveSubscription(Result<(), rosetun_core::MoveSubscriptionError>),
+    AnswerOptions(Result<(), rosetun_core::AnswerOptionsError>),
 }
 
 pub(crate) enum ListsEvent {

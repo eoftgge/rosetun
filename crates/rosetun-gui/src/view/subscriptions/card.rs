@@ -1,5 +1,6 @@
 use super::servers::{CardColumns, check_menu_items, ping_label, ping_millis, server_row};
 use super::*;
+use rosetun_config::OptionChoice;
 
 /// The spinner that takes the place of the refresh button while a subscription updates.
 const SPINNER_SIZE: f32 = 18.0;
@@ -255,6 +256,7 @@ pub(super) fn subscription_card(
                 if state.dns_hint_for_update(&subscription.id) {
                     crate::view::settings::dns_hint(ui, actions);
                 }
+                unknown_options(ui, state, subscription, actions);
                 widgets::reveal(
                     ui,
                     egui::Id::unique(("subscription_details", &subscription.id)),
@@ -292,6 +294,130 @@ pub(super) fn subscription_card(
         },
     )
     .response
+}
+
+/// The names of the options answered this way, and how many servers carry them.
+fn options_answered(
+    subscription: &Subscription,
+    choice: OptionChoice,
+) -> Option<(Vec<String>, usize)> {
+    let options = &subscription.unknown_options;
+    let servers = rosetun_core::option_nodes(options, choice).len();
+    (servers > 0).then(|| {
+        let names = options
+            .iter()
+            .filter(|option| option.choice == choice)
+            .map(|option| option.name.clone())
+            .collect();
+        (names, servers)
+    })
+}
+
+/// A provider can send dozens of names; the rest are in the tooltip.
+fn option_names(state: &State, names: &[String]) -> String {
+    const SHOWN: usize = 6;
+    let mut text = state.text(&names[..names.len().min(SHOWN)].join(", "));
+    if names.len() > SHOWN {
+        text.push_str(", …");
+    }
+    text
+}
+
+/// Asks about servers with options Rosetun does not know. It also shows on a collapsed
+/// card, because an automatic update can bring the question.
+fn unknown_options(
+    ui: &mut egui::Ui,
+    state: &State,
+    subscription: &Subscription,
+    actions: &mut Vec<Action>,
+) {
+    let Some((names, servers)) = options_answered(subscription, OptionChoice::Ask) else {
+        return;
+    };
+    let enabled = state.can_answer_options(&subscription.id);
+    ui.add_space(theme::space::XS);
+    widgets::card_frame()
+        .fill(theme::palette().bg)
+        .corner_radius(theme::RADIUS)
+        .inner_margin(theme::margin::same(theme::space::S))
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.add(
+                egui::Label::new(
+                    RichText::new(tr!("unknown-options", names = option_names(state, &names)))
+                        .color(theme::warning()),
+                )
+                .wrap(),
+            )
+            .on_hover_text(state.text(&names.join(", ")));
+            ui.add(
+                egui::Label::new(
+                    RichText::new(tr!(
+                        "unknown-options-detail",
+                        servers = i18n::servers(servers)
+                    ))
+                    .small()
+                    .color(theme::palette().text_muted),
+                )
+                .wrap(),
+            );
+            ui.horizontal_wrapped(|ui| {
+                for (label, choice) in [
+                    (tr!("unknown-options-keep"), OptionChoice::Keep),
+                    (tr!("unknown-options-skip"), OptionChoice::Skip),
+                ] {
+                    if widgets::outline_button(ui, label, enabled).clicked() {
+                        actions.push(Action::Subscriptions(
+                            crate::state::SubscriptionsAction::AnswerOptions(
+                                subscription.id.clone(),
+                                names.clone(),
+                                choice,
+                            ),
+                        ));
+                    }
+                }
+            });
+        });
+}
+
+/// Servers the user left out, with the way back.
+fn left_out_servers(
+    ui: &mut egui::Ui,
+    state: &State,
+    subscription: &Subscription,
+    actions: &mut Vec<Action>,
+) {
+    let Some((names, servers)) = options_answered(subscription, OptionChoice::Skip) else {
+        return;
+    };
+    ui.horizontal_wrapped(|ui| {
+        ui.add(
+            egui::Label::new(
+                RichText::new(tr!(
+                    "unknown-options-left-out",
+                    servers = i18n::servers(servers),
+                    names = option_names(state, &names)
+                ))
+                .small()
+                .color(theme::palette().text_dim),
+            )
+            .wrap(),
+        )
+        .on_hover_text(state.text(&names.join(", ")));
+        // An imported file has nothing to fetch the servers from again.
+        if !rosetun_core::is_local_subscription(subscription)
+            && widgets::link(
+                ui,
+                &tr!("unknown-options-return"),
+                state.can_answer_options(&subscription.id),
+            )
+            .clicked()
+        {
+            actions.push(Action::Subscriptions(
+                crate::state::SubscriptionsAction::ReturnServers(subscription.id.clone(), names),
+            ));
+        }
+    });
 }
 
 /// The quota, provider notes and servers under an expanded card.
@@ -493,6 +619,7 @@ fn details(
             ui.add(egui::Label::new(state.text(&line)).wrap());
         }
     }
+    left_out_servers(ui, state, subscription, actions);
     egui::Sides::new().shrink_left().show(
         ui,
         |ui| {
@@ -738,6 +865,7 @@ mod tests {
             web_page_url: None,
             announce: None,
             notices: vec![],
+            unknown_options: Vec::new(),
             via: None,
         }
     }
@@ -966,6 +1094,72 @@ mod tests {
                 Spot::Blank => assert_ne!(cursor, egui::CursorIcon::Grab, "hover at {pos:?}"),
             }
         }
+    }
+
+    fn unknown_option(name: &str, choice: OptionChoice) -> rosetun_config::UnknownOption {
+        rosetun_config::UnknownOption {
+            name: name.to_owned(),
+            choice,
+            nodes: vec![NodeId::new("node")],
+        }
+    }
+
+    #[test]
+    fn a_collapsed_card_asks_about_unknown_options_until_they_are_answered() {
+        let ctx = egui::Context::default();
+        theme::apply(&ctx);
+        let mut state = State::default();
+        state.config_ready = true;
+        let mut subscription = card_subscription();
+        subscription.unknown_options = vec![
+            unknown_option("known", OptionChoice::Keep),
+            unknown_option("new", OptionChoice::Ask),
+        ];
+        assert_eq!(
+            options_answered(&subscription, OptionChoice::Ask),
+            Some((vec!["new".to_owned()], 1))
+        );
+
+        // Whatever is clicked over the whole card, only the open question is answered.
+        let answers = |state: &State, subscription: &Subscription| {
+            let mut answers = Vec::new();
+            for y in (40..200).step_by(6) {
+                for x in (20..500).step_by(20) {
+                    let pos = egui::pos2(x as f32, y as f32);
+                    card_frame_actions(
+                        &ctx,
+                        state,
+                        subscription,
+                        vec![egui::Event::PointerMoved(pos)],
+                    );
+                    card_frame_actions(&ctx, state, subscription, vec![press(pos, true)]);
+                    for action in
+                        card_frame_actions(&ctx, state, subscription, vec![press(pos, false)])
+                    {
+                        if let Action::Subscriptions(
+                            crate::state::SubscriptionsAction::AnswerOptions(_, names, choice),
+                        ) = action
+                        {
+                            assert_eq!(names, ["new"]);
+                            if !answers.contains(&choice) {
+                                answers.push(choice);
+                            }
+                        }
+                    }
+                }
+            }
+            answers
+        };
+        assert_eq!(
+            answers(&state, &subscription),
+            [OptionChoice::Keep, OptionChoice::Skip]
+        );
+
+        state.operations.answering_options = true;
+        assert!(answers(&state, &subscription).is_empty());
+        state.operations.answering_options = false;
+        subscription.unknown_options[1].choice = OptionChoice::Keep;
+        assert!(answers(&state, &subscription).is_empty());
     }
 
     #[test]

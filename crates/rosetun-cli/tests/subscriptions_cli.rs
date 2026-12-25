@@ -510,3 +510,37 @@ fn list_hides_provider_links_that_are_the_subscription() {
     assert!(!stdout.contains("other-token"));
     assert!(!stdout.contains("query-secret"));
 }
+
+#[test]
+fn unknown_options_are_reported_and_a_refusal_removes_their_servers() {
+    let directory = TestDirectory::new();
+    let file = directory.0.join("import.txt");
+    fs::write(
+        &file,
+        "trojan://test-secret@example.com:443?new=test-value#One\n\
+         trojan://test-secret@example.com:444#Two\n",
+    )
+    .unwrap();
+    let imported = directory.run(&["sub", "import", file.to_str().unwrap()]);
+    assert_success(&imported);
+    let output = text(&imported);
+    assert!(output.contains("1 nodes have unknown options that are not applied: new"));
+    assert!(output.contains("rosetun sub options 1 --keep"));
+    assert!(!output.contains("test-value"));
+
+    let unknown_name = directory.run(&["sub", "options", "1", "missing", "--skip"]);
+    assert!(!unknown_name.status.success());
+
+    let refused = directory.run(&["sub", "options", "1", "--skip"]);
+    assert_success(&refused);
+    assert!(text(&refused).contains("1 nodes removed"));
+    let config = directory.read_config();
+    let nodes = config["subscriptions"][0]["nodes"].as_array().unwrap();
+    assert_eq!(nodes.len(), 1);
+    assert_eq!(nodes[0]["name"], "Two");
+    assert!(text(&directory.run(&["sub", "options", "1"])).contains("new: skip | 1 nodes"));
+
+    let accepted = directory.run(&["sub", "options", "1", "--keep"]);
+    assert_success(&accepted);
+    assert!(text(&accepted).contains("import the configuration again"));
+}

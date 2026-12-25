@@ -329,6 +329,7 @@ pub(crate) mod tests {
                 web_page_url: None,
                 announce: None,
                 notices: Vec::new(),
+                unknown_options: Vec::new(),
                 via: None,
             }],
             exits: vec![Exit {

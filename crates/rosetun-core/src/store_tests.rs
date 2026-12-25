@@ -100,6 +100,7 @@ fn selected_config() -> AppConfig {
             web_page_url: None,
             announce: None,
             notices: Vec::new(),
+            unknown_options: Vec::new(),
             via: None,
         }],
         rule_sets: vec![rule_set],
@@ -134,6 +135,7 @@ fn parsed_from_template(subscription: &Subscription) -> rosetun_subscription::Pa
         format: rosetun_subscription::Format::Links { base64: false },
         nodes: subscription.nodes.clone(),
         skipped: Vec::new(),
+        unknown_options: Default::default(),
         meta: rosetun_subscription::SubscriptionMeta {
             title: None,
             info: subscription.info.clone(),

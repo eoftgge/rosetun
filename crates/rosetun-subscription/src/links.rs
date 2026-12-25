@@ -29,7 +29,8 @@ pub(crate) fn parse(line: &str) -> Record {
         | "clashmeta" => Err(SkipReason::ClientSettings),
         _ => Err(SkipReason::UnsupportedProtocol),
     };
-    (safe_scheme, result.into())
+    let entry = Entry::from(result).with_unknown(|| crate::unknown::in_link(&scheme, rest));
+    (safe_scheme, entry)
 }
 
 fn service_notice(line: &str) -> Option<String> {
@@ -207,21 +208,17 @@ fn tuic(line: &str) -> Result<rosetun_config::Node, SkipReason> {
                     return Err(SkipReason::UnsupportedOption);
                 }
             }
-            "type" | "transport" | "net" => {
+            "type" | "transport" | "net"
                 if !value.is_empty()
                     && !value.eq_ignore_ascii_case("quic")
-                    && !value.eq_ignore_ascii_case("udp")
-                {
-                    return Err(SkipReason::UnsupportedTransport(
-                        UnsupportedTransport::Other,
-                    ));
-                }
+                    && !value.eq_ignore_ascii_case("udp") =>
+            {
+                return Err(SkipReason::UnsupportedTransport(
+                    UnsupportedTransport::Other,
+                ));
             }
-            _ => {
-                if !value.is_empty() {
-                    return Err(SkipReason::UnsupportedOption);
-                }
-            }
+            // `unknown::in_link` reports the rest.
+            _ => {}
         }
     }
     build("tuic", &fields)
@@ -311,16 +308,13 @@ fn anytls(line: &str) -> Result<rosetun_config::Node, SkipReason> {
                     ));
                 }
             }
-            "client_metadata" | "client-metadata" | "padding_scheme" | "padding-scheme" => {
-                if !value.is_empty() {
-                    return Err(SkipReason::UnsupportedOption);
-                }
+            "client_metadata" | "client-metadata" | "padding_scheme" | "padding-scheme"
+                if !value.is_empty() =>
+            {
+                return Err(SkipReason::UnsupportedOption);
             }
-            _ => {
-                if !value.is_empty() {
-                    return Err(SkipReason::UnsupportedOption);
-                }
-            }
+            // `unknown::in_link` reports the rest.
+            _ => {}
         }
     }
     if fields.get("public_key").is_some_and(|v| !v.is_empty())
