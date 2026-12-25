@@ -1,3 +1,5 @@
+use rosetun_ipc::{KeptRule, TemporaryUpdate};
+
 use super::*;
 
 #[test]
@@ -1064,4 +1066,177 @@ fn shutdown_cancels_a_running_connect_before_waiting_for_session() {
     assert!(reverted.load(Ordering::Acquire) <= 1);
     assert!(!helper.session.lock().unwrap().protection.is_active());
     assert_eq!(helper.status(), Status::default());
+}
+
+fn temporary_update(rules: Vec<Rule>) -> TemporaryUpdate {
+    TemporaryUpdate {
+        rules,
+        kept: None,
+        extra_nodes: Vec::new(),
+        lists: Vec::new(),
+    }
+}
+
+fn running_request(helper: &Helper) -> ConnectRequest {
+    helper.session().unwrap().request.clone().unwrap()
+}
+
+#[test]
+fn a_temporary_update_changes_only_the_temporary_rules() {
+    let (helper, controls, _, _) = supervised_helper(true);
+    let request = exit_request("other", "198.51.100.20");
+    helper.connect(&request).unwrap();
+
+    let update = temporary_update(vec![temporary_rule()]);
+    helper
+        .set_temporary_rules_as(&test_caller(), &update)
+        .unwrap();
+    let mut expected = request.clone();
+    expected.temporary_rules = vec![temporary_rule()];
+    assert_eq!(running_request(&helper), expected);
+    assert!(matches!(helper.status().state, ConnectionState::Connected));
+
+    helper
+        .set_temporary_rules_as(&test_caller(), &temporary_update(Vec::new()))
+        .unwrap();
+    assert_eq!(running_request(&helper), request);
+    assert_eq!(controls.spawns(), 1);
+}
+
+#[test]
+fn a_temporary_update_adds_exits_and_drops_them_with_their_last_rule() {
+    let (helper, _, _, _) = supervised_helper(true);
+    let request = exit_request("other", "198.51.100.20");
+    helper.connect(&request).unwrap();
+    let through = |id: &str, exit: &str| Rule {
+        id: RuleId::new(id),
+        target: RuleTarget::Exit,
+        exit: Some(ExitId::new(exit)),
+        ..temporary_rule()
+    };
+
+    let mut update = temporary_update(vec![through("t1", "new"), through("t2", "other")]);
+    let error = helper
+        .set_temporary_rules_as(&test_caller(), &update)
+        .unwrap_err();
+    assert_eq!(error.code, ErrorCode::InvalidRequest, "no node for it");
+    assert_eq!(running_request(&helper), request);
+
+    // The session keeps its own node for an exit it already has.
+    update.extra_nodes = vec![
+        extra_node("new", "198.51.100.30"),
+        extra_node("other", "198.51.100.40"),
+    ];
+    helper
+        .set_temporary_rules_as(&test_caller(), &update)
+        .unwrap();
+    assert_eq!(
+        running_request(&helper).extra_nodes,
+        [
+            extra_node("other", "198.51.100.20"),
+            extra_node("new", "198.51.100.30"),
+        ]
+    );
+
+    helper
+        .set_temporary_rules_as(&test_caller(), &temporary_update(Vec::new()))
+        .unwrap();
+    assert_eq!(running_request(&helper), request);
+}
+
+#[test]
+fn a_temporary_update_keeps_the_lists_the_session_has() {
+    let directory = ListSessionDirectory::new();
+    let used = rosetun_config::ListId::new("used");
+    let new = rosetun_config::ListId::new("new");
+    let running = directory.reference(&used, "example.com");
+    let updated = directory.reference(&used, "example.net");
+    let added = directory.reference(&new, "example.org");
+    let (helper, _) = directory.helper();
+    let request = with_list_rule(connect_request(), used.clone(), running.clone());
+    helper.connect(&request).unwrap();
+
+    let by_list = |id: &str, list: &rosetun_config::ListId| Rule {
+        id: RuleId::new(id),
+        matcher: RuleMatcher::List {
+            list: list.clone(),
+            category: None,
+        },
+        ..temporary_rule()
+    };
+    let mut update = temporary_update(vec![by_list("t1", &new), by_list("t2", &used)]);
+    update.lists = vec![added.clone(), updated];
+    helper
+        .set_temporary_rules_as(&test_caller(), &update)
+        .unwrap();
+    assert_eq!(running_request(&helper).lists, [running, added]);
+
+    helper
+        .set_temporary_rules_as(&test_caller(), &temporary_update(Vec::new()))
+        .unwrap();
+    assert_eq!(running_request(&helper), request);
+    helper.disconnect().unwrap();
+}
+
+#[test]
+fn a_kept_rule_goes_first_in_the_running_set_only() {
+    let (helper, _, _, _) = supervised_helper(true);
+    let mut request = exit_request("other", "198.51.100.20");
+    request.temporary_rules.push(temporary_rule());
+    helper.connect(&request).unwrap();
+    let saved = Rule {
+        id: RuleId::new("saved"),
+        ..temporary_rule()
+    };
+    let keep = |rule_set: &RuleSetId, rule: &Rule| TemporaryUpdate {
+        kept: Some(KeptRule {
+            rule_set: rule_set.clone(),
+            rule: rule.clone(),
+        }),
+        ..temporary_update(Vec::new())
+    };
+    let taken = Rule {
+        id: request.rule_set.rules[0].id.clone(),
+        ..temporary_rule()
+    };
+    for refused in [
+        keep(&RuleSetId::new("another"), &saved),
+        keep(&request.rule_set.id, &taken),
+    ] {
+        let error = helper
+            .set_temporary_rules_as(&test_caller(), &refused)
+            .unwrap_err();
+        assert_eq!(error.code, ErrorCode::InvalidState);
+        assert_eq!(running_request(&helper), request);
+    }
+
+    helper
+        .set_temporary_rules_as(&test_caller(), &keep(&request.rule_set.id, &saved))
+        .unwrap();
+    let running = running_request(&helper);
+    assert!(running.temporary_rules.is_empty());
+    assert_eq!(running.rule_set.rules[0], saved);
+    assert_eq!(running.rule_set.rules[1..], request.rule_set.rules[..]);
+}
+
+#[test]
+fn a_temporary_update_needs_the_session_and_its_owner() {
+    let helper = owned_helper();
+    let owner = Caller::fake(b"owner", false);
+    let update = temporary_update(vec![temporary_rule()]);
+    let code = |caller: &Caller| {
+        helper
+            .set_temporary_rules_as(caller, &update)
+            .unwrap_err()
+            .code
+    };
+    assert_eq!(code(&owner), ErrorCode::InvalidState);
+    let mut request = connect_request();
+    request.settings.kill_switch = false;
+    helper.connect_as(&owner, &request).unwrap();
+    assert_eq!(
+        code(&Caller::fake(b"other", false)),
+        ErrorCode::AccessDenied
+    );
+    helper.disconnect_as(&owner).unwrap();
 }

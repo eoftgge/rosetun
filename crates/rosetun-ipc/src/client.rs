@@ -188,6 +188,14 @@ impl HelperClient {
         self.expect_ok(Request::Apply(Box::new(request)))
     }
 
+    /// Changes the temporary rules of the running session and nothing else.
+    pub fn set_temporary_rules(
+        &mut self,
+        update: crate::TemporaryUpdate,
+    ) -> Result<(), ClientError> {
+        self.expect_ok(Request::SetTemporaryRules(Box::new(update)))
+    }
+
     pub fn probe_nodes(&mut self, request: ProbeRequest) -> Result<Vec<ProbeResult>, ClientError> {
         match self.request(Request::ProbeNodes(Box::new(request)))? {
             Response::Probe(results) => Ok(results),

@@ -1,17 +1,17 @@
-//! `rosetun rule temporary`: rules of the running session alone. A change is an
-//! apply, as in the app, so it also brings in saved changes that wait for one.
+//! `rosetun rule temporary`: rules of the running session alone. A change applies at once,
+//! as in the app, and leaves saved changes that wait for `rosetun apply` out of the session.
 
 use std::process::ExitCode;
 
 use rosetun_config::{
     AppConfig, ConnectionState, DomainMatch, ProcessMatch, Rule, RuleMatcher, RuleTarget,
 };
-use rosetun_core::{ListOperation, RuleDestination, terminal_text};
-use rosetun_ipc::HelperClient;
+use rosetun_core::{PreparedConnection, RuleDestination, Store, terminal_text};
+use rosetun_ipc::{ConnectRequest, HelperClient, KeptRule, SessionInputs, TemporaryUpdate};
 
 use crate::args::{Priority, TemporaryCommand};
 use crate::service::{access_denied_message, load, local_result, report_helper_error, with_helper};
-use crate::{exits, session};
+use crate::session;
 
 pub(crate) fn run(command: TemporaryCommand) -> ExitCode {
     match command {
@@ -32,55 +32,85 @@ fn add(
     to: &RuleDestination,
     priority: Priority,
 ) -> Result<(), String> {
-    change(client, |config, rules| {
-        rosetun_core::validate_list_matcher(config, &matcher).map_err(|error| error.to_string())?;
-        if let RuleDestination::Exit(id) = to
-            && !config.exits.iter().any(|exit| &exit.id == id)
-        {
-            return Err("exit does not exist".to_owned());
-        }
-        let existing: Vec<_> = rules
-            .iter()
-            .chain(config.active_rules().into_iter().flat_map(|set| &set.rules))
-            .cloned()
-            .collect();
-        let added = rosetun_core::temporary_rules(&existing, vec![matcher], to, priority.into())
-            .map_err(|error| error.to_string())?
-            .added;
-        let Some(rule) = added.first() else {
-            return Err(rosetun_core::RuleSetError::DuplicateRule.to_string());
-        };
-        let id = rule.id.to_string();
-        rules.splice(0..0, added);
-        Ok(id)
-    })
-    .map(|id| println!("temporary rule added: {id}"))
+    let inputs = session_inputs(client)?;
+    let (store, config) = load()?;
+    rosetun_core::validate_list_matcher(&config, &matcher).map_err(|error| error.to_string())?;
+    if let RuleDestination::Exit(id) = to
+        && !config.exits.iter().any(|exit| &exit.id == id)
+    {
+        return Err("exit does not exist".to_owned());
+    }
+    let existing: Vec<_> = inputs
+        .temporary_rules
+        .iter()
+        .chain(config.active_rules().into_iter().flat_map(|set| &set.rules))
+        .cloned()
+        .collect();
+    let added = rosetun_core::temporary_rules(&existing, vec![matcher], to, priority.into())
+        .map_err(|error| error.to_string())?
+        .added;
+    let Some(rule) = added.first() else {
+        return Err(rosetun_core::RuleSetError::DuplicateRule.to_string());
+    };
+    let id = rule.id.to_string();
+    let rest = inputs.temporary_rules.clone();
+    send(client, &store, &config, &inputs, added, rest, None)?;
+    println!("temporary rule added: {id}");
+    Ok(())
 }
 
 fn remove(client: &mut HelperClient, id: &str) -> Result<(), String> {
-    change(client, |_, rules| take(rules, id).map(|_| ()))
-        .map(|()| println!("temporary rule removed"))
+    let inputs = session_inputs(client)?;
+    let (store, config) = load()?;
+    let mut rest = inputs.temporary_rules.clone();
+    take(&mut rest, id)?;
+    send(client, &store, &config, &inputs, Vec::new(), rest, None)?;
+    println!("temporary rule removed");
+    Ok(())
 }
 
-/// Saves the rule in the active set, then takes it out of the session's own.
+/// Saves the rule in the active set, then puts the saved one in place of the session's own.
 fn keep(client: &mut HelperClient, id: &str) -> Result<(), String> {
-    let mut rules = client.temporary_rules().map_err(|error| describe(&error))?;
-    let rule = take(&mut rules, id)?;
+    let inputs = session_inputs(client)?;
+    let mut rest = inputs.temporary_rules.clone();
+    let rule = take(&mut rest, id)?;
     let (store, config) = load()?;
-    let set = config.active_rules().ok_or(crate::rule_edit::NO_SET)?;
-    require_connected(client)?;
+    let set = config
+        .active_rules()
+        .ok_or(crate::rule_edit::NO_SET)?
+        .id
+        .clone();
     let saved = rosetun_core::add_rules(
         &store,
-        &set.id,
+        &set,
         vec![rule.matcher.clone()],
         &RuleDestination::of(&rule),
         rule.priority,
     )
     .map_err(|error| error.to_string())?;
-    if let Some(rule) = saved.added.first() {
-        println!("rule saved: {}", rule.id);
+    let Some(saved) = saved.added.into_iter().next() else {
+        return Err(rosetun_core::RuleSetError::DuplicateRule.to_string());
+    };
+    println!("rule saved: {}", saved.id);
+    if inputs.rule_set != set {
+        // Without the temporary rule nothing would apply it here until the set does.
+        println!("the session runs another rule set, so there the rule stays temporary");
+        return Ok(());
     }
-    change(client, |_, rules| take(rules, id).map(|_| ())).map_err(|error| {
+    let kept = KeptRule {
+        rule_set: set,
+        rule: saved,
+    };
+    send(
+        client,
+        &store,
+        &config,
+        &inputs,
+        Vec::new(),
+        rest,
+        Some(kept),
+    )
+    .map_err(|error| {
         format!("the rule is saved, but the session still has the temporary one: {error}")
     })
 }
@@ -97,35 +127,51 @@ fn describe(error: &rosetun_ipc::ClientError) -> String {
     access_denied_message(error).map_or_else(|| error.to_string(), str::to_owned)
 }
 
-fn require_connected(client: &mut HelperClient) -> Result<(), String> {
+fn session_inputs(client: &mut HelperClient) -> Result<SessionInputs, String> {
     let status = client.status().map_err(|error| describe(&error))?;
-    if status.state == ConnectionState::Connected {
-        Ok(())
-    } else {
-        Err("not connected; temporary rules belong to a running session".to_owned())
+    if status.state != ConnectionState::Connected {
+        return Err("not connected; temporary rules belong to a running session".to_owned());
     }
+    client.session_inputs().map_err(|error| describe(&error))
 }
 
-fn change<T>(
+fn send(
     client: &mut HelperClient,
-    edit: impl FnOnce(&AppConfig, &mut Vec<Rule>) -> Result<T, String>,
-) -> Result<T, String> {
-    require_connected(client)?;
-    let inputs = client.session_inputs().map_err(|error| describe(&error))?;
-    let (store, config) = load()?;
-    let mut rules = inputs.temporary_rules;
-    let edited = edit(&config, &mut rules)?;
-    let request = session::update_request(
-        &store,
-        &config,
-        Some(&inputs.settings),
+    store: &Store,
+    config: &AppConfig,
+    inputs: &SessionInputs,
+    added: Vec<Rule>,
+    rest: Vec<Rule>,
+    kept: Option<KeptRule>,
+) -> Result<(), String> {
+    let (prepared, update) = prepare(store, config, inputs, added, rest, kept)?;
+    session::warn_about_categories(&prepared);
+    rosetun_core::send_temporary(client, &prepared, &update).map_err(|error| describe(&error))
+}
+
+/// `added` go first, `rest` are rules the session already has: only the new ones need nodes
+/// and lists.
+fn prepare(
+    store: &Store,
+    config: &AppConfig,
+    inputs: &SessionInputs,
+    added: Vec<Rule>,
+    rest: Vec<Rule>,
+    kept: Option<KeptRule>,
+) -> Result<(PreparedConnection, TemporaryUpdate), String> {
+    let request = ConnectRequest::for_temporary_rules(config, inputs, added)
+        .map_err(session::connect_request_error)?;
+    let prepared = rosetun_core::prepare_temporary_lists(store, request, &rest)
+        .map_err(|error| error.to_string())?;
+    let mut rules = prepared.request.temporary_rules.clone();
+    rules.extend(rest);
+    let update = TemporaryUpdate {
         rules,
-        exits::pinned(inputs.exits),
-    )?;
-    session::send_connection(client, request, ListOperation::Apply).map_err(|error| {
-        session::apply_error_message(&error).map_or_else(|| error.to_string(), str::to_owned)
-    })?;
-    Ok(edited)
+        kept,
+        extra_nodes: prepared.request.extra_nodes.clone(),
+        lists: prepared.request.lists.clone(),
+    };
+    Ok((prepared, update))
 }
 
 fn temporary(client: &mut HelperClient, plain: bool) -> ExitCode {
@@ -195,9 +241,11 @@ fn temporary_rule_line(rule: &Rule) -> String {
 
 #[cfg(test)]
 mod tests {
-    use rosetun_config::RuleId;
+    use rosetun_config::{ExitId, RuleId, RuleSetId};
+    use rosetun_ipc::SessionExit;
 
     use super::*;
+    use crate::exits::tests::{config, selection};
 
     #[test]
     fn temporary_rule_values_are_sanitized_for_one_line_output() {
@@ -221,5 +269,69 @@ mod tests {
         rule.matcher = RuleMatcher::IpCidr("192.0.2.0/24".into());
         rule.target = RuleTarget::Block;
         assert_eq!(temporary_rule_line(&rule), "block: ip 192.0.2.0/24");
+    }
+
+    fn exit_rule(id: &str, exit: &str) -> Rule {
+        Rule {
+            id: RuleId::new(id),
+            enabled: true,
+            matcher: RuleMatcher::Domain(DomainMatch::Exact(format!("{id}.example.com"))),
+            target: RuleTarget::Exit,
+            exit: Some(ExitId::new(exit)),
+            priority: rosetun_config::FlowPriority::Normal,
+        }
+    }
+
+    fn update(running: Vec<SessionExit>, added: Vec<Rule>, rest: Vec<Rule>) -> TemporaryUpdate {
+        let directory = std::env::temp_dir().join(format!(
+            "rosetun-temporary-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let config = config();
+        let inputs = SessionInputs {
+            selection: selection("main"),
+            rule_set: RuleSetId::new("set"),
+            settings: config.settings.clone(),
+            temporary_rules: rest.clone(),
+            exits: running,
+        };
+        let store = Store::at(directory.join("config.json"));
+        prepare(&store, &config, &inputs, added, rest, None)
+            .unwrap()
+            .1
+    }
+
+    #[test]
+    fn a_new_rule_brings_the_node_of_an_exit_the_session_lacks() {
+        let update = update(Vec::new(), vec![exit_rule("new", "nl")], Vec::new());
+        assert_eq!(update.rules, [exit_rule("new", "nl")]);
+        assert_eq!(update.extra_nodes.len(), 1);
+        assert_eq!(update.extra_nodes[0].selection, selection("nl-1"));
+    }
+
+    #[test]
+    fn a_rule_through_a_running_exit_sends_no_node() {
+        // The exit goes through a node that an update has since removed.
+        let running = SessionExit {
+            exit: ExitId::new("nl"),
+            selection: selection("gone"),
+        };
+        let update = update(vec![running], vec![exit_rule("new", "nl")], Vec::new());
+        assert_eq!(update.rules, [exit_rule("new", "nl")]);
+        assert!(update.extra_nodes.is_empty());
+    }
+
+    #[test]
+    fn rules_the_session_has_are_sent_back_as_they_are() {
+        // Its exit is gone from the saved configuration, which waits for an apply.
+        let rest = exit_rule("old", "deleted");
+        let update = update(
+            Vec::new(),
+            vec![exit_rule("new", "deleted")],
+            vec![rest.clone()],
+        );
+        assert_eq!(update.rules[0].target, RuleTarget::Block, "nowhere to go");
+        assert_eq!(update.rules[1], rest);
     }
 }

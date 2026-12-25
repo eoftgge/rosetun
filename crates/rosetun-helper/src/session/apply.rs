@@ -1,13 +1,72 @@
+use std::collections::HashSet;
 use std::sync::atomic::Ordering;
 use std::time::Instant;
 
-use rosetun_config::{ConnectionMode, ConnectionState};
-use rosetun_ipc::{ConnectRequest, ErrorCode, HelperError};
+use rosetun_config::{ConnectionMode, ConnectionState, ExitId, RuleMatcher, RuleTarget, list_tag};
+use rosetun_ipc::{ConnectRequest, ErrorCode, HelperError, TemporaryUpdate};
 
 use super::{
     Caller, Helper, NameLookup, RECONNECT_BACKOFF, Reconnect, Session, SessionHolder, StartMode,
     exits, probe::resolve_node_for_apply, protected_endpoints, validate_request,
 };
+
+/// The running request with the update's temporary rules. The nodes and lists it already has
+/// stay as they are, and those no rule uses any more go.
+fn with_temporary_rules(
+    running: &ConnectRequest,
+    update: &TemporaryUpdate,
+) -> Result<ConnectRequest, HelperError> {
+    let mut request = running.clone();
+    request.temporary_rules.clone_from(&update.rules);
+    if let Some(kept) = &update.kept {
+        let set = &mut request.rule_set;
+        if set.id != kept.rule_set || set.rules.iter().any(|rule| rule.id == kept.rule.id) {
+            return Err(HelperError::new(
+                ErrorCode::InvalidState,
+                "the session runs other saved rules",
+            ));
+        }
+        set.rules.insert(0, kept.rule.clone());
+    }
+    for extra in &update.extra_nodes {
+        if !request.extra_nodes.iter().any(|had| had.exit == extra.exit) {
+            request.extra_nodes.push(extra.clone());
+        }
+    }
+    for reference in &update.lists {
+        if !request.lists.iter().any(|had| had.tag == reference.tag) {
+            request.lists.push(reference.clone());
+        }
+    }
+
+    let rules = request.effective_rule_set();
+    let mut exits: HashSet<ExitId> = rules
+        .enabled()
+        .filter(|rule| rule.target == RuleTarget::Exit)
+        .filter_map(|rule| rule.exit.clone())
+        .collect();
+    let through: Vec<_> = request
+        .extra_nodes
+        .iter()
+        .filter(|extra| exits.contains(&extra.exit))
+        .filter_map(|extra| extra.via.clone())
+        .collect();
+    exits.extend(through);
+    request
+        .extra_nodes
+        .retain(|extra| exits.contains(&extra.exit));
+    let tags: HashSet<_> = rules
+        .enabled()
+        .filter_map(|rule| match &rule.matcher {
+            RuleMatcher::List { list, category } => Some(list_tag(list, category.as_deref())),
+            _ => None,
+        })
+        .collect();
+    request
+        .lists
+        .retain(|reference| tags.contains(&reference.tag));
+    Ok(request)
+}
 
 impl Helper {
     pub(crate) fn apply_as(
@@ -18,6 +77,28 @@ impl Helper {
         self.check_owner(caller)?;
         let mut session = self.session_for(SessionHolder::Apply)?;
         self.check_owner(caller)?;
+        self.apply_to(&mut session, request)
+    }
+
+    /// Puts new temporary rules into the running request. A client that changes only these
+    /// neither needs the session's nodes nor brings in its other saved changes.
+    pub(crate) fn set_temporary_rules_as(
+        &self,
+        caller: &Caller,
+        update: &TemporaryUpdate,
+    ) -> Result<(), HelperError> {
+        self.check_owner(caller)?;
+        let mut session = self.session_for(SessionHolder::Apply)?;
+        self.check_owner(caller)?;
+        let request = session
+            .request
+            .as_ref()
+            .ok_or_else(|| HelperError::new(ErrorCode::InvalidState, "the tunnel is not connected"))
+            .and_then(|running| with_temporary_rules(running, update))?;
+        self.apply_to(&mut session, &request)
+    }
+
+    fn apply_to(&self, session: &mut Session, request: &ConnectRequest) -> Result<(), HelperError> {
         validate_request(request)?;
         self.require_protection(request)?;
         self.require_program_lookup(request)?;
@@ -78,7 +159,7 @@ impl Helper {
             let previous_exit_tags = session.exit_tags.clone();
             if let Err(error) = session.apply_proxy(&current, request, endpoint, &extra_endpoints) {
                 if error.code == ErrorCode::Cancelled {
-                    self.finish_cancelled(&mut session);
+                    self.finish_cancelled(session);
                 } else {
                     session.pin_lists(&current.lists);
                 }
@@ -92,7 +173,7 @@ impl Helper {
                 session.record_chain(status, request);
             });
             if published.is_err() {
-                self.finish_cancelled(&mut session);
+                self.finish_cancelled(session);
             } else if previous_exit_tags != session.exit_tags {
                 if let Some(monitor) = session.monitor.take() {
                     monitor.stop();
@@ -154,7 +235,7 @@ impl Helper {
             }
             Err(error) => {
                 if error.code == ErrorCode::Cancelled {
-                    self.finish_cancelled(&mut session);
+                    self.finish_cancelled(session);
                     return Err(error);
                 }
                 tracing::warn!(code = ?error.code, "session changes failed; restoring previous session");
@@ -187,12 +268,12 @@ impl Helper {
                     Err(rollback_error) => {
                         session.pin_lists(&current.lists);
                         if rollback_error.code == ErrorCode::Cancelled {
-                            self.finish_cancelled(&mut session);
+                            self.finish_cancelled(session);
                             return Err(rollback_error);
                         }
                         tracing::warn!(code = ?rollback_error.code, "session changes rollback failed");
                         self.restart_failed(
-                            &mut session,
+                            session,
                             current.settings.auto_reconnect,
                             "apply failed",
                             rollback_error,

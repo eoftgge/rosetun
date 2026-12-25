@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use std::fmt::Formatter;
 use std::time::Duration;
 
-pub const PROTOCOL_VERSION: u32 = 34;
+pub const PROTOCOL_VERSION: u32 = 35;
 const LOCAL_PROXY_PORT_BUSY: &str = "another program holds the local proxy port ";
 pub const MAX_PROBE_NODES: usize = 256;
 pub const MAX_TEMPORARY_RULES: usize = 256;
@@ -73,6 +73,8 @@ pub enum Request {
     /// native TUN adapter and direct flows alive when possible (protocol 29).
     ReconnectWith(Box<ConnectRequest>),
     Apply(Box<ConnectRequest>),
+    /// Changes the temporary rules of the running session (protocol 35).
+    SetTemporaryRules(Box<TemporaryUpdate>),
     /// Temporary inbound TCP permits for the current Windows Lockdown session.
     SetServerPorts(Vec<u16>),
     SetVirtualNetworks(bool),
@@ -119,6 +121,9 @@ impl std::fmt::Debug for Request {
                 .finish(),
             Self::Connect(request) => f.debug_tuple("Connect").field(request).finish(),
             Self::Apply(request) => f.debug_tuple("Apply").field(request).finish(),
+            Self::SetTemporaryRules(update) => {
+                f.debug_tuple("SetTemporaryRules").field(update).finish()
+            }
             Self::ProbeNodes(request) => f.debug_tuple("ProbeNodes").field(request).finish(),
             Self::Status => f.write_str("Status"),
             Self::TemporaryRules => f.write_str("TemporaryRules"),
@@ -259,6 +264,46 @@ impl ConnectRequest {
         exits: ExitContext<'_>,
     ) -> Result<Self, ConnectRequestError> {
         let (request, _) = Self::build(config, temporary_rules, exits, true)?;
+        Ok(request)
+    }
+
+    /// New temporary rules with their exits settled as the running session would, for
+    /// preparing a [`TemporaryUpdate`]. The rest is a stand-in: never send it to the service.
+    pub fn for_temporary_rules(
+        config: &AppConfig,
+        running: &SessionInputs,
+        added: Vec<Rule>,
+    ) -> Result<Self, ConnectRequestError> {
+        let mut config = config.clone();
+        config.settings = running.settings.clone();
+        config.active = Some(running.selection.clone());
+        config.active_rule_set = None;
+        if let Some(subscription) = config
+            .subscriptions
+            .iter_mut()
+            .find(|subscription| subscription.id == running.selection.subscription)
+        {
+            subscription.via = None;
+        }
+        let selected: Vec<_> = running
+            .exits
+            .iter()
+            .map(|entry| (entry.exit.clone(), entry.selection.clone()))
+            .collect();
+        let exits = ExitContext {
+            delays: &[],
+            selected: &selected,
+        };
+        let (mut request, blocked) = Self::build(&config, added.clone(), exits, true)?;
+        // An exit the session has keeps its node there, even one gone from the subscriptions.
+        let runs = |id: &ExitId| running.exits.iter().any(|entry| &entry.exit == id);
+        for (rule, original) in request.temporary_rules.iter_mut().zip(added) {
+            if original.exit.as_ref().is_some_and(runs) {
+                *rule = original;
+            }
+        }
+        request.extra_nodes.retain(|extra| !runs(&extra.exit));
+        warn_blocked_exits(blocked);
         Ok(request)
     }
 
@@ -589,9 +634,54 @@ pub struct TunnelDelays {
 /// A single session read for Apply and Reconnect, without node credentials.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionInputs {
+    pub selection: Selection,
+    /// The rule set the session runs, which need not be the active one (protocol 35).
+    pub rule_set: RuleSetId,
     pub settings: Settings,
     pub temporary_rules: Vec<Rule>,
     pub exits: Vec<SessionExit>,
+}
+
+/// A change of the session's temporary rules alone. The service puts it into the request it
+/// runs, so no other saved change comes along and no node credentials leave the service.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TemporaryUpdate {
+    /// All temporary rules from now on, in their order.
+    pub rules: Vec<Rule>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kept: Option<KeptRule>,
+    /// Nodes of the exits the session does not have yet.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extra_nodes: Vec<ExtraNode>,
+    /// Lists of the new rules. A list the session has stays as it is.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lists: Vec<ListRef>,
+}
+
+/// A temporary rule that was saved: it goes on as the first rule of the running set.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeptRule {
+    pub rule_set: RuleSetId,
+    pub rule: Rule,
+}
+
+impl std::fmt::Debug for KeptRule {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("KeptRule")
+            .field("rule_set", &self.rule_set)
+            .finish_non_exhaustive()
+    }
+}
+
+impl std::fmt::Debug for TemporaryUpdate {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TemporaryUpdate")
+            .field("rule_count", &self.rules.len())
+            .field("kept", &self.kept.is_some())
+            .field("extra_node_count", &self.extra_nodes.len())
+            .field("list_count", &self.lists.len())
+            .finish()
+    }
 }
 
 /// The node an exit of the running session goes through.

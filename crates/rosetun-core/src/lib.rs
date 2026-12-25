@@ -50,8 +50,9 @@ pub use lists::{
     ListPreset, ListUpdateResult, MAX_LIST_BYTES, MissingListCategory, PayloadFormat,
     PreparedConnection, PreparedListPayload, TextErrorKind, TextLineError, UpdateListError,
     add_list_from_bytes, add_list_from_url, inspect_missing_categories, list_payload,
-    prepare_lists, read_list_file, reconcile_lists, remove_list, rename_list, send_prepared,
-    text_entry_count, update_all_lists, update_list, update_list_settings,
+    prepare_lists, prepare_temporary_lists, read_list_file, reconcile_lists, remove_list,
+    rename_list, send_prepared, send_temporary, text_entry_count, update_all_lists, update_list,
+    update_list_settings,
 };
 pub use ping::{PING_PARALLEL, PING_TIMEOUT, Ping, ping_all, tcp_ping};
 pub use resolve::{follow_service_status, lan_address};

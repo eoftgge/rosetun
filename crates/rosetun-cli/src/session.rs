@@ -71,7 +71,7 @@ fn apply(client: &mut HelperClient, request: PreparedCliRequest) -> ExitCode {
     }
 }
 
-pub(crate) fn apply_error_message(error: &ClientError) -> Option<&'static str> {
+fn apply_error_message(error: &ClientError) -> Option<&'static str> {
     match error {
         ClientError::Helper(helper)
             if helper.code == ErrorCode::InvalidState
@@ -83,7 +83,7 @@ pub(crate) fn apply_error_message(error: &ClientError) -> Option<&'static str> {
     }
 }
 
-pub(crate) fn send_connection(
+fn send_connection(
     client: &mut HelperClient,
     request: PreparedCliRequest,
     operation: ListOperation,
@@ -100,20 +100,24 @@ pub(crate) fn send_connection(
             if let Some(warning) = warning {
                 eprintln!("{warning}");
             }
-            let cached = prepared.missing_categories.len() - prepared.skipped_categories.len();
-            if cached > 0 {
-                eprintln!(
-                    "warning: {cached} list rules use a category that is no longer in the list; the last known version is used"
-                );
-            }
-            if !prepared.skipped_categories.is_empty() {
-                eprintln!(
-                    "warning: {} list rules use a category that is no longer in the list; these rules are skipped",
-                    prepared.skipped_categories.len()
-                );
-            }
+            warn_about_categories(&prepared);
             rosetun_core::send_prepared(client, &prepared, operation)
         }
+    }
+}
+
+pub(crate) fn warn_about_categories(prepared: &PreparedConnection) {
+    let cached = prepared.missing_categories.len() - prepared.skipped_categories.len();
+    if cached > 0 {
+        eprintln!(
+            "warning: {cached} list rules use a category that is no longer in the list; the last known version is used"
+        );
+    }
+    if !prepared.skipped_categories.is_empty() {
+        eprintln!(
+            "warning: {} list rules use a category that is no longer in the list; these rules are skipped",
+            prepared.skipped_categories.len()
+        );
     }
 }
 
@@ -251,7 +255,7 @@ fn prepare_session_request(
     )
 }
 
-pub(crate) fn update_request(
+fn update_request(
     store: &Store,
     config: &AppConfig,
     running: Option<&Settings>,

@@ -625,6 +625,8 @@ impl Helper {
                 HelperError::new(ErrorCode::InvalidState, "the tunnel is not connected")
             })?;
         Ok(rosetun_ipc::SessionInputs {
+            selection: request.selection.clone(),
+            rule_set: request.rule_set.id.clone(),
             settings: request.settings.clone(),
             temporary_rules: request.temporary_rules.clone(),
             exits: session_exits(request),

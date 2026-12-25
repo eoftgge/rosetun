@@ -414,6 +414,16 @@ fn last_good_copy_is_pruned_when_no_rule_references_its_tag() {
             Ok::<_, StoreError>(())
         })
         .unwrap();
+    let running = list_rule("t1", dat.id.clone(), Some("example"));
+    let prepared = prepare_temporary_lists(&store, request(), &[running]).unwrap();
+    assert!(
+        prepared.request.lists.is_empty(),
+        "the service has its list"
+    );
+    assert!(
+        cache_path.exists(),
+        "a running temporary rule still references the tag"
+    );
     prepare_lists(&store, request()).unwrap();
     assert!(!cache_path.exists());
 }

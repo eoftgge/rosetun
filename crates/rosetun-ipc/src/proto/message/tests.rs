@@ -177,7 +177,7 @@ fn classified_errors_round_trip() {
         serde_json::to_string(&super::ErrorCode::AccessDenied).unwrap(),
         "\"access_denied\""
     );
-    assert_eq!(super::PROTOCOL_VERSION, 34);
+    assert_eq!(super::PROTOCOL_VERSION, 35);
     assert_eq!(
         serde_json::to_string(&Request::OpenNetwork).unwrap(),
         "\"open_network\""
@@ -1138,4 +1138,46 @@ fn tuic_anytls_and_wireguard_are_allowed_as_two_hop_parent_and_refused_as_exit_b
             Err(ConnectRequestError::UnsupportedExitChain)
         ));
     }
+}
+
+#[test]
+fn a_temporary_update_round_trips_without_rules_or_nodes_in_debug() {
+    let node = ConnectRequest::from_config(&selected_config())
+        .unwrap()
+        .node;
+    let rule = Rule {
+        id: RuleId::new("t1"),
+        enabled: true,
+        matcher: RuleMatcher::Domain(rosetun_config::DomainMatch::Exact(
+            "private.example.com".into(),
+        )),
+        target: RuleTarget::Exit,
+        exit: Some(ExitId::new("exit")),
+        priority: rosetun_config::FlowPriority::Normal,
+    };
+    let kept = super::KeptRule {
+        rule_set: RuleSetId::new("set"),
+        rule: rule.clone(),
+    };
+    assert!(!format!("{kept:?}").contains("private.example.com"));
+    let request = Request::SetTemporaryRules(Box::new(super::TemporaryUpdate {
+        rules: vec![rule],
+        kept: Some(kept),
+        extra_nodes: vec![super::ExtraNode {
+            via: None,
+            exit: ExitId::new("exit"),
+            selection: Selection {
+                subscription: SubscriptionId::new("sub"),
+                node: node.id.clone(),
+            },
+            node,
+        }],
+        lists: Vec::new(),
+    }));
+    let encoded = serde_json::to_string(&request).unwrap();
+    assert_eq!(serde_json::from_str::<Request>(&encoded).unwrap(), request);
+    let debug = format!("{request:?}");
+    assert!(debug.contains("rule_count: 1"));
+    assert!(!debug.contains("private.example.com"));
+    assert!(!debug.contains("test-secret"));
 }

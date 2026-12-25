@@ -23,7 +23,7 @@ pub use formats::{ListParseError, ListPayload, PayloadFormat, TextErrorKind, Tex
 pub(crate) use prepare::{Chosen, choose_payload};
 pub use prepare::{
     ListOperation, ListPreparationError, PreparedConnection, PreparedListPayload, prepare_lists,
-    send_prepared,
+    prepare_temporary_lists, send_prepared, send_temporary,
 };
 
 pub const MAX_LIST_BYTES: usize = 128 * 1024 * 1024;

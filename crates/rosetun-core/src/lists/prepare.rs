@@ -3,12 +3,12 @@ use std::fmt;
 
 use base64::Engine as _;
 use rosetun_config::{
-    AppConfig, ListCategoryError, ListFormat as StoredFormat, ListId, ListRef, RuleId, RuleMatcher,
-    UploadedListFormat, digest_hex, list_tag,
+    AppConfig, ListCategoryError, ListFormat as StoredFormat, ListId, ListRef, Rule, RuleId,
+    RuleMatcher, UploadedListFormat, digest_hex, list_tag,
 };
 use rosetun_ipc::{
     ClientError, ConnectRequest, ErrorCode, HelperClient, ListFormat, MAX_LIST_CHUNK_BYTES,
-    MAX_LIST_PAYLOAD_BYTES,
+    MAX_LIST_PAYLOAD_BYTES, TemporaryUpdate,
 };
 use sha2::{Digest, Sha256};
 
@@ -117,7 +117,26 @@ pub(crate) fn choose_payload(
 
 pub fn prepare_lists(
     store: &Store,
+    request: ConnectRequest,
+) -> Result<PreparedConnection, ListPreparationError> {
+    prepare(store, request, &[])
+}
+
+/// Prepares the lists of new temporary rules, which `request` holds alone. `running` are the
+/// session's other temporary rules: the service has their lists, and the last good versions
+/// stay stored for them.
+pub fn prepare_temporary_lists(
+    store: &Store,
+    request: ConnectRequest,
+    running: &[Rule],
+) -> Result<PreparedConnection, ListPreparationError> {
+    prepare(store, request, running)
+}
+
+fn prepare(
+    store: &Store,
     mut request: ConnectRequest,
+    running: &[Rule],
 ) -> Result<PreparedConnection, ListPreparationError> {
     let config = store.load()?;
     let referenced: HashSet<_> = config
@@ -126,6 +145,7 @@ pub fn prepare_lists(
         .flat_map(|set| set.rules.iter())
         .chain(request.temporary_rules.iter())
         .chain(request.rule_set.rules.iter())
+        .chain(running)
         .filter_map(|rule| match &rule.matcher {
             RuleMatcher::List { list, category } => Some(list_tag(list, category.as_deref())),
             _ => None,
@@ -301,15 +321,34 @@ fn send_with(
     prepared: &PreparedConnection,
     operation: ListOperation,
 ) -> Result<(), ClientError> {
+    with_lists(client, prepared, |client| match operation {
+        ListOperation::Connect => client.connect(prepared.request.clone()),
+        ListOperation::Apply => client.apply(prepared.request.clone()),
+        ListOperation::Reconnect => client.reconnect(prepared.request.clone()),
+    })
+}
+
+/// Sends new temporary rules, uploading the lists `prepared` holds for them first.
+pub fn send_temporary(
+    client: &mut HelperClient,
+    prepared: &PreparedConnection,
+    update: &TemporaryUpdate,
+) -> Result<(), ClientError> {
+    with_lists(client, prepared, |client| {
+        client.set_temporary_rules(update.clone())
+    })
+}
+
+/// Uploads what the service lacks, then sends; once more if a list went in between.
+fn with_lists<C: ListClient>(
+    client: &mut C,
+    prepared: &PreparedConnection,
+    send: impl Fn(&mut C) -> Result<(), ClientError>,
+) -> Result<(), ClientError> {
     let mut retried = false;
     loop {
         upload_missing(client, prepared)?;
-        let result = match operation {
-            ListOperation::Connect => client.connect(prepared.request.clone()),
-            ListOperation::Apply => client.apply(prepared.request.clone()),
-            ListOperation::Reconnect => client.reconnect(prepared.request.clone()),
-        };
-        match result {
+        match send(client) {
             Err(ClientError::Helper(error)) if error.code == ErrorCode::ListMissing && !retried => {
                 retried = true;
             }

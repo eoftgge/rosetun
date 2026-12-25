@@ -516,6 +516,12 @@ fn dispatch(
                 Err(error) => Response::Error(error),
             }
         }
+        Request::SetTemporaryRules(update) => {
+            match helper.set_temporary_rules_as(caller.expect("caller checked"), update) {
+                Ok(()) => Response::Ok,
+                Err(error) => Response::Error(error),
+            }
+        }
         Request::Subscribe => Response::Error(HelperError::new(
             ErrorCode::NotImplemented,
             "events are not pushed yet; poll with status",
@@ -678,6 +684,12 @@ mod tests {
             Request::SetVirtualNetworks(true),
             Request::SetServerPorts(vec![25565]),
             Request::OpenNetwork,
+            Request::SetTemporaryRules(Box::new(rosetun_ipc::TemporaryUpdate {
+                rules: Vec::new(),
+                kept: None,
+                extra_nodes: Vec::new(),
+                lists: Vec::new(),
+            })),
             Request::SetLockdown {
                 enabled: true,
                 allow_lan: false,

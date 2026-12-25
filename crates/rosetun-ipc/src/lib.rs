@@ -7,12 +7,12 @@ pub mod transport;
 pub use client::{ClientError, HelperClient};
 pub use proto::{
     CodecError, ConnectRequest, ConnectRequestError, ErrorCode, Event, ExitContext, ExitDelay,
-    ExitOutcome, ExtraNode, Frame, HelperError, ListFormat, ListRef, MAX_ACTIVE_CONNECTIONS,
-    MAX_CLOSED_CONNECTIONS, MAX_CONNECTION_HOST_CHARS, MAX_CONNECTION_PROCESS_CHARS,
-    MAX_EXTRA_NODES, MAX_FRAME_BYTES, MAX_LIST_CHUNK_BYTES, MAX_LIST_PAYLOAD_BYTES,
-    MAX_PROBE_NODES, MAX_TEMPORARY_RULES, PROTOCOL_VERSION, ProbeOutcome, ProbeRequest,
-    ProbeResult, Request, Response, SessionExit, SessionInputs, SubscriptionProxy, TunnelDelays,
-    read_frame, write_frame,
+    ExitOutcome, ExtraNode, Frame, HelperError, KeptRule, ListFormat, ListRef,
+    MAX_ACTIVE_CONNECTIONS, MAX_CLOSED_CONNECTIONS, MAX_CONNECTION_HOST_CHARS,
+    MAX_CONNECTION_PROCESS_CHARS, MAX_EXTRA_NODES, MAX_FRAME_BYTES, MAX_LIST_CHUNK_BYTES,
+    MAX_LIST_PAYLOAD_BYTES, MAX_PROBE_NODES, MAX_TEMPORARY_RULES, PROTOCOL_VERSION, ProbeOutcome,
+    ProbeRequest, ProbeResult, Request, Response, SessionExit, SessionInputs, SubscriptionProxy,
+    TemporaryUpdate, TunnelDelays, read_frame, write_frame,
 };
 pub use transport::{Connection, Listener, connect, default_endpoint};
 

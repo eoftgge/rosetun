@@ -259,6 +259,8 @@ fn session_inputs_belong_to_the_connected_account() {
     request.settings.kill_switch = false;
     helper.connect_as(&owner, &request).unwrap();
     let inputs = helper.session_inputs_as(&owner).unwrap();
+    assert_eq!(inputs.selection, request.selection);
+    assert_eq!(inputs.rule_set, request.rule_set.id);
     assert_eq!(inputs.settings, request.settings);
     assert_eq!(inputs.temporary_rules, request.temporary_rules);
     for caller in [Caller::fake(b"other", false), Caller::fake(b"admin", true)] {
