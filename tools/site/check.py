@@ -138,6 +138,7 @@ def expected_chrome(path, root, lang, inner):
     header.append((texts['switch'], switch, None, other))
     footer = [
         ('GitHub', 'https://github.com/eoftgge/rosetun', None, None),
+        ('Codeberg', 'https://codeberg.org/eoftgge/rosetun', None, None),
         (texts['licenses'], base / 'docs/licenses/index.html', None, None),
         ('GPL-3.0-or-later', 'https://github.com/eoftgge/rosetun/blob/master/LICENSE', None, None),
         (texts['security'], 'https://github.com/eoftgge/rosetun/security/policy', None, None),
