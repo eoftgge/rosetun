@@ -14,7 +14,7 @@ pub(crate) enum OfferButton {
     Download,
     Cancel,
     Install,
-    OpenGithub,
+    OpenPage,
     Skip,
 }
 
@@ -33,7 +33,7 @@ pub(crate) fn offer_buttons(state: &State) -> Vec<OfferButton> {
             UpdateDownload::Installing(_) => {}
         }
     }
-    buttons.push(OfferButton::OpenGithub);
+    buttons.push(OfferButton::OpenPage);
     if !matches!(
         download,
         UpdateDownload::Downloading { .. } | UpdateDownload::Installing(_)
@@ -58,7 +58,7 @@ pub(crate) fn offer_button(
         OfferButton::Download => (tr!("update-download"), state.config_ready),
         OfferButton::Cancel => (tr!("cancel"), true),
         OfferButton::Install => (tr!("update-install"), true),
-        OfferButton::OpenGithub => (tr!("update-open-github"), true),
+        OfferButton::OpenPage => (tr!("update-open-page"), true),
         OfferButton::Skip if compact => (tr!("update-offer-skip"), state.can_edit_settings()),
         OfferButton::Skip => (tr!("update-skip"), state.can_edit_settings()),
     };
@@ -78,7 +78,7 @@ pub(crate) fn offer_button(
             actions.push(Action::Updates(crate::state::UpdatesAction::CancelDownload));
         }
         OfferButton::Install => actions.push(Action::Updates(crate::state::UpdatesAction::Install)),
-        OfferButton::OpenGithub => {
+        OfferButton::OpenPage => {
             display::open_web_link(ui.ctx(), &release.url);
         }
         OfferButton::Skip => {

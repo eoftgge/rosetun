@@ -977,19 +977,19 @@ mod update_strip_tests {
                 if windows {
                     vec![
                         OfferButton::Download,
-                        OfferButton::OpenGithub,
+                        OfferButton::OpenPage,
                         OfferButton::Skip,
                     ]
                 } else {
-                    vec![OfferButton::OpenGithub, OfferButton::Skip]
+                    vec![OfferButton::OpenPage, OfferButton::Skip]
                 },
             ),
             (
                 downloading,
                 if windows {
-                    vec![OfferButton::Cancel, OfferButton::OpenGithub]
+                    vec![OfferButton::Cancel, OfferButton::OpenPage]
                 } else {
-                    vec![OfferButton::OpenGithub]
+                    vec![OfferButton::OpenPage]
                 },
             ),
             (
@@ -997,11 +997,11 @@ mod update_strip_tests {
                 if windows {
                     vec![
                         OfferButton::Install,
-                        OfferButton::OpenGithub,
+                        OfferButton::OpenPage,
                         OfferButton::Skip,
                     ]
                 } else {
-                    vec![OfferButton::OpenGithub, OfferButton::Skip]
+                    vec![OfferButton::OpenPage, OfferButton::Skip]
                 },
             ),
         ] {
@@ -1020,7 +1020,7 @@ mod update_strip_tests {
                 let state = offering(ready());
                 let mut screen = crate::test_ui::TestScreen::new(egui::vec2(960.0, 640.0));
                 let texts = screen.settle(|ui| update_strip(ui, &state, &mut Vec::new()));
-                let mut labels = vec![tr!("update-open-github"), tr!("update-offer-skip")];
+                let mut labels = vec![tr!("update-open-page"), tr!("update-offer-skip")];
                 if State::can_install_updates() {
                     labels.push(tr!("update-install"));
                     labels.push(tr!("update-ready"));
@@ -1060,11 +1060,11 @@ mod update_strip_tests {
                         if State::can_install_updates() {
                             vec![
                                 tr!("update-download"),
-                                tr!("update-open-github"),
+                                tr!("update-open-page"),
                                 tr!("update-offer-skip"),
                             ]
                         } else {
-                            vec![tr!("update-open-github"), tr!("update-offer-skip")]
+                            vec![tr!("update-open-page"), tr!("update-offer-skip")]
                         },
                     ),
                     (
@@ -1073,10 +1073,10 @@ mod update_strip_tests {
                             vec![
                                 tr!("update-downloading-percent", percent = "45".to_string()),
                                 tr!("cancel"),
-                                tr!("update-open-github"),
+                                tr!("update-open-page"),
                             ]
                         } else {
-                            vec![tr!("update-open-github")]
+                            vec![tr!("update-open-page")]
                         },
                     ),
                     (
@@ -1085,11 +1085,11 @@ mod update_strip_tests {
                             vec![
                                 tr!("update-ready"),
                                 tr!("update-install"),
-                                tr!("update-open-github"),
+                                tr!("update-open-page"),
                                 tr!("update-offer-skip"),
                             ]
                         } else {
-                            vec![tr!("update-open-github"), tr!("update-offer-skip")]
+                            vec![tr!("update-open-page"), tr!("update-offer-skip")]
                         },
                     ),
                     (
@@ -1098,11 +1098,11 @@ mod update_strip_tests {
                             vec![
                                 tr!("update-error-check"),
                                 tr!("update-download"),
-                                tr!("update-open-github"),
+                                tr!("update-open-page"),
                                 tr!("update-offer-skip"),
                             ]
                         } else {
-                            vec![tr!("update-open-github"), tr!("update-offer-skip")]
+                            vec![tr!("update-open-page"), tr!("update-offer-skip")]
                         },
                     ),
                 ] {

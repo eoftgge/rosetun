@@ -12,6 +12,10 @@ const RELEASES_URL: &str = "https://api.github.com/repos/eoftgge/rosetun/release
 const RELEASES_FEED_URL: &str = "https://github.com/eoftgge/rosetun/releases.atom";
 const RELEASE_PAGE_PREFIX: &str = "https://github.com/eoftgge/rosetun/releases/";
 const RELEASE_TAG_PREFIX: &str = "https://github.com/eoftgge/rosetun/releases/tag/";
+/// Asked only when GitHub gives no list, for when it is blocked or the repository is gone.
+const MIRROR_RELEASES_URL: &str =
+    "https://codeberg.org/api/v1/repos/eoftgge/rosetun/releases?limit=30";
+const MIRROR_PAGE_PREFIX: &str = "https://codeberg.org/eoftgge/rosetun/releases/";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Release {
@@ -210,15 +214,43 @@ fn newest_offered<'a>(
 }
 
 fn parse_releases(body: &str, current: &str) -> Result<Option<Release>, UpdateCheckError> {
-    let entries: serde_json::Value =
-        serde_json::from_str(body).map_err(|_| UpdateCheckError::Parse)?;
-    let entries = entries.as_array().ok_or(UpdateCheckError::Parse)?;
-    let candidates = entries.iter().filter_map(|entry| {
+    let entries = parse_entries(body)?;
+    Ok(newest_offered(
+        release_candidates(&entries, RELEASE_PAGE_PREFIX),
+        current,
+    ))
+}
+
+/// The mirror's answer. It may lag behind, so "nothing newer" counts only when it at least
+/// has the running version.
+fn parse_mirror(body: &str, current: &str) -> Result<Option<Release>, UpdateCheckError> {
+    let entries = parse_entries(body)?;
+    let candidates = || release_candidates(&entries, MIRROR_PAGE_PREFIX);
+    let newest = newest_offered(candidates(), current);
+    let has_current =
+        || candidates().any(|entry| entry.tag.strip_prefix('v').unwrap_or(entry.tag) == current);
+    if newest.is_some() || has_current() {
+        Ok(newest)
+    } else {
+        Err(UpdateCheckError::Parse)
+    }
+}
+
+fn parse_entries(body: &str) -> Result<Vec<serde_json::Value>, UpdateCheckError> {
+    serde_json::from_str(body).map_err(|_| UpdateCheckError::Parse)
+}
+
+/// GitHub and Codeberg name these fields the same.
+fn release_candidates<'a>(
+    entries: &'a [serde_json::Value],
+    page_prefix: &'a str,
+) -> impl Iterator<Item = Candidate<'a>> {
+    entries.iter().filter_map(move |entry| {
         if entry.get("draft").and_then(serde_json::Value::as_bool) != Some(false) {
             return None;
         }
         let url = entry.get("html_url").and_then(serde_json::Value::as_str)?;
-        if !url.starts_with(RELEASE_PAGE_PREFIX) {
+        if !url.starts_with(page_prefix) {
             return None;
         }
         Some(Candidate {
@@ -229,8 +261,7 @@ fn parse_releases(body: &str, current: &str) -> Result<Option<Release>, UpdateCh
                 .and_then(serde_json::Value::as_bool)
                 .unwrap_or(false),
         })
-    });
-    Ok(newest_offered(candidates, current))
+    })
 }
 
 /// Release pages linked from the Atom feed. The feed has no drafts and no
@@ -290,16 +321,45 @@ pub fn latest_release(
             .build(),
     );
 
-    // ureq errors can contain the request URI; never forward them to the GUI or log.
-    let get = |url: &str, accept: &str| {
-        agent
-            .get(url)
-            .header("User-Agent", DEFAULT_USER_AGENT)
-            .header("Accept", accept)
-            .call()
-            .map_err(|_| UpdateCheckError::Request("connection failed"))
+    let error = match from_github(&agent, current) {
+        Ok(release) => return Ok(release),
+        Err(error) => error,
     };
-    let mut response = get(RELEASES_URL, "application/vnd.github+json")?;
+    tracing::info!(%error, "GitHub gave no release list, checking the mirror");
+    match from_mirror(&agent, current) {
+        Ok(release) => Ok(release),
+        Err(mirror) => {
+            tracing::info!(error = %mirror, "the mirror gave no release list either");
+            Err(error)
+        }
+    }
+}
+
+fn get(
+    agent: &ureq::Agent,
+    url: &str,
+    accept: &str,
+) -> Result<ureq::http::Response<ureq::Body>, UpdateCheckError> {
+    // ureq errors can contain the request URI; never forward them to the GUI or log.
+    agent
+        .get(url)
+        .header("User-Agent", DEFAULT_USER_AGENT)
+        .header("Accept", accept)
+        .call()
+        .map_err(|_| UpdateCheckError::Request("connection failed"))
+}
+
+fn from_mirror(agent: &ureq::Agent, current: &str) -> Result<Option<Release>, UpdateCheckError> {
+    let mut response = get(agent, MIRROR_RELEASES_URL, "application/json")?;
+    let status = response.status().as_u16();
+    if status != 200 {
+        return Err(UpdateCheckError::Status(status));
+    }
+    parse_mirror(&read_body(&mut response)?, current)
+}
+
+fn from_github(agent: &ureq::Agent, current: &str) -> Result<Option<Release>, UpdateCheckError> {
+    let mut response = get(agent, RELEASES_URL, "application/vnd.github+json")?;
     let api_status = response.status().as_u16();
     if api_status == 200 {
         return parse_releases(&read_body(&mut response)?, current);
@@ -312,7 +372,7 @@ pub fn latest_release(
         status = api_status,
         "release API refused, checking the releases feed"
     );
-    let mut response = get(RELEASES_FEED_URL, "application/atom+xml")?;
+    let mut response = get(agent, RELEASES_FEED_URL, "application/atom+xml")?;
     let feed_status = response.status().as_u16();
     if feed_status != 200 {
         return Err(UpdateCheckError::Status(feed_status));
@@ -323,8 +383,8 @@ pub fn latest_release(
 #[cfg(test)]
 mod tests {
     use super::{
-        Release, UpdateCheckError, falls_back_to_feed, is_newer, parse_feed, parse_releases,
-        remembered_release, stability, version,
+        Release, UpdateCheckError, falls_back_to_feed, is_newer, parse_feed, parse_mirror,
+        parse_releases, remembered_release, stability, version,
     };
 
     #[test]
@@ -455,6 +515,27 @@ mod tests {
             parse_releases("{}", "0.1.0"),
             Err(UpdateCheckError::Parse)
         ));
+    }
+
+    #[test]
+    fn the_mirror_offers_only_its_own_pages_and_must_know_this_version() {
+        let body = r#"[
+            {"tag_name":"v1.1.0","html_url":"https://codeberg.org/eoftgge/rosetun/releases/tag/v1.1.0","draft":false,"prerelease":false},
+            {"tag_name":"v1.0.0","html_url":"https://codeberg.org/eoftgge/rosetun/releases/tag/v1.0.0","draft":false,"prerelease":false},
+            {"tag_name":"v9.0.0","html_url":"https://codeberg.org/other/rosetun/releases/tag/v9.0.0","draft":false,"prerelease":false}
+        ]"#;
+        assert_eq!(
+            parse_mirror(body, "1.0.0").unwrap(),
+            Some(Release {
+                version: "1.1.0".into(),
+                url: "https://codeberg.org/eoftgge/rosetun/releases/tag/v1.1.0".into(),
+                prerelease: false,
+            })
+        );
+        assert_eq!(parse_mirror(body, "1.1.0").unwrap(), None);
+        assert!(parse_mirror(body, "1.2.0").is_err(), "the mirror lags");
+        assert!(parse_mirror("[]", "1.0.0").is_err());
+        assert_eq!(parse_releases(body, "1.0.0").unwrap(), None);
     }
 
     const FEED: &str = r#"<?xml version="1.0" encoding="UTF-8"?>

@@ -26,7 +26,7 @@ You can choose the install folder, but not inside a user profile or anywhere sta
 
 **Update:** run the new installer over the old version. With the kill switch on, the network stays closed during the update and the app starts and connects by itself. If it cannot, the connection screen has **Connect** and **Open network** (`rosetun policy open` does the same). Lockdown stays on.
 
-On Windows (`.exe`), Debian/Ubuntu (`.deb`) and macOS (`.pkg`), the new-version notice offers **Download**. The app downloads the installer, verifies its `minisign` signature and SHA-256, and the button becomes **Install and restart**. Installing needs administrator rights (UAC, `pkexec` or `osascript`). There are also **Open on GitHub** and **Skip this version**. On Arch Linux and archive builds, update by hand.
+On Windows (`.exe`), Debian/Ubuntu (`.deb`) and macOS (`.pkg`), the new-version notice offers **Download**. The app downloads the installer, verifies its `minisign` signature and SHA-256, and the button becomes **Install and restart**. Installing needs administrator rights (UAC, `pkexec` or `osascript`). There are also **Release page** and **Skip this version**. On Arch Linux and archive builds, update by hand.
 
 {% if not r?.deb_url %}
 

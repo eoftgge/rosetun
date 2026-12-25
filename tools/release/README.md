@@ -23,6 +23,20 @@ it with `gh release edit v<version> --draft=false`, or run the script again with
 `--publish`. The key is never read, copied, printed or stored by the script, and
 the temporary folder is removed at the end.
 
+## Codeberg mirror
+
+Rosetun looks for updates on [Codeberg](https://codeberg.org/eoftgge/rosetun) when
+GitHub does not give them. After publishing on GitHub, push the tag to Codeberg,
+create a release for the same tag there and attach the same files, including
+`SHA256SUMS.txt` and `SHA256SUMS.txt.minisig`:
+
+```sh
+gh release download v<version> --dir path/to/empty/folder
+```
+
+Without the signature the app refuses the mirror's files. Keep the newest
+releases there and delete older ones when the storage quota runs out.
+
 ## Stage 12 QEMU release gate (1.0.0+)
 
 Stable releases starting at `1.0.0` require a signed Stage 12 QEMU evidence pack

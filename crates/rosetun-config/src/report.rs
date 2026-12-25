@@ -22,7 +22,12 @@ const SECRET_KEYS: &[&str] = &[
     // ordinary fields such as `thread_id`.
     "\"id\"",
 ];
-const PUBLIC_HOSTS: &[&str] = &["api.github.com", "github.com", "cp.cloudflare.com"];
+const PUBLIC_HOSTS: &[&str] = &[
+    "api.github.com",
+    "github.com",
+    "codeberg.org",
+    "cp.cloudflare.com",
+];
 const FILE_EXTENSIONS: &[&str] = &[
     "exe", "dll", "sys", "log", "json", "txt", "toml", "yaml", "yml", "ps1", "msi", "zip", "dat",
     "db",

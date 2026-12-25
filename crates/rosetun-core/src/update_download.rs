@@ -18,14 +18,26 @@ use crate::fetch::DEFAULT_USER_AGENT;
 
 /// The maintainer's public key; the secret key never leaves the maintainer's computer.
 const RELEASE_KEY: &str = include_str!("../keys/minisign.pub");
-const DOWNLOAD_PREFIX: &str = "https://github.com/eoftgge/rosetun/releases/download/";
 const SUMS_FILE: &str = "SHA256SUMS.txt";
 const SIGNATURE_FILE: &str = "SHA256SUMS.txt.minisig";
-/// GitHub answers a release asset with a redirect to its storage host.
-const ASSET_HOSTS: &[&str] = &[
-    "github.com",
-    "objects.githubusercontent.com",
-    "release-assets.githubusercontent.com",
+/// Where releases are, in the order they are asked. The mirror is there for when GitHub is
+/// blocked or the repository is gone; what it gives passes the same checks.
+const SOURCES: &[Source] = &[
+    Source {
+        name: "GitHub",
+        prefix: "https://github.com/eoftgge/rosetun/releases/download/",
+        // GitHub answers a release asset with a redirect to its storage host.
+        hosts: &[
+            "github.com",
+            "objects.githubusercontent.com",
+            "release-assets.githubusercontent.com",
+        ],
+    },
+    Source {
+        name: "Codeberg",
+        prefix: "https://codeberg.org/eoftgge/rosetun/releases/download/",
+        hosts: &["codeberg.org"],
+    },
 ];
 const MAX_REDIRECTS: usize = 4;
 const MAX_SUMS_BYTES: u64 = 64 * 1024;
@@ -36,6 +48,19 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 /// A stalled transfer ends the download; a slow one does not.
 const READ_TIMEOUT: Duration = Duration::from_secs(30);
 const CHUNK_BYTES: usize = 64 * 1024;
+
+#[derive(Debug)]
+struct Source {
+    name: &'static str,
+    prefix: &'static str,
+    hosts: &'static [&'static str],
+}
+
+impl Source {
+    fn asset_url(&self, version: &str, file: &str) -> String {
+        format!("{}v{version}/{file}", self.prefix)
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum UpdatePlatform {
@@ -96,6 +121,17 @@ pub enum UpdateDownloadError {
     Cancelled,
     #[error("the download could not be saved")]
     Save,
+}
+
+impl UpdateDownloadError {
+    /// The source did not give the files. A file that failed a check is never this: that ends
+    /// the download instead of asking elsewhere.
+    fn is_unavailable(&self) -> bool {
+        matches!(
+            self,
+            Self::Request | Self::VpnRequest | Self::Status(_) | Self::Redirect | Self::Unsigned
+        )
+    }
 }
 
 /// An installer that passed every check, with the hash it must still have when it runs.
@@ -200,7 +236,8 @@ fn select_listed_installer(
 /// Downloads the installer of `version` into `directory` and checks it.
 /// With `via_vpn` and a connected session, every request goes through the
 /// VPN and a failure there ends the download; there is no direct retry.
-/// `progress` receives the bytes received and the size when the server gives it.
+/// `progress` receives the bytes received and the size when the server gives it; it starts
+/// over when the mirror takes over.
 pub fn download_update(
     version: &str,
     directory: &Path,
@@ -218,22 +255,71 @@ pub fn download_update(
     };
     let through_vpn = vpn.is_some();
     let agent = agent(vpn.or_else(crate::resolve::agent_proxy));
-    let network = |error| match error {
-        UpdateDownloadError::Request if through_vpn => UpdateDownloadError::VpnRequest,
-        other => other,
-    };
+    first_available(SOURCES, cancelled, |source| {
+        download_from(
+            source,
+            &agent,
+            version,
+            platform,
+            directory,
+            cancelled,
+            &mut progress,
+        )
+        .map_err(|error| match error {
+            UpdateDownloadError::Request if through_vpn => UpdateDownloadError::VpnRequest,
+            other => other,
+        })
+    })
+}
 
+/// The first source that has the release. When none has it, the first one's error stays: the
+/// mirror's would only hide what happened.
+fn first_available<T>(
+    sources: &[Source],
+    cancelled: &AtomicBool,
+    mut attempt: impl FnMut(&Source) -> Result<T, UpdateDownloadError>,
+) -> Result<T, UpdateDownloadError> {
+    let mut first = None;
+    for source in sources {
+        if cancelled.load(Ordering::Relaxed) {
+            return Err(UpdateDownloadError::Cancelled);
+        }
+        match attempt(source) {
+            Err(error) if error.is_unavailable() => {
+                tracing::info!(source = source.name, %error, "release files are unavailable");
+                first.get_or_insert(error);
+            }
+            result => return result,
+        }
+    }
+    Err(first.unwrap_or(UpdateDownloadError::Request))
+}
+
+fn download_from(
+    source: &Source,
+    agent: &ureq::Agent,
+    version: &str,
+    platform: UpdatePlatform,
+    directory: &Path,
+    cancelled: &AtomicBool,
+    progress: &mut impl FnMut(u64, Option<u64>),
+) -> Result<DownloadedUpdate, UpdateDownloadError> {
     let signature = match get_small(
-        &agent,
-        &asset_url(version, SIGNATURE_FILE),
+        agent,
+        source,
+        &source.asset_url(version, SIGNATURE_FILE),
         MAX_SIGNATURE_BYTES,
     ) {
         Err(UpdateDownloadError::Status(404)) => return Err(UpdateDownloadError::Unsigned),
-        result => result.map_err(network)?,
+        result => result?,
     };
     let signature = String::from_utf8(signature).map_err(|_| UpdateDownloadError::BadSignature)?;
-    let sums =
-        get_small(&agent, &asset_url(version, SUMS_FILE), MAX_SUMS_BYTES).map_err(network)?;
+    let sums = get_small(
+        agent,
+        source,
+        &source.asset_url(version, SUMS_FILE),
+        MAX_SUMS_BYTES,
+    )?;
     verify_sums(&sums, &signature, RELEASE_KEY, version)?;
     let (name, expected) = select_listed_installer(&sums, version, platform)?;
 
@@ -243,7 +329,7 @@ pub fn download_update(
     let partial = directory.join(format!("{name}.partial"));
     let _ = fs::remove_file(&partial);
     let result = (|| {
-        let mut response = open(&agent, &asset_url(version, &name)).map_err(network)?;
+        let mut response = open(agent, source, &source.asset_url(version, &name))?;
         let total = response
             .headers()
             .get("content-length")
@@ -259,8 +345,7 @@ pub fn download_update(
             MAX_INSTALLER_BYTES,
             cancelled,
             |received| progress(received, total),
-        )
-        .map_err(network)?;
+        )?;
         file.sync_all().map_err(|_| UpdateDownloadError::Save)?;
         drop(file);
         if digest != expected {
@@ -309,10 +394,6 @@ fn create_private_file(path: &Path) -> Result<File, UpdateDownloadError> {
     options.open(path).map_err(|_| UpdateDownloadError::Save)
 }
 
-fn asset_url(version: &str, file: &str) -> String {
-    format!("{DOWNLOAD_PREFIX}v{version}/{file}")
-}
-
 fn agent(proxy: Option<ureq::Proxy>) -> ureq::Agent {
     let tls = TlsConfig::builder()
         .root_certs(RootCerts::PlatformVerifier)
@@ -331,13 +412,13 @@ fn agent(proxy: Option<ureq::Proxy>) -> ureq::Agent {
     )
 }
 
-fn allowed(url: &str) -> Result<Url, UpdateDownloadError> {
+fn allowed(source: &Source, url: &str) -> Result<Url, UpdateDownloadError> {
     let url = Url::parse(url).map_err(|_| UpdateDownloadError::Redirect)?;
     let host = url.host_str().unwrap_or_default();
     if url.scheme() == "https"
         && url.port_or_known_default() == Some(443)
         && url.username().is_empty()
-        && ASSET_HOSTS.contains(&host)
+        && source.hosts.contains(&host)
     {
         Ok(url)
     } else {
@@ -347,9 +428,10 @@ fn allowed(url: &str) -> Result<Url, UpdateDownloadError> {
 
 fn open(
     agent: &ureq::Agent,
+    source: &Source,
     url: &str,
 ) -> Result<ureq::http::Response<ureq::Body>, UpdateDownloadError> {
-    let mut url = allowed(url)?;
+    let mut url = allowed(source, url)?;
     for _ in 0..=MAX_REDIRECTS {
         // ureq errors can contain the request URI; never forward them.
         let response = agent
@@ -367,7 +449,7 @@ fn open(
             let next = url
                 .join(location)
                 .map_err(|_| UpdateDownloadError::Redirect)?;
-            url = allowed(next.as_str())?;
+            url = allowed(source, next.as_str())?;
             continue;
         }
         if status != 200 {
@@ -378,8 +460,13 @@ fn open(
     Err(UpdateDownloadError::Redirect)
 }
 
-fn get_small(agent: &ureq::Agent, url: &str, limit: u64) -> Result<Vec<u8>, UpdateDownloadError> {
-    let mut response = open(agent, url)?;
+fn get_small(
+    agent: &ureq::Agent,
+    source: &Source,
+    url: &str,
+    limit: u64,
+) -> Result<Vec<u8>, UpdateDownloadError> {
+    let mut response = open(agent, source, url)?;
     let mut body = Vec::new();
     response
         .body_mut()
@@ -686,13 +773,21 @@ mod tests {
     }
 
     #[test]
-    fn downloads_and_redirects_stay_on_github_over_https() {
+    fn downloads_and_redirects_stay_on_their_source_over_https() {
+        let [github, codeberg] = SOURCES else {
+            panic!("two sources");
+        };
+        for source in SOURCES {
+            assert!(allowed(source, &source.asset_url("1.0.0", SUMS_FILE)).is_ok());
+        }
+        assert!(allowed(github, &codeberg.asset_url("1.0.0", SUMS_FILE)).is_err());
+        assert!(allowed(codeberg, &github.asset_url("1.0.0", SUMS_FILE)).is_err());
         for url in [
             "https://github.com/eoftgge/rosetun/releases/download/v0.7.0/a.exe",
             "https://objects.githubusercontent.com/github-production-release-asset/1",
             "https://release-assets.githubusercontent.com/github-production-release-asset/1",
         ] {
-            assert!(allowed(url).is_ok(), "{url}");
+            assert!(allowed(github, url).is_ok(), "{url}");
         }
         for url in [
             "http://github.com/eoftgge/rosetun/releases/download/v0.7.0/a.exe",
@@ -702,8 +797,68 @@ mod tests {
             "https://example.com/a.exe",
             "https://192.0.2.1/a.exe",
         ] {
-            assert_eq!(allowed(url), Err(UpdateDownloadError::Redirect), "{url}");
+            for source in SOURCES {
+                assert_eq!(
+                    allowed(source, url),
+                    Err(UpdateDownloadError::Redirect),
+                    "{url}"
+                );
+            }
         }
+    }
+
+    #[test]
+    fn the_mirror_is_asked_only_when_github_does_not_give_the_files() {
+        let running = AtomicBool::new(false);
+        let ask = |answers: [Result<u8, UpdateDownloadError>; 2]| {
+            let mut asked = Vec::new();
+            let mut answers = answers.into_iter();
+            let result = first_available(SOURCES, &running, |source| {
+                asked.push(source.name);
+                answers.next().unwrap()
+            });
+            (result, asked.len())
+        };
+        assert_eq!(ask([Ok(1), Ok(2)]), (Ok(1), 1));
+        for error in [
+            UpdateDownloadError::Request,
+            UpdateDownloadError::VpnRequest,
+            UpdateDownloadError::Status(451),
+            UpdateDownloadError::Redirect,
+            UpdateDownloadError::Unsigned,
+        ] {
+            assert_eq!(ask([Err(error.clone()), Ok(2)]), (Ok(2), 2));
+            assert_eq!(
+                ask([Err(error.clone()), Err(UpdateDownloadError::Status(404))]),
+                (Err(error), 2)
+            );
+        }
+        for error in [
+            UpdateDownloadError::BadSignature,
+            UpdateDownloadError::WrongVersion,
+            UpdateDownloadError::NotListed,
+            UpdateDownloadError::Mismatch,
+            UpdateDownloadError::TooLarge,
+            UpdateDownloadError::Cancelled,
+            UpdateDownloadError::Save,
+        ] {
+            assert_eq!(ask([Err(error.clone()), Ok(2)]), (Err(error.clone()), 1));
+            assert_eq!(
+                ask([Err(UpdateDownloadError::Request), Err(error.clone())]),
+                (Err(error), 2)
+            );
+        }
+    }
+
+    #[test]
+    fn a_cancelled_download_does_not_go_on_to_the_mirror() {
+        let cancelled = AtomicBool::new(false);
+        let result = first_available(SOURCES, &cancelled, |source| {
+            assert_eq!(source.name, "GitHub");
+            cancelled.store(true, Ordering::Relaxed);
+            Err::<(), _>(UpdateDownloadError::Request)
+        });
+        assert_eq!(result, Err(UpdateDownloadError::Cancelled));
     }
 
     #[test]
