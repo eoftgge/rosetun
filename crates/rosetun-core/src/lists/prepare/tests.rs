@@ -3,8 +3,8 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use rosetun_config::{
-    Node, NodeId, Outbound, Rule, RuleMatcher, RuleSet, RuleSetId, RuleTarget, Selection, Settings,
-    StreamSettings, SubscriptionId, TrojanParams,
+    FlowPriority, Node, NodeId, Outbound, Rule, RuleMatcher, RuleSet, RuleSetId, RuleTarget,
+    Selection, Settings, StreamSettings, SubscriptionId, TrojanParams,
 };
 use rosetun_ipc::HelperError;
 
@@ -75,7 +75,7 @@ fn list_rule(id: &str, list: ListId, category: Option<&str>) -> Rule {
         },
         target: RuleTarget::Direct,
         exit: None,
-        priority: rosetun_config::FlowPriority::Normal,
+        priority: FlowPriority::Normal,
     }
 }
 
@@ -212,6 +212,7 @@ fn updating_a_dat_can_remove_a_used_category_without_breaking_connect() {
             category: Some("example@cn".into()),
         },
         &RuleDestination::Direct,
+        FlowPriority::Normal,
     )
     .unwrap();
     let replacement = site_dat_with_category(b"OTHER");
@@ -388,6 +389,7 @@ fn last_good_copy_is_pruned_when_no_rule_references_its_tag() {
             category: Some("example".into()),
         },
         &RuleDestination::Direct,
+        FlowPriority::Normal,
     )
     .unwrap();
     let mut with_rule = request();

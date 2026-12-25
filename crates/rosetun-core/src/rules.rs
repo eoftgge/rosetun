@@ -3,8 +3,8 @@ use std::net::IpAddr;
 use std::path::PathBuf;
 
 use rosetun_config::{
-    AppConfig, DnsSettings, DomainMatch, ExitId, ListCategoryError, MAX_GROUP_ITEMS, ProcessMatch,
-    RULE_GROUP_NAME_LIMIT, Rule, RuleId, RuleMatcher, RuleSet, RuleSetId, RuleTarget,
+    AppConfig, DnsSettings, DomainMatch, ExitId, FlowPriority, ListCategoryError, MAX_GROUP_ITEMS,
+    ProcessMatch, RULE_GROUP_NAME_LIMIT, Rule, RuleId, RuleMatcher, RuleSet, RuleSetId, RuleTarget,
 };
 pub use rosetun_config::{IpCidrError, RuleInputError, parse_domain_input, parse_ip_cidr};
 
@@ -474,12 +474,9 @@ fn same_matcher(a: &RuleMatcher, b: &RuleMatcher, names_ignore_case: bool) -> bo
     }
 }
 
-fn normalized_priority(
-    target: RuleTarget,
-    priority: rosetun_config::FlowPriority,
-) -> rosetun_config::FlowPriority {
+fn normalized_priority(target: RuleTarget, priority: FlowPriority) -> FlowPriority {
     if target == RuleTarget::Block {
-        rosetun_config::FlowPriority::Normal
+        FlowPriority::Normal
     } else {
         priority
     }
@@ -490,22 +487,7 @@ pub fn add_rule(
     set: &RuleSetId,
     matcher: RuleMatcher,
     destination: &RuleDestination,
-) -> Result<Rule, RuleSetError> {
-    add_rule_with_priority(
-        store,
-        set,
-        matcher,
-        destination,
-        rosetun_config::FlowPriority::Normal,
-    )
-}
-
-pub fn add_rule_with_priority(
-    store: &Store,
-    set: &RuleSetId,
-    matcher: RuleMatcher,
-    destination: &RuleDestination,
-    priority: rosetun_config::FlowPriority,
+    priority: FlowPriority,
 ) -> Result<Rule, RuleSetError> {
     store.modify(|config| {
         let matcher = prepare_matcher(config, matcher)?;
@@ -544,22 +526,7 @@ pub fn add_rules(
     set: &RuleSetId,
     matchers: Vec<RuleMatcher>,
     destination: &RuleDestination,
-) -> Result<AddedRules, RuleSetError> {
-    add_rules_with_priority(
-        store,
-        set,
-        matchers,
-        destination,
-        rosetun_config::FlowPriority::Normal,
-    )
-}
-
-pub fn add_rules_with_priority(
-    store: &Store,
-    set: &RuleSetId,
-    matchers: Vec<RuleMatcher>,
-    destination: &RuleDestination,
-    priority: rosetun_config::FlowPriority,
+    priority: FlowPriority,
 ) -> Result<AddedRules, RuleSetError> {
     if matchers.is_empty() {
         return Ok(AddedRules {
@@ -616,20 +583,7 @@ pub fn temporary_rules(
     existing: &[Rule],
     matchers: Vec<RuleMatcher>,
     destination: &RuleDestination,
-) -> Result<AddedRules, RuleSetError> {
-    temporary_rules_with_priority(
-        existing,
-        matchers,
-        destination,
-        rosetun_config::FlowPriority::Normal,
-    )
-}
-
-pub fn temporary_rules_with_priority(
-    existing: &[Rule],
-    matchers: Vec<RuleMatcher>,
-    destination: &RuleDestination,
-    priority: rosetun_config::FlowPriority,
+    priority: FlowPriority,
 ) -> Result<AddedRules, RuleSetError> {
     let (target, exit) = destination
         .settled()
@@ -670,44 +624,14 @@ pub fn temporary_rules_with_priority(
     Ok(AddedRules { added, skipped })
 }
 
-/// Replaces a rule's matcher and target, keeping its id, position and enabled flag.
+/// Replaces a rule's matcher, target, and priority, keeping its id, position and enabled flag.
 pub fn update_rule(
     store: &Store,
     set: &RuleSetId,
     rule: &RuleId,
     matcher: RuleMatcher,
     destination: &RuleDestination,
-) -> Result<(), RuleSetError> {
-    store.modify(|config| {
-        let matcher = prepare_matcher(config, matcher)?;
-        let rules = &rule_set_mut(config, set)?.rules;
-        if !rules.iter().any(|item| &item.id == rule) {
-            return Err(RuleSetError::RuleNotFound);
-        }
-        if rules
-            .iter()
-            .any(|item| &item.id != rule && same_matcher(&item.matcher, &matcher, cfg!(windows)))
-        {
-            return Err(RuleSetError::DuplicateRule);
-        }
-        let (target, exit) = destination_in(config, destination)?;
-        let existing = rule_mut(rule_set_mut(config, set)?, rule)?;
-        existing.matcher = matcher;
-        existing.target = target;
-        existing.exit = exit;
-        existing.priority = normalized_priority(target, existing.priority);
-        Ok(())
-    })
-}
-
-/// Replaces a rule's matcher, target, and priority, keeping its id, position and enabled flag.
-pub fn update_rule_with_priority(
-    store: &Store,
-    set: &RuleSetId,
-    rule: &RuleId,
-    matcher: RuleMatcher,
-    destination: &RuleDestination,
-    priority: rosetun_config::FlowPriority,
+    priority: FlowPriority,
 ) -> Result<(), RuleSetError> {
     store.modify(|config| {
         let matcher = prepare_matcher(config, matcher)?;
@@ -923,7 +847,7 @@ pub fn group_rules(
             matcher,
             target,
             exit,
-            priority: rosetun_config::FlowPriority::Normal,
+            priority: FlowPriority::Normal,
         };
         let index = insert_at.min(set.rules.len());
         set.rules.insert(index, group.clone());

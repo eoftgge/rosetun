@@ -44,14 +44,9 @@ fn add(
             .chain(config.active_rules().into_iter().flat_map(|set| &set.rules))
             .cloned()
             .collect();
-        let added = rosetun_core::temporary_rules_with_priority(
-            &existing,
-            vec![matcher],
-            to,
-            priority.into(),
-        )
-        .map_err(|error| error.to_string())?
-        .added;
+        let added = rosetun_core::temporary_rules(&existing, vec![matcher], to, priority.into())
+            .map_err(|error| error.to_string())?
+            .added;
         let Some(rule) = added.first() else {
             return Err(rosetun_core::RuleSetError::DuplicateRule.to_string());
         };
@@ -74,7 +69,7 @@ fn keep(client: &mut HelperClient, id: &str) -> Result<(), String> {
     let (store, config) = load()?;
     let set = config.active_rules().ok_or(crate::rule_edit::NO_SET)?;
     require_connected(client)?;
-    let saved = rosetun_core::add_rules_with_priority(
+    let saved = rosetun_core::add_rules(
         &store,
         &set.id,
         vec![rule.matcher.clone()],

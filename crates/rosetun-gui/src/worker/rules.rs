@@ -88,7 +88,7 @@ impl WorkerDispatcher {
         priority: rosetun_config::FlowPriority,
     ) {
         self.spawn_complete("rosetun-add-rule", move |store| {
-            WorkerEvent::Rules(RulesEvent::AddRule(rosetun_core::add_rule_with_priority(
+            WorkerEvent::Rules(RulesEvent::AddRule(rosetun_core::add_rule(
                 store, &set, matcher, &target, priority,
             )))
         });
@@ -102,7 +102,7 @@ impl WorkerDispatcher {
         priority: rosetun_config::FlowPriority,
     ) {
         self.spawn_complete("rosetun-add-rules", move |store| {
-            WorkerEvent::Rules(RulesEvent::AddRules(rosetun_core::add_rules_with_priority(
+            WorkerEvent::Rules(RulesEvent::AddRules(rosetun_core::add_rules(
                 store, &set, matchers, &target, priority,
             )))
         });
@@ -117,11 +117,9 @@ impl WorkerDispatcher {
         priority: rosetun_config::FlowPriority,
     ) {
         self.spawn_complete("rosetun-update-rule", move |store| {
-            WorkerEvent::Rules(RulesEvent::UpdateRule(
-                rosetun_core::update_rule_with_priority(
-                    store, &set, &rule, matcher, &target, priority,
-                ),
-            ))
+            WorkerEvent::Rules(RulesEvent::UpdateRule(rosetun_core::update_rule(
+                store, &set, &rule, matcher, &target, priority,
+            )))
         });
     }
 

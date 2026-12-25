@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::*;
-use rosetun_config::RuleTemplate;
+use rosetun_config::{FlowPriority, RuleTemplate};
 
 static NEXT_DIRECTORY: AtomicU64 = AtomicU64::new(0);
 
@@ -54,7 +54,7 @@ fn rule(id: &str, value: &str) -> Rule {
         matcher: domain(value),
         target: RuleTarget::Proxy,
         exit: None,
-        priority: rosetun_config::FlowPriority::Normal,
+        priority: FlowPriority::Normal,
     }
 }
 
@@ -400,6 +400,7 @@ fn added_rules_are_enabled_first_and_unique_even_when_disabled() {
         &set.id,
         domain("a.example"),
         &RuleDestination::Direct,
+        FlowPriority::Normal,
     )
     .unwrap();
     let second = add_rule(
@@ -407,6 +408,7 @@ fn added_rules_are_enabled_first_and_unique_even_when_disabled() {
         &set.id,
         domain("b.example"),
         &RuleDestination::Block,
+        FlowPriority::Normal,
     )
     .unwrap();
     assert_eq!(first.id, RuleId::new("1"));
@@ -425,7 +427,8 @@ fn added_rules_are_enabled_first_and_unique_even_when_disabled() {
             &store,
             &set.id,
             domain("a.example"),
-            &RuleDestination::Block
+            &RuleDestination::Block,
+            FlowPriority::Normal
         ),
         RuleSetError::DuplicateRule
     );
@@ -435,7 +438,8 @@ fn added_rules_are_enabled_first_and_unique_even_when_disabled() {
             &store,
             &RuleSetId::new("missing"),
             domain("c.example"),
-            &RuleDestination::Proxy
+            &RuleDestination::Proxy,
+            FlowPriority::Normal
         ),
         RuleSetError::SetNotFound
     );
@@ -453,6 +457,7 @@ fn temporary_rules_skip_existing_and_repeated_matchers_without_reusing_ids() {
             domain("first.example"),
         ],
         &RuleDestination::Direct,
+        FlowPriority::Normal,
     )
     .unwrap();
     assert_eq!(result.skipped, 2);
@@ -471,7 +476,8 @@ fn temporary_rules_skip_existing_and_repeated_matchers_without_reusing_ids() {
         temporary_rules(
             &existing,
             vec![domain("old.example")],
-            &RuleDestination::Proxy
+            &RuleDestination::Proxy,
+            FlowPriority::Normal
         )
         .unwrap(),
         AddedRules {
@@ -491,6 +497,7 @@ fn batch_add_preserves_input_order_at_the_top_and_skips_duplicates() {
         &set.id,
         domain("old.example"),
         &RuleDestination::Block,
+        FlowPriority::Normal,
     )
     .unwrap();
     let result = add_rules(
@@ -503,6 +510,7 @@ fn batch_add_preserves_input_order_at_the_top_and_skips_duplicates() {
             domain("first.example"),
         ],
         &RuleDestination::Direct,
+        FlowPriority::Normal,
     )
     .unwrap();
     assert_eq!(result.skipped, 2);
@@ -527,13 +535,21 @@ fn batch_add_preserves_input_order_at_the_top_and_skips_duplicates() {
             &store,
             &set.id,
             vec![domain("old.example"), domain("first.example")],
-            &RuleDestination::Proxy
+            &RuleDestination::Proxy,
+            FlowPriority::Normal
         ),
         RuleSetError::DuplicateRule
     );
     let before = fs::read(store.path()).unwrap();
     assert_eq!(
-        add_rules(&store, &set.id, Vec::new(), &RuleDestination::Proxy).unwrap(),
+        add_rules(
+            &store,
+            &set.id,
+            Vec::new(),
+            &RuleDestination::Proxy,
+            FlowPriority::Normal
+        )
+        .unwrap(),
         AddedRules {
             added: Vec::new(),
             skipped: 0
@@ -552,6 +568,7 @@ fn update_rule_keeps_identity_position_and_enabled_and_rejects_other_matchers() 
         &set.id,
         domain("first.example"),
         &RuleDestination::Proxy,
+        FlowPriority::Normal,
     )
     .unwrap();
     let middle = add_rule(
@@ -559,6 +576,7 @@ fn update_rule_keeps_identity_position_and_enabled_and_rejects_other_matchers() 
         &set.id,
         domain("middle.example"),
         &RuleDestination::Block,
+        FlowPriority::Normal,
     )
     .unwrap();
     let last = add_rule(
@@ -566,6 +584,7 @@ fn update_rule_keeps_identity_position_and_enabled_and_rejects_other_matchers() 
         &set.id,
         domain("last.example"),
         &RuleDestination::Proxy,
+        FlowPriority::Normal,
     )
     .unwrap();
     set_rule_enabled(&store, &set.id, &middle.id, false).unwrap();
@@ -576,7 +595,8 @@ fn update_rule_keeps_identity_position_and_enabled_and_rejects_other_matchers() 
             &set.id,
             &middle.id,
             domain("first.example"),
-            &RuleDestination::Direct
+            &RuleDestination::Direct,
+            FlowPriority::Normal
         ),
         RuleSetError::DuplicateRule
     );
@@ -587,7 +607,8 @@ fn update_rule_keeps_identity_position_and_enabled_and_rejects_other_matchers() 
             &set.id,
             &RuleId::new("missing"),
             domain("new.example"),
-            &RuleDestination::Proxy
+            &RuleDestination::Proxy,
+            FlowPriority::Normal
         ),
         RuleSetError::RuleNotFound
     );
@@ -597,6 +618,7 @@ fn update_rule_keeps_identity_position_and_enabled_and_rejects_other_matchers() 
         &middle.id,
         domain("middle.example"),
         &RuleDestination::Direct,
+        FlowPriority::Normal,
     )
     .unwrap();
     update_rule(
@@ -605,6 +627,7 @@ fn update_rule_keeps_identity_position_and_enabled_and_rejects_other_matchers() 
         &middle.id,
         domain("new.example"),
         &RuleDestination::Proxy,
+        FlowPriority::Normal,
     )
     .unwrap();
     let rules = store.load().unwrap().rule_sets.remove(0).rules;
@@ -648,6 +671,7 @@ fn new_ids_reuse_gaps_and_ignore_non_numeric_ids() {
         &RuleSetId::new("1"),
         domain("d.example"),
         &RuleDestination::Proxy,
+        FlowPriority::Normal,
     )
     .unwrap();
     assert_eq!(in_existing.id, RuleId::new("2"));
@@ -656,6 +680,7 @@ fn new_ids_reuse_gaps_and_ignore_non_numeric_ids() {
         &created.id,
         domain("d.example"),
         &RuleDestination::Proxy,
+        FlowPriority::Normal,
     )
     .unwrap();
     assert_eq!(in_new.id, RuleId::new("1"));
@@ -671,6 +696,7 @@ fn changing_rule_target_and_enabled_state_persists() {
         &set.id,
         domain("a.example"),
         &RuleDestination::Proxy,
+        FlowPriority::Normal,
     )
     .unwrap();
     set_rule_target(&store, &set.id, &rule.id, &RuleDestination::Direct).unwrap();
@@ -717,6 +743,7 @@ fn moving_rules_up_down_and_past_the_end_preserves_order() {
         &set.id,
         domain("a.example"),
         &RuleDestination::Proxy,
+        FlowPriority::Normal,
     )
     .unwrap();
     let middle = add_rule(
@@ -724,6 +751,7 @@ fn moving_rules_up_down_and_past_the_end_preserves_order() {
         &set.id,
         domain("b.example"),
         &RuleDestination::Proxy,
+        FlowPriority::Normal,
     )
     .unwrap();
     let last = add_rule(
@@ -731,6 +759,7 @@ fn moving_rules_up_down_and_past_the_end_preserves_order() {
         &set.id,
         domain("c.example"),
         &RuleDestination::Proxy,
+        FlowPriority::Normal,
     )
     .unwrap();
 
@@ -773,7 +802,16 @@ fn moving_several_rules_preserves_source_order_and_clamps_after_removal() {
     let set = create_rule_set(&store, "Set", RuleTarget::Proxy).unwrap();
     let rules = ["a", "b", "c", "d", "e"]
         .into_iter()
-        .map(|value| add_rule(&store, &set.id, domain(value), &RuleDestination::Proxy).unwrap())
+        .map(|value| {
+            add_rule(
+                &store,
+                &set.id,
+                domain(value),
+                &RuleDestination::Proxy,
+                FlowPriority::Normal,
+            )
+            .unwrap()
+        })
         .collect::<Vec<_>>();
     let ids = || {
         store.load().unwrap().rule_sets[0]
@@ -885,6 +923,7 @@ fn removing_rules_persists_and_missing_ids_do_not_write() {
         &set.id,
         domain("a.example"),
         &RuleDestination::Direct,
+        FlowPriority::Normal,
     )
     .unwrap();
     assert_no_write!(
@@ -913,7 +952,16 @@ fn removing_several_rules_deduplicates_and_validates_before_writing() {
     let set = create_rule_set(&store, "Set", RuleTarget::Proxy).unwrap();
     let rules = ["a", "b", "c", "d"]
         .into_iter()
-        .map(|value| add_rule(&store, &set.id, domain(value), &RuleDestination::Proxy).unwrap())
+        .map(|value| {
+            add_rule(
+                &store,
+                &set.id,
+                domain(value),
+                &RuleDestination::Proxy,
+                FlowPriority::Normal,
+            )
+            .unwrap()
+        })
         .collect::<Vec<_>>();
 
     assert_no_write!(
@@ -1164,11 +1212,24 @@ fn identical_group_rules_are_unique_even_when_disabled() {
     let store = Store::at(directory.config_path());
     let set = create_rule_set(&store, "Set", RuleTarget::Proxy).unwrap();
     let matcher = RuleTemplate::RussianSites.to_group("Russian sites");
-    let first = add_rule(&store, &set.id, matcher.clone(), &RuleDestination::Direct).unwrap();
+    let first = add_rule(
+        &store,
+        &set.id,
+        matcher.clone(),
+        &RuleDestination::Direct,
+        FlowPriority::Normal,
+    )
+    .unwrap();
     set_rule_enabled(&store, &set.id, &first.id, false).unwrap();
     assert_no_write!(
         store,
-        add_rule(&store, &set.id, matcher, &RuleDestination::Block),
+        add_rule(
+            &store,
+            &set.id,
+            matcher,
+            &RuleDestination::Block,
+            FlowPriority::Normal
+        ),
         RuleSetError::DuplicateRule
     );
     assert!(
@@ -1176,7 +1237,8 @@ fn identical_group_rules_are_unique_even_when_disabled() {
             &store,
             &set.id,
             RuleTemplate::Youtube.to_group("YouTube"),
-            &RuleDestination::Proxy
+            &RuleDestination::Proxy,
+            FlowPriority::Normal
         )
         .is_ok()
     );
@@ -1256,6 +1318,7 @@ fn group_ungroup_and_remove_group_item_work_atomically() {
         &set.id,
         domain("a.example"),
         &RuleDestination::Direct,
+        FlowPriority::Normal,
     )
     .unwrap();
     let r2 = add_rule(
@@ -1263,6 +1326,7 @@ fn group_ungroup_and_remove_group_item_work_atomically() {
         &set.id,
         domain("b.example"),
         &RuleDestination::Direct,
+        FlowPriority::Normal,
     )
     .unwrap();
     let r3 = add_rule(
@@ -1270,6 +1334,7 @@ fn group_ungroup_and_remove_group_item_work_atomically() {
         &set.id,
         domain("c.example"),
         &RuleDestination::Proxy,
+        FlowPriority::Normal,
     )
     .unwrap();
 
@@ -1312,6 +1377,7 @@ fn group_ungroup_and_remove_group_item_work_atomically() {
             items: vec![domain("a.example"), domain("d.example")],
         },
         &RuleDestination::Block,
+        FlowPriority::Normal,
     )
     .unwrap();
     set_rule_enabled(&store, &set.id, &group.id, false).unwrap();
@@ -1351,7 +1417,13 @@ fn invalid_groups_are_rejected_without_writing() {
     for invalid in [empty_name, empty_items, nested] {
         assert_no_write!(
             store,
-            add_rule(&store, &set.id, invalid, &RuleDestination::Proxy),
+            add_rule(
+                &store,
+                &set.id,
+                invalid,
+                &RuleDestination::Proxy,
+                FlowPriority::Normal
+            ),
             RuleSetError::InvalidGroup
         );
     }
@@ -1368,6 +1440,7 @@ fn add_rules_to_group_merges_deduplicates_and_preserves_target_group() {
         &set.id,
         domain("keep.example"),
         &RuleDestination::Proxy,
+        FlowPriority::Normal,
     )
     .unwrap();
     let target = add_rule(
@@ -1378,6 +1451,7 @@ fn add_rules_to_group_merges_deduplicates_and_preserves_target_group() {
             items: vec![domain("steam.example")],
         },
         &RuleDestination::Direct,
+        FlowPriority::Normal,
     )
     .unwrap();
     set_rule_enabled(&store, &set.id, &target.id, false).unwrap();
@@ -1387,6 +1461,7 @@ fn add_rules_to_group_merges_deduplicates_and_preserves_target_group() {
         &set.id,
         domain("valorant.example"),
         &RuleDestination::Proxy,
+        FlowPriority::Normal,
     )
     .unwrap();
     let other_group = add_rule(
@@ -1397,6 +1472,7 @@ fn add_rules_to_group_merges_deduplicates_and_preserves_target_group() {
             items: vec![domain("steam.example"), domain("epic.example")],
         },
         &RuleDestination::Block,
+        FlowPriority::Normal,
     )
     .unwrap();
 

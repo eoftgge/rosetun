@@ -7,8 +7,8 @@ use std::time::Duration;
 use super::*;
 use crate::RuleDestination;
 use rosetun_config::{
-    DomainMatch, Node, NodeId, Outbound, Rule, RuleId, RuleMatcher, RuleSet, RuleSetId,
-    StreamSettings, Subscription, SubscriptionId,
+    DomainMatch, FlowPriority, Node, NodeId, Outbound, Rule, RuleId, RuleMatcher, RuleSet,
+    RuleSetId, StreamSettings, Subscription, SubscriptionId,
 };
 
 static NEXT_DIRECTORY: AtomicU64 = AtomicU64::new(0);
@@ -92,7 +92,7 @@ fn exit_rule(id: &str, exit: &ExitId, enabled: bool) -> Rule {
         matcher: RuleMatcher::Domain(DomainMatch::Exact(format!("{id}.example.com"))),
         target: RuleTarget::Exit,
         exit: Some(exit.clone()),
-        priority: rosetun_config::FlowPriority::Normal,
+        priority: FlowPriority::Normal,
     }
 }
 
@@ -273,6 +273,7 @@ fn rule_to_new_country_creates_one_exit_and_reuses_it() {
         &set,
         domain("a.example.com"),
         &new_country("NL", "Netherlands"),
+        FlowPriority::Normal,
     )
     .unwrap();
     let config = store.load().unwrap();
@@ -286,6 +287,7 @@ fn rule_to_new_country_creates_one_exit_and_reuses_it() {
         &set,
         vec![domain("b.example.com"), domain("c.example.com")],
         &new_country("NL", "Other name"),
+        FlowPriority::Normal,
     )
     .unwrap();
     let config = store.load().unwrap();
@@ -302,7 +304,15 @@ fn rule_to_new_country_creates_one_exit_and_reuses_it() {
         selection: selection("sub", "nl"),
         name: "🇳🇱 Example".into(),
     });
-    crate::update_rule(&store, &set, &rule.id, domain("a.example.com"), &node).unwrap();
+    crate::update_rule(
+        &store,
+        &set,
+        &rule.id,
+        domain("a.example.com"),
+        &node,
+        FlowPriority::Normal,
+    )
+    .unwrap();
     let config = store.load().unwrap();
     assert_eq!(config.exits.len(), 2);
     assert_eq!(
@@ -326,6 +336,7 @@ fn rule_to_missing_or_unknown_exit_writes_nothing() {
             &set,
             domain("a.example.com"),
             &RuleDestination::Exit(ExitId::new("missing")),
+            FlowPriority::Normal
         ),
         Err(crate::RuleSetError::Exit(ExitError::NotFound))
     ));
@@ -334,7 +345,13 @@ fn rule_to_missing_or_unknown_exit_writes_nothing() {
         name: "Gone".into(),
     });
     assert!(matches!(
-        crate::add_rule(&store, &set, domain("a.example.com"), &missing_node),
+        crate::add_rule(
+            &store,
+            &set,
+            domain("a.example.com"),
+            &missing_node,
+            FlowPriority::Normal
+        ),
         Err(crate::RuleSetError::Exit(ExitError::NodeNotFound))
     ));
     let config = store.load().unwrap();
@@ -361,6 +378,7 @@ fn exit_limit_refuses_a_new_exit_and_its_rule() {
         &set,
         domain("a.example.com"),
         &new_country("NL", "Netherlands"),
+        FlowPriority::Normal,
     )
     .unwrap_err();
     assert!(matches!(
@@ -381,6 +399,7 @@ fn exit_limit_refuses_a_new_exit_and_its_rule() {
         &set,
         domain("a.example.com"),
         &new_country("DE", "Germany"),
+        FlowPriority::Normal,
     )
     .unwrap();
     assert_eq!(existing.exit, Some(ExitId::new("e0")));
@@ -398,7 +417,8 @@ fn temporary_rule_goes_through_an_exit_saved_in_settings() {
         crate::temporary_rules(
             &[],
             vec![domain("a.example.com")],
-            &RuleDestination::NewExit(new.clone())
+            &RuleDestination::NewExit(new.clone()),
+            FlowPriority::Normal
         ),
         Err(crate::RuleSetError::Exit(ExitError::NotFound))
     ));
@@ -408,6 +428,7 @@ fn temporary_rule_goes_through_an_exit_saved_in_settings() {
         &[],
         vec![domain("a.example.com")],
         &RuleDestination::Exit(exit.id.clone()),
+        FlowPriority::Normal,
     )
     .unwrap()
     .added;

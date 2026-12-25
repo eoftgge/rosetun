@@ -68,7 +68,7 @@ pub(crate) fn add(
     priority: Priority,
 ) -> Result<(), String> {
     let (store, config) = load()?;
-    let rule = rosetun_core::add_rule_with_priority(
+    let rule = rosetun_core::add_rule(
         &store,
         &set_in(&config, set)?.id,
         condition.0,

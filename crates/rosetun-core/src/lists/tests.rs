@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use rosetun_config::{
-    ListSource, Rule, RuleId, RuleMatcher, RuleSet, RuleSetId, RuleTarget, list_tag,
+    FlowPriority, ListSource, Rule, RuleId, RuleMatcher, RuleSet, RuleSetId, RuleTarget, list_tag,
 };
 
 use super::*;
@@ -127,7 +127,7 @@ fn missing_category_inspection_covers_every_set_and_temporary_rule_without_writi
         },
         target: RuleTarget::Direct,
         exit: None,
-        priority: rosetun_config::FlowPriority::Normal,
+        priority: FlowPriority::Normal,
     };
     let mut config = store.load().unwrap();
     config.rule_sets = ["first", "second"]
@@ -204,7 +204,8 @@ fn dat_categories_are_stored_once_and_rendered_only_when_selected() {
                 list: list.id.clone(),
                 category: None
             },
-            &RuleDestination::Direct
+            &RuleDestination::Direct,
+            FlowPriority::Normal
         ),
         Err(crate::RuleSetError::ListCategory(
             ListCategoryError::Required
@@ -218,6 +219,7 @@ fn dat_categories_are_stored_once_and_rendered_only_when_selected() {
             category: Some("example@cn".to_owned()),
         },
         &RuleDestination::Direct,
+        FlowPriority::Normal,
     )
     .unwrap();
 }
@@ -617,6 +619,7 @@ fn removing_an_in_use_list_names_all_rule_sets() {
                 category: None,
             },
             &RuleDestination::Direct,
+            FlowPriority::Normal,
         )
         .unwrap();
     }
@@ -957,6 +960,7 @@ fn list_rule_validation_rejects_a_missing_id() {
             category: None,
         },
         &RuleDestination::Direct,
+        FlowPriority::Normal,
     )
     .unwrap_err();
     assert!(matches!(error, crate::RuleSetError::ListNotFound));
