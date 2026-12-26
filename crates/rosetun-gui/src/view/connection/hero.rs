@@ -554,10 +554,11 @@ pub(super) fn hero_card(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Acti
                                             display::session_text(Some(since), display::now_unix())
                                         },
                                     );
-                                ui.colored_label(
+                                ui.label(widgets::steady_digits(
+                                    ui,
+                                    &i18n::plain_link(&tr!("session"), &session),
                                     theme::palette().text_muted,
-                                    i18n::plain_link(&tr!("session"), &session),
-                                );
+                                ));
                             });
                             if state.xhttp_without_xray() {
                                 ui.add(
@@ -981,9 +982,10 @@ pub(super) fn hero_card(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Acti
                                  status: &rosetun_config::Status,
                                  actions: &mut Vec<Action>| {
                                     metric_cell(ui, &tr!("traffic"), |ui| {
-                                        let rates = i18n::traffic_rates(
-                                            &i18n::rate(status.traffic.down_bps),
-                                            &i18n::rate(status.traffic.up_bps),
+                                        let rates = widgets::steady_rates(
+                                            ui,
+                                            status.traffic.down_bps,
+                                            status.traffic.up_bps,
                                         );
                                         if ui
                                             .add(

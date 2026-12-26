@@ -7,6 +7,7 @@ mod choice_card;
 mod combo;
 mod country_badge;
 mod dialogs;
+mod figures;
 mod frames;
 mod menu;
 mod search;
@@ -45,6 +46,7 @@ pub(crate) use dialogs::{
 };
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 pub(crate) use dialogs::{ThreeWayChoice, ThreeWayModal, three_way_modal};
+pub(crate) use figures::{steady_digits, steady_rates};
 pub(crate) use frames::{
     card_chrome_height, card_frame, dismissible_error, dismissible_error_with_action,
     error_with_actions, modal_frame,
