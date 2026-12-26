@@ -101,6 +101,7 @@ fn selected_config() -> AppConfig {
             announce: None,
             notices: Vec::new(),
             unknown_options: Vec::new(),
+            favorites: Vec::new(),
             via: None,
         }],
         rule_sets: vec![rule_set],
@@ -1362,4 +1363,94 @@ fn config_path_requires_a_platform_config_directory() {
         ),
         Err(StoreError::NoConfigDir)
     ));
+}
+
+/// The settings of `selected_config` in `version`, with a second server, and `favorites.json`.
+fn with_old_favorites(directory: &TestDirectory, version: u32, favorites: &str) -> Store {
+    let store = Store::at(directory.config_path());
+    let mut config = selected_config();
+    let mut second = config.subscriptions[0].nodes[0].clone();
+    second.id = NodeId::new("second");
+    config.subscriptions[0].nodes.push(second);
+    let mut value = serde_json::to_value(config).unwrap();
+    value["version"] = version.into();
+    fs::write(store.path(), serde_json::to_vec(&value).unwrap()).unwrap();
+    fs::write(directory.path.join("favorites.json"), favorites).unwrap();
+    store
+}
+
+fn change_scale(store: &Store) -> Result<(), StoreError> {
+    store.modify(|config| {
+        config.interface.scale_percent = 125;
+        Ok(())
+    })
+}
+
+#[test]
+fn old_favorites_move_into_the_settings_on_the_first_save() {
+    // 17 as well: settings may have been converted before favorites moved.
+    for version in [16, 17] {
+        let directory = TestDirectory::new();
+        let old = r#"[["gone","node"],["subscription","gone"],["subscription","second"]]"#;
+        let store = with_old_favorites(&directory, version, old);
+        let file = directory.path.join("favorites.json");
+        let expected =
+            crate::Favorites::from([(SubscriptionId::new("subscription"), NodeId::new("second"))]);
+
+        assert_eq!(crate::favorites(&store.load().unwrap()), expected);
+        assert!(file.exists(), "reading changes no file");
+
+        store.fail_next_save_for_test();
+        assert!(change_scale(&store).is_err());
+        assert!(file.exists(), "a failed save keeps the only copy");
+
+        change_scale(&store).unwrap();
+        assert!(!file.exists());
+        let backup = fs::read_to_string(directory.path.join("favorites.v16.json")).unwrap();
+        assert_eq!(backup, old);
+        assert_eq!(crate::favorites(&store.load().unwrap()), expected);
+
+        crate::set_favorites(&store, &crate::Favorites::new()).unwrap();
+        assert!(crate::favorites(&store.load().unwrap()).is_empty());
+    }
+}
+
+#[test]
+fn unreadable_old_favorites_stay_in_place_and_do_not_block_the_settings() {
+    let directory = TestDirectory::new();
+    let store = with_old_favorites(&directory, 16, "not json");
+    assert!(store.old_favorites_unreadable());
+    change_scale(&store).unwrap();
+    let file = directory.path.join("favorites.json");
+    assert_eq!(fs::read_to_string(file).unwrap(), "not json");
+
+    let items =
+        crate::Favorites::from([(SubscriptionId::new("subscription"), NodeId::new("second"))]);
+    crate::set_favorites(&store, &items).unwrap();
+    assert_eq!(crate::favorites(&store.load().unwrap()), items);
+}
+
+#[test]
+fn a_favorite_returns_with_its_server_until_the_next_change() {
+    let directory = TestDirectory::new();
+    let store = Store::at(directory.config_path());
+    let mut config = selected_config();
+    let id = config.subscriptions[0].id.clone();
+    let node = config.subscriptions[0].nodes[0].clone();
+    config.subscriptions[0].favorites = vec![node.id.clone()];
+    config.active = None;
+    config.subscriptions[0].nodes.clear();
+    save(store.path(), &config).unwrap();
+    assert!(crate::favorites(&store.load().unwrap()).is_empty());
+
+    let returned = |config: &mut AppConfig| {
+        config.subscriptions[0].nodes = vec![node.clone()];
+        Ok::<_, StoreError>(())
+    };
+    store.modify(returned).unwrap();
+    let items = crate::Favorites::from([(id.clone(), node.id.clone())]);
+    assert_eq!(crate::favorites(&store.load().unwrap()), items);
+
+    crate::remove_subscription(&store, &id).unwrap();
+    assert!(crate::favorites(&store.load().unwrap()).is_empty());
 }

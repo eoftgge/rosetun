@@ -554,6 +554,9 @@
             "trojan-grpc"
           ]
         }
+      ],
+      "favorites": [
+        "trojan-grpc"
       ]
     }
   ],

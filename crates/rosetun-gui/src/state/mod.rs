@@ -365,6 +365,7 @@ impl State {
         self.operations = Operations::default();
         self.connect_in_flight = false;
         self.cancel_in_flight = false;
+        self.drop_favorites_save();
         self.operation_error = Some(self.text(&tr!("error-task-not-started")));
     }
 

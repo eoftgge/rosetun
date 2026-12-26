@@ -481,6 +481,7 @@ mod tests {
                 announce: None,
                 notices: vec!["Old notice".to_owned()],
                 unknown_options: Vec::new(),
+                favorites: Vec::new(),
                 via: None,
             }],
             active: selected.map(|node_id| Selection {

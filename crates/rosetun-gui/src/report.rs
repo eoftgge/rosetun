@@ -527,6 +527,7 @@ mod tests {
             announce: None,
             notices: Vec::new(),
             unknown_options: Vec::new(),
+            favorites: Vec::new(),
             via: None,
         });
         let example = config.subscriptions[0].nodes[0].clone();

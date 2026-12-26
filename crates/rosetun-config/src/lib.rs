@@ -717,8 +717,9 @@ fn migrate_15_to_16(_config: &mut Map<String, Value>) {
 }
 
 fn migrate_16_to_17(_config: &mut Map<String, Value>) {
-    // `startup_reminder_hidden` defaults to `false`; bumping the version stops older releases
-    // from silently dropping it on save.
+    // `startup_reminder_hidden` and `favorites` have defaults; bumping the version stops older
+    // releases from silently dropping them on save. The store reads the favorites of 0.10 from
+    // their own file.
 }
 
 impl AppConfig {

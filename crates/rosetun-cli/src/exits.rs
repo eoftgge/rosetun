@@ -330,6 +330,7 @@ pub(crate) mod tests {
                 announce: None,
                 notices: Vec::new(),
                 unknown_options: Vec::new(),
+                favorites: Vec::new(),
                 via: None,
             }],
             exits: vec![Exit {

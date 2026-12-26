@@ -513,6 +513,7 @@ mod pending_notice_tests {
             announce: None,
             notices: vec![],
             unknown_options: Vec::new(),
+            favorites: Vec::new(),
             via: None,
         });
         config.active = Some(Selection {

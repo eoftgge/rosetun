@@ -56,6 +56,7 @@ fn subscription(id: &str) -> rosetun_config::Subscription {
         announce: None,
         notices: vec![],
         unknown_options: Vec::new(),
+        favorites: Vec::new(),
         via: None,
     }
 }

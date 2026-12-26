@@ -99,6 +99,7 @@ pub fn prepare_subscription(
         announce: None,
         notices: Vec::new(),
         unknown_options: Vec::new(),
+        favorites: Vec::new(),
         via: None,
     };
     Ok(PreparedSubscription {
@@ -626,6 +627,7 @@ pub fn import_local_subscription(
                 announce: None,
                 notices: Vec::new(),
                 unknown_options: Vec::new(),
+                favorites: Vec::new(),
                 via: None,
             };
             let index = config.subscriptions.len();
@@ -706,6 +708,7 @@ pub fn save_proxy(
             announce: None,
             notices: Vec::new(),
             unknown_options: Vec::new(),
+            favorites: Vec::new(),
             via: None,
         };
         config.subscriptions.push(subscription.clone());

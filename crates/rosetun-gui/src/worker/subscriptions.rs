@@ -1,9 +1,9 @@
 use super::*;
 
 impl WorkerDispatcher {
-    pub(crate) fn save_favorites(&self, items: crate::favorites::Favorites) {
+    pub(crate) fn save_favorites(&self, items: rosetun_core::Favorites) {
         self.spawn_complete("rosetun-favorites", move |store| {
-            let saved = crate::favorites::save(store.path(), &items)
+            let saved = rosetun_core::set_favorites(store, &items)
                 .ok()
                 .map(|()| items);
             WorkerEvent::Subscriptions(SubscriptionsEvent::FavoritesSaved(saved))
@@ -400,6 +400,7 @@ mod tests {
             announce: None,
             notices: vec![],
             unknown_options: Vec::new(),
+            favorites: Vec::new(),
             via: None,
         };
         assert_eq!(check_nodes(&subscription, None).len(), 2);

@@ -209,7 +209,7 @@ pub(crate) enum UpdatesEvent {
 }
 
 pub(crate) enum SubscriptionsEvent {
-    FavoritesSaved(Option<crate::favorites::Favorites>),
+    FavoritesSaved(Option<rosetun_core::Favorites>),
     ConfigFilePicked(Result<Option<(String, String)>, RulesTransferError>),
     Add(Result<(Subscription, UpdateReport), AddFromUrlError>),
     /// `None` when the file dialog was closed without a choice.

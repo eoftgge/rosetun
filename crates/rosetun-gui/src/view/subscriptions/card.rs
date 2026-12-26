@@ -737,8 +737,7 @@ pub(super) fn flat_server_rows(
                         } else {
                             tr!("favorite-add")
                         };
-                        let enabled =
-                            state.config_ready && !state.subscriptions.favorites_unavailable;
+                        let enabled = state.config_ready;
                         let progress = widgets::reveal_progress(
                             ui.ctx(),
                             ui.scope_id().with("favorite"),
@@ -866,6 +865,7 @@ mod tests {
             announce: None,
             notices: vec![],
             unknown_options: Vec::new(),
+            favorites: Vec::new(),
             via: None,
         }
     }

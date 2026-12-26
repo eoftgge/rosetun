@@ -4,6 +4,7 @@ mod check;
 mod exit;
 mod exits;
 mod explain;
+mod favorites;
 mod fetch;
 mod guards;
 mod happ;
@@ -37,6 +38,7 @@ pub use explain::{
     Destination, ExplainedRoute, Explanation, Reason, RuleSource, SessionLists, explain,
     explain_connection, read_session_lists,
 };
+pub use favorites::{Favorites, favorites, set_favorites};
 pub use fetch::{
     DEFAULT_USER_AGENT, FetchError, HAPP_USER_AGENT, Timeouts, fetch, is_valid_user_agent,
 };

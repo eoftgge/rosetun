@@ -135,12 +135,8 @@ impl App {
         let applied_scale = initial_scale(&store);
         let (tx, events) = mpsc::channel();
         let mut state = State::default();
-        match crate::favorites::load(store.path()) {
-            Ok(items) => state.subscriptions.favorites = items,
-            Err(_) => {
-                state.subscriptions.favorites_unavailable = true;
-                state.operation_error = Some(tr!("favorites-error"));
-            }
+        if store.old_favorites_unreadable() {
+            state.operation_error = Some(tr!("favorites-error"));
         }
         state.settings.screen.config_folder = store.path().parent().map(ToOwned::to_owned);
         state.settings.screen.licenses_folder = std::env::current_exe()

@@ -73,6 +73,7 @@ fn subscription(id: &str, nodes: &[(&str, &str)]) -> Subscription {
         announce: None,
         notices: Vec::new(),
         unknown_options: Vec::new(),
+        favorites: Vec::new(),
         via: None,
     }
 }

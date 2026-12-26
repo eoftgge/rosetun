@@ -163,7 +163,7 @@ pub(crate) enum ListsJob {
 }
 
 pub(crate) enum SubscriptionsJob {
-    SaveFavorites(crate::favorites::Favorites),
+    SaveFavorites(rosetun_core::Favorites),
     Add {
         input: String,
         options: AddOptions,

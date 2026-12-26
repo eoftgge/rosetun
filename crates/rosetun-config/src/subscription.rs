@@ -38,6 +38,9 @@ pub struct Subscription {
     /// Server options the import does not know, with the user's answers.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unknown_options: Vec<UnknownOption>,
+    /// The servers the user starred. An entry may name a server an update has since removed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub favorites: Vec<NodeId>,
     /// Optional first-hop server for a local proxy subscription (two-hop primary chain).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub via: Option<Selection>,

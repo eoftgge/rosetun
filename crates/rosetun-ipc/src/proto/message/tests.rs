@@ -345,6 +345,7 @@ fn selected_config() -> AppConfig {
             announce: None,
             notices: Vec::new(),
             unknown_options: Vec::new(),
+            favorites: Vec::new(),
             via: None,
         }],
         rule_sets: vec![rule_set],

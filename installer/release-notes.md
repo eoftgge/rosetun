@@ -25,7 +25,7 @@
 - **You decide about unknown options.** When a server has an option Rosetun does not know, the subscription card names it and asks whether to keep the server or leave it out. The answer is remembered for later updates. In the CLI, use `rosetun sub options`.
 - **Renamed service program.** The background service now runs from `rosetun-helper` (`rosetun-helper.exe` on Windows) instead of `rosetun-helper-privileged`. The installer replaces it. Update any firewall or antivirus exception that names the old file.
 
-Settings move to format 17. On the first save, Rosetun keeps your old settings beside the new ones: `config.v16.json` coming from 0.10, `config.v15.json` coming from 0.9.
+Settings move to format 17. On the first save, Rosetun keeps your old settings beside the new ones: `config.v16.json` coming from 0.10, `config.v15.json` coming from 0.9. Favorite servers now live in the settings file too, and their old file is kept as `favorites.v16.json`.
 
 Includes sing-box {{sing_box_version}} and [Xray-core {{xray_version}}](https://github.com/XTLS/Xray-core/releases/tag/v{{xray_version}}). Building from source requires Rust 1.99 or later.
 

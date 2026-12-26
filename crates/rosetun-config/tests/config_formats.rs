@@ -549,6 +549,7 @@ fn current_configuration_fixture_guards_the_serialized_format() {
         choice: rosetun_config::OptionChoice::Keep,
         nodes: vec![expected.subscriptions[1].nodes[0].id.clone()],
     }];
+    expected.subscriptions[1].favorites = vec![expected.subscriptions[1].nodes[0].id.clone()];
     let (loaded, migrated_from) = from_json(V17).expect("current fixture should load");
 
     assert_eq!(migrated_from, None);

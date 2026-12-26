@@ -153,7 +153,7 @@ First copy your settings folder: `%APPDATA%\Rosetun` on Windows, `~/.config/rose
 
 Update as described above for your system. Update the desktop app, CLI and helper together.
 
-**From 0.10.** On the first save, Rosetun converts the settings from format 16 to **format 17** and keeps the old file beside it as `config.v16.json`. The service program is now called `rosetun-helper` (`rosetun-helper.exe` on Windows). If your firewall or antivirus has an exception for `rosetun-helper-privileged`, update it.
+**From 0.10.** On the first save, Rosetun converts the settings from format 16 to **format 17** and keeps the old file beside it as `config.v16.json`. Favorite servers move into the settings too, and their old file becomes `favorites.v16.json`. The service program is now called `rosetun-helper` (`rosetun-helper.exe` on Windows). If your firewall or antivirus has an exception for `rosetun-helper-privileged`, update it.
 
 **From 0.9.** On the first save, Rosetun converts the settings from format 15 to **format 17** and keeps the old file beside it as `config.v15.json`. If you upgrade directly from 0.8, look for `config.v14.json`: the backup name follows the original file format.
 
@@ -161,7 +161,7 @@ Update as described above for your system. Update the desktop app, CLI and helpe
 
 1. Disconnect to restore your system proxy settings.
 2. Uninstall 1.0, keeping your settings. On Debian use `apt remove`: `apt purge` would delete data.
-3. Earlier versions cannot open format 17: restore your old `config.json` from the backup, or copy `config.v16.json` (for 0.10) or `config.v15.json` (for 0.9) to `config.json`. Keep the format 17 file separately if you want your newer changes.
+3. Earlier versions cannot open format 17: restore your old `config.json` from the backup, or copy `config.v16.json` (for 0.10) or `config.v15.json` (for 0.9) to `config.json`. To get favorites back in 0.10, rename `favorites.v16.json` to `favorites.json`. Keep the format 17 file separately if you want your newer changes.
 4. Install the earlier version.
 
 ## Verify the download {#verify-the-download}

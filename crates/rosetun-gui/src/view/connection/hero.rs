@@ -61,6 +61,7 @@ mod tests {
             announce: None,
             notices: vec![],
             unknown_options: Vec::new(),
+            favorites: Vec::new(),
             via: None,
         });
         state.status.state = if protected {

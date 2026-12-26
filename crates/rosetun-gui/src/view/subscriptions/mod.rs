@@ -204,19 +204,22 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &mut State, actions: &mut Vec<Actio
                 }
                 return;
             }
-            let favorites_id = egui::Id::unique("favorite_servers");
-            let progress = widgets::reveal_progress(
-                ui.ctx(),
-                favorites_id,
-                !state.subscriptions.favorites.is_empty(),
-                state.config.interface.reduce_motion,
-            );
-            widgets::reveal(ui, favorites_id, progress, |ui| {
-                ui.multiply_opacity(progress);
-                ui.label(RichText::new(tr!("favorite-servers")).strong());
-                ui.push_id("favorites", |ui| server_section(ui, state, "", actions));
-                ui.add_space(theme::space::M);
-            });
+            // Before the settings are read, "no favorites" would be animated away at every start.
+            if state.config_ready {
+                let favorites_id = egui::Id::unique("favorite_servers");
+                let progress = widgets::reveal_progress(
+                    ui.ctx(),
+                    favorites_id,
+                    !state.subscriptions.favorites.is_empty(),
+                    state.config.interface.reduce_motion,
+                );
+                widgets::reveal(ui, favorites_id, progress, |ui| {
+                    ui.multiply_opacity(progress);
+                    ui.label(RichText::new(tr!("favorite-servers")).strong());
+                    ui.push_id("favorites", |ui| server_section(ui, state, "", actions));
+                    ui.add_space(theme::space::M);
+                });
+            }
             ui.label(RichText::new(tr!("subscriptions-title")).strong());
             if state.config.subscriptions.is_empty() {
                 ui.colored_label(theme::palette().text_muted, tr!("no-subscriptions"));

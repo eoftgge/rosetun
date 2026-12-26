@@ -133,6 +133,11 @@ impl Store {
         load(&self.path)
     }
 
+    /// Whether 0.10 left favorites beside the settings that cannot be read.
+    pub fn old_favorites_unreadable(&self) -> bool {
+        crate::favorites::old_unreadable(&self.path)
+    }
+
     /// Loads the current file, applies `change` and saves the result.
     /// An error from `change` leaves the file untouched.
     pub fn modify<T, E>(&self, change: impl FnOnce(&mut AppConfig) -> Result<T, E>) -> Result<T, E>
@@ -161,6 +166,7 @@ impl Store {
             mut config,
             original,
             migrated_from,
+            old_favorites,
         } = load_with_source(&self.path).map_err(E::from)?;
         let result = change(&mut config)?;
         config.validate().map_err(|source| {
@@ -177,6 +183,9 @@ impl Store {
             let save_error = E::from(error);
             rollback(&result)?;
             return Err(save_error);
+        }
+        if old_favorites {
+            crate::favorites::retire_old(&self.path);
         }
         cleanup(&result);
         Ok(result)
@@ -246,6 +255,8 @@ struct LoadedConfig {
     config: AppConfig,
     original: Option<Vec<u8>>,
     migrated_from: Option<u32>,
+    /// The favorites of 0.10 were read from their own file into `config`.
+    old_favorites: bool,
 }
 
 fn load(path: &Path) -> Result<AppConfig, StoreError> {
@@ -260,6 +271,7 @@ fn load_with_source(path: &Path) -> Result<LoadedConfig, StoreError> {
                 config: AppConfig::default(),
                 original: None,
                 migrated_from: None,
+                old_favorites: false,
             });
         }
         Err(source) => {
@@ -271,7 +283,7 @@ fn load_with_source(path: &Path) -> Result<LoadedConfig, StoreError> {
     };
 
     let json = contents.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&contents);
-    let (config, migrated_from) = from_json(json).map_err(|error| match error {
+    let (mut config, migrated_from) = from_json(json).map_err(|error| match error {
         FormatError::Json(source) => StoreError::Parse {
             path: path.to_owned(),
             source,
@@ -285,10 +297,13 @@ fn load_with_source(path: &Path) -> Result<LoadedConfig, StoreError> {
         },
     })?;
 
+    let old_favorites = crate::favorites::import_old(path, &mut config);
+
     Ok(LoadedConfig {
         config,
         original: Some(contents),
         migrated_from,
+        old_favorites,
     })
 }
 

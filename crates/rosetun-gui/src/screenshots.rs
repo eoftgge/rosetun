@@ -260,6 +260,7 @@ fn demo_state(language: i18n::Language) -> State {
         announce: None,
         notices: Vec::new(),
         unknown_options: Vec::new(),
+        favorites: Vec::new(),
         via: None,
     };
 
@@ -280,6 +281,7 @@ fn demo_state(language: i18n::Language) -> State {
         announce: None,
         notices: Vec::new(),
         unknown_options: Vec::new(),
+        favorites: Vec::new(),
         via: Some(Selection {
             subscription: sub_main_id.clone(),
             node: tokyo.id.clone(),

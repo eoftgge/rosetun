@@ -16,7 +16,6 @@ mod constants;
 mod destinations;
 mod display;
 mod errors;
-mod favorites;
 mod file_dialog;
 #[cfg(windows)]
 mod frame_stats;

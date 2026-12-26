@@ -340,9 +340,9 @@ pub(crate) enum UpdateOutcome {
 
 #[derive(Default)]
 pub(crate) struct SubscriptionsState {
-    pub(crate) favorites: crate::favorites::Favorites,
-    pub(crate) favorites_unavailable: bool,
-    favorites_before_save: Option<crate::favorites::Favorites>,
+    /// What the window shows: ahead of the settings while a change is being saved.
+    pub(crate) favorites: rosetun_core::Favorites,
+    favorites_saving: bool,
     favorites_dirty: bool,
     pub(crate) search: String,
     pub(crate) search_open: bool,
@@ -492,6 +492,13 @@ impl State {
         ))
     }
 
+    /// No save is under way any more: shows what the settings hold.
+    pub(super) fn drop_favorites_save(&mut self) {
+        self.subscriptions.favorites_saving = false;
+        self.subscriptions.favorites_dirty = false;
+        self.subscriptions.favorites = rosetun_core::favorites(&self.config);
+    }
+
     pub(super) fn reconcile_subscriptions(&mut self) {
         if !self.subscriptions.initialized && !self.config.subscriptions.is_empty() {
             self.subscriptions.initialized = true;
@@ -499,16 +506,8 @@ impl State {
                 self.subscriptions.expanded.insert(only.id.clone());
             }
         }
-        if !self.subscriptions.favorites.is_empty() {
-            let nodes: BTreeSet<_> = self
-                .config
-                .subscriptions
-                .iter()
-                .flat_map(|sub| sub.nodes.iter().map(move |node| (&sub.id, &node.id)))
-                .collect();
-            self.subscriptions
-                .favorites
-                .retain(|(id, node)| nodes.contains(&(id, node)));
+        if !self.subscriptions.favorites_saving {
+            self.subscriptions.favorites = rosetun_core::favorites(&self.config);
         }
         self.subscriptions
             .expanded
@@ -594,16 +593,14 @@ impl State {
             }
             SubscriptionsEvent::FavoritesSaved(saved) => {
                 let panel = &mut self.subscriptions;
-                if let Some(before) = panel.favorites_before_save.take() {
-                    if let Some(items) = saved {
-                        if items != panel.favorites {
-                            panel.favorites_before_save = Some(items);
-                            panel.favorites_dirty = true;
+                if panel.favorites_saving {
+                    match saved {
+                        Some(items) if items != panel.favorites => panel.favorites_dirty = true,
+                        Some(_) => self.drop_favorites_save(),
+                        None => {
+                            self.drop_favorites_save();
+                            self.operation_error = Some(tr!("favorites-error"));
                         }
-                    } else {
-                        panel.favorites = before;
-                        self.reconcile_subscriptions();
-                        self.operation_error = Some(tr!("favorites-error"));
                     }
                 }
             }
@@ -755,7 +752,6 @@ impl State {
             }
             SubscriptionsAction::ToggleFavorite(id, node) => {
                 if self.config_ready
-                    && !self.subscriptions.favorites_unavailable
                     && self
                         .config
                         .subscriptions
@@ -763,8 +759,8 @@ impl State {
                         .any(|sub| sub.id == id && sub.node(&node).is_some())
                 {
                     let panel = &mut self.subscriptions;
-                    if panel.favorites_before_save.is_none() {
-                        panel.favorites_before_save = Some(panel.favorites.clone());
+                    if !panel.favorites_saving {
+                        panel.favorites_saving = true;
                         panel.favorites_dirty = true;
                     }
                     let key = (id, node);

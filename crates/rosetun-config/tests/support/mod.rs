@@ -182,6 +182,7 @@ pub(crate) fn legacy_config() -> AppConfig {
                 announce: Some("Provider announcement".to_owned()),
                 notices: vec!["Provider notice".to_owned()],
                 unknown_options: Vec::new(),
+                favorites: Vec::new(),
                 via: None,
             },
             Subscription {
@@ -209,6 +210,7 @@ pub(crate) fn legacy_config() -> AppConfig {
                     "Maintenance notice".to_owned(),
                 ],
                 unknown_options: Vec::new(),
+                favorites: Vec::new(),
                 via: None,
             },
         ],

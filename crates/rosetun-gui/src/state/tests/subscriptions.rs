@@ -38,6 +38,10 @@ fn favorite_changes_are_immediate_and_coalesce_while_saving() {
     assert!(state.subscriptions.favorites.contains(&key));
     assert!(state.act(toggle()).is_none());
     assert!(state.subscriptions.favorites.is_empty());
+    // The settings of the first save arrive while the window is already ahead of them.
+    state.config.subscriptions[0].favorites = vec![key.1.clone()];
+    state.reconcile_subscriptions();
+    assert!(state.subscriptions.favorites.is_empty());
     state.reduce(WorkerEvent::Subscriptions(
         crate::worker::SubscriptionsEvent::FavoritesSaved(Some(items)),
     ));
@@ -54,6 +58,10 @@ fn favorite_changes_are_immediate_and_coalesce_while_saving() {
     ));
     assert!(state.subscriptions.favorites.contains(&key));
     assert!(state.operation_error.is_some());
+    state.act(toggle());
+    state.reduce(WorkerEvent::TaskNotStarted);
+    assert!(state.subscriptions.favorites.contains(&key));
+    assert!(state.take_favorites_save().is_none());
     state.config.subscriptions.clear();
     state.reconcile_subscriptions();
     assert!(state.subscriptions.favorites.is_empty());
