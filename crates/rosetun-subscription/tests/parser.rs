@@ -2161,3 +2161,20 @@ fn a_key_in_place_of_an_option_name_is_not_shown() {
     let named = conf.replace(&format!("{key}= 1"), "Jitter = 1");
     assert_eq!(only_skip(&named), unsupported_option("Jitter"));
 }
+
+#[test]
+fn a_balancer_names_the_protocol_it_cannot_use() {
+    for (protocol, shown) in [("hysteria", "hysteria"), ("a b", "?"), ("", "?")] {
+        let config = serde_json::json!([{
+            "outbounds": [
+                { "tag": "proxy-1", "protocol": protocol, "settings": {} },
+                { "tag": "direct", "protocol": "freedom" }
+            ],
+            "routing": { "balancers": [{ "tag": "bal", "selector": ["proxy"] }] }
+        }]);
+        assert_eq!(
+            only_skip(&config.to_string()),
+            unsupported_option(&format!("balancers ({shown})"))
+        );
+    }
+}

@@ -205,7 +205,7 @@ fn xray_balanced(config: &Value, outbounds: &[Value], balancer: &Value) -> Recor
                 .and_then(Value::as_str)
                 .unwrap_or("");
             if !XRAY_BALANCER_PROTOCOLS.contains(&protocol) {
-                return Err(SkipReason::option("balancers.selector"));
+                return Err(SkipReason::balancer_member(protocol));
             }
             let parsed = parse_xray_outbound(outbound, None)?;
             unknown.extend(crate::unknown::in_xray(outbound));

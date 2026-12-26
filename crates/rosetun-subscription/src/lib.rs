@@ -145,12 +145,22 @@ impl SkipReason {
     /// For a name taken from the record. In a damaged record a key may stand in place of the name,
     /// so whatever does not look like a name stays out of the interface and the log.
     pub(crate) fn named_option(name: &str) -> Self {
-        let is_name = name.len() <= 32
-            && name
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.'));
-        Self::option(if is_name { name } else { "?" })
+        Self::option(plain_name(name))
     }
+
+    /// For a balancer that also picks servers with a protocol it cannot use.
+    pub(crate) fn balancer_member(protocol: &str) -> Self {
+        Self::UnsupportedOption(format!("balancers ({})", plain_name(protocol)))
+    }
+}
+
+fn plain_name(name: &str) -> &str {
+    let is_name = !name.is_empty()
+        && name.len() <= 32
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.'));
+    if is_name { name } else { "?" }
 }
 
 impl fmt::Display for SkipReason {
