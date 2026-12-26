@@ -3,7 +3,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use rosetun_config::ConnectionState;
 use rosetun_core::{
-    DownloadedUpdate, Release, UpdateCheckError, UpdateDownloadError, is_newer, remembered_release,
+    DownloadedUpdate, Release, Sponsor, UpdateCheckError, UpdateDownloadError, is_newer,
+    remembered_release,
 };
 
 use super::{Job, State, UpdatesAction};
@@ -27,6 +28,9 @@ pub(crate) struct UpdatesState {
     /// Set when a package installer finishes with code 0 so the host can relaunch.
     #[cfg(any(target_os = "linux", target_os = "macos", test))]
     pub(super) installed: bool,
+    /// Asked for once per start, whatever the answer.
+    pub(super) sponsors_requested: bool,
+    pub(super) sponsors: Vec<Sponsor>,
 }
 
 /// The offered version's installer, from the first click to the installer starting.
@@ -97,6 +101,21 @@ impl State {
             && !self.update_check_blocked_by_connection()
     }
 
+    /// The list comes from where updates are looked for, so turning that off covers it too.
+    pub(crate) fn can_load_sponsors(&self) -> bool {
+        self.config_ready
+            && self.config.interface.check_updates
+            && !self.updates.sponsors_requested
+            && !self.update_check_blocked_by_connection()
+    }
+
+    pub(crate) fn sponsors(&self, now: u64) -> impl Iterator<Item = &Sponsor> {
+        self.updates
+            .sponsors
+            .iter()
+            .filter(move |sponsor| sponsor.is_current(now))
+    }
+
     /// The download state of the offered version; another version's state reads as idle.
     pub(crate) fn offer_download(&self) -> &UpdateDownload {
         const IDLE: &UpdateDownload = &UpdateDownload::Idle;
@@ -139,6 +158,7 @@ impl State {
             UpdatesEvent::Check { checked_at, result } => {
                 self.finish_update_check(result, checked_at);
             }
+            UpdatesEvent::Sponsors(sponsors) => self.updates.sponsors = sponsors,
             UpdatesEvent::Progress {
                 version,
                 received,
@@ -279,6 +299,12 @@ impl State {
                 if self.can_check_updates() {
                     self.updates.update_check_pending = true;
                     return Some(Job::Updates(crate::state::UpdatesJob::Check));
+                }
+            }
+            UpdatesAction::LoadSponsors => {
+                if self.can_load_sponsors() {
+                    self.updates.sponsors_requested = true;
+                    return Some(Job::Updates(crate::state::UpdatesJob::LoadSponsors));
                 }
             }
             UpdatesAction::Download => {

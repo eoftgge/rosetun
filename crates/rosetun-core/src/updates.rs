@@ -288,7 +288,9 @@ fn falls_back_to_feed(api_status: u16) -> bool {
     matches!(api_status, 403 | 429)
 }
 
-fn read_body(response: &mut ureq::http::Response<ureq::Body>) -> Result<String, UpdateCheckError> {
+pub(crate) fn read_body(
+    response: &mut ureq::http::Response<ureq::Body>,
+) -> Result<String, UpdateCheckError> {
     let mut body = Vec::new();
     response
         .body_mut()
@@ -302,15 +304,11 @@ fn read_body(response: &mut ureq::http::Response<ureq::Body>) -> Result<String, 
     String::from_utf8(body).map_err(|_| UpdateCheckError::Parse)
 }
 
-/// The newest release offered to `current` (see `is_offered`).
-pub fn latest_release(
-    current: &str,
-    timeout: Duration,
-) -> Result<Option<Release>, UpdateCheckError> {
+pub(crate) fn agent(timeout: Duration) -> ureq::Agent {
     let tls = TlsConfig::builder()
         .root_certs(RootCerts::PlatformVerifier)
         .build();
-    let agent = crate::resolve::agent(
+    crate::resolve::agent(
         ureq::Agent::config_builder()
             .proxy(crate::resolve::agent_proxy())
             .tls_config(tls)
@@ -319,8 +317,15 @@ pub fn latest_release(
             .https_only(true)
             .http_status_as_error(false)
             .build(),
-    );
+    )
+}
 
+/// The newest release offered to `current` (see `is_offered`).
+pub fn latest_release(
+    current: &str,
+    timeout: Duration,
+) -> Result<Option<Release>, UpdateCheckError> {
+    let agent = agent(timeout);
     let error = match from_github(&agent, current) {
         Ok(release) => return Ok(release),
         Err(error) => error,
@@ -335,7 +340,7 @@ pub fn latest_release(
     }
 }
 
-fn get(
+pub(crate) fn get(
     agent: &ureq::Agent,
     url: &str,
     accept: &str,

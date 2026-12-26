@@ -182,6 +182,7 @@ pub(super) fn about(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>)
         }
     });
     ui.add_space(theme::SECTION_GAP);
+    sponsors(ui, state, actions);
     widgets::settings_card(ui, |card| {
         if let Some(folder) = &state.settings.screen.config_folder {
             about_path(
@@ -222,6 +223,55 @@ pub(super) fn about(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>)
         )
         .wrap(),
     );
+}
+
+/// Nothing at all until there is a sponsor to show.
+fn sponsors(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) {
+    if state.can_load_sponsors() {
+        actions.push(Action::Updates(crate::state::UpdatesAction::LoadSponsors));
+    }
+    let current: Vec<_> = state.sponsors(now_unix()).collect();
+    let id = egui::Id::unique("sponsors");
+    let progress = widgets::reveal_progress(
+        ui.ctx(),
+        id.with("open"),
+        !current.is_empty(),
+        state.config.interface.reduce_motion,
+    );
+    if current.is_empty() {
+        return;
+    }
+    widgets::reveal_full(ui, id, progress, |ui| {
+        widgets::settings_card(ui, |card| {
+            card.header(|ui| {
+                ui.label(
+                    RichText::new(tr!("sponsors-title"))
+                        .font(theme::font::title())
+                        .color(theme::palette().text),
+                );
+                ui.label(
+                    RichText::new(tr!("sponsors-detail"))
+                        .small()
+                        .color(theme::palette().text_muted),
+                );
+            });
+            for sponsor in current {
+                let text = sponsor.text(i18n::language().code());
+                card.row(&sponsor.name, Some(text), |ui| {
+                    let label = tr!("open-link");
+                    let response = widgets::link(ui, &label, true).on_hover_text(&sponsor.url);
+                    let spoken = format!("{label} {}", sponsor.name);
+                    response
+                        .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Link, true, &spoken));
+                    if response.clicked() {
+                        crate::display::open_web_link(ui.ctx(), &sponsor.url);
+                    }
+                });
+            }
+        });
+        // The section adds the spacing between items below itself.
+        ui.add_space(theme::SECTION_GAP - ui.spacing().item_spacing.y);
+    });
 }
 
 fn status_argument<'a>(name: &'static str, value: &'a str) -> fluent_bundle::FluentArgs<'a> {

@@ -1410,6 +1410,64 @@ mod pending_notice_tests {
         }
     }
 
+    fn about_page(state: &State, size: egui::Vec2, nav: f32) -> (Texts, Vec<Action>) {
+        let mut actions = Vec::new();
+        let texts = TestScreen::new(size).settle(|ui| {
+            page(ui, nav, |ui| about(ui, state, &mut actions));
+        });
+        (texts, actions)
+    }
+
+    #[test]
+    fn about_asks_for_sponsors_and_shows_nothing_until_there_is_one() {
+        let mut state = State::default();
+        state.config_ready = true;
+        let (texts, actions) = about_page(&state, WINDOWS[0].0, WINDOWS[0].1);
+        assert!(texts.iter().all(|(text, _)| *text != tr!("sponsors-title")));
+        assert!(actions.iter().any(|action| matches!(
+            action,
+            Action::Updates(crate::state::UpdatesAction::LoadSponsors)
+        )));
+    }
+
+    #[test]
+    fn the_longest_sponsor_fits_its_row_in_both_languages() {
+        for language in LANGUAGES {
+            i18n::in_language(language, || {
+                let mut state = State::default();
+                let name = "W".repeat(40);
+                let text = "Щедрая помощь ".repeat(6)[..]
+                    .chars()
+                    .take(80)
+                    .collect::<String>();
+                state.reduce(WorkerEvent::Updates(crate::worker::UpdatesEvent::Sponsors(
+                    vec![rosetun_core::Sponsor::for_tests(
+                        &name,
+                        &text,
+                        &text,
+                        "https://example.com/",
+                        u64::MAX,
+                    )],
+                )));
+                for (size, nav) in WINDOWS {
+                    let (texts, _) = about_page(&state, size, nav);
+                    let rect = |wanted: &str| {
+                        texts
+                            .iter()
+                            .find(|(text, _)| text == wanted)
+                            .unwrap_or_else(|| panic!("{language:?} {size:?}: {wanted} missing"))
+                            .1
+                    };
+                    let open = rect(&tr!("open-link"));
+                    assert!(rect(&name).right() <= open.left(), "{language:?} {size:?}");
+                    assert!(rect(&text).right() <= open.left(), "{language:?} {size:?}");
+                    assert!(open.right() <= size.x - theme::space::XXL);
+                    assert!(rect(&tr!("sponsors-title")).top() > rect(&tr!("updates-title")).top());
+                }
+            });
+        }
+    }
+
     #[test]
     fn updates_heading_has_single_margin_before_status_row() {
         for language in LANGUAGES {

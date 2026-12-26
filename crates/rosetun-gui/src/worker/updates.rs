@@ -34,6 +34,23 @@ impl WorkerDispatcher {
         });
     }
 
+    pub(crate) fn load_sponsors(&self) {
+        self.spawn_task("rosetun-sponsors", move |publisher| {
+            let sponsors = match rosetun_core::fetch_sponsors(Duration::from_secs(15)) {
+                Ok(sponsors) => sponsors,
+                Err(error) => {
+                    tracing::debug!(%error, "no sponsor list");
+                    return;
+                }
+            };
+            emit(
+                &publisher.tx,
+                &publisher.repaint,
+                WorkerEvent::Updates(UpdatesEvent::Sponsors(sponsors)),
+            );
+        });
+    }
+
     pub(crate) fn download_update(&self, version: String, via_vpn: bool, cancel: Arc<AtomicBool>) {
         self.spawn_task("rosetun-download-update", move |publisher| {
             let result = match update_directory() {

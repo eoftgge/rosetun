@@ -307,6 +307,8 @@ pub(crate) enum SettingsAction {
 
 pub(crate) enum UpdatesAction {
     CheckNow,
+    /// About is on screen and the sponsors have not been asked for yet.
+    LoadSponsors,
     SkipVersion,
     /// Download and check the installer of the offered version.
     Download,

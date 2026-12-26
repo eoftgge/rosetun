@@ -205,6 +205,7 @@ pub(crate) enum UpdatesEvent {
     },
     /// Setup answered: `None` when it installed without closing this window.
     Install(Option<crate::state::UpdateFailure>),
+    Sponsors(Vec<rosetun_core::Sponsor>),
 }
 
 pub(crate) enum SubscriptionsEvent {

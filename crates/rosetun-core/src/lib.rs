@@ -16,6 +16,7 @@ pub mod rules_exchange;
 mod scope;
 mod selection;
 mod settings;
+mod sponsors;
 pub(crate) mod store;
 mod subscription_url;
 mod subscriptions;
@@ -82,6 +83,7 @@ pub use settings::{
     record_update_announced, record_update_check, reset_settings, set_accent, set_dns,
     set_interface_scale, set_language, set_verbose_log, skip_version,
 };
+pub use sponsors::{Sponsor, fetch_sponsors};
 pub use store::{Store, StoreError};
 pub use subscription_url::{
     MAX_OPEN_LINK_BYTES, OpenLink, SubscriptionUrlError,

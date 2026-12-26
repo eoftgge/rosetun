@@ -539,6 +539,7 @@ impl App {
                 self.workers.announce_update(version);
             }
             Job::Updates(crate::state::UpdatesJob::Check) => self.workers.check_updates(),
+            Job::Updates(crate::state::UpdatesJob::LoadSponsors) => self.workers.load_sponsors(),
             Job::Updates(crate::state::UpdatesJob::Download {
                 version,
                 via_vpn,

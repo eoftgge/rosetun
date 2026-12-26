@@ -530,3 +530,55 @@ fn installing_asks_first_during_a_session_and_a_declined_prompt_keeps_the_file()
     assert!(state.take_update_installed());
     assert!(!state.take_update_installed());
 }
+
+#[test]
+fn sponsors_are_asked_for_once_per_start_and_only_with_update_checks_on() {
+    let load = |state: &mut State| state.act(Action::Updates(UpdatesAction::LoadSponsors));
+    let mut state = State::default();
+    assert!(load(&mut state).is_none());
+    state.config_ready = true;
+    state.config.interface.check_updates = false;
+    assert!(load(&mut state).is_none());
+    state.config.interface.check_updates = true;
+    assert!(matches!(
+        load(&mut state),
+        Some(Job::Updates(UpdatesJob::LoadSponsors))
+    ));
+    assert!(!state.can_load_sponsors());
+    assert!(load(&mut state).is_none());
+}
+
+#[test]
+fn sponsors_wait_while_a_connection_is_being_made() {
+    let mut state = State {
+        config_ready: true,
+        helper_available: true,
+        ..State::default()
+    };
+    state.status.state = ConnectionState::Connecting;
+    assert!(!state.can_load_sponsors());
+    state.status.state = ConnectionState::Connected;
+    assert!(state.can_load_sponsors());
+}
+
+#[test]
+fn a_sponsor_whose_time_is_over_is_not_listed() {
+    let mut state = State::default();
+    let sponsor = |name, ends_at| {
+        rosetun_core::Sponsor::for_tests(
+            name,
+            "Hosting",
+            "Хостинг",
+            "https://example.com/",
+            ends_at,
+        )
+    };
+    state.reduce(WorkerEvent::Updates(crate::worker::UpdatesEvent::Sponsors(
+        vec![sponsor("Past", 100), sponsor("Current", 101)],
+    )));
+    let names: Vec<_> = state
+        .sponsors(100)
+        .map(|sponsor| sponsor.name.as_str())
+        .collect();
+    assert_eq!(names, ["Current"]);
+}

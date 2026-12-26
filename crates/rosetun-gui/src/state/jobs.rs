@@ -226,6 +226,7 @@ pub(crate) enum UpdatesJob {
     #[cfg(any(windows, target_os = "linux", test))]
     Announce(String),
     Check,
+    LoadSponsors,
     Download {
         version: String,
         via_vpn: bool,
