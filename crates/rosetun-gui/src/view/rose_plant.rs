@@ -269,6 +269,18 @@ struct End {
     alpha: f32,
 }
 
+impl End {
+    fn between(&self, other: &End, t: f32) -> End {
+        End {
+            at: self.at + (other.at - self.at) * t,
+            normal: self.normal + (other.normal - self.normal) * t,
+            width: lerp(self.width, other.width, t),
+            color: mix(self.color, other.color, t),
+            alpha: lerp(self.alpha, other.alpha, t),
+        }
+    }
+}
+
 impl Pen {
     fn vertex(&mut self, at: Vec2, color: Color32) -> u32 {
         let index = self.mesh.vertices.len() as u32;
@@ -388,8 +400,6 @@ struct PetalShape {
     length: f32,
     width: f32,
     opening: f32,
-    /// The lip rolls back after the petal has moved away from its neighbours.
-    lip_opening: f32,
     /// Inner petals stand closer to the axis.
     spread: f32,
     lip_phase: f32,
@@ -420,7 +430,6 @@ fn petal_shapes(bloom: f32, grow: f32) -> Vec<PetalShape> {
             length: lerp(0.64, 1.0, outward.powf(0.7)) * length * lerp(0.92, 1.0, bloom) * grow,
             width: 0.62 * width,
             opening,
-            lip_opening: opening * lerp(0.6, 1.0, smooth((bloom - 0.45) / 0.35)),
             spread: lerp(0.40, 1.0, outward),
             lip_phase,
             cells: if outward < 0.3 { (12, 8) } else { (24, 13) },
@@ -438,7 +447,6 @@ fn petal_shapes(bloom: f32, grow: f32) -> Vec<PetalShape> {
             length: lerp(0.68, 0.45, fall) * (1.0 + 0.07 * (i * 3.1).sin()) * grow,
             width: 0.22,
             opening,
-            lip_opening: opening,
             spread: 1.12,
             lip_phase: 0.0,
             cells: (6, 13),
@@ -466,6 +474,7 @@ impl Nest {
     const FADE: (f32, f32) = (0.55, 1.6);
     /// How many cells around a point feel its hold.
     const SPAN: (usize, usize) = (4, 2);
+    const ROWS: usize = 2 * Self::SPAN.1 + 2;
     /// The push starts this far, in radians, before the petals touch.
     const EASE: f32 = 0.1;
 
@@ -519,23 +528,238 @@ impl Nest {
             let (around, away, lean) = Self::polar(point);
             let (across, along) = (around / Self::AROUND_STEP, away / Self::AWAY_STEP);
             let (i, j) = (across as usize, along as usize);
-            for j in j.saturating_sub(Self::SPAN.1)..(j + Self::SPAN.1 + 2).min(Self::AWAY) {
-                let fade = (along - j as f32).abs() * Self::AWAY_STEP * Self::FADE.1;
-                // Shifted by a whole turn, so that the count never goes below zero.
-                let i = i + Self::AROUND;
-                for i in i - Self::SPAN.0..i + Self::SPAN.0 + 2 {
-                    let side = (across - (i as f32 - Self::AROUND as f32)).abs();
-                    let held = lean - fade - side * Self::AROUND_STEP * Self::FADE.0;
-                    let cell = &mut self.leans[i % Self::AROUND * Self::AWAY + j];
-                    *cell = cell.max(held);
+            let first = j.saturating_sub(Self::SPAN.1).min(Self::AWAY - Self::ROWS);
+            let held: [f32; Self::ROWS] = std::array::from_fn(|row| {
+                let row = first + row;
+                // Near the foot and the tip fewer rows feel the hold.
+                if row + Self::SPAN.1 < j || row > j + Self::SPAN.1 + 1 {
+                    return f32::NEG_INFINITY;
+                }
+                lean - (along - row as f32).abs() * Self::AWAY_STEP * Self::FADE.1
+            });
+            // Shifted by a whole turn, so that the count never goes below zero.
+            let i = i + Self::AROUND;
+            for i in i - Self::SPAN.0..i + Self::SPAN.0 + 2 {
+                let side = (across - (i as f32 - Self::AROUND as f32)).abs();
+                let fade = side * Self::AROUND_STEP * Self::FADE.0;
+                let column = i % Self::AROUND * Self::AWAY + first;
+                let cells = &mut self.leans[column..column + Self::ROWS];
+                for (cell, held) in cells.iter_mut().zip(held) {
+                    let held = held - fade;
+                    *cell = if held > *cell { held } else { *cell };
                 }
             }
         }
     }
 }
 
-/// The petals from the heart outwards with their points on the page.
-fn petals(bloom: f32, grow: f32, view: &View) -> Vec<(PetalShape, Vec<Vec3>)> {
+/// A petal with everything its picture needs.
+struct Petal {
+    shape: PetalShape,
+    /// Row by row from the foot to the lip, on the page.
+    points: Vec<Vec3>,
+    normals: Vec<Vec3>,
+}
+
+impl Petal {
+    fn new(shape: PetalShape, points: Vec<Vec3>) -> Self {
+        let (across, along) = shape.cells;
+        let at = |j: usize, i: usize| points[j * (across + 1) + i];
+        let normals = (0..=along)
+            .flat_map(|j| (0..=across).map(move |i| (j, i)))
+            .map(|(j, i)| {
+                let u = sub(at(j, (i + 1).min(across)), at(j, i.saturating_sub(1)));
+                let v = sub(at((j + 1).min(along), i), at(j.saturating_sub(1), i));
+                normalized(cross(u, v))
+            })
+            .collect();
+        Self {
+            shape,
+            points,
+            normals,
+        }
+    }
+
+    fn row(&self) -> usize {
+        self.shape.cells.0 + 1
+    }
+
+    fn spot(&self, at: usize) -> Spot {
+        Spot {
+            at: self.points[at],
+            cell: ((at / self.row()) as f32, (at % self.row()) as f32),
+            facing: self.normals[at][2],
+        }
+    }
+}
+
+/// A place on a petal.
+#[derive(Clone)]
+struct Spot {
+    at: Vec3,
+    /// Along and across the petal, in cells.
+    cell: (f32, f32),
+    /// Above 0 where the outer face of the petal is towards the viewer.
+    facing: f32,
+}
+
+impl Spot {
+    fn between(&self, other: &Spot, t: f32) -> Spot {
+        Spot {
+            at: std::array::from_fn(|axis| lerp(self.at[axis], other.at[axis], t)),
+            cell: (
+                lerp(self.cell.0, other.cell.0, t),
+                lerp(self.cell.1, other.cell.1, t),
+            ),
+            facing: lerp(self.facing, other.facing, t),
+        }
+    }
+}
+
+/// A cell of a petal on the page, as an obstacle to what lies behind it.
+struct Cover {
+    corners: [Vec3; 4],
+    /// The box around it on the page and its nearest point.
+    low: [f32; 2],
+    high: Vec3,
+    petal: usize,
+    cell: (usize, usize),
+    /// Shows the inner face of the petal.
+    inside: bool,
+}
+
+/// All cells of all petals, sorted by place on the page, to tell what is in sight.
+struct Covers {
+    covers: Vec<Cover>,
+    /// The covers of each place in one list, and where the list of a place starts.
+    sorted: Vec<u32>,
+    starts: Vec<u32>,
+}
+
+impl Covers {
+    const SIDE: usize = 80;
+    /// How far from the neck the petals reach, in lengths of the outermost one.
+    const REACH: f32 = 1.3;
+    /// Petals pressed together may touch: up to this depth their order decides, not the depth.
+    const TOUCH: f32 = 0.045;
+
+    fn place(value: f32) -> usize {
+        let place = (value + Self::REACH) / (2.0 * Self::REACH) * Self::SIDE as f32;
+        (place.max(0.0) as usize).min(Self::SIDE - 1)
+    }
+
+    fn of(petals: &[Petal]) -> Self {
+        let mut covers = Vec::with_capacity(6_000);
+        for (
+            petal,
+            Petal {
+                shape,
+                points,
+                normals,
+            },
+        ) in petals.iter().enumerate()
+        {
+            let (across, along) = shape.cells;
+            for j in 0..along {
+                for i in 0..across {
+                    let at = j * (across + 1) + i;
+                    let corners = [at, at + 1, at + across + 2, at + across + 1];
+                    let inside = corners.iter().map(|&at| normals[at][2]).sum::<f32>() < 0.0;
+                    let corners = corners.map(|at| points[at]);
+                    let bound = |axis: usize, pick: fn(f32, f32) -> f32| {
+                        let [a, b, c, d] = corners.map(|corner| corner[axis]);
+                        pick(pick(a, b), pick(c, d))
+                    };
+                    covers.push(Cover {
+                        corners,
+                        low: std::array::from_fn(|axis| bound(axis, f32::min)),
+                        high: std::array::from_fn(|axis| bound(axis, f32::max)),
+                        petal,
+                        cell: (j, i),
+                        inside,
+                    });
+                }
+            }
+        }
+        // The nearest first: they hide the most, and the search can stop at the first one behind.
+        covers.sort_unstable_by(|a: &Cover, b: &Cover| b.high[2].total_cmp(&a.high[2]));
+        let places = |cover: &Cover| {
+            let [(left, right), (top, bottom)] =
+                [0, 1].map(|axis| (Self::place(cover.low[axis]), Self::place(cover.high[axis])));
+            (top..=bottom).flat_map(move |y| (left..=right).map(move |x| y * Self::SIDE + x))
+        };
+        let mut starts = vec![0; Self::SIDE * Self::SIDE + 1];
+        for place in covers.iter().flat_map(places) {
+            starts[place + 1] += 1;
+        }
+        for place in 1..starts.len() {
+            starts[place] += starts[place - 1];
+        }
+        let mut next = starts.clone();
+        let mut sorted = vec![0; starts[starts.len() - 1] as usize];
+        for (index, cover) in covers.iter().enumerate() {
+            for place in places(cover) {
+                sorted[next[place] as usize] = index as u32;
+                next[place] += 1;
+            }
+        }
+        Self {
+            covers,
+            sorted,
+            starts,
+        }
+    }
+
+    /// Whether nothing lies in front of a spot of `petal`.
+    fn sees(&self, petal: usize, spot: &Spot) -> bool {
+        let [x, y, depth] = spot.at;
+        let place = Self::place(y) * Self::SIDE + Self::place(x);
+        let list = self.starts[place] as usize..self.starts[place + 1] as usize;
+        let hides = |cover: &Cover| {
+            if x < cover.low[0] || x > cover.high[0] || y < cover.low[1] || y > cover.high[1] {
+                return false;
+            }
+            let nearer = if cover.petal == petal {
+                let (j, i) = (cover.cell.0 as f32 + 0.5, cover.cell.1 as f32 + 0.5);
+                if (j - spot.cell.0).abs() < 2.6 && (i - spot.cell.1).abs() < 2.6 {
+                    return false;
+                }
+                -0.02
+            } else {
+                match (cover.petal > petal, cover.inside) {
+                    (true, false) => Self::TOUCH,
+                    (false, true) if spot.facing < 0.0 => Self::TOUCH,
+                    // Mostly a lip rolled over what lies inside its petal.
+                    (true, true) => 0.0,
+                    (false, _) => -Self::TOUCH,
+                }
+            };
+            let [a, b, c, d] = cover.corners;
+            [[a, b, c], [a, c, d]]
+                .into_iter()
+                .filter_map(|corners| depth_at(corners, spot.at))
+                .any(|cover| cover + nearer > depth)
+        };
+        !self.sorted[list]
+            .iter()
+            .map(|&index| &self.covers[index as usize])
+            .take_while(|cover| cover.high[2] + Self::TOUCH > depth)
+            .any(hides)
+    }
+}
+
+/// The depth of a triangle where the point lies on the page.
+fn depth_at([a, b, c]: [Vec3; 3], point: Vec3) -> Option<f32> {
+    let (ab, ac, ap) = (sub(b, a), sub(c, a), sub(point, a));
+    let area = ab[0] * ac[1] - ab[1] * ac[0];
+    let v = (ap[0] * ac[1] - ap[1] * ac[0]) / area;
+    let w = (ab[0] * ap[1] - ab[1] * ap[0]) / area;
+    // False for an edge-on triangle too: it has no area.
+    (v >= 0.0 && w >= 0.0 && v + w <= 1.0).then(|| a[2] + ab[2] * v + ac[2] * w)
+}
+
+/// The petals from the heart outwards.
+fn petals(bloom: f32, grow: f32, view: &View) -> Vec<Petal> {
     let mut nest = Nest::new();
     petal_shapes(bloom, grow)
         .into_iter()
@@ -545,11 +769,31 @@ fn petals(bloom: f32, grow: f32, view: &View) -> Vec<(PetalShape, Vec<Vec3>)> {
             let loose = smooth((bloom - 0.25) / 0.25) * smooth((shape.outward - 0.3) / 0.3);
             nest.push_out(&mut points, lerp(0.015, 0.045, loose));
             nest.place(&points);
+            // A petal must not stick out between its points either.
+            nest.place(&between(&points, shape.cells));
             for point in &mut points {
                 *point = view.project(*point);
             }
-            (shape, points)
+            Petal::new(shape, points)
         })
+        .collect()
+}
+
+/// The middles of the cells of a petal and of their sides.
+fn between(points: &[Vec3], (across, along): (usize, usize)) -> Vec<Vec3> {
+    let row = across + 1;
+    let middle =
+        |a: usize, b: usize| std::array::from_fn(|axis| (points[a][axis] + points[b][axis]) * 0.5);
+    (0..along * row)
+        .flat_map(|at| {
+            let is_cell = at % row < across;
+            [
+                Some(middle(at, at + row)),
+                is_cell.then(|| middle(at, at + 1)),
+                is_cell.then(|| middle(at, at + row + 1)),
+            ]
+        })
+        .flatten()
         .collect()
 }
 
@@ -561,11 +805,7 @@ fn petal_points(shape: &PetalShape) -> Vec<Vec3> {
         if shape.sepal {
             lean(&SEPAL_LEAN, shape.opening, s)
         } else {
-            lerp(
-                lean(&PETAL_LEAN, shape.opening, s),
-                lean(&PETAL_LEAN, shape.lip_opening, s),
-                smooth((s - 0.5) / 0.4),
-            )
+            lean(&PETAL_LEAN, shape.opening, s)
         }
     };
     let step = shape.length / MIDRIB_STEPS as f32;
@@ -579,7 +819,7 @@ fn petal_points(shape: &PetalShape) -> Vec<Vec3> {
     }
     let flat = smooth(shape.opening / 1.1);
     let (sin_turn, cos_turn) = shape.turn.sin_cos();
-    let (rolls, waves) = (smooth(shape.lip_opening / 0.5), smooth(shape.opening));
+    let (rolls, waves) = (smooth(shape.opening / 0.5), smooth(shape.opening));
     let columns: Vec<(f32, f32, f32)> = (0..=across)
         .map(|i| {
             let u = 2.0 * i as f32 / across as f32 - 1.0;
@@ -643,17 +883,70 @@ struct Item {
 /// Where the surface turns away from the viewer inside one cell of a petal.
 struct Turn {
     cell: (usize, usize),
-    /// The grid edges it passes and the points on the page.
-    crossings: [(usize, Vec2); 2],
+    /// The grid edges it passes and where.
+    crossings: [(usize, Spot); 2],
+}
+
+/// A point of a line on a petal.
+struct Mark {
+    spot: Spot,
+    width: f32,
+    color: Rgb,
     depth: f32,
+}
+
+/// The layer of what is seen whole: nothing may cover it.
+const IN_SIGHT: f32 = 10.0;
+
+/// Lengths on the page: where petals touch, a line may be lost for so long and go on;
+const BREAK: f32 = 3.0;
+/// a line runs out over this length where it goes behind another petal;
+const TAPER: f32 = 3.0;
+/// a line this short is not drawn, and one this long is drawn in full.
+const SCRAP: (f32, f32) = (4.0, 12.0);
+
+/// Joins the turns of neighbouring cells to lines: for each line its turns in order, each with the
+/// crossing where the line enters it.
+fn chains(turned: &[Turn], edges: usize) -> Vec<Vec<(usize, usize)>> {
+    let mut beside = vec![[None; 2]; edges];
+    for (index, turn) in turned.iter().enumerate() {
+        for (side, (edge, _)) in turn.crossings.iter().enumerate() {
+            let slot = usize::from(beside[*edge][0].is_some());
+            beside[*edge][slot] = Some((index, side));
+        }
+    }
+    let is_end = |&(index, side): &(usize, usize)| {
+        let (edge, _) = turned[index].crossings[side];
+        beside[edge][1].is_none()
+    };
+    let all = (0..turned.len()).flat_map(|index| [(index, 0), (index, 1)]);
+    // A closed line has no end: it starts anywhere, once the open ones are taken.
+    let starts = all.clone().filter(is_end).chain(all);
+    let mut taken = vec![false; turned.len()];
+    let mut lines = Vec::new();
+    for start in starts {
+        let mut line = Vec::new();
+        let mut next = Some(start);
+        while let Some((index, side)) = next.filter(|&(index, _)| !taken[index]) {
+            taken[index] = true;
+            line.push((index, side));
+            let (edge, _) = turned[index].crossings[1 - side];
+            next = beside[edge]
+                .into_iter()
+                .flatten()
+                .find(|&(other, _)| other != index);
+        }
+        if !line.is_empty() {
+            lines.push(line);
+        }
+    }
+    lines
 }
 
 struct Flower<'a> {
     pen: &'a mut Pen,
     ink: &'a Ink,
     neck: Vec2,
-    /// The axis of the flower on the page.
-    axis: Vec3,
     items: Vec<Item>,
 }
 
@@ -664,24 +957,16 @@ impl Flower<'_> {
 
     /// Petals are nested shells, so the painter's order is known: what shows its inner face goes
     /// from the outermost petal to the heart, what shows its outer face from the heart outwards.
-    fn petal(&mut self, shape: &PetalShape, points: &[Vec3]) {
+    /// Rolled edges break that order, so what is seen whole goes on top of everything.
+    fn petal(&mut self, index: usize, petal: &Petal, covers: &Covers) {
+        let Petal {
+            shape,
+            points,
+            normals,
+        } = petal;
         let (across, along) = shape.cells;
-        let row = across + 1;
+        let row = petal.row();
         let at = |j: usize, i: usize| j * row + i;
-        let normals: Vec<Vec3> = (0..=along)
-            .flat_map(|j| (0..=across).map(move |i| (j, i)))
-            .map(|(j, i)| {
-                let u = sub(
-                    points[at(j, (i + 1).min(across))],
-                    points[at(j, i.saturating_sub(1))],
-                );
-                let v = sub(
-                    points[at((j + 1).min(along), i)],
-                    points[at(j.saturating_sub(1), i)],
-                );
-                normalized(cross(u, v))
-            })
-            .collect();
         let page: Vec<Vec2> = points.iter().map(|&point| self.page(point)).collect();
         // The light on the outer and on the inner face of each point.
         let lights: Vec<[f32; 2]> = normals
@@ -702,7 +987,7 @@ impl Flower<'_> {
         let light = |index: usize, inside: bool| lights[index][usize::from(inside)];
         // Which face the middle of each strip along the petal shows.
         let belly = (along * 3 / 10)..=(along * 62 / 100);
-        let mut faces: Vec<f32> = (0..across)
+        let faces: Vec<f32> = (0..across)
             .map(|i| {
                 belly
                     .clone()
@@ -710,26 +995,9 @@ impl Flower<'_> {
                     .sum()
             })
             .collect();
-        // The side edges roll outwards and show their inner face, but on the near side of the flower
-        // they stay in front with the rest of the petal.
-        if !shape.sepal {
-            let is_near = |i: usize| {
-                let depth = belly.clone().map(|j| {
-                    let point = points[at(j, i)];
-                    point[2] - self.axis[2] * dot(point, self.axis)
-                });
-                depth.sum::<f32>() > 0.0
-            };
-            for i in (0..across / 4).rev() {
-                let (left, right) = (i, across - 1 - i);
-                for (strip, inner, edge) in [(left, left + 1, left), (right, right - 1, right + 1)]
-                {
-                    if faces[inner] >= 0.0 && is_near(edge) {
-                        faces[strip] = faces[strip].max(0.0);
-                    }
-                }
-            }
-        }
+        let seen: Vec<bool> = (0..points.len())
+            .map(|at| covers.sees(index, &petal.spot(at)))
+            .collect();
         let layer_of = |i: usize| {
             let layer = shape.outward + 0.001;
             if faces[i] >= 0.0 { layer } else { -layer }
@@ -744,13 +1012,6 @@ impl Flower<'_> {
             } else {
                 lerp(1.45, 0.95, light(index, inside))
             }
-        };
-        let end = |index: usize, normal: Vec2, width: f32| End {
-            at: page[index],
-            normal,
-            width,
-            color: edge_ink,
-            alpha: 1.0,
         };
         let is_inside = |j: usize, i: usize| {
             [at(j, i), at(j, i + 1), at(j + 1, i), at(j + 1, i + 1)]
@@ -769,14 +1030,16 @@ impl Flower<'_> {
 
         // A grid point has one colour on each face; most points need only one of them.
         let mut vertices = vec![[u32::MAX; 2]; points.len()];
-        // The direction in which the outline crosses each grid edge, shared by the two cells beside
-        // it so that their lines join. Horizontal edges first, then the vertical ones.
-        let mut turns = vec![Vec2::ZERO; points.len() * 2];
         let mut turned: Vec<Turn> = Vec::new();
         for i in 0..across {
             let layer = layer_of(i);
             for j in 0..along {
                 let corners = [at(j, i), at(j, i + 1), at(j + 1, i + 1), at(j + 1, i)];
+                let layer = if corners.iter().all(|&corner| seen[corner]) {
+                    IN_SIGHT
+                } else {
+                    layer
+                };
                 let inside = is_inside(j, i);
                 let depth = depth_of(j, i);
                 let fill = corners.map(|index| {
@@ -811,79 +1074,43 @@ impl Flower<'_> {
                 let mut crossings = edges.iter().filter_map(|&(a, b, edge)| {
                     let (za, zb) = (normals[a][2], normals[b][2]);
                     (za * zb < 0.0)
-                        .then(|| (edge, page[a] + (page[b] - page[a]) * (za / (za - zb))))
+                        .then(|| (edge, petal.spot(a).between(&petal.spot(b), za / (za - zb))))
                 });
                 if let (Some(a), Some(b), None) =
                     (crossings.next(), crossings.next(), crossings.next())
                 {
-                    let direction = (b.1 - a.1).normalized();
-                    for edge in [a.0, b.0] {
-                        let sum = &mut turns[edge];
-                        *sum += if sum.dot(direction) < 0.0 {
-                            -direction
-                        } else {
-                            direction
-                        };
-                    }
                     turned.push(Turn {
                         cell: (j, i),
                         crossings: [a, b],
-                        depth,
                     });
                 }
             }
         }
 
-        for Turn {
-            cell: (j, i),
-            crossings,
-            depth,
-        } in turned
-        {
-            let v = (j as f32 + 0.5) / along as f32;
-            let fade = if shape.sepal {
-                smooth((v - 0.20) / 0.12)
-            } else {
-                smooth((v - 0.10) / 0.2)
-            };
-            if fade <= 0.05 {
-                continue;
-            }
-            // Where the petal wraps around the side of the flower.
-            let near = &faces[i.saturating_sub(3)..(i + 4).min(across)];
-            let wraps = near.iter().any(|&face| face * faces[i] < 0.0);
-            let layer = if wraps {
-                layer_of(i).abs()
-            } else {
-                layer_of(i)
-            };
-            let direction = (crossings[1].1 - crossings[0].1).normalized();
-            let width = if shape.sepal {
-                1.0
-            } else {
-                lerp(1.45, 0.95, light(at(j, i), is_inside(j, i)))
-            } * fade;
-            let [a, b] = crossings.map(|(edge, at)| {
-                let joined = turns[edge].normalized();
-                let joined = if joined.dot(direction) < 0.0 {
-                    -joined
+        for chain in chains(&turned, points.len() * 2) {
+            let mark = |&(turn, side): &(usize, usize)| {
+                let Turn {
+                    cell: (j, i),
+                    crossings,
+                } = &turned[turn];
+                let spot = crossings[side].1.clone();
+                let v = spot.cell.0 / along as f32;
+                let width = if shape.sepal {
+                    smooth((v - 0.20) / 0.12)
                 } else {
-                    joined
+                    let light = light(at(*j, *i), is_inside(*j, *i));
+                    lerp(1.45, 0.95, light) * smooth((v - 0.10) / 0.2)
                 };
-                End {
-                    at,
-                    normal: joined.rot90() / joined.dot(direction).max(0.6),
+                Mark {
+                    spot,
                     width,
                     color: edge_ink,
-                    alpha: 1.0,
+                    depth: depth_of(*j, *i),
                 }
-            });
-            self.items.push(Item {
-                layer,
-                over: true,
-                depth,
-                piece: Piece::Line(a, b),
-            });
+            };
+            let last = chain.last().map(|&(turn, side)| (turn, 1 - side));
+            let marks: Vec<Mark> = chain.iter().chain(&last).map(mark).collect();
+            self.trace(index, covers, &marks);
         }
 
         // The free edge: up one side, along the lip and down the other side.
@@ -892,62 +1119,135 @@ impl Flower<'_> {
             .chain((1..=across).map(|i| (at(along, i), (along - 1, i - 1))))
             .chain((0..along).rev().map(|j| (at(j, across), (j, across - 1))))
             .collect();
-        let line: Vec<Vec2> = rim.iter().map(|&(index, _)| page[index]).collect();
-        let across_line = self::normals(&line);
-        for k in 1..rim.len() {
-            let (j, i) = rim[k].1;
-            let inside = is_inside(j, i);
-            let layer = layer_of(i);
-            // The lip that has rolled away behind its own petal.
-            let hidden = layer < 0.0 && !inside;
-            self.items.push(Item {
-                layer,
-                over: !hidden,
-                depth: depth_of(j, i) + if hidden { 0.001 } else { 0.0 },
-                piece: Piece::Line(
-                    end(
-                        rim[k - 1].0,
-                        across_line[k - 1],
-                        edge_width(rim[k - 1].0, inside),
-                    ),
-                    end(rim[k].0, across_line[k], edge_width(rim[k].0, inside)),
-                ),
-            });
-        }
+        let marks: Vec<Mark> = rim
+            .into_iter()
+            .map(|(at, (j, i))| Mark {
+                spot: petal.spot(at),
+                width: edge_width(at, is_inside(j, i)),
+                color: edge_ink,
+                depth: depth_of(j, i),
+            })
+            .collect();
+        self.trace(index, covers, &marks);
 
         if shape.sepal || shape.outward <= 0.3 {
             return;
         }
         let strength = smooth(ink.rise * 1.4);
         for i in (1..across).filter(|i| i % (across / 6) == 0) {
-            let vein: Vec<Vec2> = (0..=along).map(|j| page[at(j, i)]).collect();
-            let across_vein = self::normals(&vein);
-            for j in 0..along {
-                let inside = is_inside(j, i);
-                let ends = [j, j + 1].map(|j| {
+            let marks: Vec<Mark> = (0..=along)
+                .map(|j| {
                     let v = j as f32 / along as f32;
-                    let light = light(at(j, i), inside);
+                    let cell = j.min(along - 1);
+                    let light = light(at(j, i), is_inside(cell, i));
                     let width = if ink.light {
                         (1.0 - light) * 1.1
                     } else {
                         light * 0.8
                     };
-                    End {
-                        at: vein[j],
-                        normal: across_vein[j],
+                    Mark {
+                        spot: petal.spot(at(j, i)),
                         width: width * (1.0 - smooth((v - 0.55) / 0.4)) * strength,
                         color: mix(ink.petal_fill(light, v), ink.petal, 0.6),
-                        alpha: 1.0,
+                        // Under the contours.
+                        depth: depth_of(cell, i) - 10.0,
                     }
-                });
-                if ends.iter().any(|end| end.width > 0.08) {
+                })
+                .collect();
+            self.trace(index, covers, &marks);
+        }
+    }
+
+    /// Draws what is in sight of a line on a petal. The line runs out where another petal hides it,
+    /// and a scrap left between two such places fades away.
+    fn trace(&mut self, petal: usize, covers: &Covers, marks: &[Mark]) {
+        let line: Vec<Vec2> = marks.iter().map(|mark| self.page(mark.spot.at)).collect();
+        let mut lengths = vec![0.0];
+        // From where to where the line is in sight, by its length.
+        let mut parts: Vec<(f32, f32)> = Vec::new();
+        let mut seen = covers.sees(petal, &marks[0].spot);
+        for (k, pair) in marks.windows(2).enumerate() {
+            let start = lengths[k];
+            let end = start + (line[k + 1] - line[k]).length();
+            lengths.push(end);
+            let was_seen = std::mem::replace(&mut seen, covers.sees(petal, &pair[1].spot));
+            let part = match (was_seen, seen) {
+                (true, true) => (start, end),
+                (false, false) => continue,
+                _ => {
+                    let (mut shown, mut hidden) = if seen { (1.0, 0.0) } else { (0.0, 1.0) };
+                    for _ in 0..4 {
+                        let t = (shown + hidden) * 0.5;
+                        if covers.sees(petal, &pair[0].spot.between(&pair[1].spot, t)) {
+                            shown = t;
+                        } else {
+                            hidden = t;
+                        }
+                    }
+                    let edge = lerp(start, end, shown);
+                    if seen { (edge, end) } else { (start, edge) }
+                }
+            };
+            match parts.last_mut() {
+                Some(last) if part.0 - last.1 < BREAK => last.1 = part.1,
+                _ => parts.push(part),
+            }
+        }
+        let whole = lengths[lengths.len() - 1];
+        let normals = normals(&line);
+        let end_at = |k: usize, along: f32, weight: f32| {
+            let end = |k: usize| End {
+                at: line[k],
+                normal: normals[k],
+                width: marks[k].width,
+                color: marks[k].color,
+                alpha: 1.0,
+            };
+            let length = (lengths[k + 1] - lengths[k]).max(1e-6);
+            let mut end = end(k).between(&end(k + 1), (along - lengths[k]) / length);
+            end.width *= weight;
+            end
+        };
+        for (from, to) in parts {
+            let strength = smooth((to - from - SCRAP.0) / (SCRAP.1 - SCRAP.0));
+            if strength <= 0.05 {
+                continue;
+            }
+            let weight = |along: f32| {
+                let after = if from > 0.0 { along - from } else { TAPER };
+                let before = if to < whole { to - along } else { TAPER };
+                (after.min(before) / TAPER).clamp(0.0, 1.0).sqrt() * strength
+            };
+            for k in 0..marks.len() - 1 {
+                let (start, end) = (lengths[k].max(from), lengths[k + 1].min(to));
+                if start >= end || marks[k].width.max(marks[k + 1].width) <= 0.08 {
+                    continue;
+                }
+                let bends = [
+                    from + TAPER * 0.3,
+                    from + TAPER,
+                    to - TAPER,
+                    to - TAPER * 0.3,
+                ];
+                let mut last = start;
+                for stop in bends
+                    .into_iter()
+                    .filter(|&at| at > start && at < end)
+                    .chain([end])
+                {
+                    if stop <= last {
+                        continue;
+                    }
                     self.items.push(Item {
-                        layer: layer_of(i),
-                        // Under the contours of the same petal.
+                        layer: IN_SIGHT,
                         over: true,
-                        depth: depth_of(j, i) - 10.0,
-                        piece: Piece::Line(ends[0], ends[1]),
+                        depth: marks[k].depth,
+                        piece: Piece::Line(
+                            end_at(k, last, weight(last)),
+                            end_at(k, stop, weight(stop)),
+                        ),
                     });
+                    last = stop;
                 }
             }
         }
@@ -998,11 +1298,12 @@ fn flower(pen: &mut Pen, ink: &Ink, neck: Vec2, tilt: f32, roll: f32, bloom: f32
         pen,
         ink,
         neck,
-        axis: view.project([0.0, 0.0, 1.0]),
         items: Vec::with_capacity(8_000),
     };
-    for (shape, points) in petals(bloom, grow, &view) {
-        flower.petal(&shape, &points);
+    let petals = petals(bloom, grow, &view);
+    let covers = Covers::of(&petals);
+    for (index, petal) in petals.iter().enumerate() {
+        flower.petal(index, petal, &covers);
     }
     flower.finish();
 }
@@ -1340,17 +1641,124 @@ mod tests {
         for step in 0..=20 {
             let bloom = step as f32 / 20.0;
             let mut nest = Nest::new();
-            for (shape, points) in petals(bloom, 1.0, &view) {
-                let points: Vec<Vec3> = points.iter().map(|&[x, y, z]| [x, z, -y]).collect();
+            for petal in petals(bloom, 1.0, &view) {
+                let points: Vec<Vec3> = petal.points.iter().map(|&[x, y, z]| [x, z, -y]).collect();
                 for &point in &points {
                     let (around, away, lean) = Nest::polar(point);
                     // Close to the foot the petals grow together.
                     if away > 0.3 {
                         let held = nest.lean_at(around, away);
-                        assert!(lean > held, "bloom {bloom}, petal {}", shape.outward);
+                        assert!(lean > held, "bloom {bloom}, petal {}", petal.shape.outward);
                     }
                 }
                 nest.place(&points);
+            }
+        }
+    }
+
+    /// How many edges of the cells of `petal` pass through `other` away from the foot.
+    fn cuts(petal: &Petal, other: &Petal) -> usize {
+        let triangles: Vec<[Vec3; 3]> = {
+            let (across, along) = other.shape.cells;
+            let row = other.row();
+            (0..along * row)
+                .filter(|at| at % row < across)
+                .flat_map(|at| {
+                    let [a, b, c, d] =
+                        [at, at + 1, at + row + 1, at + row].map(|at| other.points[at]);
+                    [[a, b, c], [a, c, d]]
+                })
+                .collect()
+        };
+        let row = petal.row();
+        let count = petal.points.len();
+        let edges = (0..count).flat_map(|at| {
+            let beside = (at % row + 1 < row).then_some((at, at + 1));
+            let above = (at + row < count).then_some((at, at + row));
+            beside.into_iter().chain(above)
+        });
+        let mut cuts = 0;
+        for (from, to) in edges.map(|(from, to)| (petal.points[from], petal.points[to])) {
+            if dot(from, from).sqrt() < 0.3 {
+                continue;
+            }
+            for &[a, b, c] in &triangles {
+                let is_apart = |axis: usize| {
+                    from[axis].max(to[axis]) < a[axis].min(b[axis]).min(c[axis])
+                        || from[axis].min(to[axis]) > a[axis].max(b[axis]).max(c[axis])
+                };
+                if (0..3).any(is_apart) {
+                    continue;
+                }
+                let normal = normalized(cross(sub(b, a), sub(c, a)));
+                let (before, behind) = (dot(sub(from, a), normal), dot(sub(to, a), normal));
+                if before * behind >= 0.0 {
+                    continue;
+                }
+                let t = before / (before - behind);
+                let hit: Vec3 = std::array::from_fn(|axis| lerp(from[axis], to[axis], t));
+                let is_hit = [(a, b), (b, c), (c, a)]
+                    .into_iter()
+                    .all(|(p, q)| dot(cross(sub(q, p), sub(hit, p)), normal) >= 0.0);
+                if is_hit {
+                    cuts += 1;
+                }
+            }
+        }
+        cuts
+    }
+
+    #[test]
+    fn petals_hardly_cut_through_each_other_between_their_points() {
+        let view = View {
+            tilt: (0.0, 1.0),
+            roll: (0.0, 1.0),
+        };
+        let count = &|bloom: f32| -> usize {
+            let petals = petals(bloom, 1.0, &view);
+            let petals = &petals[..PETAL_COUNT];
+            (0..PETAL_COUNT)
+                .flat_map(|a| (0..PETAL_COUNT).map(move |b| (a, b)))
+                .filter(|&(a, b)| a != b && a.abs_diff(b) <= 5)
+                .map(|(a, b)| cuts(&petals[a], &petals[b]))
+                .sum()
+        };
+        std::thread::scope(|scope| {
+            for bloom in [0.0, 0.3, 0.45, 0.6, 0.8] {
+                scope.spawn(move || {
+                    // Petals that ignore each other cross 500 to 1500 times.
+                    let limit = if bloom < 0.4 { 330 } else { 180 };
+                    let cuts = count(bloom);
+                    assert!(cuts < limit, "bloom {bloom}: {cuts}");
+                });
+            }
+        });
+    }
+
+    #[test]
+    fn what_lies_behind_another_petal_is_out_of_sight() {
+        let view = View {
+            tilt: 0.4_f32.sin_cos(),
+            roll: (0.0, 1.0),
+        };
+        for bloom in [0.0, 0.3, 0.55, 0.8] {
+            let petals = petals(bloom, 1.0, &view);
+            let covers = Covers::of(&petals);
+            for (index, petal) in petals.iter().enumerate() {
+                for at in (0..petal.points.len()).step_by(11) {
+                    let spot = petal.spot(at);
+                    // Clear of the depth at which the order of the petals decides.
+                    let margin = 2.0 * Covers::TOUCH;
+                    let is_behind = covers.covers.iter().any(|cover| {
+                        let [a, b, c, d] = cover.corners;
+                        cover.petal != index
+                            && [[a, b, c], [a, c, d]]
+                                .into_iter()
+                                .filter_map(|corners| depth_at(corners, spot.at))
+                                .any(|depth| depth > spot.at[2] + margin)
+                    });
+                    assert!(!is_behind || !covers.sees(index, &spot));
+                }
             }
         }
     }
