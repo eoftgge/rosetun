@@ -236,13 +236,15 @@ pub(crate) fn build(protocol: &str, fields: &Fields) -> Result<Node, SkipReason>
             let congestion_control = optional(fields, "congestion_control")
                 .map(|value| {
                     let normalized = value.to_ascii_lowercase().replace('-', "_");
-                    TuicCongestionControl::parse(&normalized).ok_or(SkipReason::UnsupportedOption)
+                    TuicCongestionControl::parse(&normalized)
+                        .ok_or_else(|| SkipReason::option("congestion_control"))
                 })
                 .transpose()?;
             let udp_relay_mode = optional(fields, "udp_relay_mode")
                 .map(|value| {
                     let normalized = value.to_ascii_lowercase();
-                    TuicUdpRelayMode::parse(&normalized).ok_or(SkipReason::UnsupportedOption)
+                    TuicUdpRelayMode::parse(&normalized)
+                        .ok_or_else(|| SkipReason::option("udp_relay_mode"))
                 })
                 .transpose()?;
             let zero_rtt_handshake = parse_bool(field(fields, "zero_rtt_handshake"))?;

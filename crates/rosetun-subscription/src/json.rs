@@ -205,7 +205,7 @@ fn xray_balanced(config: &Value, outbounds: &[Value], balancer: &Value) -> Recor
                 .and_then(Value::as_str)
                 .unwrap_or("");
             if !XRAY_BALANCER_PROTOCOLS.contains(&protocol) {
-                return Err(SkipReason::UnsupportedOption);
+                return Err(SkipReason::option("balancers.selector"));
             }
             let parsed = parse_xray_outbound(outbound, None)?;
             unknown.extend(crate::unknown::in_xray(outbound));
@@ -319,7 +319,7 @@ fn parse_balancer_strategy(value: Option<&Value>) -> Result<BalancerStrategy, Sk
             settings.validate().map_err(|_| SkipReason::InvalidRecord)?;
             Ok(BalancerStrategy::LeastLoad(settings))
         }
-        _ => Err(SkipReason::UnsupportedOption),
+        _ => Err(SkipReason::option("balancers.strategy.type")),
     }
 }
 
@@ -697,7 +697,7 @@ fn parse_header_custom_steps(
                     "str" => Some(HeaderCustomPacketType::Str),
                     "hex" => Some(HeaderCustomPacketType::Hex),
                     "base64" => Some(HeaderCustomPacketType::Base64),
-                    _ => return Err(SkipReason::UnsupportedOption),
+                    _ => return Err(SkipReason::option("finalmask.type")),
                 },
                 None => None,
             };
@@ -753,7 +753,7 @@ fn xray_wireguard(config: &Value, outbound: &Value) -> Record {
     if peers.len() > 1 {
         return (
             Some("wireguard".to_owned()),
-            Entry::Skip(SkipReason::UnsupportedOption),
+            Entry::Skip(SkipReason::option("peers[1]")),
         );
     }
     let peer = &peers[0];
@@ -840,7 +840,7 @@ fn sing_box_endpoint(endpoint: &Value) -> Record {
     if endpoint.get("system").and_then(Value::as_bool) == Some(true) {
         return (
             Some("wireguard".to_owned()),
-            Entry::Skip(SkipReason::UnsupportedOption),
+            Entry::Skip(SkipReason::option("system")),
         );
     }
     let Some(peers) = endpoint.get("peers").and_then(Value::as_array) else {
@@ -858,7 +858,7 @@ fn sing_box_endpoint(endpoint: &Value) -> Record {
     if peers.len() > 1 {
         return (
             Some("wireguard".to_owned()),
-            Entry::Skip(SkipReason::UnsupportedOption),
+            Entry::Skip(SkipReason::option("peers[1]")),
         );
     }
     let peer = &peers[0];
@@ -935,7 +935,7 @@ fn sing_box_wireguard_outbound(outbound: &Value) -> Record {
     {
         return (
             Some("wireguard".to_owned()),
-            Entry::Skip(SkipReason::UnsupportedOption),
+            Entry::Skip(SkipReason::option("system")),
         );
     }
     let peer = if let Some(peers) = outbound.get("peers") {
@@ -954,7 +954,7 @@ fn sing_box_wireguard_outbound(outbound: &Value) -> Record {
         if peers.len() > 1 {
             return (
                 Some("wireguard".to_owned()),
-                Entry::Skip(SkipReason::UnsupportedOption),
+                Entry::Skip(SkipReason::option("peers[1]")),
             );
         }
         if has_amnezia_options(&peers[0]) {
@@ -1164,14 +1164,16 @@ fn sing_box(outbound: &Value) -> Record {
         put(&mut fields, "obfs", obfs.get("type"));
         put(&mut fields, "obfs_password", obfs.get("password"));
     } else if protocol == "tuic" {
-        if outbound.get("udp_over_stream").and_then(Value::as_bool) == Some(true)
-            || outbound
-                .get("network")
-                .is_some_and(|value| !value.is_null() && value.as_str() != Some(""))
-        {
+        let udp_over_stream =
+            outbound.get("udp_over_stream").and_then(Value::as_bool) == Some(true);
+        let network = outbound
+            .get("network")
+            .is_some_and(|value| !value.is_null() && value.as_str() != Some(""));
+        let unsupported = [("udp_over_stream", udp_over_stream), ("network", network)];
+        if let Some((name, _)) = unsupported.into_iter().find(|(_, is_set)| *is_set) {
             return (
                 Some(scheme.to_owned()),
-                Entry::Skip(SkipReason::UnsupportedOption),
+                Entry::Skip(SkipReason::option(name)),
             );
         }
         if outbound
@@ -1209,14 +1211,18 @@ fn sing_box(outbound: &Value) -> Record {
             fields.insert("zero_rtt_handshake".to_owned(), flag.to_string());
         }
     } else if protocol == "anytls" {
-        if outbound
+        let client_metadata = outbound
             .get("client_metadata")
-            .is_some_and(|value| !value.is_null() && value.as_str() != Some(""))
-            || outbound.get("tcp_fast_open").and_then(Value::as_bool) == Some(true)
-        {
+            .is_some_and(|value| !value.is_null() && value.as_str() != Some(""));
+        let tcp_fast_open = outbound.get("tcp_fast_open").and_then(Value::as_bool) == Some(true);
+        let unsupported = [
+            ("client_metadata", client_metadata),
+            ("tcp_fast_open", tcp_fast_open),
+        ];
+        if let Some((name, _)) = unsupported.into_iter().find(|(_, is_set)| *is_set) {
             return (
                 Some(scheme.to_owned()),
-                Entry::Skip(SkipReason::UnsupportedOption),
+                Entry::Skip(SkipReason::option(name)),
             );
         }
         if outbound
@@ -1286,7 +1292,7 @@ fn sing_box(outbound: &Value) -> Record {
     if protocol != "tuic" && tls.get("disable_sni").and_then(Value::as_bool) == Some(true) {
         return (
             Some(scheme.to_owned()),
-            Entry::Skip(SkipReason::UnsupportedOption),
+            Entry::Skip(SkipReason::option("tls.disable_sni")),
         );
     }
     if matches!(protocol, "hysteria2" | "tuic" | "anytls")

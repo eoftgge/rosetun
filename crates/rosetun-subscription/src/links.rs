@@ -180,7 +180,7 @@ fn tuic(line: &str) -> Result<rosetun_config::Node, SkipReason> {
             }
             "version" => {
                 if !value.is_empty() && value.as_ref() != "5" {
-                    return Err(SkipReason::UnsupportedOption);
+                    return Err(SkipReason::option("version"));
                 }
             }
             "pinSHA256" | "hpkp" | "pcs" | "vcn" => {
@@ -200,12 +200,12 @@ fn tuic(line: &str) -> Result<rosetun_config::Node, SkipReason> {
             }
             "udp_over_stream" | "udp-over-stream" | "tfo" | "fastopen" | "tcp_fast_open" => {
                 if parse_bool(&value)? {
-                    return Err(SkipReason::UnsupportedOption);
+                    return Err(SkipReason::option(&key));
                 }
             }
             "token" | "network" => {
                 if !value.is_empty() {
-                    return Err(SkipReason::UnsupportedOption);
+                    return Err(SkipReason::option(&key));
                 }
             }
             "type" | "transport" | "net"
@@ -283,7 +283,7 @@ fn anytls(line: &str) -> Result<rosetun_config::Node, SkipReason> {
             }
             "udp" => {
                 if !value.is_empty() && !parse_bool(&value)? {
-                    return Err(SkipReason::UnsupportedOption);
+                    return Err(SkipReason::option("udp"));
                 }
             }
             "pinSHA256" | "hpkp" | "pcs" | "vcn" => {
@@ -298,7 +298,7 @@ fn anytls(line: &str) -> Result<rosetun_config::Node, SkipReason> {
             }
             "tfo" | "fastopen" | "tcp_fast_open" => {
                 if parse_bool(&value)? {
-                    return Err(SkipReason::UnsupportedOption);
+                    return Err(SkipReason::option(&key));
                 }
             }
             "type" | "transport" | "net" => {
@@ -311,7 +311,7 @@ fn anytls(line: &str) -> Result<rosetun_config::Node, SkipReason> {
             "client_metadata" | "client-metadata" | "padding_scheme" | "padding-scheme"
                 if !value.is_empty() =>
             {
-                return Err(SkipReason::UnsupportedOption);
+                return Err(SkipReason::option(&key));
             }
             // `unknown::in_link` reports the rest.
             _ => {}

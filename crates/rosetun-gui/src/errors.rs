@@ -641,10 +641,10 @@ pub(crate) fn skip_reason(language: Language, reason: &SkipReason) -> String {
             "error-skip-unsupported-finalmask",
             &FluentArgs::new(),
         ),
-        SkipReason::UnsupportedOption => tr_in(
+        SkipReason::UnsupportedOption(name) => tr_in(
             language,
             "error-skip-unsupported-option",
-            &FluentArgs::new(),
+            &arguments(&[("name", name)]),
         ),
         SkipReason::ServiceRecord => {
             tr_in(language, "error-skip-service-record", &FluentArgs::new())
@@ -1028,7 +1028,7 @@ mod tests {
             SkipReason::UnsupportedPin,
             SkipReason::UnsupportedEch,
             SkipReason::UnsupportedFinalmask,
-            SkipReason::UnsupportedOption,
+            SkipReason::UnsupportedOption("udp_relay_mode".to_owned()),
             SkipReason::ServiceRecord,
         ] {
             assert_eq!(skip_reason(Language::English, &reason), reason.to_string());

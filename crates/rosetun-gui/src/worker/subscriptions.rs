@@ -41,9 +41,7 @@ impl WorkerDispatcher {
                 name,
                 &default_name,
             );
-            if let Err(error) = &result {
-                log_subscription_error("import", error);
-            }
+            log_subscription("import", &result);
             WorkerEvent::Subscriptions(SubscriptionsEvent::Add(result))
         });
     }
@@ -99,9 +97,7 @@ impl WorkerDispatcher {
             let result = prepare_subscription(store, &input, options).and_then(|prepared| {
                 add_prepared_subscription(store, prepared, Timeouts::default())
             });
-            if let Err(error) = &result {
-                log_subscription_error("add", error);
-            }
+            log_subscription("add", &result);
             WorkerEvent::Subscriptions(SubscriptionsEvent::Add(result))
         });
     }
@@ -109,9 +105,7 @@ impl WorkerDispatcher {
     pub(crate) fn update(&self, id: SubscriptionId) {
         self.spawn_complete("rosetun-update", move |store| {
             let result = update_subscription(store, &id, Timeouts::default());
-            if let Err(error) = &result {
-                log_subscription_error("update", error);
-            }
+            log_subscription("update", &result);
             WorkerEvent::Subscriptions(SubscriptionsEvent::Update { id, result })
         });
     }
@@ -218,9 +212,7 @@ impl WorkerDispatcher {
             match &result {
                 Ok(results) => {
                     for (_, outcome) in results {
-                        if let Err(error) = outcome {
-                            log_subscription_error("update all", error);
-                        }
+                        log_subscription("update all", outcome);
                     }
                 }
                 Err(error) => log_subscription_error("update all", error),
@@ -312,9 +304,7 @@ impl WorkerDispatcher {
                 }
             })
             .and_then(|_| update_subscription(store, &id, Timeouts::default()));
-            if let Err(error) = &result {
-                log_subscription_error("update", error);
-            }
+            log_subscription("update", &result);
             WorkerEvent::Subscriptions(SubscriptionsEvent::Update { id, result })
         });
     }
@@ -337,6 +327,22 @@ fn ping_targets<'a>(nodes: &[&'a Node]) -> (Vec<&'a Node>, Vec<&'a Node>) {
                 | rosetun_config::Outbound::WireGuard(_)
         )
     })
+}
+
+fn log_subscription(
+    operation: &str,
+    result: &Result<(Subscription, rosetun_core::UpdateReport), impl std::fmt::Display>,
+) {
+    match result {
+        Ok((_, report)) => {
+            // The lines hold counts, reasons and names of options, never their values.
+            for line in rosetun_core::skipped_lines(&report.skipped, &report.unsupported_protocols)
+            {
+                tracing::info!(operation, "subscription records left out: {line}");
+            }
+        }
+        Err(error) => log_subscription_error(operation, error),
+    }
 }
 
 fn log_subscription_error(operation: &str, error: &impl std::fmt::Display) {

@@ -29,6 +29,10 @@ fn only_skip(body: &str) -> SkipReason {
     }
 }
 
+fn unsupported_option(name: &str) -> SkipReason {
+    SkipReason::UnsupportedOption(name.to_owned())
+}
+
 #[test]
 fn plain_links_and_supported_transports() {
     let result = parsed(LINKS);
@@ -1142,19 +1146,19 @@ fn tuic_links_and_sing_box_json_parse_supported_fields_and_skip_unsupported_opti
         ),
         (
             format!("tuic://{UUID}:pw@example.com:443?version=4"),
-            SkipReason::UnsupportedOption,
+            unsupported_option("version"),
         ),
         (
             format!("tuic://{UUID}:pw@example.com:443?udp_over_stream=1"),
-            SkipReason::UnsupportedOption,
+            unsupported_option("udp_over_stream"),
         ),
         (
             format!("tuic://{UUID}:pw@example.com:443?congestion_control=reno"),
-            SkipReason::UnsupportedOption,
+            unsupported_option("congestion_control"),
         ),
         (
             format!("tuic://{UUID}:pw@example.com:443?udp_relay_mode=stream"),
-            SkipReason::UnsupportedOption,
+            unsupported_option("udp_relay_mode"),
         ),
         (
             format!("tuic://{UUID}:pw@example.com:443?pinSHA256=abc"),
@@ -1232,7 +1236,10 @@ fn tuic_links_and_sing_box_json_parse_supported_fields_and_skip_unsupported_opti
     assert_eq!(params.heartbeat.as_deref(), Some("10s"));
     assert!(params.disable_sni);
     assert_eq!(parsed_json.skipped.len(), 2);
-    assert_eq!(parsed_json.skipped[0].reason, SkipReason::UnsupportedOption);
+    assert_eq!(
+        parsed_json.skipped[0].reason,
+        unsupported_option("udp_over_stream")
+    );
     assert_eq!(
         parsed_json.skipped[1].reason,
         SkipReason::UnsupportedSecurity
@@ -1278,11 +1285,11 @@ fn anytls_links_and_sing_box_json_parse_supported_fields_and_skip_unsupported_op
         ("anytls://secret@example.com:0", SkipReason::InvalidPort),
         (
             "anytls://secret@example.com:443?udp=0",
-            SkipReason::UnsupportedOption,
+            unsupported_option("udp"),
         ),
         (
             "anytls://secret@example.com:443?tfo=1",
-            SkipReason::UnsupportedOption,
+            unsupported_option("tfo"),
         ),
         (
             "anytls://secret@example.com:443?hpkp=sha256",
@@ -1290,7 +1297,7 @@ fn anytls_links_and_sing_box_json_parse_supported_fields_and_skip_unsupported_op
         ),
         (
             "anytls://secret@example.com:443?client_metadata=foo",
-            SkipReason::UnsupportedOption,
+            unsupported_option("client_metadata"),
         ),
         (
             "anytls://secret@example.com:443?security=none",
@@ -1363,7 +1370,10 @@ fn anytls_links_and_sing_box_json_parse_supported_fields_and_skip_unsupported_op
         TlsMode::Reality(_)
     ));
     assert_eq!(parsed_json.skipped.len(), 2);
-    assert_eq!(parsed_json.skipped[0].reason, SkipReason::UnsupportedOption);
+    assert_eq!(
+        parsed_json.skipped[0].reason,
+        unsupported_option("client_metadata")
+    );
     assert_eq!(parsed_json.skipped[1].reason, SkipReason::UnsupportedPin);
 }
 
@@ -1471,7 +1481,7 @@ fn wireguard_links_parse_standard_and_warp_fields_and_reject_amneziawg() {
             format!(
                 "wireguard://{priv_url}@192.0.2.42:51820?publickey={pub_url}&address=10.0.0.2/32&wnoise=m4"
             ),
-            SkipReason::UnsupportedOption,
+            unsupported_option("wnoise"),
         ),
     ] {
         assert_eq!(only_skip(&bad), expected, "{bad}");
@@ -1564,12 +1574,9 @@ fn wireguard_sing_box_endpoints_legacy_outbounds_and_xray_json_match_links() {
     );
     assert_eq!(
         sb_endpoints.skipped[2].reason,
-        SkipReason::UnsupportedOption
+        unsupported_option("peers[1]")
     );
-    assert_eq!(
-        sb_endpoints.skipped[3].reason,
-        SkipReason::UnsupportedOption
-    );
+    assert_eq!(sb_endpoints.skipped[3].reason, unsupported_option("system"));
 
     // Legacy sing-box outbound.
     let sb_legacy = parsed(
@@ -1696,13 +1703,13 @@ fn wireguard_conf_ini_parses_plain_and_base64_and_rejects_amneziawg() {
         other => panic!("unexpected result: {other:?}"),
     }
 
-    // Multiple [Peer] sections are rejected as UnsupportedOption.
+    // Multiple [Peer] sections are rejected.
     let multi_peer = format!(
         "[Interface]\nPrivateKey = {priv_key}\nAddress = 10.0.0.2/32\n\n\
          [Peer]\nPublicKey = {pub_key}\nEndpoint = 192.0.2.42:51820\n\n\
          [Peer]\nPublicKey = {pub_key}\nEndpoint = 192.0.2.43:51820\n"
     );
-    assert_eq!(only_skip(&multi_peer), SkipReason::UnsupportedOption);
+    assert_eq!(only_skip(&multi_peer), unsupported_option("[Peer] 2"));
 }
 
 #[test]
@@ -1991,7 +1998,7 @@ fn a_server_that_hides_its_name_is_refused_instead_of_showing_it() {
     }
     assert_eq!(
         only_skip(&sing_box_tls("vless", r#","disable_sni":true"#)),
-        SkipReason::UnsupportedOption
+        unsupported_option("tls.disable_sni")
     );
 }
 
@@ -2141,4 +2148,16 @@ fn unknown_options_list_every_server_and_hold_no_values() {
         "a",
     ));
     assert_eq!(hostile, ["n".repeat(64)]);
+}
+
+#[test]
+fn a_key_in_place_of_an_option_name_is_not_shown() {
+    let key = STANDARD.encode([7; 32]);
+    let conf = format!(
+        "[Interface]\nPrivateKey = {key}\nAddress = 10.0.0.2/32\n{key}= 1\n\n\
+         [Peer]\nPublicKey = {key}\nEndpoint = 192.0.2.42:51820\n"
+    );
+    assert_eq!(only_skip(&conf), unsupported_option("?"));
+    let named = conf.replace(&format!("{key}= 1"), "Jitter = 1");
+    assert_eq!(only_skip(&named), unsupported_option("Jitter"));
 }

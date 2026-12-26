@@ -394,7 +394,7 @@ fn parse_link_params(
                     parse_keepalive_str(&value).map_err(|reason| ("wireguard", reason))?;
             }
             "dns" => {}
-            _ => return Err(("wireguard", SkipReason::UnsupportedOption)),
+            _ => return Err(("wireguard", SkipReason::named_option(&key))),
         }
     }
 
@@ -478,7 +478,7 @@ pub(crate) fn parse_conf(text: &str, metadata: &mut SubscriptionMeta) -> Vec<Rec
                 if peer_count > 1 {
                     return vec![(
                         Some("wireguard".to_owned()),
-                        Entry::Skip(SkipReason::UnsupportedOption),
+                        Entry::Skip(SkipReason::option("[Peer] 2")),
                     )];
                 }
                 section = Section::Peer;
@@ -558,7 +558,7 @@ pub(crate) fn parse_conf(text: &str, metadata: &mut SubscriptionMeta) -> Vec<Rec
                 _ => {
                     return vec![(
                         Some("wireguard".to_owned()),
-                        Entry::Skip(SkipReason::UnsupportedOption),
+                        Entry::Skip(SkipReason::named_option(key)),
                     )];
                 }
             },
@@ -606,7 +606,7 @@ pub(crate) fn parse_conf(text: &str, metadata: &mut SubscriptionMeta) -> Vec<Rec
                 _ => {
                     return vec![(
                         Some("wireguard".to_owned()),
-                        Entry::Skip(SkipReason::UnsupportedOption),
+                        Entry::Skip(SkipReason::named_option(key)),
                     )];
                 }
             },

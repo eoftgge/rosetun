@@ -109,7 +109,10 @@ pub enum SkipReason {
     InvalidRecord,
     InvalidPort,
     MissingField,
-    InvalidJson { line: usize, column: usize },
+    InvalidJson {
+        line: usize,
+        column: usize,
+    },
     UnsupportedProtocol,
     ClientSettings,
     UnsupportedVmessFormat,
@@ -129,8 +132,25 @@ pub enum SkipReason {
     UnsupportedPin,
     UnsupportedEch,
     UnsupportedFinalmask,
-    UnsupportedOption,
+    /// The option with a value Rosetun cannot follow, by name; never the value.
+    UnsupportedOption(String),
     ServiceRecord,
+}
+
+impl SkipReason {
+    pub(crate) fn option(name: &str) -> Self {
+        Self::UnsupportedOption(name.to_owned())
+    }
+
+    /// For a name taken from the record. In a damaged record a key may stand in place of the name,
+    /// so whatever does not look like a name stays out of the interface and the log.
+    pub(crate) fn named_option(name: &str) -> Self {
+        let is_name = name.len() <= 32
+            && name
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.'));
+        Self::option(if is_name { name } else { "?" })
+    }
 }
 
 impl fmt::Display for SkipReason {
@@ -171,7 +191,9 @@ impl fmt::Display for SkipReason {
             Self::UnsupportedPin => f.write_str("certificate pin is not supported"),
             Self::UnsupportedEch => f.write_str("Encrypted Client Hello (ECH) is not supported"),
             Self::UnsupportedFinalmask => f.write_str("finalmask type is not supported"),
-            Self::UnsupportedOption => f.write_str("protocol option is not supported"),
+            Self::UnsupportedOption(name) => {
+                write!(f, "option or its value is not supported: {name}")
+            }
             Self::ServiceRecord => f.write_str("record contains a provider notice"),
         }
     }
