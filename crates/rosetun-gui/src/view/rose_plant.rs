@@ -388,6 +388,8 @@ struct PetalShape {
     length: f32,
     width: f32,
     opening: f32,
+    /// The lip rolls back after the petal has moved away from its neighbours.
+    lip_opening: f32,
     /// Inner petals stand closer to the axis.
     spread: f32,
     lip_phase: f32,
@@ -410,13 +412,15 @@ fn petal_shapes(bloom: f32, grow: f32) -> Vec<PetalShape> {
         let outward = i as f32 / (PETAL_COUNT - 1) as f32;
         // An inner petal can move only once the outer ones have given way.
         let start = (1.0 - outward) * 0.42;
+        let opening = keyed(outward, &PETAL_OPENING) * smooth((bloom - start) / (1.0 - start));
         shapes.push(PetalShape {
             sepal: false,
             outward,
             turn: i as f32 * GOLDEN_ANGLE + 0.55 + turn,
             length: lerp(0.64, 1.0, outward.powf(0.7)) * length * lerp(0.92, 1.0, bloom) * grow,
             width: 0.62 * width,
-            opening: keyed(outward, &PETAL_OPENING) * smooth((bloom - start) / (1.0 - start)),
+            opening,
+            lip_opening: opening * lerp(0.6, 1.0, smooth((bloom - 0.45) / 0.35)),
             spread: lerp(0.40, 1.0, outward),
             lip_phase,
             cells: if outward < 0.3 { (12, 8) } else { (24, 13) },
@@ -425,14 +429,16 @@ fn petal_shapes(bloom: f32, grow: f32) -> Vec<PetalShape> {
     let fall = keyed(bloom, &[(0.0, 0.0), (0.32, 0.27), (0.62, 0.95), (0.8, 1.0)]);
     for i in 0..SEPAL_COUNT {
         let i = i as f32;
+        let opening =
+            (fall * (1.0 + 0.42 * (i * 2.3 + 0.4).sin() * (1.0 - fall * 0.5))).clamp(0.0, 1.05);
         shapes.push(PetalShape {
             sepal: true,
             outward: 1.15,
             turn: i * 144_f32.to_radians() + 0.84,
             length: lerp(0.68, 0.45, fall) * (1.0 + 0.07 * (i * 3.1).sin()) * grow,
             width: 0.22,
-            opening: (fall * (1.0 + 0.42 * (i * 2.3 + 0.4).sin() * (1.0 - fall * 0.5)))
-                .clamp(0.0, 1.05),
+            opening,
+            lip_opening: opening,
             spread: 1.12,
             lip_phase: 0.0,
             cells: (6, 13),
@@ -441,15 +447,125 @@ fn petal_shapes(bloom: f32, grow: f32) -> Vec<PetalShape> {
     shapes
 }
 
-/// The points of a petal, row by row from the foot to the lip, already on the page.
-fn petal_points(shape: &PetalShape, view: &View) -> Vec<Vec3> {
+/// How far the petals placed so far lean from the axis, by direction around it and by distance from
+/// the foot of the flower. Each petal opens on its own curve; one that leans less than a petal
+/// nearer to the heart would cut through it.
+struct Nest {
+    leans: Vec<f32>,
+}
+
+impl Nest {
+    const AROUND: usize = 56;
+    const AWAY: usize = 24;
+    /// Farther than the tip of any petal.
+    const REACH: f32 = 1.25;
+    const AROUND_STEP: f32 = TAU / Self::AROUND as f32;
+    const AWAY_STEP: f32 = Self::REACH / (Self::AWAY - 1) as f32;
+    /// Beyond the edges of a petal its hold fades, per radian around and per unit of distance: an
+    /// outer petal bends over the edge instead of breaking at it.
+    const FADE: (f32, f32) = (0.55, 1.6);
+    /// How many cells around a point feel its hold.
+    const SPAN: (usize, usize) = (4, 2);
+    /// The push starts this far, in radians, before the petals touch.
+    const EASE: f32 = 0.1;
+
+    fn new() -> Self {
+        Self {
+            leans: vec![-PI; Self::AROUND * Self::AWAY],
+        }
+    }
+
+    /// The direction around the axis, the distance from the foot and the lean of a point.
+    fn polar([x, y, z]: Vec3) -> (f32, f32, f32) {
+        let r = x.hypot(y);
+        (y.atan2(x).rem_euclid(TAU), r.hypot(z), r.atan2(z))
+    }
+
+    fn lean_at(&self, around: f32, away: f32) -> f32 {
+        let across = around / Self::AROUND_STEP;
+        let along = (away / Self::AWAY_STEP).min((Self::AWAY - 1) as f32);
+        let (i, j) = (across as usize, (along as usize).min(Self::AWAY - 2));
+        let at = |i: usize, j: usize| self.leans[i % Self::AROUND * Self::AWAY + j];
+        let t = across - i as f32;
+        lerp(
+            lerp(at(i, j), at(i + 1, j), t),
+            lerp(at(i, j + 1), at(i + 1, j + 1), t),
+            along - j as f32,
+        )
+    }
+
+    /// Leans a petal out until it lies outside the petals placed before it.
+    fn push_out(&self, points: &mut [Vec3], gap: f32) {
+        for point in points {
+            let (around, away, lean) = Self::polar(*point);
+            let short = self.lean_at(around, away) + gap - lean;
+            if short <= -Self::EASE {
+                continue;
+            }
+            let push = if short < Self::EASE {
+                (short + Self::EASE).powi(2) / (4.0 * Self::EASE)
+            } else {
+                short
+            };
+            // At the foot all petals grow from one point.
+            let lean = lean + push * smooth((away - 0.08) / 0.2);
+            let r = away * lean.sin();
+            *point = [r * around.cos(), r * around.sin(), away * lean.cos()];
+        }
+    }
+
+    fn place(&mut self, points: &[Vec3]) {
+        for &point in points {
+            let (around, away, lean) = Self::polar(point);
+            let (across, along) = (around / Self::AROUND_STEP, away / Self::AWAY_STEP);
+            let (i, j) = (across as usize, along as usize);
+            for j in j.saturating_sub(Self::SPAN.1)..(j + Self::SPAN.1 + 2).min(Self::AWAY) {
+                let fade = (along - j as f32).abs() * Self::AWAY_STEP * Self::FADE.1;
+                // Shifted by a whole turn, so that the count never goes below zero.
+                let i = i + Self::AROUND;
+                for i in i - Self::SPAN.0..i + Self::SPAN.0 + 2 {
+                    let side = (across - (i as f32 - Self::AROUND as f32)).abs();
+                    let held = lean - fade - side * Self::AROUND_STEP * Self::FADE.0;
+                    let cell = &mut self.leans[i % Self::AROUND * Self::AWAY + j];
+                    *cell = cell.max(held);
+                }
+            }
+        }
+    }
+}
+
+/// The petals from the heart outwards with their points on the page.
+fn petals(bloom: f32, grow: f32, view: &View) -> Vec<(PetalShape, Vec<Vec3>)> {
+    let mut nest = Nest::new();
+    petal_shapes(bloom, grow)
+        .into_iter()
+        .map(|shape| {
+            let mut points = petal_points(&shape);
+            // The bud is packed tight, and so is the heart of the open flower.
+            let loose = smooth((bloom - 0.25) / 0.25) * smooth((shape.outward - 0.3) / 0.3);
+            nest.push_out(&mut points, lerp(0.015, 0.045, loose));
+            nest.place(&points);
+            for point in &mut points {
+                *point = view.project(*point);
+            }
+            (shape, points)
+        })
+        .collect()
+}
+
+/// The points of a petal, row by row from the foot to the lip.
+fn petal_points(shape: &PetalShape) -> Vec<Vec3> {
     let (across, along) = shape.cells;
     let foot = if shape.sepal { 0.05 } else { 0.03 };
     let lean_at = |s: f32| {
         if shape.sepal {
             lean(&SEPAL_LEAN, shape.opening, s)
         } else {
-            lean(&PETAL_LEAN, shape.opening, s)
+            lerp(
+                lean(&PETAL_LEAN, shape.opening, s),
+                lean(&PETAL_LEAN, shape.lip_opening, s),
+                smooth((s - 0.5) / 0.4),
+            )
         }
     };
     let step = shape.length / MIDRIB_STEPS as f32;
@@ -463,7 +579,7 @@ fn petal_points(shape: &PetalShape, view: &View) -> Vec<Vec3> {
     }
     let flat = smooth(shape.opening / 1.1);
     let (sin_turn, cos_turn) = shape.turn.sin_cos();
-    let (rolls, waves) = (smooth(shape.opening / 0.5), smooth(shape.opening));
+    let (rolls, waves) = (smooth(shape.lip_opening / 0.5), smooth(shape.opening));
     let columns: Vec<(f32, f32, f32)> = (0..=across)
         .map(|i| {
             let u = 2.0 * i as f32 / across as f32 - 1.0;
@@ -504,11 +620,7 @@ fn petal_points(shape: &PetalShape, view: &View) -> Vec<Vec3> {
             let (sin_lean, cos_lean) = angle.sin_cos();
             let x = r - cos_lean * depth;
             let z = z + sin_lean * depth;
-            points.push(view.project([
-                x * cos_turn - y * sin_turn,
-                x * sin_turn + y * cos_turn,
-                z,
-            ]));
+            points.push([x * cos_turn - y * sin_turn, x * sin_turn + y * cos_turn, z]);
         }
     }
     points
@@ -540,6 +652,8 @@ struct Flower<'a> {
     pen: &'a mut Pen,
     ink: &'a Ink,
     neck: Vec2,
+    /// The axis of the flower on the page.
+    axis: Vec3,
     items: Vec<Item>,
 }
 
@@ -588,7 +702,7 @@ impl Flower<'_> {
         let light = |index: usize, inside: bool| lights[index][usize::from(inside)];
         // Which face the middle of each strip along the petal shows.
         let belly = (along * 3 / 10)..=(along * 62 / 100);
-        let faces: Vec<f32> = (0..across)
+        let mut faces: Vec<f32> = (0..across)
             .map(|i| {
                 belly
                     .clone()
@@ -596,6 +710,26 @@ impl Flower<'_> {
                     .sum()
             })
             .collect();
+        // The side edges roll outwards and show their inner face, but on the near side of the flower
+        // they stay in front with the rest of the petal.
+        if !shape.sepal {
+            let is_near = |i: usize| {
+                let depth = belly.clone().map(|j| {
+                    let point = points[at(j, i)];
+                    point[2] - self.axis[2] * dot(point, self.axis)
+                });
+                depth.sum::<f32>() > 0.0
+            };
+            for i in (0..across / 4).rev() {
+                let (left, right) = (i, across - 1 - i);
+                for (strip, inner, edge) in [(left, left + 1, left), (right, right - 1, right + 1)]
+                {
+                    if faces[inner] >= 0.0 && is_near(edge) {
+                        faces[strip] = faces[strip].max(0.0);
+                    }
+                }
+            }
+        }
         let layer_of = |i: usize| {
             let layer = shape.outward + 0.001;
             if faces[i] >= 0.0 { layer } else { -layer }
@@ -864,10 +998,10 @@ fn flower(pen: &mut Pen, ink: &Ink, neck: Vec2, tilt: f32, roll: f32, bloom: f32
         pen,
         ink,
         neck,
+        axis: view.project([0.0, 0.0, 1.0]),
         items: Vec::with_capacity(8_000),
     };
-    for shape in petal_shapes(bloom, grow) {
-        let points = petal_points(&shape, &view);
+    for (shape, points) in petals(bloom, grow, &view) {
         flower.petal(&shape, &points);
     }
     flower.finish();
@@ -1192,6 +1326,31 @@ mod tests {
                     );
                     motion.step(f64::from(frame + 1) * 0.2, to, false);
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn an_outer_petal_never_cuts_through_an_inner_one() {
+        // The page seen along the axis leaves the points as they are in the flower.
+        let view = View {
+            tilt: (0.0, 1.0),
+            roll: (0.0, 1.0),
+        };
+        for step in 0..=20 {
+            let bloom = step as f32 / 20.0;
+            let mut nest = Nest::new();
+            for (shape, points) in petals(bloom, 1.0, &view) {
+                let points: Vec<Vec3> = points.iter().map(|&[x, y, z]| [x, z, -y]).collect();
+                for &point in &points {
+                    let (around, away, lean) = Nest::polar(point);
+                    // Close to the foot the petals grow together.
+                    if away > 0.3 {
+                        let held = nest.lean_at(around, away);
+                        assert!(lean > held, "bloom {bloom}, petal {}", shape.outward);
+                    }
+                }
+                nest.place(&points);
             }
         }
     }
