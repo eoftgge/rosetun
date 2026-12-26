@@ -1,0 +1,13 @@
+{
+  "sponsors": [
+    {
+      "name": "Test sponsor",
+      "text": {
+        "en": "A test entry, not a real sponsor",
+        "ru": "Тестовая запись, не настоящий спонсор"
+      },
+      "url": "https://example.com/",
+      "until": "2027-01-05"
+    }
+  ]
+}
