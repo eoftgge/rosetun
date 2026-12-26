@@ -772,6 +772,11 @@ try {
     Test-Step -Id 'crash.restore' -Scenario 'crash' -Expectation 'crash restore' -Note $crashRestoreNote { $null -ne $desk -and [bool]$desk.crash_restore }
     Test-Step -Id 'foreign.preserve' -Scenario 'foreign' -Expectation 'foreign preserve' { $null -ne $desk -and [bool]$desk.foreign_preserve }
 
+    # The desktop step makes Windows fetch certificate lists and the PAC address that the step sets. These requests
+    # start over about 6 s and each retries for 2.5 s. The window opens before Lockdown is on, because the marker
+    # cannot leave under it, so a late retry would count as a leak.
+    Start-Sleep -Seconds 8
+
     # Window 3: lockdown (judged, allowances: lan-peer-arp, shared-proxy-peer)
     Set-RosetunRunnerStep -Step 'lockdown'
     $components.lockdown = 'UNVERIFIED'

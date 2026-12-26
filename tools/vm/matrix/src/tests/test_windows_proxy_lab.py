@@ -66,6 +66,16 @@ class CatalogAndPlanTests(unittest.TestCase):
             with self.subTest(check=check):
                 self.assertIn(f"'{check}'", runner)
 
+    def test_background_requests_of_the_desktop_step_end_before_the_lockdown_window(self) -> None:
+        runner = (PROXY_ROOT / 'guest' / proxy_lab.ENTRY).read_text(encoding='utf-8')
+        desktop = runner.index('$desk = Invoke-DesktopProxySuite')
+        opening = runner.index("-Label 'lockdown' -Word 'open'")
+        lockdown_on = runner.index("@('lockdown', 'on', '--lan', 'off')")
+        self.assertLess(desktop, opening)
+        self.assertLess(opening, lockdown_on)
+        pauses = re.findall(r'^    Start-Sleep -Seconds (\d+)\r?$', runner[desktop:opening], re.MULTILINE)
+        self.assertGreaterEqual(sum(map(int, pauses)), 8)
+
     def test_plan_scripts_and_46_check_payloads_fit_qga_limits(self) -> None:
         plain = wire.dns_checks(RUN, lambda: '1' * 24)['plain']
         profile = proxy_lab.ProxyProfile(proxy_port=10808)
