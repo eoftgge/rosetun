@@ -96,6 +96,29 @@ class PlanTests(unittest.TestCase):
         for check in windows_list_lab.CHECKS:
             self.assertIn("-Id '%s'" % check, runner)
 
+    def test_every_runner_keeps_the_background_names_of_windows_off_the_wire(self) -> None:
+        scripts = Path(windows_list.ROOT) / 'guest'
+        library = (scripts / 'lib.ps1').read_text(encoding='utf-8')
+        start = library.split('function Initialize-RosetunRunner {')[1].split('\nfunction ')[0]
+        self.assertIn('Block-RosetunBackgroundNames', start)
+        for runner in scripts.glob('run-windows-*.ps1'):
+            with self.subTest(runner=runner.name):
+                self.assertIn('Initialize-RosetunRunner', runner.read_text(encoding='utf-8'))
+        block = library.split('function Block-RosetunBackgroundNames {')[1].split('\nfunction ')[0]
+        self.assertIn("-NameServers '127.0.0.1'", block)
+        spaces = re.findall(r"'([^']+)'", block.split('-Namespace @(')[1].split(')')[0])
+
+        def held(name: str) -> bool:
+            return any(name.endswith(space) if space.startswith('.') else name == space for space in spaces)
+
+        for name in ('crl.microsoft.com', 'www.microsoft.com', 'tas02.sls.update.microsoft.com',
+                     'settings-win.data.microsoft.com', 'ctldl.windowsupdate.com', 'dns.msftncsi.com',
+                     'ecs.office.com', 'config.edge.skype.com', 'proxy.invalid'):
+            self.assertTrue(held(name), name)
+        # A leak of what the checks ask for must still reach the wire.
+        for name in ('example.com', 'www.example.com', 'a.lab.test'):
+            self.assertFalse(held(name), name)
+
     def test_the_start_script_carries_the_hashes_of_the_files_it_may_copy_and_fits_the_limit(self) -> None:
         rows = plan_files()
         script = guest.start_script(rows)

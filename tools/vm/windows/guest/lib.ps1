@@ -62,6 +62,16 @@ function Disable-RosetunRootUpdate {
     Set-ItemProperty -LiteralPath $key -Name 'DisableRootAutoUpdate' -Value 1 -Type DWord
 }
 
+function Block-RosetunBackgroundNames {
+    # Windows also asks for revocation lists, settings and updates on its own, at any moment. A window opens and closes
+    # while nothing protects the guest, because its marker could not leave otherwise, so such a request shows as a leak.
+    # These names go to a loopback server that does not exist; the wire is judged as before, and the checks make their
+    # own requests.
+    Add-DnsClientNrptRule -NameServers '127.0.0.1' -Comment 'rosetun-lab-background' -Namespace @(
+        '.microsoft.com', '.windowsupdate.com', '.msftncsi.com', '.office.com', '.skype.com', 'proxy.invalid')
+    Clear-DnsClientCache
+}
+
 function Initialize-RosetunRunner {
     param([Parameter(Mandatory)][string]$StatusPath, [Parameter(Mandatory)][string]$RunId, [switch]$WithAction)
     $script:RunnerStatusPath = $StatusPath
@@ -82,6 +92,7 @@ function Initialize-RosetunRunner {
     if ($WithAction) { $script:RunnerStatus['action'] = $null }
     Save-RosetunStatus
     Disable-RosetunRootUpdate
+    Block-RosetunBackgroundNames
 }
 
 function Resume-RosetunRunner {
