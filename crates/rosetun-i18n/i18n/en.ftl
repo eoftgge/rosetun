@@ -277,6 +277,7 @@ reduce-motion = Reduce motion
 reduce-motion-detail = No smooth transitions or pulsing.
 start-with-windows = Start with Windows
 start-with-windows-detail = Opens in the tray.
+start-other-copy-detail = Another copy of Rosetun starts now. Turn this on to start this one instead.
 start-at-sign-in = Start at sign-in
 start-at-sign-in-macos-detail = Managed in System Settings under Login Items.
 keep-in-menu-bar = Hide to menu bar on close

@@ -57,7 +57,8 @@ pub(crate) struct SettingsScreen {
     pub(crate) config_folder: Option<PathBuf>,
     pub(crate) licenses_folder: Option<PathBuf>,
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-    pub(crate) autostart: Option<bool>,
+    /// The last reading; kept while it is read again.
+    pub(crate) autostart: Option<rosetun_shell::AutostartState>,
     #[cfg(any(windows, target_os = "linux"))]
     pub(crate) report_running: bool,
     #[cfg(any(windows, target_os = "linux"))]
@@ -486,7 +487,7 @@ impl State {
             #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
             SettingsEvent::AutostartLoaded(result) => {
                 match result {
-                    Ok(enabled) => self.settings.screen.autostart = Some(enabled),
+                    Ok(autostart) => self.settings.screen.autostart = Some(autostart),
                     Err(error) => {
                         self.settings.screen.autostart = None;
                         // It is read at every start too, where nobody asked for it.
@@ -608,10 +609,7 @@ impl State {
                 }
                 let _ = self.show_screen(Screen::Settings);
                 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-                {
-                    self.settings.screen.autostart = None;
-                    return Some(Job::Settings(crate::state::SettingsJob::LoadAutostart));
-                }
+                return Some(Job::Settings(crate::state::SettingsJob::LoadAutostart));
                 #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
                 return None;
             }
@@ -689,8 +687,9 @@ impl State {
             #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
             SettingsAction::SetAutostart(enabled) => {
                 if self.can_edit_settings()
-                    && self.settings.screen.autostart.is_some()
-                    && self.settings.screen.autostart != Some(enabled)
+                    && self.settings.screen.autostart.is_some_and(|autostart| {
+                        (autostart == rosetun_shell::AutostartState::On) != enabled
+                    })
                 {
                     return self.start_settings(Job::Settings(
                         crate::state::SettingsJob::SetAutostart(enabled),

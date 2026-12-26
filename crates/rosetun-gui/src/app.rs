@@ -312,7 +312,7 @@ impl App {
             && self.state.screen == crate::state::Screen::Settings
             && self.state.operations.settings.is_none()
             && self.state.can_edit_settings()
-            && self.state.settings.screen.autostart.take().is_some()
+            && self.state.settings.screen.autostart.is_some()
         {
             self.workers.load_autostart();
         }

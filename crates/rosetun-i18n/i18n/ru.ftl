@@ -286,6 +286,7 @@ reduce-motion = Уменьшить анимацию
 reduce-motion-detail = Без плавных переходов и пульсации.
 start-with-windows = Запускать вместе с Windows
 start-with-windows-detail = Открывается в трее.
+start-other-copy-detail = Сейчас запускается другая копия Rosetun. Включите, чтобы запускалась эта.
 start-at-sign-in = Запускать при входе в систему
 start-at-sign-in-macos-detail = Управляется в настройках macOS, в разделе «Объекты входа».
 keep-in-menu-bar = Скрывать окно в строку меню при закрытии

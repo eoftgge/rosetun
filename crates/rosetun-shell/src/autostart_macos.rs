@@ -6,6 +6,8 @@ use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::{AnyClass, AnyObject, Bool};
 use objc2::{msg_send, sel};
 
+use crate::AutostartState;
+
 #[link(name = "ServiceManagement", kind = "framework")]
 unsafe extern "C" {}
 
@@ -58,13 +60,14 @@ fn check_app(exe: &Path) -> io::Result<()> {
     }
 }
 
-pub fn autostart_enabled(exe: &Path) -> io::Result<bool> {
+/// The login item belongs to the app, not to a path, so another copy is never told apart.
+pub fn autostart_state(exe: &Path) -> io::Result<AutostartState> {
     check_app(exe)?;
     autoreleasepool(|_| {
         let service = login_item()?;
         match status(&service) {
-            ENABLED => Ok(true),
-            NOT_REGISTERED | REQUIRES_APPROVAL | NOT_FOUND => Ok(false),
+            ENABLED => Ok(AutostartState::On),
+            NOT_REGISTERED | REQUIRES_APPROVAL | NOT_FOUND => Ok(AutostartState::Off),
             _ => Err(io::Error::other("unknown macOS login item status")),
         }
     })

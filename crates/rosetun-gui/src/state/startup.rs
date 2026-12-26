@@ -1,6 +1,8 @@
 //! Lockdown keeps the network closed from the moment the system starts. Where Rosetun does not
 //! start and connect by itself, the computer is offline after a restart and nothing says why.
 
+use rosetun_shell::AutostartState;
+
 use super::{Action, SettingsAction, State};
 
 pub(crate) struct StartupState {
@@ -23,14 +25,13 @@ impl Default for StartupState {
 }
 
 impl State {
-    /// Autostart that has not been read yet counts as fine: a guess must not warn.
+    /// Autostart that has not been read yet counts as fine: a guess must not warn. Another copy
+    /// that starts connects as well: it reads the same settings.
     fn offline_after_restart(&self) -> bool {
         self.config_ready
-            && self
-                .settings
-                .screen
-                .autostart
-                .is_some_and(|autostart| !autostart || !self.config.interface.connect_on_start)
+            && self.settings.screen.autostart.is_some_and(|autostart| {
+                autostart == AutostartState::Off || !self.config.interface.connect_on_start
+            })
     }
 
     pub(crate) fn startup_offered(&self) -> bool {

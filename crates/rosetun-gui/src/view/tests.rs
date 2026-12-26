@@ -51,7 +51,7 @@ fn cases() -> Vec<Case> {
             show: |ctx, state| {
                 state.lockdown_confirmation = Some(true);
                 state.config_ready = true;
-                state.settings.screen.autostart = Some(false);
+                state.settings.screen.autostart = Some(rosetun_shell::AutostartState::Off);
                 connection::lockdown_dialog(ctx, state, &mut Vec::new());
             },
         },

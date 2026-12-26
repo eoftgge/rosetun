@@ -25,6 +25,7 @@ use windows_sys::Win32::System::Registry::{REG_SZ, RegSetKeyValueW};
 
 use self::scheduler::Scheduler;
 use self::task::TaskDefinition;
+use crate::AutostartState;
 
 const RUN_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 const APPROVED_KEY: &str =
@@ -115,10 +116,10 @@ pub fn disable_autostart() -> io::Result<()> {
     disable(&System::open()?)
 }
 
-/// The task exists, is enabled and starts `exe`; or the Run value of an
-/// earlier version is still there and enabled.
-pub fn autostart_enabled(exe: &Path) -> io::Result<bool> {
-    enabled(&System::open()?, exe)
+/// On when the task exists, is enabled and starts `exe`, or when the Run
+/// value of an earlier version is still there and enabled.
+pub fn autostart_state(exe: &Path) -> io::Result<AutostartState> {
+    state(&System::open()?, exe, Path::is_file)
 }
 
 /// Moves an enabled Run value of an earlier version to the task. `true`
@@ -149,15 +150,27 @@ fn disable(places: &impl Places) -> io::Result<()> {
     task.and(run)
 }
 
-fn enabled(places: &impl Places, exe: &Path) -> io::Result<bool> {
-    let task_runs_exe = places.task()?.is_some_and(|state| {
-        state.enabled
-            && state
-                .command
-                .as_deref()
-                .is_some_and(|command| task::runs(command, exe))
-    });
-    Ok(task_runs_exe || places.run_enabled()?)
+/// A task for a program that is gone starts nothing, so it counts as off.
+fn state(
+    places: &impl Places,
+    exe: &Path,
+    exists: impl Fn(&Path) -> bool,
+) -> io::Result<AutostartState> {
+    let command = places
+        .task()?
+        .filter(|task| task.enabled)
+        .and_then(|task| task.command);
+    if command
+        .as_deref()
+        .is_some_and(|command| task::runs(command, exe))
+        || places.run_enabled()?
+    {
+        return Ok(AutostartState::On);
+    }
+    Ok(match command {
+        Some(command) if exists(Path::new(&command)) => AutostartState::OtherCopy,
+        _ => AutostartState::Off,
+    })
 }
 
 fn move_to_task(places: &impl Places, definition: &TaskDefinition<'_>) -> io::Result<bool> {
@@ -376,6 +389,10 @@ mod tests {
         }
     }
 
+    fn enabled(places: &FakePlaces, exe: &Path) -> io::Result<bool> {
+        Ok(state(places, exe, |_| true)? == AutostartState::On)
+    }
+
     fn gui(exe: &str) -> TaskDefinition<'_> {
         TaskDefinition {
             user_sid: SID,
@@ -460,6 +477,24 @@ mod tests {
         assert!(!enabled(&places, Path::new(EXE)).unwrap());
         enable(&places, &gui(EXE)).unwrap();
         assert!(enabled(&places, Path::new(EXE)).unwrap());
+    }
+
+    #[test]
+    fn a_task_of_another_copy_is_told_apart_from_no_autostart() {
+        let places = FakePlaces::default();
+        let exe = Path::new(EXE);
+        assert_eq!(state(&places, exe, |_| true).unwrap(), AutostartState::Off);
+        enable(&places, &gui(r"D:\Build\rosetun-gui.exe")).unwrap();
+        let build = |path: &Path| path == Path::new(r"D:\Build\rosetun-gui.exe");
+        assert_eq!(
+            state(&places, exe, build).unwrap(),
+            AutostartState::OtherCopy
+        );
+        assert_eq!(state(&places, exe, |_| false).unwrap(), AutostartState::Off);
+        places.task.borrow_mut().as_mut().unwrap().enabled = false;
+        assert_eq!(state(&places, exe, build).unwrap(), AutostartState::Off);
+        enable(&places, &gui(EXE)).unwrap();
+        assert_eq!(state(&places, exe, |_| false).unwrap(), AutostartState::On);
     }
 
     /// Registers, reads and deletes a real task in a test folder of the

@@ -36,6 +36,7 @@ impl WorkerDispatcher {
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     pub(crate) fn set_autostart(&self, enabled: bool) {
         self.spawn_task("rosetun-set-autostart", move |publisher| {
+            let _order = autostart_order();
             let result = (|| {
                 let exe = std::env::current_exe()?;
                 if enabled {
@@ -49,7 +50,7 @@ impl WorkerDispatcher {
                 } else {
                     rosetun_shell::disable_autostart()?;
                 }
-                rosetun_shell::autostart_enabled(&exe)
+                rosetun_shell::autostart_state(&exe)
             })()
             .inspect_err(|error| {
                 #[cfg(target_os = "macos")]
@@ -149,10 +150,21 @@ impl WorkerDispatcher {
     }
 }
 
+/// Held while autostart is read or changed and the result is sent, so that an older reading never
+/// arrives after a newer one.
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+fn autostart_order() -> std::sync::MutexGuard<'static, ()> {
+    static ORDER: Mutex<()> = Mutex::new(());
+    ORDER
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 fn publish_autostart(publisher: ConfigPublisher) {
+    let _order = autostart_order();
     let result = std::env::current_exe()
-        .and_then(|exe| rosetun_shell::autostart_enabled(&exe))
+        .and_then(|exe| rosetun_shell::autostart_state(&exe))
         .inspect_err(|error| {
             #[cfg(target_os = "macos")]
             tracing::warn!(%error, "could not read autostart");

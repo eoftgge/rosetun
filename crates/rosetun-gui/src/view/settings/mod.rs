@@ -286,7 +286,8 @@ fn quit_action_label(action: QuitAction) -> String {
 fn desktop(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) {
     widgets::settings_card(ui, |card| {
         let editable = state.can_edit_settings();
-        let mut autostart = state.settings.screen.autostart.unwrap_or(false);
+        let started = state.settings.screen.autostart;
+        let mut autostart = started == Some(rosetun_shell::AutostartState::On);
         if card
             .toggle(
                 if cfg!(windows) {
@@ -295,13 +296,15 @@ fn desktop(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) {
                     tr!("start-at-sign-in")
                 },
                 None,
-                if cfg!(target_os = "macos") {
+                if started == Some(rosetun_shell::AutostartState::OtherCopy) {
+                    tr!("start-other-copy-detail")
+                } else if cfg!(target_os = "macos") {
                     tr!("start-at-sign-in-macos-detail")
                 } else {
                     tr!("start-with-windows-detail")
                 },
                 &mut autostart,
-                editable && state.settings.screen.autostart.is_some(),
+                editable && started.is_some(),
             )
             .changed()
         {

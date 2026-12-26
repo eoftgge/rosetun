@@ -1583,7 +1583,7 @@ fn state_offline_after_restart(lockdown: bool) -> State {
     let mut state = state_with_lockdown(lockdown);
     state.config.interface.connect_on_start = false;
     state.reduce(WorkerEvent::Settings(
-        crate::worker::SettingsEvent::AutostartLoaded(Ok(false)),
+        crate::worker::SettingsEvent::AutostartLoaded(Ok(rosetun_shell::AutostartState::Off)),
     ));
     state
 }
@@ -1627,7 +1627,7 @@ fn lockdown_sets_up_startup_once_it_is_on() {
         Some(Job::Settings(SettingsJob::SetAutostart(true)))
     ));
     state.reduce(WorkerEvent::Settings(
-        crate::worker::SettingsEvent::SetAutostart(Ok(true)),
+        crate::worker::SettingsEvent::SetAutostart(Ok(rosetun_shell::AutostartState::On)),
     ));
     assert!(state.take_queued_setting().is_none());
     assert!(!state.startup_reminder_shown());
@@ -1703,13 +1703,16 @@ fn only_its_own_answer_hides_the_reminder_while_it_is_saved() {
 
 #[test]
 fn the_reminder_needs_lockdown_and_a_known_missing_startup() {
+    use rosetun_shell::AutostartState;
+
     assert!(!state_offline_after_restart(false).startup_reminder_shown());
     let mut state = state_offline_after_restart(true);
     assert!(state.startup_reminder_shown());
     for (autostart, connect, shown) in [
-        (Some(true), false, true),
-        (Some(false), true, true),
-        (Some(true), true, false),
+        (Some(AutostartState::On), false, true),
+        (Some(AutostartState::Off), true, true),
+        (Some(AutostartState::On), true, false),
+        (Some(AutostartState::OtherCopy), true, false),
         (None, false, false),
     ] {
         state.settings.screen.autostart = autostart;
@@ -1721,7 +1724,7 @@ fn the_reminder_needs_lockdown_and_a_known_missing_startup() {
         );
     }
     // Only what is missing is changed.
-    state.settings.screen.autostart = Some(false);
+    state.settings.screen.autostart = Some(AutostartState::Off);
     state.config.interface.connect_on_start = true;
     assert!(matches!(
         state.act(Action::Settings(SettingsAction::ConnectAtSignIn)),

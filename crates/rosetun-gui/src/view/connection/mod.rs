@@ -808,7 +808,7 @@ mod conflict_names_tests {
                 state.helper_available = true;
                 state.protection = Some(crate::worker::FULL_PROTECTION);
                 state.status.lockdown = true;
-                state.settings.screen.autostart = Some(false);
+                state.settings.screen.autostart = Some(rosetun_shell::AutostartState::Off);
                 let mut screen = crate::test_ui::TestScreen::new(egui::vec2(640.0, 640.0));
                 let texts = screen.settle(|ui| show(ui, &state, &mut Vec::new()));
                 for wanted in [
@@ -848,7 +848,7 @@ mod conflict_names_tests {
                 state.helper_available = true;
                 state.protection = Some(crate::worker::FULL_PROTECTION);
                 state.config.interface.reduce_motion = reduce_motion;
-                state.settings.screen.autostart = Some(false);
+                state.settings.screen.autostart = Some(rosetun_shell::AutostartState::Off);
                 let mut screen = crate::test_ui::TestScreen::new(egui::vec2(960.0, 640.0));
                 let hero = |texts: &crate::test_ui::Texts| {
                     let label = tr!("disconnected");
@@ -897,7 +897,10 @@ mod conflict_names_tests {
                 state.helper_available = true;
                 state.lockdown_confirmation = Some(true);
                 let mut screen = crate::test_ui::TestScreen::new(egui::vec2(960.0, 640.0));
-                for (autostart, offered) in [(None, false), (Some(false), true)] {
+                for (autostart, offered) in [
+                    (None, false),
+                    (Some(rosetun_shell::AutostartState::Off), true),
+                ] {
                     state.settings.screen.autostart = autostart;
                     let texts =
                         screen.settle(|ui| lockdown_dialog(ui.ctx(), &state, &mut Vec::new()));

@@ -161,14 +161,25 @@ mod desktop_proxy_linux;
 #[cfg(any(target_os = "linux", target_os = "macos", test))]
 mod updater;
 
+/// What starts at sign-in, as seen from one copy of the program.
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AutostartState {
+    Off,
+    /// This copy starts.
+    On,
+    /// A copy in another place starts.
+    OtherCopy,
+}
+
 #[cfg(windows)]
 pub use autostart::{
-    Autostart, autostart_enabled, disable_autostart, enable_autostart, move_autostart_to_task,
+    Autostart, autostart_state, disable_autostart, enable_autostart, move_autostart_to_task,
 };
 #[cfg(target_os = "linux")]
-pub use autostart_linux::{Autostart, autostart_enabled, disable_autostart, enable_autostart};
+pub use autostart_linux::{Autostart, autostart_state, disable_autostart, enable_autostart};
 #[cfg(target_os = "macos")]
-pub use autostart_macos::{autostart_enabled, disable_autostart, enable_autostart};
+pub use autostart_macos::{autostart_state, disable_autostart, enable_autostart};
 #[cfg(target_os = "linux")]
 pub use desktop_linux::{tray_notice, user_language};
 #[cfg(target_os = "macos")]

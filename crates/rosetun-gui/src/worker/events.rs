@@ -171,9 +171,9 @@ pub(crate) enum SettingsEvent {
     SetAccent(Result<(), SettingsError>),
     Setting(SettingChange, Result<(), SettingsError>),
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-    AutostartLoaded(std::io::Result<bool>),
+    AutostartLoaded(std::io::Result<rosetun_shell::AutostartState>),
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-    SetAutostart(std::io::Result<bool>),
+    SetAutostart(std::io::Result<rosetun_shell::AutostartState>),
     SkipVersion(Result<(), SettingsError>),
     #[cfg(any(windows, target_os = "linux", test))]
     AnnounceUpdate,

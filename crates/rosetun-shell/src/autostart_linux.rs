@@ -5,6 +5,8 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
+use crate::AutostartState;
+
 const FILE_NAME: &str = "rosetun.desktop";
 const GROUP: &str = "[Desktop Entry]";
 
@@ -25,10 +27,10 @@ pub fn disable_autostart() -> io::Result<()> {
     remove_entry(&entry_path()?)
 }
 
-/// Whether an enabled entry starts `exe`. An entry of a program that has
-/// moved, or one switched off in the desktop's settings, does not count.
-pub fn autostart_enabled(exe: &Path) -> io::Result<bool> {
-    read_enabled(&entry_path()?, exe)
+/// An entry of a program that is gone, or one switched off in the desktop's
+/// settings, starts nothing and counts as off.
+pub fn autostart_state(exe: &Path) -> io::Result<AutostartState> {
+    read_state(&entry_path()?, exe)
 }
 
 fn entry_path() -> io::Result<PathBuf> {
@@ -85,15 +87,23 @@ fn remove_entry(path: &Path) -> io::Result<()> {
     }
 }
 
-fn read_enabled(path: &Path, exe: &Path) -> io::Result<bool> {
+fn read_state(path: &Path, exe: &Path) -> io::Result<AutostartState> {
     let text = match fs::read_to_string(path) {
         Ok(text) => text,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return Ok(AutostartState::Off);
+        }
         // A file that is not UTF-8 is no entry of ours.
-        Err(error) if error.kind() == io::ErrorKind::InvalidData => return Ok(false),
+        Err(error) if error.kind() == io::ErrorKind::InvalidData => {
+            return Ok(AutostartState::Off);
+        }
         Err(error) => return Err(error),
     };
-    Ok(entry_starts(&text, exe))
+    Ok(match started_program(&text) {
+        Some(program) if program == exe => AutostartState::On,
+        Some(program) if program.is_file() => AutostartState::OtherCopy,
+        _ => AutostartState::Off,
+    })
 }
 
 fn entry_text(autostart: &Autostart<'_>) -> io::Result<String> {
@@ -140,7 +150,8 @@ fn exec_argument(argument: &str) -> String {
     quoted.replace('\\', "\\\\").replace('%', "%%")
 }
 
-fn entry_starts(text: &str, exe: &Path) -> bool {
+/// The program an enabled entry starts.
+fn started_program(text: &str) -> Option<PathBuf> {
     let mut in_group = false;
     let mut program = None;
     let mut enabled = true;
@@ -162,7 +173,7 @@ fn entry_starts(text: &str, exe: &Path) -> bool {
             _ => {}
         }
     }
-    enabled && program.is_some_and(|program| Path::new(&program) == exe)
+    program.filter(|_| enabled).map(PathBuf::from)
 }
 
 /// The first argument of an `Exec` value, with both layers of escaping undone.
@@ -192,6 +203,10 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use super::*;
+
+    fn entry_starts(text: &str, exe: &Path) -> bool {
+        started_program(text).as_deref() == Some(exe)
+    }
 
     /// A temporary folder in the role of `XDG_CONFIG_HOME`.
     fn entry_in_new_config(test: &str) -> (PathBuf, PathBuf) {
@@ -234,14 +249,20 @@ mod tests {
     fn enabling_writes_a_minimal_entry_and_disabling_removes_it() {
         let (config, path) = entry_in_new_config("cycle");
         let exe = "/usr/lib/rosetun/rosetun-gui";
-        assert!(!read_enabled(&path, Path::new(exe)).unwrap());
+        assert_eq!(
+            read_state(&path, Path::new(exe)).unwrap(),
+            AutostartState::Off
+        );
         write_entry(&path, &start(exe)).unwrap();
         assert_eq!(
             fs::read_to_string(&path).unwrap(),
             "[Desktop Entry]\nType=Application\nName=Rosetun\n\
              Exec=/usr/lib/rosetun/rosetun-gui --hidden\nX-GNOME-Autostart-enabled=true\n"
         );
-        assert!(read_enabled(&path, Path::new(exe)).unwrap());
+        assert_eq!(
+            read_state(&path, Path::new(exe)).unwrap(),
+            AutostartState::On
+        );
         assert_eq!(
             fs::read_dir(path.parent().unwrap()).unwrap().count(),
             1,
@@ -249,16 +270,25 @@ mod tests {
         );
         write_entry(&path, &start(exe)).unwrap();
         remove_entry(&path).unwrap();
-        assert!(!read_enabled(&path, Path::new(exe)).unwrap());
+        assert_eq!(
+            read_state(&path, Path::new(exe)).unwrap(),
+            AutostartState::Off
+        );
         remove_entry(&path).unwrap();
         fs::remove_dir_all(config).unwrap();
     }
 
     #[test]
-    fn an_entry_of_another_program_is_not_ours() {
+    fn an_entry_of_another_copy_counts_while_that_copy_exists() {
         let (config, path) = entry_in_new_config("moved");
         write_entry(&path, &start("/opt/old/rosetun-gui")).unwrap();
-        assert!(!read_enabled(&path, Path::new("/usr/lib/rosetun/rosetun-gui")).unwrap());
+        let exe = Path::new("/usr/lib/rosetun/rosetun-gui");
+        assert_eq!(read_state(&path, exe).unwrap(), AutostartState::Off);
+
+        let other = config.join("rosetun-gui");
+        fs::write(&other, "").unwrap();
+        write_entry(&path, &start(other.to_str().unwrap())).unwrap();
+        assert_eq!(read_state(&path, exe).unwrap(), AutostartState::OtherCopy);
         fs::remove_dir_all(config).unwrap();
     }
 
@@ -323,7 +353,10 @@ mod tests {
         let (config, path) = entry_in_new_config("binary");
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(&path, [0xff, 0xfe]).unwrap();
-        assert!(!read_enabled(&path, Path::new("/opt/rosetun-gui")).unwrap());
+        assert_eq!(
+            read_state(&path, Path::new("/opt/rosetun-gui")).unwrap(),
+            AutostartState::Off
+        );
         fs::remove_dir_all(config).unwrap();
     }
 }

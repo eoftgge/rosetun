@@ -847,20 +847,30 @@ fn opening_settings_refreshes_autostart_every_time() {
     ));
     assert_eq!(state.settings.screen.autostart, None);
     state.reduce(WorkerEvent::Settings(
-        crate::worker::SettingsEvent::AutostartLoaded(Ok(true)),
+        crate::worker::SettingsEvent::AutostartLoaded(Ok(rosetun_shell::AutostartState::On)),
     ));
-    assert_eq!(state.settings.screen.autostart, Some(true));
+    assert_eq!(
+        state.settings.screen.autostart,
+        Some(rosetun_shell::AutostartState::On)
+    );
 
     state.act(Action::Connection(ConnectionAction::ShowConnection));
     assert!(matches!(
         state.act(Action::Settings(SettingsAction::OpenSettings)),
         Some(Job::Settings(SettingsJob::LoadAutostart))
     ));
-    assert_eq!(state.settings.screen.autostart, None);
+    assert_eq!(
+        state.settings.screen.autostart,
+        Some(rosetun_shell::AutostartState::On),
+        "the switch does not jump while it is read again"
+    );
     state.reduce(WorkerEvent::Settings(
-        crate::worker::SettingsEvent::AutostartLoaded(Ok(false)),
+        crate::worker::SettingsEvent::AutostartLoaded(Ok(rosetun_shell::AutostartState::Off)),
     ));
-    assert_eq!(state.settings.screen.autostart, Some(false));
+    assert_eq!(
+        state.settings.screen.autostart,
+        Some(rosetun_shell::AutostartState::Off)
+    );
     state.reduce(WorkerEvent::Settings(
         crate::worker::SettingsEvent::AutostartLoaded(Err(std::io::Error::new(
             std::io::ErrorKind::PermissionDenied,
@@ -887,7 +897,7 @@ fn windows_settings_jobs_respect_busy_state_and_saved_values() {
             .is_none()
     );
     state.reduce(WorkerEvent::Settings(
-        crate::worker::SettingsEvent::AutostartLoaded(Ok(false)),
+        crate::worker::SettingsEvent::AutostartLoaded(Ok(rosetun_shell::AutostartState::Off)),
     ));
     assert!(
         state
@@ -910,10 +920,13 @@ fn windows_settings_jobs_respect_busy_state_and_saved_values() {
             .is_none()
     );
     state.reduce(WorkerEvent::Settings(
-        crate::worker::SettingsEvent::SetAutostart(Ok(true)),
+        crate::worker::SettingsEvent::SetAutostart(Ok(rosetun_shell::AutostartState::On)),
     ));
     assert!(state.operations.settings.is_none());
-    assert_eq!(state.settings.screen.autostart, Some(true));
+    assert_eq!(
+        state.settings.screen.autostart,
+        Some(rosetun_shell::AutostartState::On)
+    );
 
     assert!(matches!(
         state.take_queued_setting(),
@@ -943,7 +956,7 @@ fn windows_settings_jobs_respect_busy_state_and_saved_values() {
         Some(Job::Settings(SettingsJob::SetAutostart(false)))
     ));
     state.reduce(WorkerEvent::Settings(
-        crate::worker::SettingsEvent::SetAutostart(Ok(false)),
+        crate::worker::SettingsEvent::SetAutostart(Ok(rosetun_shell::AutostartState::Off)),
     ));
     assert!(state.take_queued_setting().is_none());
     assert_eq!(
@@ -976,13 +989,29 @@ fn windows_settings_jobs_respect_busy_state_and_saved_values() {
 
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 #[test]
+fn autostart_of_another_copy_can_be_taken_over() {
+    let mut state = State {
+        config_ready: true,
+        ..State::default()
+    };
+    state.reduce(WorkerEvent::Settings(
+        crate::worker::SettingsEvent::AutostartLoaded(Ok(rosetun_shell::AutostartState::OtherCopy)),
+    ));
+    assert!(matches!(
+        state.act(Action::Settings(SettingsAction::SetAutostart(true))),
+        Some(Job::Settings(SettingsJob::SetAutostart(true)))
+    ));
+}
+
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+#[test]
 fn failed_autostart_write_clears_busy_and_loaded_state() {
     let mut state = State {
         config_ready: true,
         ..State::default()
     };
     state.reduce(WorkerEvent::Settings(
-        crate::worker::SettingsEvent::AutostartLoaded(Ok(false)),
+        crate::worker::SettingsEvent::AutostartLoaded(Ok(rosetun_shell::AutostartState::Off)),
     ));
     assert!(matches!(
         state.act(Action::Settings(SettingsAction::SetAutostart(true))),
