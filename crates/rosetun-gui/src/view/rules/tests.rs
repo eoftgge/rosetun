@@ -1100,6 +1100,33 @@ fn exit_rules_read_through_their_exit_in_their_own_colour() {
 }
 
 #[test]
+fn rule_target_menu_stays_compact_with_a_section_for_exits() {
+    let mut exit = crate::destinations::tests::exit(
+        "1",
+        rosetun_config::ExitTarget::Country(rosetun_config::CountryCode::parse("NL").unwrap()),
+    );
+    exit.name = "Example".into();
+    let config = crate::destinations::tests::config(&[], vec![exit]);
+    let choices = table::rule_target_choices(&config);
+    let mut screen = crate::test_ui::TestScreen::new(egui::vec2(1200.0, 800.0));
+    let mut ctx = egui::Context::default();
+    let texts = screen.click_text(&choices[1].button, |ui| {
+        ctx = ui.ctx().clone();
+        ui.horizontal(|ui| {
+            ui.add_space(920.0);
+            target_button(ui, "target_with_exits", &choices[1], &choices, true);
+        });
+    });
+    let (_, label) = texts.iter().find(|(text, _)| text == "Example").unwrap();
+    let layer = ctx.layer_id_at(label.center()).unwrap();
+    let menu = ctx.memory(|memory| memory.area_rect(layer.id)).unwrap();
+    assert!(
+        menu.width() <= TARGET_MENU_WIDTH + 2.0 * theme::space::XS,
+        "{menu:?}"
+    );
+}
+
+#[test]
 fn exit_button_shows_the_exit_name_without_truncation() {
     let mut exit = crate::destinations::tests::exit(
         "1",

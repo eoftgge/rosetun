@@ -304,7 +304,8 @@ fn target_picker(
             } else {
                 needed.min(TARGET_MENU_WIDTH)
             };
-            ui.set_min_width(width);
+            // The section separator otherwise expands to the popup's available width.
+            ui.set_width(width);
             for choice in choices {
                 if let Some(section) = &choice.section {
                     ui.separator();
