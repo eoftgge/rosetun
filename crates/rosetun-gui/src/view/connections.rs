@@ -20,7 +20,6 @@ const PROGRAM_COLUMNS: [f32; 4] = [96.0, 56.0, 92.0, 76.0];
 /// Chevron and letter tile with their gaps; connection rows start after it.
 const PROGRAM_LEAD: f32 = 16.0 + theme::space::S + 24.0 + theme::space::S;
 const ROUTE_FILTER_WIDTH: f32 = 200.0;
-const LIST_HEIGHT: f32 = 360.0;
 const DETAIL_LABEL_WIDTH: f32 = 88.0;
 /// The programs keep their places this long after the pointer left the list:
 /// the pointer often reaches a row across the edge.
@@ -602,12 +601,23 @@ fn divider(ui: &mut egui::Ui) {
     );
 }
 
+fn reveal_room(ui: &egui::Ui) -> f32 {
+    let clip_height = ui.clip_rect().height();
+    let height = if clip_height.is_finite() {
+        clip_height
+    } else {
+        ui.ctx().content_rect().height()
+    };
+    height.max(PROGRAM_ROW_HEIGHT)
+}
+
 fn program_list(ui: &mut egui::Ui, state: &State, now_ms: u64, actions: &mut Vec<Action>) {
     let rows = state.traffic.connections.rows();
     let stride = PROGRAM_ROW_HEIGHT + ui.spacing().item_spacing.y;
     let reduce_motion = state.config.interface.reduce_motion;
-    // Rows are placed by hand rather than with `show_rows`, so a program's
-    // connections can slide open: they sit in a block clipped at `bottom`.
+    let room = reveal_room(ui);
+    // Rows are placed by hand and culled against the page's clip rect so a
+    // program's connections can slide open without a nested scroll area.
     let mut placed = Vec::with_capacity(rows.len());
     let mut height = 0.0;
     let mut block = (0.0, 0.0, 0);
@@ -629,11 +639,8 @@ fn program_list(ui: &mut egui::Ui, state: &State, now_ms: u64, actions: &mut Vec
                 if open <= 0.0 {
                     continue;
                 }
-                let shown = motion::reveal_height(
-                    group.connections.len() as f32 * stride,
-                    open,
-                    LIST_HEIGHT,
-                );
+                let shown =
+                    motion::reveal_height(group.connections.len() as f32 * stride, open, room);
                 block = (height, shown, 0);
                 height += shown;
                 // A closing program's connections are no longer among the rows.
@@ -665,60 +672,48 @@ fn program_list(ui: &mut egui::Ui, state: &State, now_ms: u64, actions: &mut Vec
             }
         }
     }
-    let area = ui.scope(|ui| {
-        egui::ScrollArea::vertical()
-            .id_salt("connection_programs")
-            .max_height(LIST_HEIGHT)
-            .auto_shrink([false, true])
-            .show_viewport(ui, |ui, viewport| {
-                ui.set_height((height - ui.spacing().item_spacing.y).max(0.0));
-                let origin = ui.max_rect().min;
-                let width = ui.max_rect().width();
-                for placed in &placed {
-                    if placed.top + PROGRAM_ROW_HEIGHT < viewport.min.y
-                        || placed.top > viewport.max.y
-                    {
-                        continue;
-                    }
-                    let rect = egui::Rect::from_min_size(
-                        origin + egui::vec2(0.0, placed.top),
-                        egui::vec2(width, PROGRAM_ROW_HEIGHT),
-                    );
-                    let salt = match placed.row {
-                        Placed::Program(group, _) => egui::Id::unique(("program", group.path)),
-                        Placed::Connection(connection) => {
-                            egui::Id::unique(("connection", &connection.id))
-                        }
-                    };
-                    let mut row_ui = ui.new_child(
-                        egui::UiBuilder::new()
-                            .id_salt(salt)
-                            .max_rect(rect)
-                            .layout(egui::Layout::top_down(egui::Align::Min)),
-                    );
-                    if placed.bottom.is_finite() {
-                        let mut clip = row_ui.clip_rect();
-                        clip.max.y = clip.max.y.min(origin.y + placed.bottom);
-                        row_ui.set_clip_rect(clip);
-                    }
-                    match placed.row {
-                        Placed::Program(group, open) => {
-                            program_row(&mut row_ui, state, group, open, actions);
-                        }
-                        Placed::Connection(connection) => {
-                            program_connection_row(&mut row_ui, state, connection, now_ms, actions);
-                        }
-                    }
-                }
-            })
-    });
-    hold_order(
-        ui,
-        state,
-        area.response.rect,
-        area.inner.state.unclamped_offset().y,
-        actions,
-    );
+    let total_height = (height - ui.spacing().item_spacing.y).max(0.0);
+    let list_rect = ui
+        .allocate_space(egui::vec2(ui.available_width(), total_height))
+        .1;
+    let origin = list_rect.min;
+    let width = list_rect.width();
+    let clip = ui.clip_rect();
+    let visible_top = clip.min.y - origin.y;
+    let visible_bottom = clip.max.y - origin.y;
+    for placed in &placed {
+        if placed.top + PROGRAM_ROW_HEIGHT < visible_top || placed.top > visible_bottom {
+            continue;
+        }
+        let rect = egui::Rect::from_min_size(
+            origin + egui::vec2(0.0, placed.top),
+            egui::vec2(width, PROGRAM_ROW_HEIGHT),
+        );
+        let salt = match placed.row {
+            Placed::Program(group, _) => egui::Id::unique(("program", group.path)),
+            Placed::Connection(connection) => egui::Id::unique(("connection", &connection.id)),
+        };
+        let mut row_ui = ui.new_child(
+            egui::UiBuilder::new()
+                .id_salt(salt)
+                .max_rect(rect)
+                .layout(egui::Layout::top_down(egui::Align::Min)),
+        );
+        if placed.bottom.is_finite() {
+            let mut row_clip = row_ui.clip_rect();
+            row_clip.max.y = row_clip.max.y.min(origin.y + placed.bottom);
+            row_ui.set_clip_rect(row_clip);
+        }
+        match placed.row {
+            Placed::Program(group, open) => {
+                program_row(&mut row_ui, state, group, open, actions);
+            }
+            Placed::Connection(connection) => {
+                program_connection_row(&mut row_ui, state, connection, now_ms, actions);
+            }
+        }
+    }
+    hold_order(ui, state, list_rect.intersect(clip), origin.y, actions);
 }
 
 /// Holds the programs' order while the pointer is over the list, the list
@@ -1078,15 +1073,37 @@ fn table(
     actions: &mut Vec<Action>,
 ) {
     let visible = state.traffic.connections.visible();
-    egui::ScrollArea::vertical()
-        .id_salt("connections_rows")
-        .max_height(LIST_HEIGHT)
-        .auto_shrink([false, true])
-        .show_rows(ui, TABLE_ROW_HEIGHT, visible.len(), |ui, rows| {
-            for index in rows {
-                table_row(ui, state, visible[index], widths, now_ms, actions);
-            }
-        });
+    if visible.is_empty() {
+        return;
+    }
+    let stride = TABLE_ROW_HEIGHT + ui.spacing().item_spacing.y;
+    let total_height = (visible.len() as f32 * stride - ui.spacing().item_spacing.y).max(0.0);
+    let list_rect = ui
+        .allocate_space(egui::vec2(ui.available_width(), total_height))
+        .1;
+    let origin = list_rect.min;
+    let width = list_rect.width();
+    let clip = ui.clip_rect();
+    let first = (((clip.min.y - origin.y) / stride).floor().max(0.0) as usize).min(visible.len());
+    let last = (((clip.max.y - origin.y) / stride).ceil().max(0.0) as usize).min(visible.len());
+    for (index, connection) in visible.iter().enumerate().take(last).skip(first) {
+        let top = index as f32 * stride;
+        let rect = egui::Rect::from_min_size(
+            origin + egui::vec2(0.0, top),
+            egui::vec2(width, TABLE_ROW_HEIGHT),
+        );
+        let mut row_ui = ui.new_child(
+            egui::UiBuilder::new()
+                .id_salt(egui::Id::unique((
+                    "table_connection",
+                    &connection.id,
+                    index,
+                )))
+                .max_rect(rect)
+                .layout(egui::Layout::top_down(egui::Align::Min)),
+        );
+        table_row(&mut row_ui, state, connection, widths, now_ms, actions);
+    }
 }
 
 fn table_row(
@@ -1338,5 +1355,240 @@ mod toolbar_tests {
             area.width() - chrome,
             widgets::DialogWidth::Standard.points()
         );
+    }
+
+    fn connected_state(count: usize, view: ConnectionsView) -> State {
+        let mut state = State::default();
+        state.helper_available = true;
+        state.status.state = rosetun_config::ConnectionState::Connected;
+        state.traffic.connections.received = true;
+        state.traffic.connections.view = view;
+        state.traffic.connections.active = (0..count)
+            .map(|index| LiveConnection {
+                id: index.to_string(),
+                start_unix_ms: index as u64 * 1_000,
+                end_unix_ms: None,
+                process: Some(format!("C:\\Apps\\app-{index:03}.exe")),
+                host: format!("host-{index:03}.example.com"),
+                ip: None,
+                port: 443,
+                network: ConnectionNetwork::Tcp,
+                route: ConnectionRoute::Proxy,
+                download: (count - index) as u64 * 1024,
+                upload: 0,
+            })
+            .collect();
+        state
+    }
+
+    fn painted_texts(shapes: &[epaint::ClippedShape]) -> Vec<String> {
+        let mut texts = Vec::new();
+        for clipped in shapes {
+            collect_shape_texts(&clipped.shape, &mut texts);
+        }
+        texts
+    }
+
+    fn collect_shape_texts(shape: &egui::Shape, out: &mut Vec<String>) {
+        match shape {
+            egui::Shape::Text(text) => out.push(text.galley.text().to_owned()),
+            egui::Shape::Vec(shapes) => {
+                for shape in shapes {
+                    collect_shape_texts(shape, out);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    #[test]
+    fn single_page_scroll_virtualizes_both_views_at_minimum_and_usual_sizes() {
+        for language in [
+            crate::i18n::Language::English,
+            crate::i18n::Language::Russian,
+        ] {
+            for (width, height) in [(960.0, 640.0), (1440.0, 900.0)] {
+                for view in [ConnectionsView::ByProgram, ConnectionsView::All] {
+                    crate::i18n::in_language(language, || {
+                        let ctx = egui::Context::default();
+                        theme::apply(&ctx);
+                        let state = connected_state(100, view);
+                        let (first_marker, last_marker) = match view {
+                            ConnectionsView::ByProgram => ("app-000.exe", "app-099.exe"),
+                            ConnectionsView::All => {
+                                ("host-000.example.com", "host-099.example.com")
+                            }
+                        };
+                        let mut content_height = 0.0;
+                        let run = |offset: f32, content_height: &mut f32| {
+                            let mut output = ctx.run_ui(
+                                egui::RawInput {
+                                    screen_rect: Some(egui::Rect::from_min_size(
+                                        egui::Pos2::ZERO,
+                                        egui::vec2(width, height),
+                                    )),
+                                    ..Default::default()
+                                },
+                                |ctx| {
+                                    egui::CentralPanel::default().show(ctx, |ui| {
+                                        let area = egui::ScrollArea::vertical()
+                                            .id_salt("page_scroll")
+                                            .vertical_scroll_offset(offset)
+                                            .show(ui, |ui| {
+                                                card(ui, &state, &mut Vec::new());
+                                            });
+                                        *content_height = area.content_size.y;
+                                    });
+                                },
+                            );
+                            output.textures_delta.clear();
+                            painted_texts(&output.shapes)
+                        };
+                        // Warm up one frame so ScrollArea knows content size, then inspect top.
+                        let _ = run(0.0, &mut content_height);
+                        let at_top = run(0.0, &mut content_height);
+                        assert!(
+                            content_height > 2_000.0,
+                            "{language:?} {width}x{height} {view:?} height={content_height}"
+                        );
+                        assert!(
+                            at_top.iter().any(|text| text.contains(first_marker)),
+                            "{language:?} {width}x{height} {view:?} missing first row at top"
+                        );
+                        assert!(
+                            !at_top.iter().any(|text| text.contains(last_marker)),
+                            "{language:?} {width}x{height} {view:?} painted off-screen last row at top"
+                        );
+
+                        let bottom_offset = (content_height - height).max(0.0);
+                        let at_bottom = run(bottom_offset, &mut content_height);
+                        assert!(
+                            at_bottom.iter().any(|text| text.contains(last_marker)),
+                            "{language:?} {width}x{height} {view:?} missing last row at bottom"
+                        );
+                        assert!(
+                            !at_bottom.iter().any(|text| text.contains(first_marker)),
+                            "{language:?} {width}x{height} {view:?} painted off-screen first row at bottom"
+                        );
+                    });
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn expanding_a_program_group_animates_normally_and_is_instant_with_reduce_motion() {
+        let program = "C:\\Apps\\browser.exe".to_owned();
+        let make_state = |reduce_motion: bool| {
+            let mut state = connected_state(10, ConnectionsView::ByProgram);
+            state.config.interface.reduce_motion = reduce_motion;
+            for connection in &mut state.traffic.connections.active {
+                connection.process = Some(program.clone());
+            }
+            state
+        };
+        let measure = |ctx: &egui::Context, state: &State, time: f64| {
+            let mut height = 0.0;
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(960.0, 640.0),
+                    )),
+                    time: Some(time),
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        height = ui
+                            .scope(|ui| program_list(ui, state, 0, &mut Vec::new()))
+                            .response
+                            .rect
+                            .height();
+                    });
+                },
+            );
+            output.textures_delta.clear();
+            height
+        };
+
+        // Reduced motion jumps straight to the final expanded height on the first frame.
+        let ctx = egui::Context::default();
+        theme::apply(&ctx);
+        let mut reduced = make_state(true);
+        let collapsed_height = measure(&ctx, &reduced, 0.0);
+        reduced
+            .traffic
+            .connections
+            .expanded
+            .insert(Some(program.clone()));
+        let expanded_instant = measure(&ctx, &reduced, 0.016);
+        let expanded_settled = measure(&ctx, &reduced, 1.0);
+        assert!(expanded_instant > collapsed_height);
+        assert_eq!(expanded_instant, expanded_settled);
+
+        // Normal motion is intermediate on the first frame and settles after NORMAL.
+        let ctx = egui::Context::default();
+        theme::apply(&ctx);
+        let mut animated = make_state(false);
+        let collapsed = measure(&ctx, &animated, 0.0);
+        animated.traffic.connections.expanded.insert(Some(program));
+        let mid = measure(&ctx, &animated, 0.05);
+        let done = measure(&ctx, &animated, f64::from(motion::NORMAL) + 0.1);
+        assert!(
+            mid > collapsed && mid < done,
+            "collapsed={collapsed} mid={mid} done={done}"
+        );
+        assert_eq!(done, expanded_settled);
+    }
+
+    #[test]
+    fn scrolling_the_page_holds_and_releases_program_order() {
+        let ctx = egui::Context::default();
+        theme::apply(&ctx);
+        let mut state = connected_state(40, ConnectionsView::ByProgram);
+        let run = |state: &State, offset: f32, time: f64| {
+            let mut actions = Vec::new();
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(960.0, 640.0),
+                    )),
+                    time: Some(time),
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        egui::ScrollArea::vertical()
+                            .id_salt("page_scroll_hold")
+                            .vertical_scroll_offset(offset)
+                            .show(ui, |ui| {
+                                program_list(ui, state, 0, &mut actions);
+                            });
+                    });
+                },
+            );
+            output.textures_delta.clear();
+            actions
+        };
+
+        let initial = run(&state, 0.0, 1.0);
+        assert!(initial.is_empty());
+
+        let scrolled = run(&state, 80.0, 1.1);
+        assert!(scrolled.iter().any(|action| matches!(
+            action,
+            Action::Traffic(crate::state::TrafficAction::HoldConnectionOrder(true))
+        )));
+        state.act(Action::Traffic(
+            crate::state::TrafficAction::HoldConnectionOrder(true),
+        ));
+
+        let released = run(&state, 80.0, 1.1 + HOLD_ORDER_AFTER_SECS + 0.1);
+        assert!(released.iter().any(|action| matches!(
+            action,
+            Action::Traffic(crate::state::TrafficAction::HoldConnectionOrder(false))
+        )));
     }
 }
