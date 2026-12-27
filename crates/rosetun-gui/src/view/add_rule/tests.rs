@@ -804,16 +804,39 @@ fn selected_category_row_has_input_background() {
 fn category_search_keeps_all_matches_and_places_attribute_first() {
     use super::category_matches;
 
-    let mut categories: Vec<_> = (0..1_500).map(|index| format!("google{index}")).collect();
-    categories.push("google@cn".into());
-    assert_eq!(category_matches(&categories, "").len(), 1_501);
-    let matches = category_matches(&categories, "google@cn");
+    let mut entry = list(0);
+    entry.categories = (0..1_500).map(|index| format!("google{index}")).collect();
+    entry.categories.push("google".into());
+    assert_eq!(category_matches(&entry, "").0.len(), 1_501);
+    let (matches, custom) = category_matches(&entry, "google@cn");
+    assert!(custom);
     assert_eq!(matches[0], "google@cn");
-    assert_eq!(matches.len(), 1_501);
+    assert_eq!(matches.len(), 1_502);
     assert_eq!(
         matches.iter().filter(|item| **item == "google@cn").count(),
         1
     );
+}
+
+#[test]
+fn category_search_never_offers_unknown_categories_or_invalid_filters() {
+    let mut entry = list(2);
+    for query in [
+        "missing",
+        "missing@cn",
+        "category@cn",
+        "category0@",
+        "category0@!",
+    ] {
+        assert_eq!(category_matches(&entry, query), (vec![], false), "{query}");
+    }
+    assert_eq!(
+        category_matches(&entry, "gory1"),
+        (vec!["category1"], false)
+    );
+    assert!(category_matches(&entry, "category0@!cn").1);
+    entry.format = ListFormat::GeoIp;
+    assert_eq!(category_matches(&entry, "category0@cn"), (vec![], false));
 }
 
 #[test]

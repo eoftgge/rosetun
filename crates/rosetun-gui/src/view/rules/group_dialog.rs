@@ -426,13 +426,8 @@ pub(crate) fn group_editor_dialog(
                                 .unwrap_or(&lists[0]);
                             if selected.format.has_categories() {
                                 ui.add_space(theme::space::XS);
-                                let input = dialog.category.trim().to_owned();
-                                let matches = crate::view::add_rule::list::category_matches(
-                                    &selected.categories, &input,
-                                );
-                                let custom = crate::view::add_rule::list::category_is_custom(
-                                    &selected.categories, &input,
-                                );
+                                let input = dialog.category.trim().to_ascii_lowercase();
+                                let (matches, custom) = crate::view::add_rule::list::category_matches(selected, &input);
                                 let selected_count = dialog.items.iter().filter(|item| matches!(
                                     item, RuleMatcher::List { list, category: Some(_) } if list == &selected.id
                                 )).count();

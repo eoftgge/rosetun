@@ -1,30 +1,24 @@
 use super::*;
 
-pub(in crate::view) fn category_is_custom(categories: &[String], query: &str) -> bool {
-    let query = query.trim().to_ascii_lowercase();
-    query.contains('@')
-        || (!query.is_empty()
-            && !categories
-                .iter()
-                .any(|category| category.to_ascii_lowercase().contains(&query)))
-}
-
 pub(in crate::view) fn category_matches<'a>(
-    categories: &'a [String],
+    list: &'a List,
     query: &'a str,
-) -> Vec<&'a str> {
-    let query = query.trim();
-    let custom = category_is_custom(categories, query);
-    let base = query.split_once('@').map_or(query, |(base, _)| base);
+) -> (Vec<&'a str>, bool) {
+    let (base, custom) = match query.split_once('@') {
+        Some((base, _)) if list.validate_category(Some(query)).is_ok() => (base, true),
+        Some(_) => return (Vec::new(), false),
+        None => (query, false),
+    };
     let filter = base.to_ascii_lowercase();
-    std::iter::once(query)
+    let matches = std::iter::once(query)
         .filter(|_| custom)
-        .chain(categories.iter().filter_map(|category| {
+        .chain(list.categories.iter().filter_map(|category| {
             (category.to_ascii_lowercase().contains(&filter)
                 && (!custom || !category.eq_ignore_ascii_case(query)))
             .then_some(category.as_str())
         }))
-        .collect()
+        .collect();
+    (matches, custom)
 }
 
 fn list_picker(
@@ -218,9 +212,8 @@ pub(super) fn list_input(
         .unwrap_or(&lists[0]);
     if selected.format.has_categories() {
         ui.add_space(theme::space::S);
-        let input = dialog.category_filter.trim().to_owned();
-        let custom = category_is_custom(&selected.categories, &input);
-        let matches = category_matches(&selected.categories, &input);
+        let input = dialog.category_filter.trim().to_ascii_lowercase();
+        let (matches, custom) = category_matches(selected, &input);
         if widgets::category_search(
             ui,
             &mut dialog.category_filter,
