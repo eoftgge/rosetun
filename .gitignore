@@ -1,5 +1,6 @@
 # Rust target and matrix
 /target
+/.cargo/local.toml
 
 # Code editor
 /.idea
