@@ -173,8 +173,6 @@ fn waits_for_save(action: &Action) -> bool {
         )
         | Action::Updates(UpdatesAction::SkipVersion)
         | Action::Session(SessionAction::Apply | SessionAction::RestoreMyEdits) => true,
-        #[cfg(any(windows, target_os = "linux", test))]
-        Action::Updates(UpdatesAction::Announce(_)) => true,
         #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
         Action::Settings(
             SettingsAction::SetAutostart(_)
@@ -535,11 +533,6 @@ impl State {
             }
             SettingsEvent::SkipVersion(result) => {
                 self.finish_settings(result);
-            }
-            // A background record: its failure costs one more notice at most.
-            #[cfg(any(windows, target_os = "linux", test))]
-            SettingsEvent::AnnounceUpdate => {
-                self.end_settings(None);
             }
             SettingsEvent::SetDns(result) => {
                 if result.is_ok() {

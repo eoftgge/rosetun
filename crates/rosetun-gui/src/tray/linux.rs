@@ -15,7 +15,7 @@ use crate::app::ShellEvent;
 use crate::notices::Notice;
 use crate::repaint::Repaint;
 use crate::rose_icon::{self, RoseIcon, TrayState};
-use crate::{constants, i18n, theme};
+use crate::{constants, theme};
 
 const STATUS_ID: i32 = 1;
 const PRIMARY_ID: i32 = 2;
@@ -83,11 +83,7 @@ impl Tray {
     }
 
     pub(crate) fn notify(&self, notice: Notice) {
-        show_notice(constants::TITLE.to_owned(), notice.text());
-    }
-
-    pub(crate) fn notify_update(&self, version: &str) {
-        show_notice(i18n::update_offer(version), tr!("notice-update-body"));
+        show_notice(notice.text());
     }
 
     pub(crate) fn sync(&mut self, view: &TrayView) {
@@ -130,11 +126,11 @@ impl Tray {
 }
 
 /// On a thread of its own: the call waits for the session bus, and a notice is not worth a frame.
-fn show_notice(title: String, text: String) {
+fn show_notice(text: String) {
     let spawned = std::thread::Builder::new()
         .name("rosetun-notice".into())
         .spawn(move || {
-            if let Err(error) = rosetun_shell::tray_notice(&title, &text) {
+            if let Err(error) = rosetun_shell::tray_notice(constants::TITLE, &text) {
                 tracing::warn!(%error, "could not show a notification");
             }
         });

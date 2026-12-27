@@ -175,8 +175,6 @@ pub(crate) enum SettingsEvent {
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     SetAutostart(std::io::Result<rosetun_shell::AutostartState>),
     SkipVersion(Result<(), SettingsError>),
-    #[cfg(any(windows, target_os = "linux", test))]
-    AnnounceUpdate,
     SetDns(Result<(), SettingsError>),
     ResetSettings(Result<(), SettingsError>),
     SetVerboseLog(Result<(), SettingsError>),

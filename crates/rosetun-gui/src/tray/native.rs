@@ -20,8 +20,6 @@ use tray_icon::{MouseButton, MouseButtonState, TrayIconEvent};
 use super::{IconSlot, TrayView};
 use crate::app::ShellEvent;
 #[cfg(windows)]
-use crate::i18n;
-#[cfg(windows)]
 use crate::notices::Notice;
 use crate::rose_icon::{self, RoseIcon, TrayState};
 #[cfg(windows)]
@@ -418,18 +416,6 @@ impl Tray {
             &notice.text(),
         ) {
             tracing::warn!(%error, ?notice, "could not show tray notification");
-        }
-    }
-
-    #[cfg(windows)]
-    pub(crate) fn notify_update(&self, version: &str) {
-        if let Err(error) = rosetun_shell::tray_notice(
-            self.icon.window_handle(),
-            TRAY_ICON_ID,
-            &i18n::update_offer(version),
-            &tr!("notice-update-body"),
-        ) {
-            tracing::warn!(%error, "could not show the update notification");
         }
     }
 

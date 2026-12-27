@@ -293,31 +293,6 @@ fn a_skipped_remembered_release_is_not_offered() {
     assert!(restarted.available_update().is_none());
 }
 
-#[test]
-fn an_announced_update_is_saved_once() {
-    let mut state = State {
-        config_ready: true,
-        ..State::default()
-    };
-    assert!(matches!(
-        state.act(Action::Updates(UpdatesAction::Announce("999.0.0".into()))),
-        Some(Job::Updates(UpdatesJob::Announce(version))) if version == "999.0.0"
-    ));
-    assert_eq!(
-        state.config.interface.announced_update.as_deref(),
-        Some("999.0.0")
-    );
-    state.reduce(WorkerEvent::Settings(
-        crate::worker::SettingsEvent::AnnounceUpdate,
-    ));
-    assert!(state.operations.settings.is_none());
-    assert!(
-        state
-            .act(Action::Updates(UpdatesAction::Announce("999.0.0".into())))
-            .is_none()
-    );
-}
-
 fn offering(version: &str) -> State {
     State {
         config_ready: true,

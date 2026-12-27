@@ -223,8 +223,6 @@ pub(crate) enum SettingsJob {
 
 pub(crate) enum UpdatesJob {
     SkipVersion(String),
-    #[cfg(any(windows, target_os = "linux", test))]
-    Announce(String),
     Check,
     LoadSponsors,
     Download {

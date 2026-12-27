@@ -250,8 +250,7 @@ pub struct InterfaceSettings {
     /// Format 7 field: the tray says when the tunnel drops or comes back.
     #[serde(default = "default_true")]
     pub notifications: bool,
-    /// Format 7 field: the version the tray has announced, so it is
-    /// announced once even across restarts.
+    /// Legacy format 7 field preserved for older clients that sent update notifications.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub announced_update: Option<String>,
     /// Format 7 field; an action this release does not know reads as ask.

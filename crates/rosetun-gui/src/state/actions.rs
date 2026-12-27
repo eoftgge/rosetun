@@ -316,9 +316,6 @@ pub(crate) enum UpdatesAction {
     /// Run the checked installer; asks first while a session is up.
     Install,
     ConfirmInstall(bool),
-    /// The tray announced this version; saved so it is announced once.
-    #[cfg(any(windows, target_os = "linux", test))]
-    Announce(String),
 }
 
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]

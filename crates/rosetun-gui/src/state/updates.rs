@@ -363,16 +363,6 @@ impl State {
                     ));
                 }
             }
-            #[cfg(any(windows, target_os = "linux", test))]
-            UpdatesAction::Announce(version) => {
-                if self.config_ready
-                    && self.config.interface.announced_update.as_deref() != Some(version.as_str())
-                {
-                    self.config.interface.announced_update = Some(version.clone());
-                    return self
-                        .start_settings(Job::Updates(crate::state::UpdatesJob::Announce(version)));
-                }
-            }
         }
         None
     }

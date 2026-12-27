@@ -552,7 +552,6 @@ upgrade-hold-banner = Сеть закрыта после обновления, �
 crash-hold-banner = Сеть закрыта после сбоя службы, чтобы не открыть ваш адрес.
 upgrade-hold-connect = Подключиться
 upgrade-hold-open = Открыть сеть
-notice-update-body = Скачать её можно в Rosetun
 open-folder = Открыть папку
 connect = Подключиться
 unavailable = Недоступно

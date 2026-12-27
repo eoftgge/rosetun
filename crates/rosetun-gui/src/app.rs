@@ -530,10 +530,6 @@ impl App {
             Job::Updates(crate::state::UpdatesJob::SkipVersion(version)) => {
                 self.workers.skip_version(version);
             }
-            #[cfg(any(windows, target_os = "linux", test))]
-            Job::Updates(crate::state::UpdatesJob::Announce(version)) => {
-                self.workers.announce_update(version);
-            }
             Job::Updates(crate::state::UpdatesJob::Check) => self.workers.check_updates(),
             Job::Updates(crate::state::UpdatesJob::LoadSponsors) => self.workers.load_sponsors(),
             Job::Updates(crate::state::UpdatesJob::Download {
@@ -1162,23 +1158,6 @@ impl App {
             && let Some(tray) = &self.tray
         {
             tray.notify(notice);
-        }
-        let announce = self.notices.observe_update(
-            self.state
-                .available_update()
-                .map(|release| release.version.as_str()),
-            interface.announced_update.as_deref(),
-            interface.skipped_version.as_deref(),
-            interface.notifications && self.tray.is_some(),
-            window_active,
-        );
-        if let Some(version) = announce {
-            if let Some(tray) = &self.tray {
-                tray.notify_update(&version);
-            }
-            self.act(Action::Updates(crate::state::UpdatesAction::Announce(
-                version,
-            )));
         }
     }
 

@@ -538,7 +538,6 @@ upgrade-hold-banner = The network is closed after the update, so your address st
 crash-hold-banner = The network is closed after a service failure, so your address stays hidden.
 upgrade-hold-connect = Connect
 upgrade-hold-open = Open network
-notice-update-body = You can download it in Rosetun
 open-folder = Open folder
 connect = Connect
 unavailable = Unavailable
