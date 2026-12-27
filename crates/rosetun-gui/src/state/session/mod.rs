@@ -9,7 +9,7 @@ use rosetun_ipc::{
 };
 
 use super::subscriptions::PingResult;
-use super::{Job, Screen, SessionAction, State, TunnelDelay};
+use super::{Job, RulesTab, Screen, SessionAction, State, TunnelDelay};
 use crate::errors;
 use crate::rules::RuleFilter;
 use crate::worker::{HelperCommandError, SessionEvent};
@@ -18,6 +18,7 @@ use crate::worker::{HelperCommandError, SessionEvent};
 pub(crate) enum SessionPart {
     Server,
     Rules,
+    Exits,
     Dns,
     Fragment,
     Protection,
@@ -333,6 +334,26 @@ impl State {
         }
     }
 
+    pub(crate) fn show_pending_rule_changes(&self) -> bool {
+        if !self.config_ready
+            || self.rule_history_transition_pending()
+            || !self
+                .visible_status()
+                .is_some_and(|status| status.state.is_active() || status.state.is_transitional())
+        {
+            return false;
+        }
+        match self.lists.tab {
+            RulesTab::Rules => {
+                self.rules.screen.selected_set.is_some()
+                    && self.config.active_rule_set == self.rules.screen.selected_set
+                    && self.pending_reconnect(SessionPart::Rules)
+            }
+            RulesTab::Exits => self.pending_reconnect(SessionPart::Exits),
+            RulesTab::Lists => false,
+        }
+    }
+
     pub(crate) fn pending_reconnect(&self, part: SessionPart) -> bool {
         let Some(session) = &self.session.session_request else {
             return false;
@@ -341,10 +362,13 @@ impl State {
             return false;
         };
         match part {
-            SessionPart::Server => session.selection != current.selection,
+            SessionPart::Server => {
+                session.selection != current.selection || session.primary_via != current.primary_via
+            }
             SessionPart::Rules => {
                 session.rule_set != current.rule_set || session.extra_nodes != current.extra_nodes
             }
+            SessionPart::Exits => session.extra_nodes != current.extra_nodes,
             SessionPart::Dns => session.settings.dns != current.settings.dns,
             SessionPart::Fragment => session.settings.tls_fragment != current.settings.tls_fragment,
             SessionPart::Protection => session.settings.kill_switch != current.settings.kill_switch,
@@ -391,6 +415,34 @@ impl State {
         config.exits = exits;
         let keeps_server = server.is_none();
         config.active = Some(server.unwrap_or_else(|| running.selection.clone()));
+        // A tray switch or temporary rule must not apply a pending proxy path on another exit.
+        for extra in &running.extra_nodes {
+            if !config
+                .exits
+                .iter()
+                .any(|exit| exit.id == extra.exit && exit.via.is_none())
+                || config.active.as_ref() == Some(&extra.selection)
+            {
+                continue;
+            }
+            if let Some(sub) = config
+                .subscriptions
+                .iter_mut()
+                .find(|sub| sub.id == extra.selection.subscription)
+            {
+                sub.via = match &extra.via {
+                    Some(id) => Some(
+                        running
+                            .extra_nodes
+                            .iter()
+                            .find(|node| node.exit == *id)?
+                            .selection
+                            .clone(),
+                    ),
+                    None => None,
+                };
+            }
+        }
         if keeps_server
             && let Some(subscription) = config
                 .subscriptions
@@ -414,6 +466,14 @@ impl State {
         .ok()?;
         if keeps_server {
             request.primary_via = running.primary_via.clone();
+            if request.primary_via.is_some()
+                && request
+                    .extra_nodes
+                    .iter()
+                    .any(|extra| extra.selection == running.selection && extra.via.is_none())
+            {
+                return None;
+            }
         }
         Some((request, AppliedSnapshot::from_config(&config)))
     }
@@ -478,6 +538,7 @@ impl State {
         };
         self.session.lists_changed_since_apply
             || session.selection != current.selection
+            || session.primary_via != current.primary_via
             || session.rule_set != current.rule_set
             || session.extra_nodes != current.extra_nodes
             || session.settings.dns != current.settings.dns

@@ -56,7 +56,9 @@ An exit can reach its server through another exit, so traffic goes A → B. Both
 
 Only the traffic that the rule selects changes. The computer’s other traffic does not go through B. In System proxy mode a program must use the local proxy; other traffic keeps its rules and protection.
 
-**Directly** in B’s editor restores the ordinary connection to B’s server. It is not the rule destination **Direct**. **Cancel** discards the changes in the editor. If **Apply** fails, the saved rules, DNS and exit paths come back; temporary rules stay. An exit that another exit connects through cannot be deleted: change the dependent exit’s path first.
+An exit follows the proxy’s **Connect through** setting by default. The editor shows **Server default** and the first server’s name. Select another exit to override this path. Choose **Server default** to follow the proxy’s setting again. When the proxy has no first hop, this option reads **Directly**.
+
+**Cancel** discards the changes in the editor. If **Apply** fails, the saved rules, DNS and exit paths come back. Temporary rules stay. Before deleting an exit that another exit connects through, change the dependent exit’s path.
 
 Limits:
 

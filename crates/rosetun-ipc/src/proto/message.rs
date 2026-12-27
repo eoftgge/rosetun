@@ -278,13 +278,11 @@ impl ConnectRequest {
         config.settings = running.settings.clone();
         config.active = Some(running.selection.clone());
         config.active_rule_set = None;
-        if let Some(subscription) = config
+        let primary_via = config
             .subscriptions
             .iter_mut()
             .find(|subscription| subscription.id == running.selection.subscription)
-        {
-            subscription.via = None;
-        }
+            .and_then(|subscription| subscription.via.take());
         let selected: Vec<_> = running
             .exits
             .iter()
@@ -303,6 +301,15 @@ impl ConnectRequest {
             }
         }
         request.extra_nodes.retain(|extra| !runs(&extra.exit));
+        // Ignoring the primary's pending edits must not turn a chained proxy into a direct first hop.
+        if primary_via.is_some()
+            && request
+                .extra_nodes
+                .iter()
+                .any(|extra| extra.selection == running.selection && extra.via.is_none())
+        {
+            return Err(ConnectRequestError::UnsupportedExitChain);
+        }
         warn_blocked_exits(blocked);
         Ok(request)
     }
@@ -431,11 +438,49 @@ impl ConnectRequest {
                 });
             }
         }
-        if request.extra_nodes.len() > MAX_EXTRA_NODES {
+        request.inherit_proxy_paths(config)?;
+        Ok((request, blocked))
+    }
+
+    /// Materialize server defaults as ordinary two-hop paths, without creating saved exits.
+    pub fn inherit_proxy_paths(&mut self, config: &AppConfig) -> Result<(), ConnectRequestError> {
+        let mut parents = Vec::<ExtraNode>::new();
+        for extra in &mut self.extra_nodes {
+            if extra.via.is_some() {
+                continue;
+            }
+            let Some(parent) = config
+                .node_at(&extra.selection)
+                .and_then(|(sub, _)| sub.via.as_ref())
+            else {
+                continue;
+            };
+            let (sub, node) = config
+                .node_at(parent)
+                .ok_or(ConnectRequestError::UnsupportedExitChain)?;
+            if sub.via.is_some() || sub.id == extra.selection.subscription {
+                return Err(ConnectRequestError::UnsupportedExitChain);
+            }
+            // The helper pins dependencies by ID across temporary rule updates.
+            let id = ExitId::new(format!("proxy-via-{}", extra.selection.subscription));
+            if config.exits.iter().any(|exit| exit.id == id) {
+                return Err(ConnectRequestError::UnsupportedExitChain);
+            }
+            if !parents.iter().any(|entry| entry.exit == id) {
+                parents.push(ExtraNode {
+                    exit: id.clone(),
+                    via: None,
+                    selection: parent.clone(),
+                    node: node.clone(),
+                });
+            }
+            extra.via = Some(id);
+        }
+        self.extra_nodes.extend(parents);
+        if self.extra_nodes.len() > MAX_EXTRA_NODES {
             return Err(ConnectRequestError::TooManyExtraNodes);
         }
-        request.validate_exit_chains()?;
-        Ok((request, blocked))
+        self.validate_exit_chains()
     }
 
     /// Validates the actual endpoints and settings, never a client capability flag.

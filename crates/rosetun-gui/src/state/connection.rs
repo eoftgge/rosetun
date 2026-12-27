@@ -449,6 +449,13 @@ impl State {
         request
             .extra_nodes
             .iter()
+            .filter(|extra| {
+                self.config.exits.iter().any(|exit| exit.id == extra.exit)
+                    || !request
+                        .extra_nodes
+                        .iter()
+                        .any(|child| child.via.as_ref() == Some(&extra.exit))
+            })
             .map(|extra| SessionExitRow {
                 exit: self.config.exits.iter().find(|exit| exit.id == extra.exit),
                 node: &extra.node.name,

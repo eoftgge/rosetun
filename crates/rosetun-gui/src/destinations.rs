@@ -7,7 +7,34 @@ pub(crate) use rosetun_core::{exit_path_supported, exits_full};
 
 pub(crate) const MAX_NODE_RESULTS: usize = 20;
 
-pub(crate) fn exit_path_label(config: &AppConfig, exit: &Exit) -> String {
+pub(crate) fn inherited_server(
+    config: &AppConfig,
+    selection: &Selection,
+) -> Option<(String, Option<CountryCode>)> {
+    let (subscription, _) = config.node_at(selection)?;
+    let via = subscription.via.as_ref()?;
+    let Some((_, node)) = config.node_at(via) else {
+        return Some((tr!("connection-exit-removed"), None));
+    };
+    // safe_text normalizes flag emoji to the same [CC] prefix some providers use.
+    let name = crate::display::safe_text(&node.name);
+    if let Some((prefix, rest)) = name
+        .trim_start()
+        .strip_prefix('[')
+        .and_then(|s| s.split_once(']'))
+        && let Some(country) = CountryCode::parse(prefix)
+        && !rest.trim().is_empty()
+    {
+        return Some((rest.trim_start().to_owned(), Some(country)));
+    }
+    Some((name, node_country(&node.name)))
+}
+
+pub(crate) fn exit_path_label(
+    config: &AppConfig,
+    exit: &Exit,
+    resolved: Option<&Selection>,
+) -> String {
     let name = crate::display::safe_text(&exit.name);
     match &exit.via {
         Some(via) => {
@@ -21,7 +48,10 @@ pub(crate) fn exit_path_label(config: &AppConfig, exit: &Exit) -> String {
                 );
             format!("{parent} → {name}")
         }
-        None => name,
+        None => match resolved.and_then(|selection| inherited_server(config, selection)) {
+            Some((parent, _)) => format!("{parent} → {name}"),
+            None => name,
+        },
     }
 }
 

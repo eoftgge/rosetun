@@ -199,16 +199,7 @@ fn undo_notice(ctx: &egui::Context, state: &State, actions: &mut Vec<Action>) ->
 }
 
 fn pending_apply_notice(ctx: &egui::Context, state: &State, actions: &mut Vec<Action>) -> bool {
-    let pending_apply = state.lists.tab == RulesTab::Rules
-        && state.config_ready
-        && !state.rule_history_transition_pending()
-        && state
-            .visible_status()
-            .is_some_and(|status| status.state.is_active() || status.state.is_transitional())
-        && state.rules.screen.selected_set.is_some()
-        && state.config.active_rule_set == state.rules.screen.selected_set
-        && state.pending_reconnect(SessionPart::Rules);
-    if !pending_apply {
+    if !state.show_pending_rule_changes() {
         return false;
     }
     rule_apply_notice(ctx, state, &tr!("changes-not-applied"), actions);

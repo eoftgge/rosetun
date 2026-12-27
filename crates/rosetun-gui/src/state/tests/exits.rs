@@ -390,9 +390,29 @@ fn path_label_places_a_before_b() {
     state.config.exits[0].name = "A".into();
     state.config.exits[1].name = "B".into();
     assert_eq!(
-        crate::destinations::exit_path_label(&state.config, &state.config.exits[1]),
+        crate::destinations::exit_path_label(&state.config, &state.config.exits[1], None),
         "A → B"
     );
+}
+
+#[test]
+fn changing_only_the_active_proxy_first_hop_needs_apply() {
+    let mut state = chain_state();
+    let mut proxy = state.config.subscriptions[0].clone();
+    proxy.id = SubscriptionId::new("proxy");
+    proxy.via = Some(node("nl"));
+    state.config.active = Some(Selection {
+        subscription: proxy.id.clone(),
+        node: proxy.nodes[0].id.clone(),
+    });
+    state.config.subscriptions.push(proxy);
+    let running = ConnectRequest::from_config(&state.config).unwrap();
+    state.set_session_request_for_test(running);
+    assert!(!state.has_pending_apply());
+    state.config.subscriptions[1].via = None;
+    assert!(state.has_pending_apply());
+    assert!(state.pending_reconnect(SessionPart::Server));
+    assert!(!state.pending_reconnect(SessionPart::Exits));
 }
 
 #[test]
@@ -423,6 +443,8 @@ fn failed_path_apply_restores_the_path_and_preserves_temporary_rules() {
     state.session.temporary_rules_loaded = true;
     let temporary = temporary_rule("temp", "temporary.example.com");
     state.session.temporary_rules = vec![temporary.clone()];
+    state.lists.tab = RulesTab::Exits;
+    assert!(!state.show_pending_rule_changes());
     state.config.exits[1].via = Some(ExitId::new("1"));
     state.reduce(WorkerEvent::Config {
         generation: state.config_generation + 1,
@@ -438,6 +460,7 @@ fn failed_path_apply_restores_the_path_and_preserves_temporary_rules() {
         "candidate has no path: {candidate:?}"
     );
     assert!(state.has_pending_apply(), "no pending Apply");
+    assert!(state.show_pending_rule_changes());
     assert!(state.apply_request().is_some(), "no Apply request");
     let Some(Job::Session(SessionJob::Apply(request))) =
         state.act(Action::Session(SessionAction::Apply))

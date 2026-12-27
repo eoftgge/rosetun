@@ -162,7 +162,7 @@ fn exit_row(
     session_outcome: Option<Option<ExitOutcome>>,
     actions: &mut Vec<Action>,
 ) -> egui::Response {
-    let title = destinations::exit_path_label(&state.config, exit);
+    let title = destinations::exit_path_label(&state.config, exit, resolved);
     let (detail, warning, country) = exit_detail(state, exit, resolved);
     let rules = state.exit_rules(&exit.id);
     let can_edit = state.can_edit_rules();
@@ -483,7 +483,22 @@ fn node_picker(ui: &mut egui::Ui, dialog: &mut ExitDialog, config: &AppConfig, b
 
 fn via_picker(ui: &mut egui::Ui, dialog: &mut ExitDialog, config: &AppConfig, busy: bool) {
     let candidates = dialog.via_candidates(config).to_vec();
-    if candidates.is_empty() {
+    let inherited = match dialog.target() {
+        Some(ExitTarget::Node { selection, .. }) => {
+            destinations::inherited_server(config, &selection)
+        }
+        _ => None,
+    };
+    let default_label = match &inherited {
+        Some((server, _)) => tr!("exit-via-inherited", server = server.clone()),
+        None if dialog.kind == ExitKind::Country
+            && config.subscriptions.iter().any(|sub| sub.via.is_some()) =>
+        {
+            tr!("exit-via-server-default")
+        }
+        None => tr!("exit-via-direct"),
+    };
+    if candidates.is_empty() && inherited.is_none() {
         let fragment_blocked = dialog.via_blocked_by_tls_fragmentation();
         if fragment_blocked || dialog.via.is_some() {
             ui.add_space(theme::space::M);
@@ -500,7 +515,7 @@ fn via_picker(ui: &mut egui::Ui, dialog: &mut ExitDialog, config: &AppConfig, bu
             note(ui, hint, color);
         }
         if dialog.via.is_some()
-            && widgets::outline_button_compact(ui, &tr!("exit-via-direct"), !busy).clicked()
+            && widgets::outline_button_compact(ui, &default_label, !busy).clicked()
         {
             dialog.via = None;
             dialog.error = None;
@@ -508,17 +523,22 @@ fn via_picker(ui: &mut egui::Ui, dialog: &mut ExitDialog, config: &AppConfig, bu
         return;
     }
     let flags = config.interface.show_country_flags;
+    let inherited_country = inherited
+        .as_ref()
+        .and_then(|(_, code)| code.as_ref())
+        .map(CountryCode::as_str);
+    let inherited_flag = inherited_country.filter(|_| flags);
     let parent = dialog
         .via
         .as_ref()
         .and_then(|id| config.exits.iter().find(|exit| &exit.id == id));
-    let country = parent.and_then(|exit| destinations::exit_display_country(config, exit));
-    let selected = match parent {
-        Some(exit) => display::safe_text(&exit.name),
-        None if dialog.via.is_some() => tr!("connection-exit-removed"),
-        None => tr!("exit-via-direct"),
+    let parent_country = parent.and_then(|exit| destinations::exit_display_country(config, exit));
+    let (selected, country) = match parent {
+        Some(exit) => (display::safe_text(&exit.name), parent_country.as_deref()),
+        None if dialog.via.is_some() => (tr!("connection-exit-removed"), None),
+        None => (default_label.clone(), inherited_flag),
     };
-    let spoken = widgets::spoken_with_country(&selected, country.as_deref());
+    let spoken = widgets::spoken_with_country(&selected, country);
     ui.add_space(theme::space::M);
     ui.label(tr!("exit-via"));
     ui.add_enabled_ui(!busy, |ui| {
@@ -526,12 +546,16 @@ fn via_picker(ui: &mut egui::Ui, dialog: &mut ExitDialog, config: &AppConfig, bu
             ui,
             "exit_via",
             None,
-            widgets::country_label(selected, country.as_deref(), flags, false),
+            widgets::country_label(selected, country, flags, false),
             |ui| {
-                if ui
-                    .selectable_value(&mut dialog.via, None, tr!("exit-via-direct"))
-                    .changed()
-                {
+                let spoken = widgets::spoken_with_country(&default_label, inherited_country);
+                let label = widgets::country_label(default_label, inherited_flag, flags, false);
+                let picked = dialog.via.is_none();
+                let response = ui.selectable_value(&mut dialog.via, None, label);
+                response.widget_info(|| {
+                    egui::WidgetInfo::selected(egui::Role::Button, true, picked, &spoken)
+                });
+                if response.changed() {
                     dialog.error = None;
                 }
                 for parent in config
@@ -845,6 +869,44 @@ mod tests {
                 Some(country("NL"))
             );
         });
+    }
+
+    #[test]
+    fn proxy_exit_shows_its_inherited_server_without_a_matching_exit() {
+        let mut state = state();
+        state.config.exits.clear();
+        let mut proxy = state.config.subscriptions[0].clone();
+        proxy.id = SubscriptionId::new("proxy");
+        proxy.via = Some(selection("plain"));
+        proxy.nodes[0].outbound = rosetun_config::Outbound::Socks5(Default::default());
+        proxy.nodes[0].server = "192.0.2.10".into();
+        let selected = Selection {
+            subscription: proxy.id.clone(),
+            node: proxy.nodes[0].id.clone(),
+        };
+        state.config.subscriptions.push(proxy);
+        state.act(Action::Exits(crate::state::ExitsAction::OpenNewExit));
+        let dialog = state.exits.dialog.as_mut().unwrap();
+        dialog.kind = ExitKind::Node;
+        dialog.pick_node(&state.config, selected);
+        let mut screen = crate::test_ui::TestScreen::new(egui::vec2(960.0, 640.0));
+        let texts = screen.settle(|ui| via_picker(ui, dialog, &state.config, false));
+        assert!(texts.iter().any(|(text, _)| text.contains("Plain")));
+        for (flags, name) in [(true, "🇯🇵 Japan"), (false, "[JP] Japan")] {
+            state.config.interface.show_country_flags = flags;
+            state.config.subscriptions[0].nodes[1].name = name.into();
+            let (title, code) =
+                destinations::inherited_server(&state.config, dialog.node.as_ref().unwrap())
+                    .unwrap();
+            assert_eq!(title, "Japan");
+            assert_eq!(code, Some(country("JP")));
+            let label = tr!("exit-via-inherited", server = title);
+            let mut screen = crate::test_ui::TestScreen::new(egui::vec2(960.0, 640.0));
+            let texts =
+                screen.click_text(&label, |ui| via_picker(ui, dialog, &state.config, false));
+            assert_eq!(texts.iter().filter(|(text, _)| text == &label).count(), 2);
+        }
+        assert!(dialog.via.is_none());
     }
 
     #[test]

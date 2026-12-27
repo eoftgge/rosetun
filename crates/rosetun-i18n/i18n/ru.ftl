@@ -1595,6 +1595,8 @@ error-exit-limit = слишком много направлений для од�
 
 exit-via = Подключаться через
 exit-via-direct = Напрямую
+exit-via-inherited = Как у сервера · { $server }
+exit-via-server-default = Как у выбранного сервера
 exit-via-tls-fragmentation = Чтобы подключиться через другое направление, выключите фрагментацию TLS.
 exit-path-unsupported = Этот путь недоступен. Выберите другое направление или сервер.
 exit-used-by = Используется: { $names }. Сначала измените их путь подключения.

@@ -170,7 +170,9 @@ pub fn exit_path_supported(
             via: via.cloned(),
         });
     }
-    if !draft.exits.iter().any(|exit| exit.via.is_some()) {
+    if !draft.exits.iter().any(|exit| exit.via.is_some())
+        && !draft.subscriptions.iter().any(|sub| sub.via.is_some())
+    {
         return true;
     }
     if draft.validate().is_err() {
@@ -184,14 +186,18 @@ pub fn exit_path_supported(
                 .exits
                 .iter()
                 .any(|child| child.via.as_ref() == Some(&exit.id));
-        if !involved {
-            continue;
-        }
-        let Some(selection) = resolved
+        let selection = resolved
             .iter()
             .find(|(id, _)| id == &exit.id)
-            .and_then(|(_, selection)| selection.as_ref())
-        else {
+            .and_then(|(_, selection)| selection.as_ref());
+        if !involved
+            && !selection
+                .and_then(|s| draft.node_at(s))
+                .is_some_and(|(sub, _)| sub.via.is_some())
+        {
+            continue;
+        }
+        let Some(selection) = selection else {
             return false;
         };
         let Some((_, node)) = draft.node_at(selection) else {
@@ -205,9 +211,9 @@ pub fn exit_path_supported(
         });
     }
     let Some(first) = extra_nodes.first() else {
-        return false;
+        return true;
     };
-    let request = ConnectRequest {
+    let mut request = ConnectRequest {
         selection: first.selection.clone(),
         node: first.node.clone(),
         primary_via: None,
@@ -219,10 +225,10 @@ pub fn exit_path_supported(
         extra_nodes,
         temporary_rules: Vec::new(),
         lists: Vec::new(),
-        settings: draft.settings,
+        settings: draft.settings.clone(),
         rule_groups: Vec::new(),
     };
-    request.validate_exit_chains().is_ok()
+    request.inherit_proxy_paths(&draft).is_ok()
 }
 
 #[cfg(test)]

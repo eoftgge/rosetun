@@ -86,8 +86,7 @@ fn a_first_hop_through_xray_is_accepted_only_where_sing_box_reaches_it() {
     }
 }
 
-#[test]
-fn primary_via_is_built_from_subscription_and_validated() {
+fn selected_proxy_config() -> AppConfig {
     let mut config = selected_config();
     let first_sub_id = config.subscriptions[0].id.clone();
     let first_node_id = config.subscriptions[0].nodes[0].id.clone();
@@ -112,6 +111,96 @@ fn primary_via_is_built_from_subscription_and_validated() {
         subscription: proxy_sub_id,
         node: NodeId::new("proxy-1"),
     });
+    config
+}
+
+#[test]
+fn an_exit_inherits_the_proxy_server_unless_it_selects_another_exit() {
+    let mut config = selected_proxy_config();
+    let proxy = config.active.take().unwrap();
+    let parent = config.subscriptions[1].via.clone().unwrap();
+    config.active = Some(parent.clone());
+    let id = ExitId::new("proxy");
+    config.exits.push(Exit {
+        id: id.clone(),
+        name: "Proxy".into(),
+        via: None,
+        target: ExitTarget::Node {
+            selection: proxy.clone(),
+            fallback: None,
+        },
+    });
+    let rule = &mut config.rule_sets[0].rules[0];
+    rule.target = RuleTarget::Exit;
+    rule.exit = Some(id);
+    let request = ConnectRequest::from_config(&config).unwrap();
+    assert_eq!(request.extra_nodes.len(), 2);
+    assert_eq!(request.extra_nodes[0].selection, proxy);
+    assert_eq!(
+        request.extra_nodes[0].via.as_ref(),
+        Some(&request.extra_nodes[1].exit)
+    );
+    assert_eq!(request.extra_nodes[1].selection, parent);
+    assert!(request.primary_via.is_none());
+
+    config.subscriptions[1].via.as_mut().unwrap().node = NodeId::new("missing");
+    assert!(matches!(
+        ConnectRequest::from_config(&config),
+        Err(ConnectRequestError::UnsupportedExitChain)
+    ));
+
+    let other = ExitId::new("other");
+    config.exits[0].via = Some(other.clone());
+    config.exits.push(Exit {
+        id: other.clone(),
+        name: "Other".into(),
+        via: None,
+        target: ExitTarget::Node {
+            selection: parent.clone(),
+            fallback: None,
+        },
+    });
+    let request = ConnectRequest::from_config(&config).unwrap();
+    assert_eq!(request.extra_nodes.len(), 2);
+    assert_eq!(request.extra_nodes[0].via, Some(other));
+    assert_eq!(request.extra_nodes[1].selection, parent);
+    config.subscriptions[1].via = Some(parent);
+    config.exits[0].via = None;
+    config.active = Some(proxy);
+    let request = ConnectRequest::from_config(&config).unwrap();
+    assert!(request.primary_via.is_some());
+    assert!(request.extra_nodes.is_empty());
+    assert_eq!(request.rule_set.rules[0].target, RuleTarget::Proxy);
+}
+
+#[test]
+fn a_proxy_with_an_inherited_path_cannot_be_a_third_hop() {
+    let mut config = selected_proxy_config();
+    let proxy = config.active.clone().unwrap();
+    let parent = ExitId::new("parent");
+    let child = ExitId::new("child");
+    for (id, via) in [(parent.clone(), None), (child.clone(), Some(parent))] {
+        config.exits.push(Exit {
+            id,
+            name: "Example".into(),
+            target: ExitTarget::Node {
+                selection: proxy.clone(),
+                fallback: None,
+            },
+            via,
+        });
+    }
+    config.rule_sets[0].rules[0].target = RuleTarget::Exit;
+    config.rule_sets[0].rules[0].exit = Some(child);
+    assert!(matches!(
+        ConnectRequest::from_config(&config),
+        Err(ConnectRequestError::UnsupportedExitChain)
+    ));
+}
+
+#[test]
+fn primary_via_is_built_from_subscription_and_validated() {
+    let config = selected_proxy_config();
 
     let request = ConnectRequest::from_config(&config).unwrap();
     assert!(request.primary_via.is_some());
