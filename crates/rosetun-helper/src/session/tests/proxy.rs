@@ -6,7 +6,7 @@ fn an_xray_only_proxy_session_skips_singbox_and_closes_the_proxy_when_xray_exits
 
     let dns = Server::new(Behavior::Noerror);
     let (helper, controls, runner, _, _, reverted) = xray_chain_helper();
-    helper.session().unwrap().test_local_dns = Some(dns.address());
+    helper.session().unwrap().hooks.test_local_dns = Some(dns.address());
     let mut request = reality_request();
     let local = local_proxy_request(true);
     request.settings.connection_mode = local.settings.connection_mode;
@@ -22,7 +22,7 @@ fn an_xray_only_proxy_session_skips_singbox_and_closes_the_proxy_when_xray_exits
         helper.status().state,
         ConnectionState::FailedProtected { .. }
     ));
-    assert!(helper.session().unwrap().proxy_session.is_none());
+    assert!(helper.session().unwrap().running.proxy.is_none());
     assert_eq!(reverted.load(Ordering::Acquire), 0);
 }
 
@@ -33,7 +33,7 @@ fn the_proxy_mode_checks_the_session_through_its_dns_listener() {
     let dns = Server::new(Behavior::Silent);
     let (helper, _controls) = ordered_helper();
     shorten_dns_timeouts(&helper);
-    helper.session().unwrap().test_local_dns = Some(dns.address());
+    helper.session().unwrap().hooks.test_local_dns = Some(dns.address());
     let error = helper
         .connect(&local_proxy_request(false))
         .expect_err("nothing answers");
@@ -56,7 +56,7 @@ fn proxy_auto_falls_back_to_singbox_for_optional_xray_nodes_when_xray_is_missing
 
     let dns = Server::new(Behavior::Noerror);
     let (helper, controls) = ordered_helper();
-    helper.session().unwrap().test_local_dns = Some(dns.address());
+    helper.session().unwrap().hooks.test_local_dns = Some(dns.address());
     let mut request = local_proxy_request(false);
     request.settings.xray = rosetun_config::XrayUse::Auto;
     helper
@@ -117,7 +117,7 @@ fn changing_the_mode_keeps_the_kill_switch_standing() {
 
     let dns = Server::new(Behavior::Noerror);
     let (helper, controls) = ordered_helper();
-    helper.session().unwrap().test_local_dns = Some(dns.address());
+    helper.session().unwrap().hooks.test_local_dns = Some(dns.address());
     let mut request = killswitch_request(false);
     helper.connect(&request).unwrap();
     controls.events.lock().unwrap().clear();
@@ -158,7 +158,7 @@ fn changing_to_the_proxy_without_a_kill_switch_drops_the_dns_lock() {
     let dns = Server::new(Behavior::Noerror);
     let (helper, _controls, _prepared, reverted) =
         supervised_helper_with_dns(false, Some(dns.address()));
-    helper.session().unwrap().test_local_dns = Some(dns.address());
+    helper.session().unwrap().hooks.test_local_dns = Some(dns.address());
     let mut request = connect_request();
     request.settings.kill_switch = false;
     request.settings.auto_reconnect = false;
@@ -212,7 +212,7 @@ fn a_new_server_name_in_the_proxy_mode_is_asked_of_the_engine() {
 
     let dns = Server::new(Behavior::Noerror);
     let (helper, _controls) = ordered_helper();
-    helper.session().unwrap().test_local_dns = Some(dns.address());
+    helper.session().unwrap().hooks.test_local_dns = Some(dns.address());
     helper.connect(&local_proxy_request(true)).unwrap();
     assert_eq!(
         helper.session().unwrap().engine_lookup(),
@@ -238,7 +238,7 @@ fn a_shared_proxy_reads_the_networks_without_local_network_and_follows_them() {
     let (helper, _controls) = ordered_helper();
     {
         let mut session = helper.session().unwrap();
-        session.test_local_dns = Some(dns.address());
+        session.hooks.test_local_dns = Some(dns.address());
         session.lan.scan = |_| panic!("not read until sharing is on");
     }
     helper.connect(&local_proxy_request(false)).unwrap();
@@ -276,8 +276,8 @@ fn a_shared_proxy_follows_the_addresses_it_listens_on() {
     let (helper, _controls) = ordered_helper();
     {
         let mut session = helper.session().unwrap();
-        session.test_local_dns = Some(dns.address());
-        session.shared_proxy_addresses = first;
+        session.hooks.test_local_dns = Some(dns.address());
+        session.hooks.shared_proxy_addresses = first;
     }
     let mut request = local_proxy_request(true);
     request.settings.local_proxy.share_on_lan = true;
@@ -285,7 +285,7 @@ fn a_shared_proxy_follows_the_addresses_it_listens_on() {
 
     let mut session = helper.session().unwrap();
     assert!(!session.local_network_changed(), "the same addresses");
-    session.shared_proxy_addresses = second;
+    session.hooks.shared_proxy_addresses = second;
     assert!(!session.local_network_changed());
     assert!(!session.local_network_changed());
     assert!(
@@ -439,7 +439,7 @@ fn a_missing_lock_is_reported_through_an_engine_restart() {
     }));
     let helper = Helper::new(engines, Box::new(FailingRouting), VerboseGate::default());
     shorten_dns_timeouts(&helper);
-    helper.session().unwrap().test_local_dns = Some(server.address());
+    helper.session().unwrap().hooks.test_local_dns = Some(server.address());
     let request = dns_lock_request();
     helper.connect(&request).unwrap();
     assert!(helper.status().protection.unmet().is_some());

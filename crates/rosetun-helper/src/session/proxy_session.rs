@@ -1,7 +1,6 @@
 //! The local proxy and its outbound-only engine processes.
 
 use std::path::PathBuf;
-use std::sync::PoisonError;
 use std::time::Instant;
 
 use rosetun_config::{ConnectStage, ExitId, Settings};
@@ -97,14 +96,14 @@ impl Session {
         options: StartOptions,
     ) -> Result<(), HelperError> {
         let settings = &request.settings;
-        let state = lockdown::read(&self.lockdown);
+        let state = lockdown::read(&self.shared.lockdown);
         let native_requested = super::native_tun_requested(request);
-        let shared_addresses = (self.shared_proxy_addresses)();
+        let shared_addresses = (self.hooks.shared_proxy_addresses)();
         let listener = local_proxy::listen_for(
             settings,
             local_proxy::sharing_allowed(&state),
             &shared_addresses,
-            &self.cancelled,
+            &self.shared.cancelled,
         )?;
         let listen = match listener {
             Some(listen) => listen,
@@ -131,7 +130,7 @@ impl Session {
         let endpoint = match options.endpoint {
             Some(endpoint) => endpoint,
             None if options.mode == StartMode::ProtectedReconnect => {
-                protected_endpoints(outer, self.last_endpoint.as_ref())?
+                protected_endpoints(outer, self.endpoints.last.as_ref())?
             }
             None => self.resolve_node_endpoints(outer, lookup)?,
         };
@@ -139,7 +138,7 @@ impl Session {
             exits::start_endpoints(
                 &request.extra_nodes,
                 options.mode,
-                &self.last_extra_endpoints,
+                &self.endpoints.last_extra,
                 lookup,
             )
         });
@@ -147,7 +146,7 @@ impl Session {
         self.follow_servers_in_lockdown(&servers)?;
         let shared_proxy = local_proxy::shared_port(settings, &state);
         #[cfg(test)]
-        let test_dns = self.test_local_dns;
+        let test_dns = self.hooks.test_local_dns;
         #[cfg(test)]
         let tunnel_dns = !native_requested || test_dns.is_some();
         #[cfg(not(test))]
@@ -236,12 +235,8 @@ impl Session {
                 super::native_tun::NativeTun::name,
             )?;
             #[cfg(test)]
-            let actual_name = self.test_tun_name.clone().unwrap_or(actual_name);
-            self.active_tun_name = Some(actual_name.clone());
-            *self
-                .shared_active_tun
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner) = Some(actual_name);
+            let actual_name = self.hooks.test_tun_name.clone().unwrap_or(actual_name);
+            self.shared.set_active_tun(Some(actual_name));
             self.authorize_native_tunnel(&settings.tun, options.mode)?;
         }
         let outbounds = outbound_endpoints(&update, &workers, &tags);
@@ -274,7 +269,9 @@ impl Session {
             }
             dataplane
         } else {
-            local_proxy::start(settings.local_proxy.port, &self.cancelled, || start(None))?
+            local_proxy::start(settings.local_proxy.port, &self.shared.cancelled, || {
+                start(None)
+            })?
         };
         #[cfg(not(any(
             target_os = "linux",
@@ -282,7 +279,9 @@ impl Session {
             all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
         )))]
         let dataplane =
-            local_proxy::start(settings.local_proxy.port, &self.cancelled, || start(None))?;
+            local_proxy::start(settings.local_proxy.port, &self.shared.cancelled, || {
+                start(None)
+            })?;
         self.stage(ConnectStage::StartingEngine)?;
         self.start_workers(settings, &mut update)?;
         update.commit(&mut workers);
@@ -311,7 +310,7 @@ impl Session {
             address: dataplane.delay_addr().unwrap_or(entry.address),
             ..entry
         };
-        self.proxy_session = Some(ProxySession {
+        self.running.proxy = Some(ProxySession {
             dataplane,
             entry,
             workers,
@@ -328,7 +327,7 @@ impl Session {
         let server = Some(addr);
         #[cfg(test)]
         let server = test_dns.or_else(|| (!native_requested).then_some(addr));
-        self.tunnel_dns = server;
+        self.running.tunnel_dns = server;
         if server.is_some() {
             self.stage(ConnectStage::CheckingServer)?;
             self.check_live_tunnel(options.dns_timeout)?;
@@ -337,10 +336,10 @@ impl Session {
         if native_requested && settings.allow_lan {
             self.lan.release_broadcast_route(&settings.tun);
         }
-        self.shared_addresses = shared_addresses;
-        self.shared_address_watch = lan::LanWatch::default();
+        self.running.shared_addresses = shared_addresses;
+        self.running.shared_address_watch = lan::LanWatch::default();
         self.remember_proxy_endpoints(request, endpoint, &extra_endpoints, tags);
-        check_cancelled(&self.cancelled)
+        check_cancelled(&self.shared.cancelled)
     }
 
     #[cfg(any(
@@ -363,7 +362,10 @@ impl Session {
             match self.protection.authorize_tunnel(&tun) {
                 Ok(()) => return Ok(()),
                 Err(error) if error.is_tunnel_not_ready() && Instant::now() < deadline => {
-                    super::sleep_cancellable(super::TUNNEL_READY_POLL_INTERVAL, &self.cancelled)?;
+                    super::sleep_cancellable(
+                        super::TUNNEL_READY_POLL_INTERVAL,
+                        &self.shared.cancelled,
+                    )?;
                 }
                 Err(error)
                     if mode == StartMode::Fresh
@@ -383,7 +385,7 @@ impl Session {
     }
 
     pub(super) fn has_proxy_session(&self) -> bool {
-        self.proxy_session.is_some()
+        self.running.proxy.is_some()
     }
 
     pub(super) fn apply_proxy(
@@ -419,11 +421,11 @@ impl Session {
         let (lan, servers) = self.proxy_lan(&request.settings, &endpoint, extra_endpoints);
         let engine = RuleEngine::compile(&self.proxy_rules(request, extra_endpoints, &lan)?)
             .map_err(rule_error)?;
-        let mut proxy = self.proxy_session.take().ok_or_else(|| {
+        let mut proxy = self.running.proxy.take().ok_or_else(|| {
             HelperError::new(ErrorCode::InvalidState, "the local proxy is unavailable")
         })?;
         let result = (|| {
-            let entry = delay_entry(Some(&proxy.entry), &self.exit_tags, &tags)?;
+            let entry = delay_entry(Some(&proxy.entry), &self.endpoints.exit_tags, &tags)?;
             let verbose = request
                 .settings
                 .verbose_log_until
@@ -436,13 +438,13 @@ impl Session {
                 verbose.is_some(),
                 force_restart_workers,
             )?;
-            let state = lockdown::read(&self.lockdown);
+            let state = lockdown::read(&self.shared.lockdown);
             let shared_proxy = local_proxy::shared_port(&request.settings, &state);
             let native_requested = super::native_tun_requested(request);
             let previous_scope = self.protection.scope();
             let desired_scope = if sync_protection {
                 #[cfg(test)]
-                let tunnel_dns = !native_requested || self.test_local_dns.is_some();
+                let tunnel_dns = !native_requested || self.hooks.test_local_dns.is_some();
                 #[cfg(not(test))]
                 let tunnel_dns = true;
                 protection::protection_scope(
@@ -513,7 +515,7 @@ impl Session {
                     native.permit_workers(&binaries)?;
                 }
                 self.start_workers(&request.settings, &mut update)?;
-                check_cancelled(&self.cancelled)?;
+                check_cancelled(&self.shared.cancelled)?;
                 let dns = (force_restart_workers
                     || request.settings.dns != current.settings.dns
                     || outbounds.proxy != proxy.outbounds.proxy)
@@ -620,7 +622,7 @@ impl Session {
             self.remember_proxy_endpoints(request, endpoint, extra_endpoints, tags);
             Ok(())
         })();
-        self.proxy_session = Some(proxy);
+        self.running.proxy = Some(proxy);
         result
     }
 
@@ -676,7 +678,7 @@ impl Session {
         let lists = if request.lists.is_empty() {
             Vec::new()
         } else {
-            let store = self.lists.as_ref().ok_or_else(|| {
+            let store = self.shared.lists.as_ref().ok_or_else(|| {
                 HelperError::new(ErrorCode::ListMissing, "list storage is unavailable")
             })?;
             let paths = {
@@ -761,7 +763,7 @@ impl Session {
             update,
             &self.gate.deadline(),
             &mut cold_start,
-            &self.cancelled,
+            &self.shared.cancelled,
         );
         self.cold_start = cold_start;
         result.map_err(worker_error)
@@ -769,8 +771,8 @@ impl Session {
 
     fn worker_launcher(&self) -> WorkerLauncher<'_> {
         WorkerLauncher {
-            engines: &self.engines,
-            xray: self.xray.as_deref(),
+            engines: &self.shared.engines,
+            xray: self.shared.xray.as_deref(),
         }
     }
 
@@ -796,29 +798,29 @@ impl Session {
         tags: ExitTags,
     ) {
         let outer = request.primary_via.as_ref().unwrap_or(&request.node);
-        self.last_endpoint = Some(endpoint.into_successful(&outer.server));
-        exits::remember(&mut self.last_extra_endpoints, &request.extra_nodes, extra);
-        self.exit_tags = tags;
+        self.endpoints.last = Some(endpoint.into_successful(&outer.server));
+        exits::remember(&mut self.endpoints.last_extra, &request.extra_nodes, extra);
+        self.endpoints.exit_tags = tags;
     }
 
     pub(super) fn delay_entry(&self) -> Option<&DelayInbound> {
-        self.proxy_session.as_ref().map(|proxy| &proxy.entry)
+        self.running.proxy.as_ref().map(|proxy| &proxy.entry)
     }
 
     pub(super) fn check_proxy_dns(
         &mut self,
         timeout: std::time::Duration,
     ) -> Result<(), HelperError> {
-        let server = self.tunnel_dns.ok_or_else(|| {
+        let server = self.running.tunnel_dns.ok_or_else(|| {
             HelperError::new(ErrorCode::DnsTimeout, "local proxy DNS is unavailable")
         })?;
-        let proxy = self.proxy_session.as_mut().ok_or_else(|| {
+        let proxy = self.running.proxy.as_mut().ok_or_else(|| {
             HelperError::new(ErrorCode::EngineFailed, "local proxy is unavailable")
         })?;
         dns::check_cancellable(
             server,
-            self.dns_timeout.min(timeout),
-            self.dns_attempt_timeout.min(timeout),
+            self.timing.dns_timeout.min(timeout),
+            self.timing.dns_attempt_timeout.min(timeout),
             None,
             || {
                 Ok((
@@ -826,7 +828,11 @@ impl Session {
                     proxy.workers.outbound_failures(),
                 ))
             },
-            || self.cancelled.load(std::sync::atomic::Ordering::Acquire),
+            || {
+                self.shared
+                    .cancelled
+                    .load(std::sync::atomic::Ordering::Acquire)
+            },
         )
     }
 }

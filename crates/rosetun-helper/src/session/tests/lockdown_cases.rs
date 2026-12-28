@@ -51,7 +51,7 @@ fn lockdown_program_permits_leave_with_a_session_and_return_after_it() {
             VerboseGate::default(),
         );
         shorten_dns_timeouts(&helper);
-        helper.session().unwrap().test_local_dns = Some(server.address());
+        helper.session().unwrap().hooks.test_local_dns = Some(server.address());
         let caller = Caller::fake(b"owner", administrator);
         let with_programs = |apps: &LockdownApps| apps.gui.is_some() && apps.cli.is_some();
 
@@ -146,7 +146,7 @@ fn linux_uids_preserve_session_and_owner_only_read_policies() {
         account: AccountIdentity::LinuxUid(0),
         administrator: true,
     };
-    *helper.owner.lock().unwrap() = Some(owner.account.clone());
+    *helper.shared.owner.lock().unwrap() = Some(owner.account.clone());
     *helper.last_owner.lock().unwrap() = Some(owner.account.clone());
     assert!(helper.connections_as(&owner).is_ok());
     assert!(helper.diagnostic_log_as(&owner).is_ok());
@@ -204,7 +204,7 @@ fn macos_uids_preserve_session_and_owner_only_read_policies() {
         account: AccountIdentity::MacOsUid(0),
         administrator: true,
     };
-    *helper.owner.lock().unwrap() = Some(owner.account.clone());
+    *helper.shared.owner.lock().unwrap() = Some(owner.account.clone());
     *helper.last_owner.lock().unwrap() = Some(owner.account.clone());
     assert!(helper.connections_as(&owner).is_ok());
     assert!(helper.diagnostic_log_as(&owner).is_ok());
@@ -278,14 +278,14 @@ fn a_kill_switch_connect_without_the_capability_is_refused_before_the_engine_sta
     assert_eq!(controls.spawns(), 0);
     assert_eq!(helper.status().state, ConnectionState::Disconnected);
     let session = helper.session().unwrap();
-    assert!(session.request.is_none());
+    assert!(session.endpoints.request.is_none());
     assert!(!session.protection.is_active());
 }
 
 #[test]
 fn lockdown_without_the_capability_refuses_a_connect_even_without_the_kill_switch() {
     let (helper, controls) = unprotected_helper();
-    *helper.lockdown.lock().unwrap() = lockdown::LockdownState {
+    *helper.shared.lockdown.lock().unwrap() = lockdown::LockdownState {
         enabled: true,
         allow_lan: false,
         private_networks: false,
@@ -313,7 +313,10 @@ fn a_connect_without_the_kill_switch_still_works_where_none_exists() {
 
     assert!(matches!(helper.status().state, ConnectionState::Connected));
     assert_eq!(controls.spawns(), 1);
-    assert_eq!(helper.session().unwrap().request.as_ref(), Some(&request));
+    assert_eq!(
+        helper.session().unwrap().endpoints.request.as_ref(),
+        Some(&request)
+    );
 }
 
 /// The real Linux backend when the service has no cgroup leaves: engines
@@ -389,7 +392,10 @@ fn an_apply_that_turns_the_kill_switch_on_is_refused_and_leaves_the_session_alon
     assert_eq!(error.code, ErrorCode::ProtectionUnavailable);
     assert_eq!(controls.spawns(), 1);
     assert!(matches!(helper.status().state, ConnectionState::Connected));
-    assert_eq!(helper.session().unwrap().request.as_ref(), Some(&request));
+    assert_eq!(
+        helper.session().unwrap().endpoints.request.as_ref(),
+        Some(&request)
+    );
 }
 
 #[test]
@@ -406,7 +412,10 @@ fn an_apply_waits_for_a_session_another_thread_holds_briefly() {
 
     assert!(started.elapsed() >= Duration::from_millis(50));
     worker.join().expect("holder thread");
-    assert_eq!(helper.session().unwrap().request.as_ref(), Some(&changed));
+    assert_eq!(
+        helper.session().unwrap().endpoints.request.as_ref(),
+        Some(&changed)
+    );
 }
 
 #[test]
@@ -504,7 +513,7 @@ fn a_disconnect_during_a_connect_sets_the_cancel_flag_without_waiting() {
         .expect("disconnect accepts cancellation");
 
     assert!(started.elapsed() < SESSION_WAIT / 5);
-    assert!(helper.cancelled.load(Ordering::Acquire));
+    assert!(helper.shared.cancelled.load(Ordering::Acquire));
     release_tx.send(()).expect("release apply");
     assert_eq!(
         worker.join().expect("worker thread").unwrap_err().code,
@@ -741,7 +750,7 @@ fn the_proxy_mode_with_a_kill_switch_stays_in_its_first_phase() {
 
     let dns = Server::new(Behavior::Noerror);
     let (helper, controls) = ordered_helper();
-    helper.session().unwrap().test_local_dns = Some(dns.address());
+    helper.session().unwrap().hooks.test_local_dns = Some(dns.address());
     let request = local_proxy_request(true);
     helper
         .connect(&request)
@@ -767,7 +776,7 @@ fn the_proxy_mode_without_a_kill_switch_installs_nothing() {
 
     let dns = Server::new(Behavior::Noerror);
     let (helper, controls) = ordered_helper();
-    helper.session().unwrap().test_local_dns = Some(dns.address());
+    helper.session().unwrap().hooks.test_local_dns = Some(dns.address());
     helper
         .connect(&local_proxy_request(false))
         .expect("connected through the proxy");
@@ -783,12 +792,12 @@ fn proxy_apply_reuses_listeners_and_only_restarts_workers_that_change() {
 
     let dns = Server::new(Behavior::Noerror);
     let (helper, controls) = ordered_helper();
-    helper.session().unwrap().test_local_dns = Some(dns.address());
+    helper.session().unwrap().hooks.test_local_dns = Some(dns.address());
     let mut request = local_proxy_request(true);
     helper.connect(&request).unwrap();
     let bound = || {
         let session = helper.session().unwrap();
-        let proxy = session.proxy_session.as_ref().unwrap();
+        let proxy = session.running.proxy.as_ref().unwrap();
         (
             proxy.dataplane.proxy_addrs().to_vec(),
             proxy.dataplane.dns_addr(),

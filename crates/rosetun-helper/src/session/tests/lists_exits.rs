@@ -141,8 +141,10 @@ fn protected_reconnect_blocks_rules_of_an_extra_name_without_an_address() {
     {
         let mut session = helper.session().unwrap();
         // This name must never be resolved under the kill switch.
-        session.request.as_mut().unwrap().extra_nodes[0].node.server = "exit.invalid".into();
-        session.last_extra_endpoints.clear();
+        session.endpoints.request.as_mut().unwrap().extra_nodes[0]
+            .node
+            .server = "exit.invalid".into();
+        session.endpoints.last_extra.clear();
     }
 
     controls.kill();
@@ -154,9 +156,9 @@ fn protected_reconnect_blocks_rules_of_an_extra_name_without_an_address() {
     assert_eq!(reverted.load(Ordering::Acquire), 0);
     assert!(last_extra_servers(&helper).is_empty());
     let session = helper.session().unwrap();
-    assert_eq!(session.exit_tags, [(ExitId::new("other"), None)]);
+    assert_eq!(session.endpoints.exit_tags, [(ExitId::new("other"), None)]);
     assert_eq!(
-        session.last_endpoint.as_ref().unwrap().address,
+        session.endpoints.last.as_ref().unwrap().address,
         "203.0.113.10".parse::<IpAddr>().unwrap()
     );
 }
@@ -170,11 +172,13 @@ fn protected_reconnect_uses_the_remembered_extra_address() {
     {
         let mut session = helper.session().unwrap();
         assert_eq!(
-            session.last_extra_endpoints[&ExitId::new("other")].address,
+            session.endpoints.last_extra[&ExitId::new("other")].address,
             "198.51.100.20".parse::<IpAddr>().unwrap()
         );
-        session.request.as_mut().unwrap().extra_nodes[0].node.server = "EXIT.INVALID.".into();
-        session.last_extra_endpoints.insert(
+        session.endpoints.request.as_mut().unwrap().extra_nodes[0]
+            .node
+            .server = "EXIT.INVALID.".into();
+        session.endpoints.last_extra.insert(
             ExitId::new("other"),
             SuccessfulEndpoint {
                 server: "exit.invalid".into(),
@@ -210,7 +214,8 @@ fn xray_is_permitted_when_only_an_extra_node_needs_it() {
         !helper
             .session()
             .unwrap()
-            .proxy_session
+            .running
+            .proxy
             .as_ref()
             .is_some_and(proxy_session::ProxySession::main_uses_xray)
     );
@@ -230,7 +235,8 @@ fn xray_is_not_permitted_when_no_node_needs_it() {
         !helper
             .session()
             .unwrap()
-            .proxy_session
+            .running
+            .proxy
             .as_ref()
             .is_some_and(proxy_session::ProxySession::main_uses_xray)
     );
@@ -351,7 +357,7 @@ fn a_system_lookup_that_fails_while_the_network_is_down_is_tried_again() {
             })
         }
     });
-    helper.session().unwrap().network_down = |_| !UP.load(Ordering::Acquire);
+    helper.session().unwrap().hooks.network_down = |_| !UP.load(Ordering::Acquire);
     let mut request = connect_request();
     request.settings.kill_switch = true;
     let worker = {
@@ -429,7 +435,10 @@ fn native_chain_apply_rollback_and_protected_reconnect_keep_the_path() {
     failing.extra_nodes[0].node.server = "2001:db8::2".into();
     controls.fail_next(1);
     assert!(helper.apply(&failing).is_err());
-    assert_eq!(helper.session().unwrap().request.as_ref(), Some(&changed));
+    assert_eq!(
+        helper.session().unwrap().endpoints.request.as_ref(),
+        Some(&changed)
+    );
     controls.kill();
     helper.supervise(Instant::now());
     assert!(matches!(helper.status().state, ConnectionState::Connected));
@@ -473,18 +482,21 @@ fn a_first_hop_through_xray_connects_and_b_gets_no_direct_path() {
     let session = helper.session().unwrap();
     assert!(
         session
-            .proxy_session
+            .running
+            .proxy
             .as_ref()
             .is_some_and(proxy_session::ProxySession::main_uses_xray)
     );
     assert!(
         session
-            .last_extra_endpoints
+            .endpoints
+            .last_extra
             .contains_key(&ExitId::new("parent"))
     );
     assert!(
         !session
-            .last_extra_endpoints
+            .endpoints
+            .last_extra
             .contains_key(&ExitId::new("child"))
     );
 }
@@ -573,24 +585,24 @@ fn actual_tunnel_interface_drives_bypass_and_physical_exclusion() {
     let mut engines = EngineRegistry::new();
     engines.register(Box::new(StubEngine));
     let helper = Helper::new(engines, Box::new(UnusedRouting), VerboseGate::default());
-    helper.session.lock().unwrap().physical_interface = record_excluded;
+    helper.session.lock().unwrap().hooks.physical_interface = record_excluded;
 
     let mut request = connect_request();
     request.settings.kill_switch = false;
     request.settings.tun.name = "rosetun0".into();
-    helper.session().unwrap().test_tun_name = Some("utun6".into());
+    helper.session().unwrap().hooks.test_tun_name = Some("utun6".into());
     helper.connect(&request).unwrap();
 
     let now = Instant::now();
     {
         let mut session = helper.session.lock().unwrap();
         assert_eq!(session.effective_tun_name(&request.settings.tun), "utun6");
-        session.bypass.lookup = |_| Ok("utun6".into());
+        session.recovery.bypass.lookup = |_| Ok("utun6".into());
         for seconds in [0, 2, 4, 6] {
             session.observe_bypass(now + Duration::from_secs(seconds));
             assert!(!helper.status().bypass_detected);
         }
-        session.bypass.lookup = |_| Ok("en0".into());
+        session.recovery.bypass.lookup = |_| Ok("en0".into());
         for seconds in [8, 10] {
             session.observe_bypass(now + Duration::from_secs(seconds));
             assert!(!helper.status().bypass_detected);
@@ -630,7 +642,7 @@ fn native_tunnel_reconnects_when_physical_interface_changes() {
     helper.connect(&request).unwrap();
     assert_eq!(runner.starts.load(Ordering::Acquire), 1);
     assert_eq!(
-        helper.session().unwrap().tunnel_egress.as_deref(),
+        helper.session().unwrap().running.tunnel_egress.as_deref(),
         Some("en0")
     );
 
@@ -639,7 +651,7 @@ fn native_tunnel_reconnects_when_physical_interface_changes() {
     assert_eq!(helper.status().state, ConnectionState::Connected);
     assert_eq!(runner.starts.load(Ordering::Acquire), 2);
     assert_eq!(
-        helper.session().unwrap().tunnel_egress.as_deref(),
+        helper.session().unwrap().running.tunnel_egress.as_deref(),
         Some("en5")
     );
 }
@@ -664,9 +676,8 @@ fn probes_exclude_the_actual_utun_after_a_live_apply() {
     helper.connect_as(&test_caller(), &request).unwrap();
 
     {
-        let mut session = helper.session.lock().unwrap();
-        session.active_tun_name = Some("utun6".to_owned());
-        *session.shared_active_tun.lock().unwrap() = Some("utun6".to_owned());
+        let session = helper.session.lock().unwrap();
+        session.shared.set_active_tun(Some("utun6".to_owned()));
     }
     assert_eq!(helper.effective_tun_name(&request.settings.tun), "utun6");
 
@@ -678,9 +689,8 @@ fn probes_exclude_the_actual_utun_after_a_live_apply() {
 
     // Probing while connected must also exclude the live active TUN name.
     {
-        let mut session = helper.session.lock().unwrap();
-        session.active_tun_name = Some("utun7".to_owned());
-        *session.shared_active_tun.lock().unwrap() = Some("utun7".to_owned());
+        let session = helper.session.lock().unwrap();
+        session.shared.set_active_tun(Some("utun7".to_owned()));
     }
     SEEN_ALIASES.lock().unwrap().clear();
     let _ = helper.probe_nodes(&rosetun_ipc::ProbeRequest {
@@ -820,7 +830,7 @@ fn xray_balancer_endpoints_preserve_sni_failover_on_partial_dns_and_cache_for_re
     let (helper, _, runner, _, _, _) = xray_chain_helper();
     {
         let mut session = helper.session.lock().unwrap();
-        session.name_lookup = |server, _, _| match server {
+        session.hooks.name_lookup = |server, _, _| match server {
             "nl.example.invalid" => Ok(vec!["192.0.2.10".parse().unwrap()]),
             "nl4.example.invalid" => Ok(vec!["192.0.2.11".parse().unwrap()]),
             _ => Err(Unresolved {
@@ -837,7 +847,7 @@ fn xray_balancer_endpoints_preserve_sni_failover_on_partial_dns_and_cache_for_re
     assert_eq!(runner.starts.load(Ordering::Acquire), 1);
     {
         let session = helper.session.lock().unwrap();
-        let saved = session.last_endpoint.as_ref().unwrap();
+        let saved = session.endpoints.last.as_ref().unwrap();
         assert!(saved.contains_address("192.0.2.10".parse().unwrap()));
         assert!(saved.contains_address("192.0.2.11".parse().unwrap()));
     }

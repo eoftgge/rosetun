@@ -233,7 +233,7 @@ fn supervisor_waits_for_route_and_recovers_without_releasing_protection() {
     let now = Instant::now();
     helper.supervise(now);
     assert_eq!(helper.status().state, ConnectionState::Connected);
-    assert!(helper.session().unwrap().reconnect.is_none());
+    assert!(helper.session().unwrap().recovery.reconnect.is_none());
     assert_eq!(controls.spawns(), 1);
     assert_eq!(reverted.load(Ordering::Acquire), 0);
 
@@ -257,6 +257,7 @@ fn supervisor_waits_for_route_and_recovers_without_releasing_protection() {
         helper
             .session()
             .unwrap()
+            .recovery
             .reconnect
             .as_ref()
             .unwrap()
@@ -293,7 +294,7 @@ fn supervisor_resets_missing_route_ticks_after_network_returns() {
     helper.supervise(now + 2 * SUPERVISOR_TICK);
 
     assert_eq!(helper.status().state, ConnectionState::Connected);
-    assert!(helper.session().unwrap().reconnect.is_none());
+    assert!(helper.session().unwrap().recovery.reconnect.is_none());
     assert_eq!(controls.spawns(), 1);
     assert_eq!(reverted.load(Ordering::Acquire), 0);
 
@@ -370,7 +371,7 @@ fn engine_exit_during_network_loss_restarts_only_when_route_returns() {
             assert_waiting_for_network(&helper, &controls, &reverted, 1);
         }
     }
-    assert!(helper.session().unwrap().proxy_session.is_none());
+    assert!(helper.session().unwrap().running.proxy.is_none());
     helper.supervise(now + 20 * SUPERVISOR_TICK);
     assert_eq!(helper.status().state, ConnectionState::Connected);
     assert_eq!(helper.status().reconnect_failure_kind, None);
@@ -434,9 +435,9 @@ fn network_loss_longer_than_grace_stops_engine_and_restarts_on_return() {
             assert_waiting_for_network(&helper, &controls, &reverted, 1);
         }
         if tick < 30 {
-            assert!(helper.session().unwrap().proxy_session.is_some());
+            assert!(helper.session().unwrap().running.proxy.is_some());
         } else {
-            assert!(helper.session().unwrap().proxy_session.is_none());
+            assert!(helper.session().unwrap().running.proxy.is_none());
         }
     }
     helper.supervise(now + 65 * SUPERVISOR_TICK);
@@ -504,7 +505,7 @@ fn network_reconnect_does_not_wait_for_the_full_dns_timeout() {
             assert_waiting_for_network(&helper, &controls, &reverted, 1);
         }
     }
-    assert!(helper.session().unwrap().proxy_session.is_none());
+    assert!(helper.session().unwrap().running.proxy.is_none());
     let started = Instant::now();
     helper.supervise(now + 32 * SUPERVISOR_TICK);
     assert!(
@@ -535,8 +536,8 @@ fn network_loss_without_auto_reconnect_keeps_live_session() {
         assert_eq!(helper.status().state, ConnectionState::Connected);
         assert_eq!(helper.status().reconnect_failure_kind, None);
         assert_eq!(helper.status().since_unix, since);
-        assert!(helper.session().unwrap().request.is_some());
-        assert!(helper.session().unwrap().proxy_session.is_some());
+        assert!(helper.session().unwrap().endpoints.request.is_some());
+        assert!(helper.session().unwrap().running.proxy.is_some());
         assert_eq!(controls.spawns(), 1);
         assert_eq!(prepared.load(Ordering::Acquire), 0);
         assert_eq!(reverted.load(Ordering::Acquire), 0);
@@ -574,7 +575,7 @@ fn engine_exit_without_auto_reconnect_still_fails_protected_during_network_loss(
             failure_kind: None,
         } if reason == "sing-box outbound worker stopped"
     ));
-    assert!(helper.session().unwrap().request.is_none());
+    assert!(helper.session().unwrap().endpoints.request.is_none());
     assert_eq!(controls.spawns(), 1);
     assert_eq!(prepared.load(Ordering::Acquire), 1);
     assert_eq!(reverted.load(Ordering::Acquire), 0);
@@ -600,10 +601,14 @@ fn dns_stall_reuses_supervisor_retry_pipeline_and_cause() {
         assert_eq!(helper.status().since_unix, since);
         assert_eq!(controls.spawns(), 2);
         let session = helper.session().expect("session");
-        let pending = session.reconnect.as_ref().expect("retry scheduled");
+        let pending = session
+            .recovery
+            .reconnect
+            .as_ref()
+            .expect("retry scheduled");
         assert_eq!(pending.cause, "dns stalled");
         assert_eq!(pending.failures, 1);
-        assert!(session.watchdog.is_none());
+        assert!(session.running.watchdog.is_none());
         drop(session);
 
         helper.supervise(now + Duration::from_secs(60));
@@ -637,6 +642,7 @@ fn disabled_auto_reconnect_consumes_stall_but_stays_connected() {
             !helper
                 .session()
                 .expect("session")
+                .running
                 .watchdog
                 .as_ref()
                 .expect("test watchdog")
@@ -655,18 +661,26 @@ fn dns_stall_reconnect_starts_a_fresh_watchdog_and_disconnect_cleans_up() {
     request.settings.kill_switch = false;
     helper.connect(&request).expect("first DNS-checked connect");
     assert_eq!(
-        helper.session().expect("session").tunnel_dns,
+        helper.session().expect("session").running.tunnel_dns,
         Some(server.address())
     );
-    assert!(helper.session().expect("session").watchdog.is_some());
+    assert!(
+        helper
+            .session()
+            .expect("session")
+            .running
+            .watchdog
+            .is_some()
+    );
     signal_dns_stall(&helper);
 
     helper.supervise(Instant::now());
     let session = helper.session().expect("session");
     assert!(matches!(helper.status().state, ConnectionState::Connected));
-    assert_eq!(session.tunnel_dns, Some(server.address()));
+    assert_eq!(session.running.tunnel_dns, Some(server.address()));
     assert!(
         !session
+            .running
             .watchdog
             .as_ref()
             .expect("new watchdog")
@@ -677,8 +691,8 @@ fn dns_stall_reconnect_starts_a_fresh_watchdog_and_disconnect_cleans_up() {
 
     helper.disconnect().expect("disconnect stops watchdog");
     let session = helper.session().expect("session");
-    assert!(session.watchdog.is_none());
-    assert!(session.tunnel_dns.is_none());
+    assert!(session.running.watchdog.is_none());
+    assert!(session.running.tunnel_dns.is_none());
     drop(session);
     helper.supervise(Instant::now() + Duration::from_secs(60));
     assert_eq!(controls.spawns(), 2);
@@ -749,9 +763,9 @@ fn dns_lock_is_released_when_reconnects_are_exhausted() {
     assert_eq!(reverted.load(Ordering::Acquire), 1);
     let session = helper.session().expect("session");
     assert!(!session.protection.is_active());
-    assert!(session.proxy_session.is_none());
-    assert!(session.tunnel_dns.is_none());
-    assert!(session.watchdog.is_none());
+    assert!(session.running.proxy.is_none());
+    assert!(session.running.tunnel_dns.is_none());
+    assert!(session.running.watchdog.is_none());
 }
 
 #[test]
@@ -776,9 +790,9 @@ fn dns_lock_is_released_when_auto_reconnect_is_off() {
     assert_eq!(reverted.load(Ordering::Acquire), 1);
     let session = helper.session().expect("session");
     assert!(!session.protection.is_active());
-    assert!(session.proxy_session.is_none());
-    assert!(session.tunnel_dns.is_none());
-    assert!(session.watchdog.is_none());
+    assert!(session.running.proxy.is_none());
+    assert!(session.running.tunnel_dns.is_none());
+    assert!(session.running.watchdog.is_none());
 }
 
 #[test]
@@ -860,8 +874,22 @@ fn supervisor_backs_off_and_gives_up_after_five_failures() {
             assert!(matches!(status.state, ConnectionState::Failed { .. }));
         }
         assert!(status.since_unix.is_none());
-        assert!(helper.session().expect("session").request.is_none());
-        assert!(helper.session().expect("session").reconnect.is_none());
+        assert!(
+            helper
+                .session()
+                .expect("session")
+                .endpoints
+                .request
+                .is_none()
+        );
+        assert!(
+            helper
+                .session()
+                .expect("session")
+                .recovery
+                .reconnect
+                .is_none()
+        );
         assert_eq!(reverted.load(Ordering::Acquire), 0);
         if protected {
             assert_eq!(
@@ -1171,7 +1199,7 @@ fn xray_stop_without_auto_reconnect_is_a_protected_failure() {
             ..
         }
     ));
-    assert!(helper.session().unwrap().proxy_session.is_none());
+    assert!(helper.session().unwrap().running.proxy.is_none());
     assert!(helper.session().unwrap().protection.is_active());
     helper.disconnect().unwrap();
 }
@@ -1240,7 +1268,7 @@ fn reconnect_replaces_the_engine_under_the_guard_without_teardown() {
     assert!(matches!(status.state, ConnectionState::Connected));
     assert_eq!(status.since_unix, since);
     assert_eq!(
-        helper.session().unwrap().request.as_ref(),
+        helper.session().unwrap().endpoints.request.as_ref(),
         Some(&request),
         "the same session goes on"
     );
@@ -1333,7 +1361,7 @@ fn a_failed_reconnect_with_retries_stays_reconnecting_under_the_guard() {
     let session = helper.session().unwrap();
     assert!(session.protection.is_active());
     assert_eq!(
-        session.reconnect.as_ref().map(|retry| retry.cause),
+        session.recovery.reconnect.as_ref().map(|retry| retry.cause),
         Some("reconnect failed")
     );
 }
@@ -1390,7 +1418,10 @@ fn apply_rejects_each_protection_change_without_a_restart() {
         let error = helper.apply(&changed).expect_err("reconnect required");
         assert_eq!(error.code, ErrorCode::InvalidState);
         assert_eq!(error.message, "reconnect to change protection settings");
-        assert_eq!(helper.session().unwrap().request.as_ref(), Some(&request));
+        assert_eq!(
+            helper.session().unwrap().endpoints.request.as_ref(),
+            Some(&request)
+        );
     }
     assert!(!apply::needs_reconnect(&request, &request));
     assert_eq!(controls.spawns(), 1);
@@ -1411,7 +1442,10 @@ fn apply_rejects_private_network_changes_while_lan_is_enabled() {
     assert!(!apply::can_soft_reconnect(&request, &changed));
     let error = helper.apply(&changed).unwrap_err();
     assert_eq!(error.code, ErrorCode::InvalidState);
-    assert_eq!(helper.session().unwrap().request.as_ref(), Some(&request));
+    assert_eq!(
+        helper.session().unwrap().endpoints.request.as_ref(),
+        Some(&request)
+    );
     assert_eq!(controls.spawns(), 1);
 }
 
@@ -1426,12 +1460,18 @@ fn apply_metadata_only_updates_supervisor_without_restarting() {
     changed.settings.autostart = !request.settings.autostart;
     helper.apply(&changed).expect("update autostart");
     assert_eq!(controls.spawns(), 1);
-    assert_eq!(helper.session().unwrap().request.as_ref(), Some(&changed));
+    assert_eq!(
+        helper.session().unwrap().endpoints.request.as_ref(),
+        Some(&changed)
+    );
 
     changed.settings.auto_reconnect = true;
     helper.apply(&changed).expect("update auto-reconnect");
     assert_eq!(controls.spawns(), 1);
-    assert_eq!(helper.session().unwrap().request.as_ref(), Some(&changed));
+    assert_eq!(
+        helper.session().unwrap().endpoints.request.as_ref(),
+        Some(&changed)
+    );
     controls.kill();
     helper.supervise(Instant::now());
     assert_eq!(controls.spawns(), 2);
@@ -1454,14 +1494,20 @@ fn apply_rules_stays_under_the_guard_and_supervisor_uses_new_rules() {
     assert_eq!(controls.spawns(), 1);
     assert_eq!(prepared.load(Ordering::Acquire), 0);
     assert_eq!(reverted.load(Ordering::Acquire), 0);
-    assert_eq!(helper.session().unwrap().request.as_ref(), Some(&changed));
+    assert_eq!(
+        helper.session().unwrap().endpoints.request.as_ref(),
+        Some(&changed)
+    );
 
     controls.kill();
     helper.supervise(Instant::now());
     assert_eq!(controls.spawns(), 2);
     assert_eq!(prepared.load(Ordering::Acquire), 2);
     assert_eq!(reverted.load(Ordering::Acquire), 0);
-    assert_eq!(helper.session().unwrap().request.as_ref(), Some(&changed));
+    assert_eq!(
+        helper.session().unwrap().endpoints.request.as_ref(),
+        Some(&changed)
+    );
 }
 
 #[test]
@@ -1473,7 +1519,7 @@ fn application_rules_are_applied_without_restarting_the_outbound_worker() {
     let with_program = request_with_a_rule_by_program(&request);
     helper.apply(&with_program).expect("rule by program added");
     assert_eq!(
-        helper.session().unwrap().request.as_ref(),
+        helper.session().unwrap().endpoints.request.as_ref(),
         Some(&with_program)
     );
     helper.apply(&request).expect("rule by program removed");

@@ -27,7 +27,10 @@ fn apply_temporary_rule_precedes_base_and_survives_supervisor_restart() {
     assert_eq!(reverted.load(Ordering::Acquire), 0);
     assert_eq!(helper.status().since_unix, since);
     assert_eq!(helper.temporary_rules().unwrap(), changed.temporary_rules);
-    assert_eq!(helper.session().unwrap().request.as_ref(), Some(&changed));
+    assert_eq!(
+        helper.session().unwrap().endpoints.request.as_ref(),
+        Some(&changed)
+    );
     assert_eq!(request.rule_set.rules, vec![base.clone()]);
 
     controls.kill();
@@ -37,7 +40,13 @@ fn apply_temporary_rule_precedes_base_and_survives_supervisor_restart() {
     assert_eq!(controls.spawns(), 2);
     let running = helper.session().unwrap();
     assert_eq!(
-        running.request.as_ref().unwrap().effective_rule_set().rules,
+        running
+            .endpoints
+            .request
+            .as_ref()
+            .unwrap()
+            .effective_rule_set()
+            .rules,
         vec![temporary_rule(), base]
     );
 }
@@ -59,7 +68,10 @@ fn temporary_rules_end_on_disconnect_and_new_connect() {
     next.temporary_rules.clear();
     helper.connect(&next).expect("new session");
     assert!(helper.temporary_rules().unwrap().is_empty());
-    assert_eq!(helper.session().unwrap().request.as_ref(), Some(&next));
+    assert_eq!(
+        helper.session().unwrap().endpoints.request.as_ref(),
+        Some(&next)
+    );
 }
 
 #[test]
@@ -114,7 +126,8 @@ fn apply_new_ip_and_named_node_updates_status_without_releasing_protection() {
         helper
             .session()
             .unwrap()
-            .last_endpoint
+            .endpoints
+            .last
             .as_ref()
             .unwrap()
             .server,
@@ -184,11 +197,12 @@ fn apply_reuses_normalized_cached_server_name() {
     let address = helper
         .session()
         .unwrap()
-        .last_endpoint
+        .endpoints
+        .last
         .as_ref()
         .unwrap()
         .address;
-    helper.session().unwrap().last_endpoint = Some(SuccessfulEndpoint {
+    helper.session().unwrap().endpoints.last = Some(SuccessfulEndpoint {
         server: "cached.invalid".to_owned(),
         address,
         members: HashMap::new(),
@@ -202,7 +216,8 @@ fn apply_reuses_normalized_cached_server_name() {
         helper
             .session()
             .unwrap()
-            .last_endpoint
+            .endpoints
+            .last
             .as_ref()
             .unwrap()
             .address,
@@ -256,7 +271,10 @@ fn apply_unresolvable_node_leaves_the_running_session_intact() {
         "cannot resolve the new server through the tunnel"
     );
     assert!(matches!(helper.status().state, ConnectionState::Connected));
-    assert_eq!(helper.session().unwrap().request.as_ref(), Some(&request));
+    assert_eq!(
+        helper.session().unwrap().endpoints.request.as_ref(),
+        Some(&request)
+    );
     assert_eq!(controls.spawns(), 1);
     assert_eq!(prepared.load(Ordering::Acquire), 0);
     assert_eq!(reverted.load(Ordering::Acquire), 0);
@@ -277,7 +295,10 @@ fn apply_unsupported_rules_does_not_restart_or_change_request() {
     assert_eq!(controls.spawns(), 1);
     assert_eq!(prepared.load(Ordering::Acquire), 0);
     assert!(matches!(helper.status().state, ConnectionState::Connected));
-    assert_eq!(helper.session().unwrap().request.as_ref(), Some(&request));
+    assert_eq!(
+        helper.session().unwrap().endpoints.request.as_ref(),
+        Some(&request)
+    );
 }
 
 #[test]
@@ -309,7 +330,10 @@ fn invalid_temporary_rules_leave_connect_and_apply_untouched() {
         let error = helper.apply(invalid).expect_err("invalid apply");
         assert_eq!(error.code, ErrorCode::UnsupportedRules);
         assert!(matches!(helper.status().state, ConnectionState::Connected));
-        assert_eq!(helper.session().unwrap().request.as_ref(), Some(&request));
+        assert_eq!(
+            helper.session().unwrap().endpoints.request.as_ref(),
+            Some(&request)
+        );
         assert!(helper.temporary_rules().unwrap().is_empty());
         assert_eq!(controls.spawns(), 1);
         assert_eq!(prepared.load(Ordering::Acquire), 0);
@@ -357,7 +381,10 @@ fn invalid_extra_nodes_are_rejected_before_connect_and_apply() {
     for candidate in invalid {
         let error = helper.apply(candidate).expect_err("invalid apply");
         assert_eq!(error.code, ErrorCode::InvalidRequest);
-        assert_eq!(helper.session().unwrap().request.as_ref(), Some(&request));
+        assert_eq!(
+            helper.session().unwrap().endpoints.request.as_ref(),
+            Some(&request)
+        );
         assert_eq!(controls.spawns(), 1);
         assert_eq!(prepared.load(Ordering::Acquire), 0);
     }
@@ -397,7 +424,10 @@ fn invalid_tun_names_leave_connect_and_apply_untouched() {
     let error = helper.apply(&invalid).expect_err("invalid TUN name");
     assert_eq!(error.code, ErrorCode::InvalidState);
     assert!(error.message.contains("TUN name"));
-    assert_eq!(helper.session().unwrap().request.as_ref(), Some(&request));
+    assert_eq!(
+        helper.session().unwrap().endpoints.request.as_ref(),
+        Some(&request)
+    );
     assert_eq!(controls.spawns(), 1);
     assert_eq!(prepared.load(Ordering::Acquire), 0);
 }
@@ -424,7 +454,10 @@ fn base_rule_set_groups_leave_connect_and_apply_untouched() {
     let error = helper.apply(&invalid).expect_err("base group rejected");
     assert_eq!(error.code, ErrorCode::UnsupportedRules);
     assert!(error.message.contains("rule set contains a group"));
-    assert_eq!(helper.session().unwrap().request.as_ref(), Some(&request));
+    assert_eq!(
+        helper.session().unwrap().endpoints.request.as_ref(),
+        Some(&request)
+    );
     assert_eq!(controls.spawns(), 1);
     assert_eq!(prepared.load(Ordering::Acquire), 0);
 }
@@ -457,7 +490,8 @@ fn apply_failed_start_rolls_back_to_original_node_and_endpoint() {
     let previous = helper
         .session()
         .unwrap()
-        .last_endpoint
+        .endpoints
+        .last
         .as_ref()
         .unwrap()
         .address;
@@ -473,8 +507,8 @@ fn apply_failed_start_rolls_back_to_original_node_and_endpoint() {
     assert_eq!(helper.status().node, Some(request.node.id.clone()));
     assert_eq!(helper.status().since_unix, since);
     let session = helper.session().unwrap();
-    assert_eq!(session.request.as_ref(), Some(&request));
-    assert_eq!(session.last_endpoint.as_ref().unwrap().address, previous);
+    assert_eq!(session.endpoints.request.as_ref(), Some(&request));
+    assert_eq!(session.endpoints.last.as_ref().unwrap().address, previous);
     drop(session);
     assert_eq!(controls.spawns(), 2);
     assert_eq!(prepared.load(Ordering::Acquire), 0);
@@ -790,7 +824,8 @@ fn a_repeated_delay_asks_the_entry_with_the_account_of_each_outbound() {
     helper
         .session()
         .unwrap()
-        .proxy_session
+        .running
+        .proxy
         .as_mut()
         .unwrap()
         .entry
@@ -821,7 +856,8 @@ fn a_repeated_delay_without_an_answering_entry_does_not_fall_back_to_the_full_ch
     helper
         .session()
         .unwrap()
-        .proxy_session
+        .running
+        .proxy
         .as_mut()
         .unwrap()
         .entry
@@ -845,7 +881,8 @@ fn a_full_delay_uses_the_authenticated_entry() {
     helper
         .session()
         .unwrap()
-        .proxy_session
+        .running
+        .proxy
         .as_mut()
         .unwrap()
         .entry
@@ -900,28 +937,53 @@ fn bypass_checks_require_a_connected_tun_without_full_protection() {
     let now = Instant::now();
     {
         let mut session = helper.session.lock().unwrap();
-        session.bypass.lookup = |_| Ok("physical-test-interface".into());
+        session.recovery.bypass.lookup = |_| Ok("physical-test-interface".into());
         for seconds in [0, 2] {
             session.observe_bypass(now + Duration::from_secs(seconds));
             assert!(!helper.status().bypass_detected);
         }
         session.observe_bypass(now + Duration::from_secs(4));
         assert!(helper.status().bypass_detected);
-        session.bypass.lookup = |_| Ok("rosetun0".into());
+        session.recovery.bypass.lookup = |_| Ok("rosetun0".into());
         session.observe_bypass(now + Duration::from_secs(6));
         assert!(!helper.status().bypass_detected);
-        session.bypass.lookup = |_| panic!("protected or proxy sessions must not query routes");
-        session.request.as_mut().unwrap().settings.kill_switch = true;
+        session.recovery.bypass.lookup =
+            |_| panic!("protected or proxy sessions must not query routes");
+        session
+            .endpoints
+            .request
+            .as_mut()
+            .unwrap()
+            .settings
+            .kill_switch = true;
         session.observe_bypass(now + Duration::from_secs(8));
-        session.request.as_mut().unwrap().settings.kill_switch = false;
-        session.request.as_mut().unwrap().settings.connection_mode = ConnectionMode::SystemProxy;
+        session
+            .endpoints
+            .request
+            .as_mut()
+            .unwrap()
+            .settings
+            .kill_switch = false;
+        session
+            .endpoints
+            .request
+            .as_mut()
+            .unwrap()
+            .settings
+            .connection_mode = ConnectionMode::SystemProxy;
         session.observe_bypass(now + Duration::from_secs(10));
-        session.request.as_mut().unwrap().settings.connection_mode = ConnectionMode::Tun;
-        session.lockdown.lock().unwrap().enabled = true;
+        session
+            .endpoints
+            .request
+            .as_mut()
+            .unwrap()
+            .settings
+            .connection_mode = ConnectionMode::Tun;
+        session.shared.lockdown.lock().unwrap().enabled = true;
         session.observe_bypass(now + Duration::from_secs(12));
-        session.lockdown.lock().unwrap().enabled = false;
-        session.last_endpoint.as_mut().unwrap().address = "1.1.1.1".parse().unwrap();
-        session.bypass.lookup = |address| {
+        session.shared.lockdown.lock().unwrap().enabled = false;
+        session.endpoints.last.as_mut().unwrap().address = "1.1.1.1".parse().unwrap();
+        session.recovery.bypass.lookup = |address| {
             assert_ne!(address, "1.1.1.1".parse::<IpAddr>().unwrap());
             assert!(
                 address.is_ipv4(),
@@ -962,10 +1024,10 @@ fn cancellation_at_each_stage_releases_the_session_and_guard() {
             VerboseGate::default(),
         ));
         if stage == ConnectStage::CheckingServer {
-            helper.session().unwrap().test_local_dns = Some(dns.address());
+            helper.session().unwrap().hooks.test_local_dns = Some(dns.address());
         }
         if stage == ConnectStage::WaitingForAdapter {
-            helper.session().unwrap().adapter_lookup = |_| Ok(true);
+            helper.session().unwrap().hooks.adapter_lookup = |_| Ok(true);
         }
         let mut request = connect_request();
         request.settings.kill_switch = true;
@@ -991,15 +1053,15 @@ fn cancellation_at_each_stage_releases_the_session_and_guard() {
         assert_eq!(helper.status(), Status::default());
         let session = helper.session().expect("session lock is released");
         assert!(!session.protection.is_active());
-        assert!(session.proxy_session.is_none());
-        assert!(session.request.is_none());
+        assert!(session.running.proxy.is_none());
+        assert!(session.endpoints.request.is_none());
         drop(session);
         if stage != ConnectStage::WaitingForAdapter {
             assert_eq!(reverted.load(Ordering::Acquire), 1);
         }
         if stage != ConnectStage::CheckingServer {
             ready.store(true, Ordering::Release);
-            helper.session().unwrap().adapter_lookup = |_| Ok(false);
+            helper.session().unwrap().hooks.adapter_lookup = |_| Ok(false);
             helper
                 .connect(&request)
                 .expect("the next connection resets cancellation");
@@ -1078,7 +1140,7 @@ fn temporary_update(rules: Vec<Rule>) -> TemporaryUpdate {
 }
 
 fn running_request(helper: &Helper) -> ConnectRequest {
-    helper.session().unwrap().request.clone().unwrap()
+    helper.session().unwrap().endpoints.request.clone().unwrap()
 }
 
 #[test]

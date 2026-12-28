@@ -57,26 +57,27 @@ impl BypassWatch {
 impl Session {
     pub(super) fn observe_bypass(&mut self, now: Instant) {
         let status = self
+            .shared
             .status
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone();
-        let eligible = self.request.as_ref().filter(|request| {
+        let eligible = self.endpoints.request.as_ref().filter(|request| {
             status.state == ConnectionState::Connected
                 && request.settings.connection_mode == ConnectionMode::Tun
                 && !request.settings.kill_switch
                 && !self.protection.keeps_protection()
-                && !super::lockdown::read(&self.lockdown).enabled
+                && !super::lockdown::read(&self.shared.lockdown).enabled
         });
         let Some(request) = eligible else {
-            self.bypass.reset();
+            self.recovery.bypass.reset();
             self.set_bypass(false);
             return;
         };
-        if self.bypass.next.is_some_and(|next| now < next) {
+        if self.recovery.bypass.next.is_some_and(|next| now < next) {
             return;
         }
-        self.bypass.next = Some(now + INTERVAL);
+        self.recovery.bypass.next = Some(now + INTERVAL);
         let literal_matches = |node: &rosetun_config::Node, address: &IpAddr| {
             node.server.parse::<IpAddr>().ok() == Some(*address)
                 || matches!(
@@ -92,11 +93,13 @@ impl Session {
             let outer = request.primary_via.as_ref().unwrap_or(&request.node);
             literal_matches(outer, address)
                 || self
-                    .last_endpoint
+                    .endpoints
+                    .last
                     .as_ref()
                     .is_some_and(|server| server.contains_address(*address))
                 || self
-                    .last_extra_endpoints
+                    .endpoints
+                    .last_extra
                     .values()
                     .any(|server| server.contains_address(*address))
                 || request
@@ -136,13 +139,15 @@ impl Session {
             .into_iter()
             .flatten()
             .map(|address| {
-                (self.bypass.lookup)(address).ok().map(|interface| {
-                    if cfg!(windows) {
-                        !interface.eq_ignore_ascii_case(expected_interface)
-                    } else {
-                        interface != expected_interface
-                    }
-                })
+                (self.recovery.bypass.lookup)(address)
+                    .ok()
+                    .map(|interface| {
+                        if cfg!(windows) {
+                            !interface.eq_ignore_ascii_case(&expected_interface)
+                        } else {
+                            interface != expected_interface
+                        }
+                    })
             })
             .collect();
         let outside = if results.contains(&Some(true)) {
@@ -152,12 +157,16 @@ impl Session {
         } else {
             None
         };
-        let detected = self.bypass.observe(outside, status.bypass_detected);
+        let detected = self
+            .recovery
+            .bypass
+            .observe(outside, status.bypass_detected);
         self.set_bypass(detected);
     }
 
     fn set_bypass(&self, detected: bool) {
         let mut status = self
+            .shared
             .status
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);

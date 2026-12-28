@@ -15,7 +15,10 @@ fn invalid_proxy_apply_is_rejected_before_the_running_session_changes() {
         helper.apply_as(&test_caller(), &invalid).unwrap_err().code,
         ErrorCode::InvalidRequest
     );
-    assert_eq!(helper.session().unwrap().request.as_ref(), Some(&request));
+    assert_eq!(
+        helper.session().unwrap().endpoints.request.as_ref(),
+        Some(&request)
+    );
     assert_eq!(helper.status().state, ConnectionState::Connected);
 }
 
@@ -404,7 +407,7 @@ fn fresh_connect_waits_for_dns_with_and_without_kill_switch() {
         });
         let helper = Helper::new(engines, routing, VerboseGate::default());
         shorten_dns_timeouts(&helper);
-        helper.session().unwrap().test_local_dns = Some(server.address());
+        helper.session().unwrap().hooks.test_local_dns = Some(server.address());
 
         let mut request = connect_request();
         request.settings.kill_switch = kill_switch;
@@ -413,12 +416,19 @@ fn fresh_connect_waits_for_dns_with_and_without_kill_switch() {
         assert!(matches!(helper.status().state, ConnectionState::Connected));
         assert_eq!(stopped.load(Ordering::Acquire), 0);
         assert_eq!(reverted.load(Ordering::Acquire), 0);
-        assert!(helper.session().expect("session").last_endpoint.is_some());
+        assert!(helper.session().expect("session").endpoints.last.is_some());
         assert_eq!(
-            helper.session().expect("session").tunnel_dns,
+            helper.session().expect("session").running.tunnel_dns,
             Some(server.address())
         );
-        assert!(helper.session().expect("session").watchdog.is_some());
+        assert!(
+            helper
+                .session()
+                .expect("session")
+                .running
+                .watchdog
+                .is_some()
+        );
         assert_eq!(
             helper.session().expect("session").protection.scope(),
             Some(if kill_switch {
@@ -451,7 +461,7 @@ fn fresh_dns_timeout_stops_workers_and_retains_the_kill_switch() {
             VerboseGate::default(),
         );
         shorten_dns_timeouts(&helper);
-        helper.session().unwrap().test_local_dns = Some(server.address());
+        helper.session().unwrap().hooks.test_local_dns = Some(server.address());
 
         let mut request = connect_request();
         request.settings.kill_switch = kill_switch;
@@ -473,10 +483,10 @@ fn fresh_dns_timeout_stops_workers_and_retains_the_kill_switch() {
 
         let session = helper.session().expect("session");
         assert_eq!(session.protection.is_active(), kill_switch);
-        assert!(session.proxy_session.is_none());
-        assert!(session.last_endpoint.is_none());
-        assert!(session.tunnel_dns.is_none());
-        assert!(session.watchdog.is_none());
+        assert!(session.running.proxy.is_none());
+        assert!(session.endpoints.last.is_none());
+        assert!(session.running.tunnel_dns.is_none());
+        assert!(session.running.watchdog.is_none());
     }
 }
 
@@ -493,7 +503,7 @@ fn dns_lock_failure_does_not_block_connect() {
         }));
         let helper = Helper::new(engines, Box::new(FailingRouting), VerboseGate::default());
         shorten_dns_timeouts(&helper);
-        helper.session().unwrap().test_local_dns = Some(server.address());
+        helper.session().unwrap().hooks.test_local_dns = Some(server.address());
         let mut request = connect_request();
         request.settings.kill_switch = kill_switch;
 
@@ -506,7 +516,14 @@ fn dns_lock_failure_does_not_block_connect() {
                 helper.status().state,
                 ConnectionState::Failed { .. }
             ));
-            assert!(helper.session().expect("session").watchdog.is_none());
+            assert!(
+                helper
+                    .session()
+                    .expect("session")
+                    .running
+                    .watchdog
+                    .is_none()
+            );
         } else {
             helper
                 .connect(&request)
@@ -514,8 +531,8 @@ fn dns_lock_failure_does_not_block_connect() {
             assert!(matches!(helper.status().state, ConnectionState::Connected));
             let session = helper.session().expect("session");
             assert!(!session.protection.is_active());
-            assert_eq!(session.tunnel_dns, Some(server.address()));
-            assert!(session.watchdog.is_some());
+            assert_eq!(session.running.tunnel_dns, Some(server.address()));
+            assert!(session.running.watchdog.is_some());
             assert_eq!(stopped.load(Ordering::Acquire), 0);
         }
     }
@@ -541,7 +558,7 @@ fn dns_lock_is_dropped_when_the_tunnel_cannot_be_authorized() {
             VerboseGate::default(),
         );
         shorten_dns_timeouts(&helper);
-        helper.session().unwrap().test_local_dns = Some(server.address());
+        helper.session().unwrap().hooks.test_local_dns = Some(server.address());
         let mut request = connect_request();
         request.settings.kill_switch = kill_switch;
 
@@ -560,7 +577,7 @@ fn dns_lock_is_dropped_when_the_tunnel_cannot_be_authorized() {
             assert!(matches!(helper.status().state, ConnectionState::Connected));
             let session = helper.session().expect("session");
             assert!(!session.protection.is_active());
-            assert_eq!(session.tunnel_dns, Some(server.address()));
+            assert_eq!(session.running.tunnel_dns, Some(server.address()));
         }
         assert_eq!(reverted.load(Ordering::Acquire), usize::from(!kill_switch));
     }
@@ -576,7 +593,7 @@ fn protected_dns_timeout_stops_engine_but_retains_guard_and_cache() {
         stopped: Arc::clone(&stopped),
     }));
     shorten_dns_timeouts(&helper);
-    helper.session().unwrap().test_local_dns = Some(server.address());
+    helper.session().unwrap().hooks.test_local_dns = Some(server.address());
 
     let error = helper
         .connect(&protected_request())
@@ -595,10 +612,10 @@ fn protected_dns_timeout_stops_engine_but_retains_guard_and_cache() {
 
     let session = helper.session().expect("session");
     assert!(session.protection.is_active());
-    assert!(session.proxy_session.is_none());
-    assert!(session.tunnel_dns.is_none());
-    assert!(session.watchdog.is_none());
-    let cached = session.last_endpoint.as_ref().expect("retained cache");
+    assert!(session.running.proxy.is_none());
+    assert!(session.running.tunnel_dns.is_none());
+    assert!(session.running.watchdog.is_none());
+    let cached = session.endpoints.last.as_ref().expect("retained cache");
     assert_eq!(cached.server, "cached.invalid");
     assert_eq!(
         cached.address,
@@ -617,8 +634,8 @@ fn backend_without_dns_server_connects_without_checking_dns() {
     let helper = Helper::new(engines, Box::new(UnusedRouting), VerboseGate::default());
     {
         let mut session = helper.session().expect("session");
-        session.dns_timeout = Duration::ZERO;
-        session.dns_attempt_timeout = Duration::ZERO;
+        session.timing.dns_timeout = Duration::ZERO;
+        session.timing.dns_attempt_timeout = Duration::ZERO;
     }
 
     let mut request = connect_request();
@@ -627,8 +644,22 @@ fn backend_without_dns_server_connects_without_checking_dns() {
 
     assert!(matches!(helper.status().state, ConnectionState::Connected));
     assert_eq!(stopped.load(Ordering::Acquire), 0);
-    assert!(helper.session().expect("session").tunnel_dns.is_none());
-    assert!(helper.session().expect("session").watchdog.is_none());
+    assert!(
+        helper
+            .session()
+            .expect("session")
+            .running
+            .tunnel_dns
+            .is_none()
+    );
+    assert!(
+        helper
+            .session()
+            .expect("session")
+            .running
+            .watchdog
+            .is_none()
+    );
 }
 
 #[test]
@@ -889,7 +920,7 @@ fn another_account_cannot_cancel_a_connect_holding_the_session() {
             .code,
         ErrorCode::AccessDenied
     );
-    assert!(!helper.cancelled.load(Ordering::Acquire));
+    assert!(!helper.shared.cancelled.load(Ordering::Acquire));
     helper.disconnect_as(&owner).expect("owner cancels");
     release_tx.send(()).expect("release routing");
     assert_eq!(
@@ -933,7 +964,7 @@ fn administrator_takes_over_a_protected_session() {
     let (helper, _, _, _) = protected_helper(Box::new(StubEngine));
     let owner = Caller::fake(b"owner", false);
     let admin = Caller::fake(b"admin", true);
-    *helper.owner.lock().unwrap() = Some(owner.account.clone());
+    *helper.shared.owner.lock().unwrap() = Some(owner.account.clone());
 
     helper
         .connect_as(&admin, &protected_request())
@@ -954,7 +985,7 @@ fn failed_protected_connect_keeps_the_previous_owner() {
     let owner = Caller::fake(b"owner", false);
     let other = Caller::fake(b"other", false);
     let admin = Caller::fake(b"admin", true);
-    *helper.owner.lock().unwrap() = Some(owner.account.clone());
+    *helper.shared.owner.lock().unwrap() = Some(owner.account.clone());
 
     helper
         .connect_as(&admin, &protected_request())
@@ -967,7 +998,10 @@ fn failed_protected_connect_keeps_the_previous_owner() {
         helper.disconnect_as(&other).unwrap_err().code,
         ErrorCode::AccessDenied
     );
-    assert_eq!(*helper.owner.lock().unwrap(), Some(owner.account.clone()));
+    assert_eq!(
+        *helper.shared.owner.lock().unwrap(),
+        Some(owner.account.clone())
+    );
     assert!(helper.temporary_rules_as(&admin).is_ok());
     helper
         .disconnect_as(&owner)

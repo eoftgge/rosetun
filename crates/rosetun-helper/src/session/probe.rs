@@ -122,7 +122,7 @@ impl Helper {
         ) {
             return Ok(None);
         }
-        let owner = self.owner.lock().map_err(|_| {
+        let owner = self.shared.owner.lock().map_err(|_| {
             HelperError::new(ErrorCode::AccessDenied, "session ownership is unavailable")
         })?;
         if owner.as_ref() != Some(&caller.account) {
@@ -187,6 +187,7 @@ impl Helper {
         }
         validate_tun_name(&request.settings.tun.name)?;
         let backend = self
+            .shared
             .engines
             .get_shared(request.settings.engine)
             .ok_or_else(|| {
@@ -296,7 +297,7 @@ impl Helper {
         }
 
         let lookup = NameLookup::new(
-            lockdown::read(&self.lockdown).enabled,
+            lockdown::read(&self.shared.lockdown).enabled,
             self.with_status(|status| status.state == ConnectionState::Connected),
         );
         let resolved_via = match &request.via {
@@ -345,7 +346,7 @@ impl Helper {
         }
         let probe = PreparedProbe::new(
             backend,
-            self.xray.clone(),
+            self.shared.xray.clone(),
             &ProbePlan {
                 nodes: &nodes,
                 via: resolved_via.as_ref(),
@@ -469,7 +470,7 @@ impl Helper {
                 "the session probe entry is unavailable",
             )
         })?;
-        let exit_tags = session.exit_tags.clone();
+        let exit_tags = session.endpoints.exit_tags.clone();
         drop(session);
         let measure = |target: UrlTestTarget<'_>| {
             let Some(account) = entry.account(target.tag()) else {

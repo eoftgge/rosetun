@@ -91,6 +91,7 @@ impl Helper {
         let mut session = self.session_for(SessionHolder::Apply)?;
         self.check_owner(caller)?;
         let request = session
+            .endpoints
             .request
             .as_ref()
             .ok_or_else(|| HelperError::new(ErrorCode::InvalidState, "the tunnel is not connected"))
@@ -111,7 +112,7 @@ impl Helper {
                 "the tunnel is not connected",
             ));
         }
-        let current = session.request.clone().ok_or_else(|| {
+        let current = session.endpoints.request.clone().ok_or_else(|| {
             HelperError::new(ErrorCode::InvalidState, "the tunnel is not connected")
         })?;
         if current == *request {
@@ -128,14 +129,14 @@ impl Helper {
         metadata_only.settings.auto_reconnect = request.settings.auto_reconnect;
         metadata_only.settings.autostart = request.settings.autostart;
         if metadata_only == *request {
-            session.request = Some(request.clone());
+            session.endpoints.request = Some(request.clone());
             return Ok(());
         }
 
         let outer = request.primary_via.as_ref().unwrap_or(&request.node);
         let endpoint = resolve_node_for_apply(
             outer,
-            session.last_endpoint.as_ref(),
+            session.endpoints.last.as_ref(),
             session.engine_lookup(),
         )
         .ok_or_else(|| {
@@ -147,7 +148,7 @@ impl Helper {
 
         let extra_endpoints = exits::apply_endpoints(
             &request.extra_nodes,
-            &session.last_extra_endpoints,
+            &session.endpoints.last_extra,
             session.engine_lookup(),
         );
         if (current.settings.connection_mode == ConnectionMode::SystemProxy
@@ -156,7 +157,7 @@ impl Helper {
             || (super::native_tun_requested(&current) && super::native_tun_requested(request))
         {
             session.reserve_lists(request, Some(&current))?;
-            let previous_exit_tags = session.exit_tags.clone();
+            let previous_exit_tags = session.endpoints.exit_tags.clone();
             if let Err(error) = session.apply_proxy(&current, request, endpoint, &extra_endpoints) {
                 if error.code == ErrorCode::Cancelled {
                     self.finish_cancelled(session);
@@ -165,7 +166,7 @@ impl Helper {
                 }
                 return Err(error);
             }
-            session.request = Some(request.clone());
+            session.endpoints.request = Some(request.clone());
             session.pin_lists(&request.lists);
             let published = self.publish_terminal(|status| {
                 status.state = ConnectionState::Connected;
@@ -174,8 +175,8 @@ impl Helper {
             });
             if published.is_err() {
                 self.finish_cancelled(session);
-            } else if previous_exit_tags != session.exit_tags {
-                if let Some(monitor) = session.monitor.take() {
+            } else if previous_exit_tags != session.endpoints.exit_tags {
+                if let Some(monitor) = session.running.monitor.take() {
                     monitor.stop();
                 }
                 session.start_monitor();
@@ -184,8 +185,8 @@ impl Helper {
         }
 
         let previous_outer = current.primary_via.as_ref().unwrap_or(&current.node);
-        let previous_endpoint = protected_endpoints(previous_outer, session.last_endpoint.as_ref())
-            .map_err(|_| {
+        let previous_endpoint =
+            protected_endpoints(previous_outer, session.endpoints.last.as_ref()).map_err(|_| {
                 HelperError::new(
                     ErrorCode::RoutingFailed,
                     "previous server address is unavailable",
@@ -194,7 +195,7 @@ impl Helper {
         let previous_extra_endpoints = exits::start_endpoints(
             &current.extra_nodes,
             StartMode::ProtectedReconnect,
-            &session.last_extra_endpoints,
+            &session.endpoints.last_extra,
             // Never used: a protected reconnect does not resolve.
             NameLookup::System,
         );
@@ -225,7 +226,7 @@ impl Helper {
                 })
             }) {
             Ok(()) => {
-                session.request = Some(request.clone());
+                session.endpoints.request = Some(request.clone());
                 session.pin_lists(&request.lists);
                 self.resumed.store(false, Ordering::Release);
                 session.start_monitor();
@@ -326,7 +327,7 @@ impl Helper {
                 "the tunnel is not connected",
             ));
         }
-        let current = session.request.clone().ok_or_else(|| {
+        let current = session.endpoints.request.clone().ok_or_else(|| {
             HelperError::new(ErrorCode::InvalidState, "the tunnel is not connected")
         })?;
         let target = next.unwrap_or(&current);
@@ -335,13 +336,13 @@ impl Helper {
             && session.has_proxy_session()
             && let Some(endpoint) = resolve_node_for_apply(
                 &target.node,
-                session.last_endpoint.as_ref(),
+                session.endpoints.last.as_ref(),
                 session.engine_lookup(),
             )
         {
             let extra_endpoints = exits::apply_endpoints(
                 &target.extra_nodes,
-                &session.last_extra_endpoints,
+                &session.endpoints.last_extra,
                 session.engine_lookup(),
             );
             session.reserve_lists(target, Some(&current))?;
@@ -350,11 +351,11 @@ impl Helper {
                 "soft-reconnecting native TUN session without tearing down the adapter"
             );
             self.begin_attempt(ConnectionState::Reconnecting);
-            let previous_exit_tags = session.exit_tags.clone();
+            let previous_exit_tags = session.endpoints.exit_tags.clone();
             match session
                 .soft_reconnect_proxy(&current, target, endpoint, &extra_endpoints)
                 .and_then(|()| {
-                    session.request = Some(target.clone());
+                    session.endpoints.request = Some(target.clone());
                     session.pin_lists(&target.lists);
                     self.publish_terminal(|status| {
                         status.state = ConnectionState::Connected;
@@ -364,8 +365,8 @@ impl Helper {
                 }) {
                 Ok(()) => {
                     self.resumed.store(false, Ordering::Release);
-                    if previous_exit_tags != session.exit_tags {
-                        if let Some(monitor) = session.monitor.take() {
+                    if previous_exit_tags != session.endpoints.exit_tags {
+                        if let Some(monitor) = session.running.monitor.take() {
                             monitor.stop();
                         }
                         session.start_monitor();
@@ -403,7 +404,7 @@ impl Helper {
         tracing::info!(?mode, "reconnecting at the client's request");
         self.begin_attempt(ConnectionState::Reconnecting);
         match session.start(target, mode, None, None).and_then(|()| {
-            session.request = Some(target.clone());
+            session.endpoints.request = Some(target.clone());
             session.pin_lists(&target.lists);
             self.publish_terminal(|status| {
                 status.state = ConnectionState::Connected;
@@ -455,7 +456,7 @@ impl Helper {
             if let Err(cleanup_error) = session.stop_engine() {
                 tracing::error!(code = ?cleanup_error.code, cause, "failed to stop engine after a failed restart");
             }
-            session.reconnect = Some(Reconnect {
+            session.recovery.reconnect = Some(Reconnect {
                 failures: 1,
                 next_at: Instant::now() + RECONNECT_BACKOFF[0],
                 cause,
@@ -471,7 +472,7 @@ impl Helper {
             session.teardown();
         }
         session.close_lockdown_permits();
-        session.request = None;
+        session.endpoints.request = None;
         session.pin_lists(&[]);
         self.with_status(|status| {
             status.state = if protected {

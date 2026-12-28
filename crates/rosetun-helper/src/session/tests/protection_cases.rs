@@ -79,13 +79,13 @@ fn lockdown_and_the_holds_are_reported_over_what_the_session_has() {
             InstalledProtection::HoldAfterCrash,
         ),
     ] {
-        *helper.lockdown.lock().unwrap() = state;
+        *helper.shared.lockdown.lock().unwrap() = state;
         let protection = helper.status().protection;
         assert_eq!(protection.installed, installed);
         assert!(protection.survives_service_crash, "{installed:?}");
         assert_eq!(protection.unmet(), None, "{installed:?}");
     }
-    *helper.lockdown.lock().unwrap() = lockdown::LockdownState::default();
+    *helper.shared.lockdown.lock().unwrap() = lockdown::LockdownState::default();
 }
 
 #[test]
@@ -95,7 +95,7 @@ fn the_proxy_mode_without_a_kill_switch_asks_for_nothing_and_says_so() {
     let dns = Server::new(Behavior::Noerror);
     let (helper, _controls, _prepared, _reverted) =
         supervised_helper_with_dns(false, Some(dns.address()));
-    helper.session().unwrap().test_local_dns = Some(dns.address());
+    helper.session().unwrap().hooks.test_local_dns = Some(dns.address());
     helper.connect(&local_proxy_request(false)).unwrap();
 
     let protection = helper.status().protection;
@@ -115,7 +115,7 @@ fn the_proxy_mode_with_a_kill_switch_reports_it() {
     let dns = Server::new(Behavior::Noerror);
     let (helper, _controls, _prepared, _reverted) =
         supervised_helper_with_dns(true, Some(dns.address()));
-    helper.session().unwrap().test_local_dns = Some(dns.address());
+    helper.session().unwrap().hooks.test_local_dns = Some(dns.address());
     helper.connect(&local_proxy_request(true)).unwrap();
 
     let protection = helper.status().protection;
@@ -181,8 +181,8 @@ fn enabling_lockdown_on_live_native_tun_keeps_helper_permit_and_uses_live_policy
     let recorded = Arc::clone(&updates);
     {
         let mut session = helper.session().unwrap();
-        session.request = Some(request);
-        session.tunnel_dns = Some("127.0.0.1:53".parse().unwrap());
+        session.endpoints.request = Some(request);
+        session.running.tunnel_dns = Some("127.0.0.1:53".parse().unwrap());
         session.protection.install_for_test(
             RoutingGuard::new_with_live_policy(
                 |_, _| panic!("enabling Lockdown must update live policy without discarding the tunnel"),
@@ -228,8 +228,8 @@ fn disabling_lockdown_keeps_the_live_native_dns_lock_and_tunnel_permits() {
     let recorded = Arc::clone(&scopes);
     {
         let mut session = helper.session().unwrap();
-        session.request = Some(request);
-        session.tunnel_dns = Some("127.0.0.1:53".parse().unwrap());
+        session.endpoints.request = Some(request);
+        session.running.tunnel_dns = Some("127.0.0.1:53".parse().unwrap());
         session.protection.install_for_test(
             RoutingGuard::new_with_live_policy(
                 |_, _| {
@@ -283,7 +283,7 @@ fn clients_at_once_do_not_block_each_other_and_leave_the_state_right() {
         VerboseGate::default(),
     );
     shorten_dns_timeouts(&helper);
-    helper.session().unwrap().test_local_dns = Some(server.address());
+    helper.session().unwrap().hooks.test_local_dns = Some(server.address());
     let helper = Arc::new(helper);
     let owner = test_caller;
     let other = || Caller::fake(b"another-account", false);
@@ -385,8 +385,8 @@ fn clients_at_once_do_not_block_each_other_and_leave_the_state_right() {
     assert_eq!(status.protection, ProtectionState::default());
     let session = helper.session().unwrap();
     assert!(!session.protection.is_active());
-    assert!(session.proxy_session.is_none());
-    assert!(session.request.is_none());
+    assert!(session.running.proxy.is_none());
+    assert!(session.endpoints.request.is_none());
     drop(session);
     assert!(controls.spawns() > 0, "no client got anywhere");
 }
@@ -488,7 +488,7 @@ fn lockdown_permit_test_helper() -> (
         VerboseGate::default(),
     );
     shorten_dns_timeouts(&helper);
-    helper.session().unwrap().test_local_dns = Some(server.address());
+    helper.session().unwrap().hooks.test_local_dns = Some(server.address());
     (helper, controls, ledger, server)
 }
 

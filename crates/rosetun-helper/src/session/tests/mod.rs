@@ -560,7 +560,7 @@ fn supervised_helper_with_dns(
         Box::new(UnusedRouting)
     };
     let helper = Helper::new(engines, routing, VerboseGate::default());
-    helper.session().unwrap().test_local_dns = dns_server;
+    helper.session().unwrap().hooks.test_local_dns = dns_server;
     (helper, controls, prepared, reverted)
 }
 
@@ -780,8 +780,8 @@ fn wait_for_polls(polls: &Polls, count: usize) -> Vec<(Instant, bool)> {
 
 fn shorten_dns_timeouts(helper: &Helper) {
     let mut session = helper.session().expect("session");
-    session.dns_timeout = Duration::from_millis(80);
-    session.dns_attempt_timeout = Duration::from_millis(20);
+    session.timing.dns_timeout = Duration::from_millis(80);
+    session.timing.dns_attempt_timeout = Duration::from_millis(20);
 }
 
 fn owned_helper() -> Helper {
@@ -808,10 +808,10 @@ fn assert_waiting_for_network(
 
 fn signal_dns_stall(helper: &Helper) {
     let mut session = helper.session().expect("session");
-    if let Some(watchdog) = session.watchdog.take() {
+    if let Some(watchdog) = session.running.watchdog.take() {
         watchdog.stop();
     }
-    session.watchdog = Some(DnsWatchdog::stalled_for_test());
+    session.running.watchdog = Some(DnsWatchdog::stalled_for_test());
 }
 
 fn protected_helper(
@@ -847,7 +847,7 @@ fn protected_helper(
             ),
             ProtectionScope::AllTraffic,
         );
-        session.last_endpoint = Some(SuccessfulEndpoint {
+        session.endpoints.last = Some(SuccessfulEndpoint {
             // This domain must never be resolved during reconnect.
             server: "cached.invalid".to_owned(),
             address: "203.0.113.10".parse().expect("IP"),
@@ -1615,6 +1615,7 @@ fn exit_request(exit: &str, server: &str) -> ConnectRequest {
 fn last_extra_servers(helper: &Helper) -> Vec<String> {
     let session = helper.session().unwrap();
     session
+        .endpoints
         .request
         .as_ref()
         .unwrap()
@@ -1625,7 +1626,8 @@ fn last_extra_servers(helper: &Helper) -> Vec<String> {
                 extra.node.server.parse::<IpAddr>().ok()
             } else {
                 session
-                    .last_extra_endpoints
+                    .endpoints
+                    .last_extra
                     .get(&extra.exit)
                     .map(|endpoint| endpoint.address)
             }
@@ -1660,8 +1662,8 @@ fn network_wait_helper(
     );
     {
         let mut session = helper.session().unwrap();
-        session.network_wait = wait;
-        session.name_lookup = lookup;
+        session.timing.network_wait = wait;
+        session.hooks.name_lookup = lookup;
     }
     Arc::new(helper)
 }
@@ -1840,7 +1842,7 @@ fn held_dns_helper(server: SocketAddr) -> (Helper, Arc<Mutex<Vec<String>>>) {
         VerboseGate::default(),
     );
     shorten_dns_timeouts(&helper);
-    helper.session().unwrap().test_local_dns = Some(server);
+    helper.session().unwrap().hooks.test_local_dns = Some(server);
     helper.restore_lockdown();
     assert!(helper.status().upgrade_hold);
     events.lock().unwrap().clear();
@@ -2077,7 +2079,7 @@ fn dns_engine_helper(
     }));
     let helper = Helper::new(engines, routing, VerboseGate::default());
     shorten_dns_timeouts(&helper);
-    helper.session().unwrap().test_local_dns = Some(server.address());
+    helper.session().unwrap().hooks.test_local_dns = Some(server.address());
     helper
 }
 

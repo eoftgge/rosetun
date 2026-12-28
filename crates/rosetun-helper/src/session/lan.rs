@@ -315,12 +315,13 @@ impl Session {
 
     fn lockdown_segment_around(&self, servers: &[IpAddr]) -> LanSegment {
         let tun = self
+            .endpoints
             .request
             .as_ref()
             .map(|request| request.settings.tun.clone())
             .unwrap_or_default();
         let alias = self.effective_tun_name(&tun);
-        self.lan.read_segment(&tun, alias, servers, false)
+        self.lan.read_segment(&tun, &alias, servers, false)
     }
 
     /// The session's servers are these from now on. Lockdown's persistent
@@ -334,7 +335,7 @@ impl Session {
         servers: &[IpAddr],
     ) -> Result<(), HelperError> {
         let previous = std::mem::replace(&mut self.lan.servers, servers.to_vec());
-        let state = lockdown::read(&self.lockdown);
+        let state = lockdown::read(&self.shared.lockdown);
         if !state.enabled || !state.allow_lan || state.upgrade_hold {
             return Ok(());
         }
@@ -360,6 +361,7 @@ impl Session {
     /// address or state changes.
     pub(super) fn local_network_changed(&mut self) -> bool {
         let Some(settings) = self
+            .endpoints
             .request
             .as_ref()
             .map(|request| request.settings.clone())
@@ -373,16 +375,17 @@ impl Session {
             self.lan.release_broadcast_route(&settings.tun);
         }
         if shares_local_proxy(&settings)
-            && let read = (self.shared_proxy_addresses)()
+            && let read = (self.hooks.shared_proxy_addresses)()
             && self
+                .running
                 .shared_address_watch
-                .observe(&self.shared_addresses, read)
+                .observe(&self.running.shared_addresses, read)
                 .is_some()
         {
             tracing::info!("the addresses a shared proxy listens on changed");
             return true;
         }
-        let tunnel_alias = self.effective_tun_name(&settings.tun).to_owned();
+        let tunnel_alias = self.effective_tun_name(&settings.tun);
         let Some(segment) = self
             .lan
             .session_segment_changed(&settings.tun, &tunnel_alias)
@@ -397,7 +400,7 @@ impl Session {
     /// A supervisor tick without a session: Lockdown's "Local network"
     /// follows the network the computer is on.
     pub(super) fn follow_lan_in_lockdown(&mut self) {
-        let state = lockdown::read(&self.lockdown);
+        let state = lockdown::read(&self.shared.lockdown);
         if !state.enabled || !state.allow_lan || state.upgrade_hold {
             return;
         }
@@ -408,7 +411,7 @@ impl Session {
     }
 
     fn follow_lan_in_lockdown_now(&mut self) {
-        let state = lockdown::read(&self.lockdown);
+        let state = lockdown::read(&self.shared.lockdown);
         if !state.enabled || !state.allow_lan || state.upgrade_hold {
             return;
         }

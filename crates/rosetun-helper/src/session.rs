@@ -4,6 +4,7 @@ mod connections;
 mod dns;
 mod dns_cache;
 mod endpoints;
+mod env;
 mod exits;
 mod lan;
 mod local_proxy;
@@ -34,7 +35,9 @@ mod validate;
 mod watchdog;
 
 use std::collections::HashMap;
-use std::net::{IpAddr, SocketAddr};
+use std::net::IpAddr;
+#[cfg(test)]
+use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -46,8 +49,7 @@ use std::time::{Duration, Instant, SystemTime};
 #[cfg(test)]
 use rosetun_config::list_tag;
 use rosetun_config::{
-    ConnectionState, ExitId, ListRef, LiveConnection, Node, ProtectionCapabilities, Rule, Status,
-    Traffic,
+    ConnectionState, ListRef, LiveConnection, Node, ProtectionCapabilities, Rule, Status, Traffic,
 };
 #[cfg(test)]
 use rosetun_dataplane::{TrafficProbe, TrafficTotals};
@@ -58,19 +60,23 @@ use rosetun_ipc::transport::{AccountIdentity, PeerIdentity};
 use rosetun_ipc::{ConnectRequest, ErrorCode, HelperError, ListFormat, SessionExit};
 #[cfg(test)]
 use rosetun_ipc::{MAX_EXTRA_NODES, MAX_TEMPORARY_RULES};
-use rosetun_policy::{LockdownApps, ProtectionScope, RoutingBackend, RoutingPlan};
+#[cfg(test)]
+use rosetun_policy::LockdownApps;
+use rosetun_policy::{ProtectionScope, RoutingBackend, RoutingPlan};
 
 use crate::host::log_gate::VerboseGate;
 use crate::list_store::{ListChunk, ListStore, valid_tag};
-use connections::{ConnectionBook, Translation};
-#[cfg(not(test))]
-use endpoints::network_down;
+#[cfg(test)]
+use connections::ConnectionBook;
+use connections::Translation;
 #[cfg(test)]
 use endpoints::protected_endpoint;
 use endpoints::{
-    NameLookup, ResolvedNodeEndpoints, SuccessfulEndpoint, Unresolved, lookup_name,
-    node_with_endpoint, node_with_endpoints, normalize_server, protected_endpoints, resolve_quiet,
-    select_endpoint,
+    NameLookup, ResolvedNodeEndpoints, SuccessfulEndpoint, Unresolved, node_with_endpoint,
+    node_with_endpoints, normalize_server, protected_endpoints, resolve_quiet, select_endpoint,
+};
+use env::{
+    EndpointMemory, RecoveryWatch, RunningState, SessionHooks, SessionTiming, SharedHandles,
 };
 use lock::{Acquired, SESSION_POLL, SESSION_WAIT, SessionGuard, SessionHolder};
 #[cfg(test)]
@@ -177,27 +183,18 @@ pub(crate) fn recover_linux_dns() {
 const LINUX_DNS_RECONCILE_INTERVAL: Duration = Duration::from_secs(2);
 
 pub struct Helper {
-    status: Arc<Mutex<Status>>,
-    connections: Arc<Mutex<ConnectionBook>>,
+    shared: SharedHandles,
     session: Mutex<Session>,
     /// Who took `session`, for the log line of a request that waited in vain.
     session_holder: AtomicU8,
-    owner: Arc<Mutex<Option<AccountIdentity>>>,
     last_owner: Mutex<Option<AccountIdentity>>,
-    engines: Arc<EngineRegistry>,
-    xray: Option<Arc<dyn XrayRunner>>,
     physical_interface: fn(&str) -> Option<String>,
-    /// Mirror of `Session::active_tun_name` for concurrent server probes.
-    active_tun: Arc<Mutex<Option<String>>>,
     probe: Mutex<()>,
-    lists: Option<Arc<Mutex<ListStore>>>,
     shutting_down: AtomicBool,
     /// Present when the package's upgrade stops the service. Its folder is
     /// writable by root alone.
     upgrade_marker: Option<PathBuf>,
     resumed: AtomicBool,
-    cancelled: Arc<AtomicBool>,
-    lockdown: lockdown::SharedLockdown,
     protection_report: protection::SharedReport,
     /// What the routing backend implements, read once when the helper is built.
     protection: ProtectionCapabilities,
@@ -228,74 +225,23 @@ struct Reconnect {
 }
 
 struct Session {
-    guest_permit: Option<rosetun_policy::RoutingGuard>,
-    server_permit: Option<rosetun_policy::RoutingGuard>,
-    requested_virtual_networks: bool,
-    requested_server_ports: Vec<u16>,
-    engines: Arc<EngineRegistry>,
+    shared: SharedHandles,
     routing: Box<dyn RoutingBackend>,
     gate: VerboseGate,
-    status: Arc<Mutex<Status>>,
-    xray: Option<Arc<dyn XrayRunner>>,
-    physical_interface: fn(&str) -> Option<String>,
-    tunnel_egress: Option<String>,
-    proxy_session: Option<proxy_session::ProxySession>,
-    monitor: Option<TrafficMonitor>,
-    connections: Arc<Mutex<ConnectionBook>>,
-    watchdog: Option<DnsWatchdog>,
-    tunnel_dns: Option<SocketAddr>,
-    /// Actual kernel tunnel interface name reported by the engine (for example
-    /// `utun6` on macOS when the configured name is `rosetun0`).
-    active_tun_name: Option<String>,
-    shared_active_tun: Arc<Mutex<Option<String>>>,
-    protection: protection::ProtectionRuntime,
-    last_endpoint: Option<SuccessfulEndpoint>,
-    /// Last addresses of extra nodes by exit, for reconnects that cannot resolve.
-    last_extra_endpoints: HashMap<ExitId, SuccessfulEndpoint>,
-    /// Each exit's outbound tag in the running config, `None` without an address.
-    exit_tags: Vec<(ExitId, Option<String>)>,
-    request: Option<ConnectRequest>,
-    owner: Arc<Mutex<Option<AccountIdentity>>>,
-    reconnect: Option<Reconnect>,
-    missing_route_ticks: u8,
-    bypass: bypass::BypassWatch,
-    missing_route_since: Option<Instant>,
-    stopping: bool,
-    dns_timeout: Duration,
-    dns_attempt_timeout: Duration,
-    watchdog_timing: WatchdogTiming,
-    adapter_lookup: fn(&str) -> std::io::Result<bool>,
-    name_lookup: fn(&str, u16, NameLookup) -> Result<Vec<IpAddr>, Unresolved>,
-    /// How long a connect waits for the network to look the server name up.
-    network_wait: Duration,
-    /// Whether the network is not up yet, asked after the system resolver
-    /// failed on connect.
-    network_down: fn(&str) -> bool,
-    cancelled: Arc<AtomicBool>,
-    lists: Option<Arc<Mutex<ListStore>>>,
     list_run_dir: Option<PathBuf>,
-    lockdown: lockdown::SharedLockdown,
-    /// The programs Lockdown permits; a hook for tests.
-    lockdown_apps: fn() -> LockdownApps,
+    timing: SessionTiming,
+    hooks: SessionHooks,
+    protection: protection::ProtectionRuntime,
+    lan: lan::LanRuntime,
+    permits: lockdown::SessionPermits,
+    running: RunningState,
+    endpoints: EndpointMemory,
+    recovery: RecoveryWatch,
     /// No engine has been started since the service started. After a power
     /// cut an antivirus may scan the engine again on its first run, so that
     /// start gets the slow-start deadline. Cleared by the first start,
     /// whether it succeeds or not.
     cold_start: bool,
-    /// Reads the computer's segment; a hook for tests.
-    /// Reads where a shared proxy may listen; a hook for tests.
-    shared_proxy_addresses: fn() -> Vec<IpAddr>,
-    /// What the running session's proxy was given.
-    shared_addresses: Vec<IpAddr>,
-    shared_address_watch: lan::LanWatch<Vec<IpAddr>>,
-    lan: lan::LanRuntime,
-    #[cfg(target_os = "linux")]
-    last_dns_check: Option<Instant>,
-    /// Stands in for the engine's loopback DNS in the proxy mode.
-    #[cfg(test)]
-    test_local_dns: Option<SocketAddr>,
-    #[cfg(test)]
-    test_tun_name: Option<String>,
 }
 
 impl std::fmt::Debug for Helper {
@@ -310,13 +256,8 @@ impl Helper {
         routing: Box<dyn RoutingBackend>,
         gate: VerboseGate,
     ) -> Self {
-        let status = Arc::new(Mutex::new(Status::default()));
-        let engines = Arc::new(engines);
-        let cancelled = Arc::new(AtomicBool::new(false));
-        let owner = Arc::new(Mutex::new(None));
-        let lockdown = lockdown::SharedLockdown::default();
+        let shared = SharedHandles::new(Arc::new(engines));
         let protection_report = protection::SharedReport::default();
-        let connections = Arc::new(Mutex::new(ConnectionBook::default()));
         let protection = routing.capabilities();
         let protection_unavailable = if protection.kill_switch {
             None
@@ -326,101 +267,33 @@ impl Helper {
         if let Some(reason) = protection_unavailable.as_deref() {
             tracing::warn!(reason, "the kill switch is not available");
         }
-        let active_tun = Arc::new(Mutex::new(None));
+        let hooks = SessionHooks::default();
         Self {
             protection,
             protection_unavailable,
-            lockdown: Arc::clone(&lockdown),
             protection_report: Arc::clone(&protection_report),
-            status: Arc::clone(&status),
-            connections: Arc::clone(&connections),
-            owner: Arc::clone(&owner),
+            shared: shared.clone(),
             last_owner: Mutex::new(None),
-            engines: Arc::clone(&engines),
-            xray: None,
-            #[cfg(not(test))]
-            physical_interface: rosetun_policy::physical_default_interface,
-            #[cfg(test)]
-            physical_interface: test_physical_interface,
-            active_tun: Arc::clone(&active_tun),
+            physical_interface: hooks.physical_interface,
             probe: Mutex::new(()),
-            lists: None,
             shutting_down: AtomicBool::new(false),
             upgrade_marker: None,
             resumed: AtomicBool::new(false),
-            cancelled: Arc::clone(&cancelled),
             session_holder: AtomicU8::new(SessionHolder::Nobody as u8),
             session: Mutex::new(Session {
-                guest_permit: None,
-                server_permit: None,
-                requested_virtual_networks: false,
-                requested_server_ports: Vec::new(),
-                engines,
+                shared,
                 routing,
                 gate,
-                status,
-                xray: None,
-                #[cfg(not(test))]
-                physical_interface: rosetun_policy::physical_default_interface,
-                #[cfg(test)]
-                physical_interface: test_physical_interface,
-                tunnel_egress: None,
-                proxy_session: None,
-                monitor: None,
-                connections,
-                watchdog: None,
-                tunnel_dns: None,
-                active_tun_name: None,
-                shared_active_tun: active_tun,
-                protection: protection::ProtectionRuntime::new(protection_report),
-                last_endpoint: None,
-                last_extra_endpoints: HashMap::new(),
-                exit_tags: Vec::new(),
-                request: None,
-                owner,
-                reconnect: None,
-                missing_route_ticks: 0,
-                bypass: bypass::BypassWatch::default(),
-                missing_route_since: None,
-                stopping: false,
-                dns_timeout: TUNNEL_DNS_TIMEOUT,
-                dns_attempt_timeout: TUNNEL_DNS_ATTEMPT_TIMEOUT,
-                watchdog_timing: WATCHDOG_TIMING,
-                cancelled,
-                lists: None,
                 list_run_dir: None,
-                lockdown,
-                #[cfg(not(test))]
-                lockdown_apps: lockdown::lockdown_apps,
-                #[cfg(test)]
-                lockdown_apps: lockdown::test_apps,
-                cold_start: true,
-                #[cfg(not(test))]
-                shared_proxy_addresses: rosetun_policy::shared_proxy_addresses,
-                #[cfg(test)]
-                shared_proxy_addresses: Vec::new,
-                shared_addresses: Vec::new(),
-                shared_address_watch: lan::LanWatch::default(),
+                timing: SessionTiming::default(),
+                hooks,
+                protection: protection::ProtectionRuntime::new(protection_report),
                 lan: lan::LanRuntime::default(),
-                #[cfg(target_os = "linux")]
-                last_dns_check: None,
-                #[cfg(test)]
-                test_local_dns: None,
-                #[cfg(test)]
-                test_tun_name: None,
-                #[cfg(not(test))]
-                adapter_lookup: rosetun_policy::tunnel_adapter_present,
-                #[cfg(test)]
-                adapter_lookup: |_| Ok(false),
-                name_lookup: lookup_name,
-                #[cfg(not(test))]
-                network_wait: NETWORK_WAIT,
-                #[cfg(test)]
-                network_wait: Duration::ZERO,
-                #[cfg(not(test))]
-                network_down,
-                #[cfg(test)]
-                network_down: |_| false,
+                permits: lockdown::SessionPermits::default(),
+                running: RunningState::default(),
+                endpoints: EndpointMemory::default(),
+                recovery: RecoveryWatch::default(),
+                cold_start: true,
             }),
         }
     }
@@ -433,8 +306,9 @@ impl Helper {
         self.session
             .get_mut()
             .expect("new session is not poisoned")
+            .shared
             .xray = Some(Arc::clone(&xray));
-        self.xray = Some(xray);
+        self.shared.xray = Some(xray);
         self
     }
 
@@ -464,6 +338,7 @@ impl Helper {
         self.session
             .get_mut()
             .expect("new session is not poisoned")
+            .hooks
             .physical_interface = lookup;
         self
     }
@@ -476,20 +351,16 @@ impl Helper {
 
     pub(crate) fn with_list_store(mut self, store: ListStore, run_dir: PathBuf) -> Self {
         let lists = Arc::new(Mutex::new(store));
-        self.session
-            .get_mut()
-            .expect("new session is not poisoned")
-            .lists = Some(Arc::clone(&lists));
-        self.session
-            .get_mut()
-            .expect("new session is not poisoned")
-            .list_run_dir = Some(run_dir);
-        self.lists = Some(lists);
+        let session = self.session.get_mut().expect("new session is not poisoned");
+        session.shared.lists = Some(Arc::clone(&lists));
+        session.list_run_dir = Some(run_dir);
+        self.shared.lists = Some(lists);
         self
     }
 
     fn list_store(&self) -> Result<MutexGuard<'_, ListStore>, HelperError> {
-        self.lists
+        self.shared
+            .lists
             .as_ref()
             .ok_or_else(|| HelperError::new(ErrorCode::Internal, "list storage is unavailable"))?
             .lock()
@@ -544,7 +415,7 @@ impl Helper {
     /// silently without the protection it was asked for; Lockdown asks for
     /// the kill switch too.
     fn require_protection(&self, request: &ConnectRequest) -> Result<(), HelperError> {
-        let wanted = request.settings.kill_switch || lockdown::read(&self.lockdown).enabled;
+        let wanted = request.settings.kill_switch || lockdown::read(&self.shared.lockdown).enabled;
         if wanted && !self.protection.kill_switch {
             let message = match self.protection_unavailable.as_deref() {
                 Some(reason) => {
@@ -574,7 +445,7 @@ impl Helper {
 
     pub fn status(&self) -> Status {
         let mut status = self.with_status(|status| status.clone());
-        let lockdown = lockdown::read(&self.lockdown);
+        let lockdown = lockdown::read(&self.shared.lockdown);
         status.lockdown = lockdown.enabled && !lockdown.upgrade_hold;
         if lockdown.enabled {
             status.allow_lan = lockdown.allow_lan;
@@ -597,6 +468,7 @@ impl Helper {
         let session = self.session_for(SessionHolder::Query)?;
         self.check_owner(caller)?;
         Ok(session
+            .endpoints
             .request
             .as_ref()
             .map(|request| request.temporary_rules.clone())
@@ -610,7 +482,7 @@ impl Helper {
         self.check_owner(caller)?;
         let session = self.session_for(SessionHolder::Query)?;
         // Custom DNS settings may include a private resolver path.
-        let owner = self.owner.lock().map_err(|_| access_denied())?;
+        let owner = self.shared.owner.lock().map_err(|_| access_denied())?;
         if owner
             .as_ref()
             .is_some_and(|account| account != &caller.account)
@@ -618,6 +490,7 @@ impl Helper {
             return Err(access_denied());
         }
         let request = session
+            .endpoints
             .request
             .as_ref()
             .filter(|_| owner.is_some())
@@ -641,6 +514,7 @@ impl Helper {
         let session = self.session_for(SessionHolder::Query)?;
         self.check_owner(caller)?;
         Ok(session
+            .endpoints
             .request
             .as_ref()
             .map(session_exits)
@@ -658,10 +532,11 @@ impl Helper {
             return Ok((Vec::new(), Vec::new()));
         }
         let session = self.session_for(SessionHolder::Query)?;
-        if !self.check_connections_owner(caller)? || session.monitor.is_none() {
+        if !self.check_connections_owner(caller)? || session.running.monitor.is_none() {
             return Ok((Vec::new(), Vec::new()));
         }
         let mut book = self
+            .shared
             .connections
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -687,7 +562,7 @@ impl Helper {
         if !self.check_connections_owner(caller)? {
             return Ok(());
         }
-        if let Some(proxy) = &session.proxy_session {
+        if let Some(proxy) = &session.running.proxy {
             proxy.dataplane.close_connection(id);
         }
         Ok(())
@@ -695,7 +570,7 @@ impl Helper {
 
     /// Returns false without a session owner, so there is nothing to show.
     fn check_connections_owner(&self, caller: &Caller) -> Result<bool, HelperError> {
-        let owner = self.owner.lock().map_err(|_| access_denied())?;
+        let owner = self.shared.owner.lock().map_err(|_| access_denied())?;
         match owner.as_ref() {
             None => Ok(false),
             Some(account) if account == &caller.account => Ok(true),
@@ -735,7 +610,7 @@ impl Helper {
     }
 
     fn check_diagnostic_owner(&self, caller: &Caller) -> Result<(), HelperError> {
-        let owner = self.owner.lock().map_err(|_| access_denied())?;
+        let owner = self.shared.owner.lock().map_err(|_| access_denied())?;
         let last_owner = self.last_owner.lock().map_err(|_| access_denied())?;
         let expected = owner.as_ref().or(last_owner.as_ref());
         if expected != Some(&caller.account) {
@@ -753,11 +628,7 @@ impl Helper {
     }
 
     pub(super) fn effective_tun_name(&self, tun: &rosetun_config::TunSettings) -> String {
-        self.active_tun
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone()
-            .unwrap_or_else(|| tun.name.clone())
+        self.shared.effective_tun_name(tun)
     }
 
     pub fn supervise(&self, now: Instant) {
@@ -765,7 +636,7 @@ impl Helper {
         else {
             return;
         };
-        if session.stopping {
+        if session.recovery.stopping {
             return;
         }
         session.observe_bypass(now);
@@ -778,34 +649,34 @@ impl Helper {
                 .check_rules(session.routing.as_ref(), now);
         }
         let Some(auto_reconnect) = session
+            .endpoints
             .request
             .as_ref()
             .map(|request| request.settings.auto_reconnect)
         else {
-            session.missing_route_ticks = 0;
-            session.missing_route_since = None;
+            session.recovery.clear_missing_route();
             self.resumed.store(false, Ordering::Release);
             session.follow_lan_in_lockdown();
             return;
         };
 
-        let active_tun = session
-            .effective_tun_name(
-                &session
-                    .request
-                    .as_ref()
-                    .expect("active request")
-                    .settings
-                    .tun,
-            )
-            .to_owned();
-        let current_physical = (session.physical_interface)(&active_tun);
+        let active_tun = session.effective_tun_name(
+            &session
+                .endpoints
+                .request
+                .as_ref()
+                .expect("active request")
+                .settings
+                .tun,
+        );
+        let current_physical = (session.hooks.physical_interface)(&active_tun);
         let network_available = current_physical.is_some();
         let loss_duration = session
+            .recovery
             .missing_route_since
             .map(|since| now.saturating_duration_since(since));
         if network_available {
-            if session.missing_route_ticks >= 2
+            if session.recovery.missing_route_ticks >= 2
                 && let Some(duration) = loss_duration
             {
                 tracing::info!(
@@ -813,13 +684,13 @@ impl Helper {
                     "physical network returned"
                 );
             }
-            session.missing_route_since = None;
-            session.missing_route_ticks = 0;
+            session.recovery.clear_missing_route();
         } else {
-            session.missing_route_since.get_or_insert(now);
-            let first_confirmed = session.missing_route_ticks == 1;
-            session.missing_route_ticks = (session.missing_route_ticks + 1).min(2);
-            if session.missing_route_ticks < 2 {
+            session.recovery.missing_route_since.get_or_insert(now);
+            let first_confirmed = session.recovery.missing_route_ticks == 1;
+            session.recovery.missing_route_ticks =
+                (session.recovery.missing_route_ticks + 1).min(2);
+            if session.recovery.missing_route_ticks < 2 {
                 return;
             }
             if first_confirmed {
@@ -827,9 +698,9 @@ impl Helper {
             }
         }
         if !network_available && auto_reconnect {
-            if session.reconnect.is_none() {
+            if session.recovery.reconnect.is_none() {
                 self.begin_attempt(ConnectionState::Reconnecting);
-                session.reconnect = Some(Reconnect {
+                session.recovery.reconnect = Some(Reconnect {
                     failures: 0,
                     next_at: now,
                     cause: "network lost",
@@ -841,9 +712,10 @@ impl Helper {
                 status.stage_since_unix = None;
             });
             let expired = session
+                .recovery
                 .missing_route_since
                 .is_some_and(|since| now.saturating_duration_since(since) >= NETWORK_GRACE);
-            let has_engine = session.proxy_session.is_some();
+            let has_engine = session.running.proxy.is_some();
             let exited = has_engine && !session.live_engine_running();
             if has_engine && (expired || exited) {
                 tracing::info!(
@@ -857,15 +729,17 @@ impl Helper {
             }
             return;
         }
-        if session.reconnect.is_some() {
+        if session.recovery.reconnect.is_some() {
             let from_network_loss = session
+                .recovery
                 .reconnect
                 .as_ref()
                 .is_some_and(|reconnect| reconnect.cause == "network lost");
             if from_network_loss
                 && loss_duration.is_some_and(|duration| duration < NETWORK_GRACE)
-                && session.proxy_session.is_some()
+                && session.running.proxy.is_some()
                 && session
+                    .running
                     .tunnel_egress
                     .as_ref()
                     .is_none_or(|interface| Some(interface) == current_physical.as_ref())
@@ -886,8 +760,8 @@ impl Helper {
                             }
                             tracing::warn!(code = ?error.code, "could not confirm tunnel recovery; restarting");
                         } else {
-                            session.reconnect = None;
-                            if let Some(watchdog) = session.watchdog.take() {
+                            session.recovery.reconnect = None;
+                            if let Some(watchdog) = session.running.watchdog.take() {
                                 watchdog.stop();
                             }
                             session.start_watchdog();
@@ -909,6 +783,7 @@ impl Helper {
             });
             if had_no_network {
                 session
+                    .recovery
                     .reconnect
                     .as_mut()
                     .expect("pending reconnect")
@@ -916,6 +791,7 @@ impl Helper {
             }
             if now
                 < session
+                    .recovery
                     .reconnect
                     .as_ref()
                     .expect("pending reconnect")
@@ -924,7 +800,7 @@ impl Helper {
                 return;
             }
         } else {
-            let (xray_exited, exited) = session.proxy_session.as_mut().map_or_else(
+            let (xray_exited, exited) = session.running.proxy.as_mut().map_or_else(
                 || (false, Some("the dataplane is missing".to_owned())),
                 proxy_session::ProxySession::exited,
             );
@@ -959,13 +835,13 @@ impl Helper {
                         status.stage_since_unix = None;
                     });
                     session.close_lockdown_permits();
-                    session.request = None;
+                    session.endpoints.request = None;
                     session.pin_lists(&[]);
                     return;
                 }
                 tracing::warn!(%reason, protected, "the engine terminated; reconnecting");
                 self.begin_attempt(ConnectionState::Reconnecting);
-                session.reconnect = Some(Reconnect {
+                session.recovery.reconnect = Some(Reconnect {
                     failures: 0,
                     next_at: now,
                     cause: if xray_exited {
@@ -980,13 +856,14 @@ impl Helper {
                 }
                 tracing::info!("resumed from sleep; reconnecting tunnel");
                 self.begin_attempt(ConnectionState::Reconnecting);
-                session.reconnect = Some(Reconnect {
+                session.recovery.reconnect = Some(Reconnect {
                     failures: 0,
                     next_at: now + RESUME_DELAY,
                     cause: "resume",
                 });
                 return;
             } else if session
+                .running
                 .watchdog
                 .as_ref()
                 .is_some_and(DnsWatchdog::take_stalled)
@@ -997,12 +874,13 @@ impl Helper {
                 }
                 tracing::warn!("DNS through the tunnel stalled; reconnecting");
                 self.begin_attempt(ConnectionState::Reconnecting);
-                session.reconnect = Some(Reconnect {
+                session.recovery.reconnect = Some(Reconnect {
                     failures: 0,
                     next_at: now,
                     cause: "dns stalled",
                 });
             } else if session
+                .running
                 .tunnel_egress
                 .as_ref()
                 .is_some_and(|interface| Some(interface) != current_physical.as_ref())
@@ -1012,7 +890,7 @@ impl Helper {
                     return;
                 }
                 self.begin_attempt(ConnectionState::Reconnecting);
-                session.reconnect = Some(Reconnect {
+                session.recovery.reconnect = Some(Reconnect {
                     failures: 0,
                     next_at: now,
                     cause: "physical interface changed",
@@ -1027,7 +905,7 @@ impl Helper {
                 // The new segment's filters and the engine's routes come
                 // with the restart; the protection stays up meanwhile.
                 self.begin_attempt(ConnectionState::Reconnecting);
-                session.reconnect = Some(Reconnect {
+                session.recovery.reconnect = Some(Reconnect {
                     failures: 0,
                     next_at: now,
                     cause: "local network changed",
@@ -1038,8 +916,16 @@ impl Helper {
         }
 
         self.resumed.store(false, Ordering::Release);
-        let request = session.request.clone().expect("active request is present");
-        let reconnect = session.reconnect.take().expect("reconnect is scheduled");
+        let request = session
+            .endpoints
+            .request
+            .clone()
+            .expect("active request is present");
+        let reconnect = session
+            .recovery
+            .reconnect
+            .take()
+            .expect("reconnect is scheduled");
         let attempt = reconnect.failures + 1;
         let mode = session.protection.restart_mode();
         tracing::info!(
@@ -1049,9 +935,9 @@ impl Helper {
             "attempting tunnel reconnect"
         );
         let dns_timeout = if reconnect.cause == "network lost" {
-            session.dns_timeout.min(NETWORK_DNS_TIMEOUT)
+            session.timing.dns_timeout.min(NETWORK_DNS_TIMEOUT)
         } else {
-            session.dns_timeout
+            session.timing.dns_timeout
         };
         match session
             .start_with_options(
@@ -1090,7 +976,7 @@ impl Helper {
                     if let Err(cleanup_error) = session.stop_engine() {
                         tracing::error!(%cleanup_error, "failed to stop engine after network loss");
                     }
-                    session.reconnect = Some(Reconnect {
+                    session.recovery.reconnect = Some(Reconnect {
                         failures: reconnect.failures,
                         next_at: Instant::now(),
                         cause: reconnect.cause,
@@ -1107,7 +993,7 @@ impl Helper {
                     if let Err(cleanup_error) = session.stop_engine() {
                         tracing::error!(%cleanup_error, "failed to stop engine after reconnect failure");
                     }
-                    session.reconnect = Some(Reconnect {
+                    session.recovery.reconnect = Some(Reconnect {
                         failures,
                         next_at: Instant::now() + RECONNECT_BACKOFF[(failures - 1) as usize],
                         cause: reconnect.cause,
@@ -1149,10 +1035,10 @@ impl Helper {
                         status.stage_since_unix = None;
                     });
                     session.close_lockdown_permits();
-                    session.request = None;
+                    session.endpoints.request = None;
                     session.pin_lists(&[]);
                 }
-                if self.cancelled.load(Ordering::Acquire) {
+                if self.shared.cancelled.load(Ordering::Acquire) {
                     self.finish_cancelled(&mut session);
                 }
             }
@@ -1203,7 +1089,7 @@ impl Helper {
         );
         if lockdown::sync_lan(
             session.routing.as_ref(),
-            &session.lockdown,
+            &session.shared.lockdown,
             &session.lockdown_programs(),
             caller,
             lockdown_lan.as_ref(),
@@ -1212,10 +1098,9 @@ impl Helper {
         }
         let previous_owner = self.begin_connect(caller)?;
         session.close_lockdown_permits();
-        session.request = None;
-        session.reconnect = None;
-        session.missing_route_ticks = 0;
-        session.missing_route_since = None;
+        session.endpoints.request = None;
+        session.recovery.reconnect = None;
+        session.recovery.clear_missing_route();
 
         match session.start(request, mode, None, None).and_then(|()| {
             self.publish_terminal(|status| {
@@ -1227,7 +1112,7 @@ impl Helper {
             })
         }) {
             Ok(()) => {
-                session.request = Some(request.clone());
+                session.endpoints.request = Some(request.clone());
                 self.resumed.store(false, Ordering::Release);
                 // The tunnel is up under the hold's block; the hold is
                 // lifted only now. A failure keeps the network closed and
@@ -1285,11 +1170,12 @@ impl Helper {
                     status.stage_since_unix = None;
                     if protected {
                         *self
+                            .shared
                             .owner
                             .lock()
                             .unwrap_or_else(std::sync::PoisonError::into_inner) =
                             previous_owner.clone();
-                        self.owner.clear_poison();
+                        self.shared.owner.clear_poison();
                     }
                 }) {
                     self.finish_cancelled(&mut session);
@@ -1327,14 +1213,14 @@ impl Helper {
             thread::sleep(SESSION_POLL);
         };
         self.check_owner(caller)?;
-        if session.stopping {
+        if session.recovery.stopping {
             return Err(HelperError::new(
                 ErrorCode::InvalidState,
                 "helper is shutting down",
             ));
         }
-        session.request = None;
-        session.reconnect = None;
+        session.endpoints.request = None;
+        session.recovery.reconnect = None;
         session.teardown();
         self.with_status(|status| *status = Status::default());
         if poisoned {
@@ -1354,7 +1240,7 @@ impl Helper {
 
     pub fn shutdown(&self) {
         self.shutting_down.store(true, Ordering::Release);
-        self.cancelled.store(true, Ordering::Release);
+        self.shared.cancelled.store(true, Ordering::Release);
         tracing::info!("starting helper session teardown");
         let mut session = SessionGuard::new(
             self.session
@@ -1363,9 +1249,9 @@ impl Helper {
             &self.session_holder,
             SessionHolder::Teardown,
         );
-        session.stopping = true;
-        session.request = None;
-        session.reconnect = None;
+        session.recovery.stopping = true;
+        session.endpoints.request = None;
+        session.recovery.reconnect = None;
         if self
             .upgrade_marker
             .as_deref()
@@ -1396,7 +1282,7 @@ impl Helper {
     /// caller may go on waiting.
     fn cancel_transitional(&self, caller: &Caller) -> Result<bool, HelperError> {
         self.with_status(|status| {
-            let owner = self.owner.lock().map_err(|_| access_denied())?;
+            let owner = self.shared.owner.lock().map_err(|_| access_denied())?;
             if owner
                 .as_ref()
                 .is_some_and(|account| account != &caller.account && !caller.administrator)
@@ -1405,7 +1291,7 @@ impl Helper {
                 return Err(access_denied());
             }
             if status.state.is_transitional() {
-                self.cancelled.store(true, Ordering::Release);
+                self.shared.cancelled.store(true, Ordering::Release);
                 Ok(true)
             } else {
                 Ok(false)
@@ -1415,6 +1301,7 @@ impl Helper {
 
     fn with_status<T>(&self, apply: impl FnOnce(&mut Status) -> T) -> T {
         let mut status = self
+            .shared
             .status
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -1440,7 +1327,7 @@ impl Helper {
     }
 
     fn check_owner(&self, caller: &Caller) -> Result<(), HelperError> {
-        let owner = self.owner.lock().map_err(|_| access_denied())?;
+        let owner = self.shared.owner.lock().map_err(|_| access_denied())?;
         if owner
             .as_ref()
             .is_some_and(|account| account != &caller.account && !caller.administrator)
@@ -1452,12 +1339,12 @@ impl Helper {
 
     fn begin_connect(&self, caller: &Caller) -> Result<Option<AccountIdentity>, HelperError> {
         self.with_status(|status| {
-            let mut owner = self.owner.lock().map_err(|_| access_denied())?;
+            let mut owner = self.shared.owner.lock().map_err(|_| access_denied())?;
             let previous = owner.replace(caller.account.clone());
             *self.last_owner.lock().map_err(|_| access_denied())? = Some(caller.account.clone());
-            self.cancelled.store(false, Ordering::Release);
+            self.shared.cancelled.store(false, Ordering::Release);
             if self.shutting_down.load(Ordering::Acquire) {
-                self.cancelled.store(true, Ordering::Release);
+                self.shared.cancelled.store(true, Ordering::Release);
             }
             status.state = ConnectionState::Connecting;
             status.reconnect_failure_kind = None;
@@ -1469,9 +1356,9 @@ impl Helper {
 
     fn begin_attempt(&self, state: ConnectionState) {
         self.with_status(|status| {
-            self.cancelled.store(false, Ordering::Release);
+            self.shared.cancelled.store(false, Ordering::Release);
             if self.shutting_down.load(Ordering::Acquire) {
-                self.cancelled.store(true, Ordering::Release);
+                self.shared.cancelled.store(true, Ordering::Release);
             }
             status.state = state;
             status.reconnect_failure_kind = None;
@@ -1482,7 +1369,7 @@ impl Helper {
 
     fn publish_terminal(&self, publish: impl FnOnce(&mut Status)) -> Result<(), HelperError> {
         self.with_status(|status| {
-            check_cancelled(&self.cancelled)?;
+            check_cancelled(&self.shared.cancelled)?;
             publish(status);
             status.connect_stage = None;
             status.stage_since_unix = None;
@@ -1491,8 +1378,8 @@ impl Helper {
     }
 
     fn finish_cancelled(&self, session: &mut Session) {
-        session.request = None;
-        session.reconnect = None;
+        session.endpoints.request = None;
+        session.recovery.reconnect = None;
         session.teardown();
         self.with_status(|status| *status = Status::default());
     }
@@ -1566,11 +1453,8 @@ fn session_exits(request: &ConnectRequest) -> Vec<SessionExit> {
 }
 
 impl Session {
-    pub(super) fn effective_tun_name<'a>(
-        &'a self,
-        tun: &'a rosetun_config::TunSettings,
-    ) -> &'a str {
-        self.active_tun_name.as_deref().unwrap_or(&tun.name)
+    pub(super) fn effective_tun_name(&self, tun: &rosetun_config::TunSettings) -> String {
+        self.shared.effective_tun_name(tun)
     }
 
     fn wait_for_previous_adapter(&self, alias: &str) -> Result<(), HelperError> {
@@ -1579,8 +1463,8 @@ impl Session {
             alias,
             Duration::from_secs(20),
             Duration::from_millis(250),
-            self.adapter_lookup,
-            &self.cancelled,
+            self.hooks.adapter_lookup,
+            &self.shared.cancelled,
         )?;
         self.stage(rosetun_config::ConnectStage::StartingEngine)
     }
@@ -1597,7 +1481,7 @@ impl Session {
         let started = Instant::now();
         let mut waiting = false;
         loop {
-            let failure = match (self.name_lookup)(server, port, lookup) {
+            let failure = match (self.hooks.name_lookup)(server, port, lookup) {
                 Ok(addresses) => {
                     if waiting {
                         let elapsed_ms = started.elapsed().as_millis();
@@ -1608,7 +1492,7 @@ impl Session {
                 }
                 Err(failure) => failure,
             };
-            let left = self.network_wait.saturating_sub(started.elapsed());
+            let left = self.timing.network_wait.saturating_sub(started.elapsed());
             if left.is_zero() || !self.network_is_down(&failure, server, lookup) {
                 if waiting {
                     let elapsed_ms = started.elapsed().as_millis();
@@ -1626,7 +1510,7 @@ impl Session {
                 self.stage(rosetun_config::ConnectStage::WaitingForNetwork)?;
                 waiting = true;
             }
-            sleep_cancellable(left.min(NETWORK_WAIT_INTERVAL), &self.cancelled)?;
+            sleep_cancellable(left.min(NETWORK_WAIT_INTERVAL), &self.shared.cancelled)?;
         }
     }
 
@@ -1636,15 +1520,16 @@ impl Session {
     /// own DNS servers. A connect asks before any protection is installed,
     /// so that question leaves the way the system resolver's did.
     fn network_is_down(&self, failure: &Unresolved, server: &str, lookup: NameLookup) -> bool {
-        failure.offline || (lookup == NameLookup::System && (self.network_down)(server))
+        failure.offline || (lookup == NameLookup::System && (self.hooks.network_down)(server))
     }
 
     fn stage(&self, stage: rosetun_config::ConnectStage) -> Result<(), HelperError> {
         let mut status = self
+            .shared
             .status
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        check_cancelled(&self.cancelled)?;
+        check_cancelled(&self.shared.cancelled)?;
         status.connect_stage = Some(stage);
         status.stage_since_unix = Some(now_unix());
         Ok(())
@@ -1655,7 +1540,7 @@ impl Session {
         request: &ConnectRequest,
         previous: Option<&ConnectRequest>,
     ) -> Result<(), HelperError> {
-        let Some(lists) = &self.lists else {
+        let Some(lists) = &self.shared.lists else {
             return if request.lists.is_empty() {
                 Ok(())
             } else {
@@ -1680,7 +1565,7 @@ impl Session {
     }
 
     fn pin_lists(&self, references: &[ListRef]) {
-        if let Some(lists) = &self.lists
+        if let Some(lists) = &self.shared.lists
             && let Ok(mut store) = lists.lock()
         {
             store.pin(references);
@@ -1741,7 +1626,7 @@ impl Session {
                 primary.get_or_insert(ip);
                 continue;
             }
-            match (self.name_lookup)(&member.server, member.port, lookup)
+            match (self.hooks.name_lookup)(&member.server, member.port, lookup)
                 .map_err(|failure| failure.error)
                 .and_then(|addresses| select_endpoint(&addresses))
             {
@@ -1765,7 +1650,7 @@ impl Session {
         }
         // Zero members resolved: if network_wait is active, wait on the first
         // member so offline startup still retries until the network comes up.
-        if !self.network_wait.is_zero()
+        if !self.timing.network_wait.is_zero()
             && let Some(first) = balancer.members.first()
         {
             let ip = select_endpoint(&self.resolve_server(&first.server, first.port, lookup)?)?;
@@ -1777,9 +1662,10 @@ impl Session {
                 }
                 if let Ok(addr) = member.server.parse::<IpAddr>() {
                     members.insert(key, addr);
-                } else if let Ok(addr) = (self.name_lookup)(&member.server, member.port, lookup)
-                    .map_err(|failure| failure.error)
-                    .and_then(|addresses| select_endpoint(&addresses))
+                } else if let Ok(addr) =
+                    (self.hooks.name_lookup)(&member.server, member.port, lookup)
+                        .map_err(|failure| failure.error)
+                        .and_then(|addresses| select_endpoint(&addresses))
                 {
                     members.insert(key, addr);
                 }
@@ -1807,7 +1693,7 @@ impl Session {
                 mode,
                 endpoint,
                 extra_endpoints,
-                dns_timeout: self.dns_timeout,
+                dns_timeout: self.timing.dns_timeout,
             },
         )
     }
@@ -1829,13 +1715,13 @@ impl Session {
         // A stop failure retains its handle and prevents a second engine from starting.
         self.stop_engine()?;
         self.protection.begin_attempt(settings);
-        let physical = (self.physical_interface)(&settings.tun.name).ok_or_else(|| {
+        let physical = (self.hooks.physical_interface)(&settings.tun.name).ok_or_else(|| {
             HelperError::new(ErrorCode::NoNetwork, "physical network is unavailable")
         })?;
 
         if settings.connection_mode == rosetun_config::ConnectionMode::Tun {
             self.wait_for_previous_adapter(&settings.tun.name)?;
-            self.tunnel_egress = Some(physical);
+            self.running.tunnel_egress = Some(physical);
         }
 
         if mode == StartMode::Fresh {
@@ -1852,7 +1738,7 @@ impl Session {
             }
             if !settings.kill_switch
                 && self.protection.keeps_protection()
-                && !lockdown::read(&self.lockdown).enabled
+                && !lockdown::read(&self.shared.lockdown).enabled
             {
                 return Err(HelperError::new(
                     ErrorCode::InvalidState,
@@ -1876,61 +1762,63 @@ impl Session {
 
     /// Who looks a new server's name up during this session.
     fn engine_lookup(&self) -> NameLookup {
-        self.tunnel_dns
+        self.running
+            .tunnel_dns
             .map_or(NameLookup::System, NameLookup::Engine)
     }
 
     fn record_chain(&self, status: &mut Status, request: &ConnectRequest) {
         status.record_chain(&request.node, &request.settings);
         status.xray = self
-            .proxy_session
+            .running
+            .proxy
             .as_ref()
             .is_some_and(proxy_session::ProxySession::main_uses_xray);
         status.fragmented &= status.xray;
     }
 
     fn start_monitor(&mut self) {
-        if let Some(proxy) = &self.proxy_session {
+        if let Some(proxy) = &self.running.proxy {
             let probe = proxy.dataplane.traffic_probe();
             let mut hidden: Vec<PathBuf> = std::env::current_exe().into_iter().collect();
-            if let Some(xray) = self.xray.as_ref()
+            if let Some(xray) = self.shared.xray.as_ref()
                 && let Ok(binary) = xray.binary_path()
             {
                 hidden.push(binary);
             }
             let translation = Translation {
-                exit_tags: self.exit_tags.clone(),
+                exit_tags: self.endpoints.exit_tags.clone(),
                 hidden,
             };
             match TrafficMonitor::start(
                 probe,
-                Arc::clone(&self.status),
-                Arc::clone(&self.connections),
+                Arc::clone(&self.shared.status),
+                Arc::clone(&self.shared.connections),
                 translation,
             ) {
-                Ok(monitor) => self.monitor = Some(monitor),
+                Ok(monitor) => self.running.monitor = Some(monitor),
                 Err(error) => tracing::warn!(%error, "traffic monitor is unavailable"),
             }
         }
     }
 
     fn start_watchdog(&mut self) {
-        let Some(server) = self.tunnel_dns else {
+        let Some(server) = self.running.tunnel_dns else {
             return;
         };
         #[cfg(target_os = "linux")]
         self.check_linux_system_dns();
-        let Some(proxy) = &self.proxy_session else {
+        let Some(proxy) = &self.running.proxy else {
             return;
         };
         let watchdog = DnsWatchdog::start_proxy(
-            Arc::clone(&self.status),
+            Arc::clone(&self.shared.status),
             server,
             proxy.entry.clone(),
-            self.watchdog_timing,
+            self.timing.watchdog,
         );
         match watchdog {
-            Ok(watchdog) => self.watchdog = Some(watchdog),
+            Ok(watchdog) => self.running.watchdog = Some(watchdog),
             Err(error) => tracing::warn!(%error, "DNS watchdog is unavailable"),
         }
     }
@@ -1940,29 +1828,32 @@ impl Session {
         if cfg!(test) {
             return;
         }
-        let Some(request) = &self.request else {
+        let Some(request) = &self.endpoints.request else {
             return;
         };
         if request.settings.connection_mode != rosetun_config::ConnectionMode::Tun {
             return;
         }
         let Some(servers) = self
-            .proxy_session
+            .running
+            .proxy
             .as_ref()
             .and_then(proxy_session::ProxySession::tunnel_dns_servers)
         else {
             return;
         };
         let tun_name = self.effective_tun_name(&request.settings.tun);
-        match system_dns_linux::verify_system_dns(tun_name, &servers) {
+        match system_dns_linux::verify_system_dns(&tun_name, &servers) {
             system_dns_linux::SystemDnsHealth::Healthy => {
-                self.status
+                self.shared
+                    .status
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .tunnel_dns_unregistered = false;
             }
             system_dns_linux::SystemDnsHealth::Unregistered(reason) => {
                 let mut status = self
+                    .shared
                     .status
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -1984,30 +1875,33 @@ impl Session {
             return;
         }
         let connected = self
+            .shared
             .status
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .state
             == ConnectionState::Connected;
         if !connected {
-            self.last_dns_check = None;
+            self.running.last_dns_check = None;
             return;
         }
         if self
+            .running
             .last_dns_check
             .is_some_and(|last| now.saturating_duration_since(last) < LINUX_DNS_RECONCILE_INTERVAL)
         {
             return;
         }
-        self.last_dns_check = Some(now);
-        if let Some(proxy) = self.proxy_session.as_mut() {
+        self.running.last_dns_check = Some(now);
+        if let Some(proxy) = self.running.proxy.as_mut() {
             proxy.reconcile_dns();
         }
         self.check_linux_system_dns();
     }
 
     fn live_engine_running(&mut self) -> bool {
-        self.proxy_session
+        self.running
+            .proxy
             .as_mut()
             .is_some_and(|proxy| proxy.exited().1.is_none())
     }
@@ -2018,37 +1912,53 @@ impl Session {
 
     fn stop_engine(&mut self) -> Result<(), HelperError> {
         self.suspend_lockdown_permits();
-        self.bypass.reset();
-        self.tunnel_egress = None;
-        self.active_tun_name = None;
-        *self
-            .shared_active_tun
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
-        self.status
+        self.recovery.bypass.reset();
+        self.shared.set_active_tun(None);
+        self.shared
+            .status
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .bypass_detected = false;
         self.gate.close();
-        self.tunnel_dns = None;
-        if let Some(watchdog) = self.watchdog.take() {
+        let RunningState {
+            proxy,
+            monitor,
+            watchdog,
+            tunnel_dns,
+            tunnel_egress,
+            shared_addresses,
+            shared_address_watch,
+            #[cfg(target_os = "linux")]
+            last_dns_check,
+        } = &mut self.running;
+        *tunnel_egress = None;
+        *tunnel_dns = None;
+        shared_addresses.clear();
+        *shared_address_watch = lan::LanWatch::default();
+        #[cfg(target_os = "linux")]
+        {
+            *last_dns_check = None;
+        }
+        if let Some(watchdog) = watchdog.take() {
             watchdog.stop();
         }
-        if let Some(monitor) = self.monitor.take() {
+        if let Some(monitor) = monitor.take() {
             monitor.stop();
         } else {
-            self.status
+            self.shared
+                .status
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .traffic = Traffic::default();
-            self.connections
+            self.shared
+                .connections
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .clear();
         }
         let mut reconnect_plan = None;
-        if let Some(proxy) = self.proxy_session.as_mut() {
-            proxy.stop()?;
+        if let Some(running) = proxy.as_mut() {
+            running.stop()?;
             if let Some(scope) = self
                 .protection
                 .scope()
@@ -2058,13 +1968,13 @@ impl Session {
                     proxy_application: None,
                     shared_proxy: None,
                     scope,
-                    lockdown: lockdown::read(&self.lockdown).enabled,
-                    ..proxy.plan.clone()
+                    lockdown: lockdown::read(&self.shared.lockdown).enabled,
+                    ..running.plan.clone()
                 };
                 reconnect_plan = Some(plan);
             }
         }
-        self.proxy_session.take();
+        proxy.take();
         if let Some(plan) = reconnect_plan {
             self.protection.prepare_reconnect(&plan)?;
         }
@@ -2092,10 +2002,11 @@ impl Session {
             tracing::error!(%error, "Lockdown's local network keeps a VPN server's address closed");
         }
         *self
+            .shared
             .owner
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
-        self.owner.clear_poison();
+        self.shared.owner.clear_poison();
     }
 }
 
