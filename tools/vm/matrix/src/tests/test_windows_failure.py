@@ -22,8 +22,9 @@ import unittest
 from unittest.mock import patch
 
 from tools.vm.matrix import CONFIGS
-from tools.vm.matrix import (cli, config as matrix_config, lab, lab_protocol as wire, report as matrix_report,
-                             windows_failure as failure, windows_list_guest as guest, windows_list_lab, windows_smoke)
+from tools.vm.matrix import (cli, config as matrix_config, lab, lab_protocol as wire, release_evidence,
+                             report as matrix_report, windows_failure as failure, windows_list_guest as guest,
+                             windows_list_lab, windows_smoke)
 from tools.vm.matrix.catalog import digest, read_catalog
 from tools.vm.matrix.tests.posix_only import controller_only
 from tools.vm.matrix.tests.test_lab import ip_frame, tcp, udp
@@ -85,6 +86,8 @@ class CatalogAndPlanTests(unittest.TestCase):
         for name in ('engine-killed', 'temporary', 'dns-lock'):
             case = failure.Case(name)
             plan = case.plan_document(RUN, windows_for(RUN), plain, 8388, plan_files())
+            self.assertEqual(('session',), case.judged_labels)
+            self.assertEqual(('baseline', 'recovery'), case.listed_labels)
             self.assertEqual(failure.PREFIX + 'job.v1', plan['schema'])
             self.assertEqual(name, plan['case'])
             self.assertEqual(case.catalog, plan['catalog'])
@@ -347,6 +350,12 @@ class RunFailureTests(ListFlow):
             self.assertEqual(['PASS'] * expected_checks, [row['result'] for row in section['checks']])
             self.assertEqual('EXPECTED', section['windows']['session']['verdict'])
             self.assertEqual({'baseline', 'session', 'recovery'}, set(section['windows']))
+            self.assertTrue(section['windows']['baseline']['listed'])
+            self.assertTrue(section['windows']['recovery']['listed'])
+            self.assertFalse(section['windows']['session']['listed'])
+            self.assertEqual({'baseline': 'LISTED', 'recovery': 'LISTED', 'session': 'EXPECTED'},
+                             release_evidence._window_verdicts(result))
+            self.assertTrue(release_evidence._windows_as_expected(result))
 
     def test_missing_control_flows_or_dns_in_baseline_or_recovery_make_the_run_unverified(self) -> None:
         cases = (

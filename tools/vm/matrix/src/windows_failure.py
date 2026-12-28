@@ -57,6 +57,8 @@ class Case:
     SUMMARY_SCHEMA = 'rosetun.matrix.windows-failure-summary.v1'
     PREFIX = PREFIX
     labels = ('baseline', 'session', 'recovery')
+    judged_labels = ('session',)
+    listed_labels = ('baseline', 'recovery')
     validate = staticmethod(validate)
 
     def __init__(self, name: str) -> None:
