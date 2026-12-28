@@ -110,7 +110,7 @@ if [ "$PHASE" = "post-reboot" ]; then
 
     LOCKDOWN_ARMED=true
     if ! LOCKDOWN_OFF_OUT=$("$CLI" lockdown off 2>&1); then
-        printf '--- rosetun-helper.log (tail) ---\n' >&2
+        printf -- '--- rosetun-helper.log (tail) ---\n' >&2
         /usr/bin/tail -n 30 /private/var/log/rosetun-helper.log >&2 || true
         fail "post-reboot: rosetun lockdown off failed: $LOCKDOWN_OFF_OUT"
     fi

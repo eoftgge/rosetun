@@ -386,13 +386,29 @@ def guest_workspace(cfg: SonomaConfig, script: Path, install_pkg: bool):
         subprocess.run([*ssh, f'sudo -n /bin/rm -rf {directory}'], check=True, timeout=30)
 
 
-def wait_for_ssh(cfg: SonomaConfig, proc: subprocess.Popen[bytes] | None) -> None:
-    deadline = time.monotonic() + cfg.boot_timeout_seconds
+def wait_for_ssh(
+    cfg: SonomaConfig,
+    proc: subprocess.Popen[bytes] | None,
+    *,
+    monitor_socket: Path | None = None,
+) -> None:
+    started = time.monotonic()
+    deadline = started + cfg.boot_timeout_seconds
+    next_key_at = started + cfg.boot_keys_delay_seconds if cfg.boot_keys else None
+    key_interval = max(cfg.boot_keys_delay_seconds, 15)
     target = _ssh_target(cfg)
     last_err = ''
     while time.monotonic() < deadline:
         if proc is not None and proc.poll() is not None:
             raise RuntimeError(f'QEMU exited early with code {proc.returncode}')
+        if (
+            next_key_at is not None
+            and proc is not None
+            and monitor_socket is not None
+            and time.monotonic() >= next_key_at
+        ):
+            send_monitor_keys(monitor_socket, cfg.boot_keys)
+            next_key_at = time.monotonic() + key_interval
         probe = subprocess.run(
             ['ssh', *ssh_base_args(cfg), target, 'true'],
             stdout=subprocess.DEVNULL,
@@ -893,11 +909,7 @@ def run_pf_checks(
             flush=True,
         )
         wait_for_ssh_down(cfg, proc)
-        if proc is not None and monitor_socket is not None and cfg.boot_keys:
-            time.sleep(cfg.boot_keys_delay_seconds)
-            if proc.poll() is None:
-                send_monitor_keys(monitor_socket, cfg.boot_keys)
-        wait_for_ssh(cfg, proc)
+        wait_for_ssh(cfg, proc, monitor_socket=monitor_socket)
         return run_guest_checks(cfg, directory, phase='post-reboot', install_pkg=False, log_stream=log_stream)
 
 
@@ -1017,11 +1029,7 @@ def run_suite(
         else:
             proc = subprocess.Popen(qemu_cmd, stdout=log_stream, stderr=log_stream)
         proc_res = _process_identity(proc.pid, cfg.qemu_executable)
-        if cfg.boot_keys:
-            time.sleep(cfg.boot_keys_delay_seconds)
-            if proc.poll() is None:
-                send_monitor_keys(monitor_socket, cfg.boot_keys)
-        wait_for_ssh(cfg, proc)
+        wait_for_ssh(cfg, proc, monitor_socket=monitor_socket)
 
         if build:
             sync_and_build_in_guest(cfg, log_stream=log_stream)

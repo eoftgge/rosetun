@@ -81,6 +81,56 @@ class SonomaStandTests(unittest.TestCase):
     def test_guest_scripts_exist(self) -> None:
         self.assertTrue(sonoma_stand.GUEST_SCRIPT.is_file())
         self.assertTrue(sonoma_stand.TUNNEL_SCRIPT.is_file())
+        for script in (sonoma_stand.GUEST_SCRIPT, sonoma_stand.TUNNEL_SCRIPT):
+            text = script.read_text(encoding='utf-8')
+            self.assertNotRegex(text, r"printf\s+['\"]-")
+
+    def test_wait_for_ssh_retries_boot_keys_until_ssh_is_ready(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            stand = self._make_stand(Path(tmp))
+            stand['macos']['known_hosts'] = str(Path(tmp) / 'known_hosts')
+            stand['macos']['boot_keys'] = ['ret']
+            stand['macos']['boot_keys_delay_seconds'] = 20
+            stand['macos']['boot_timeout_seconds'] = 120
+            cfg = sonoma_stand.load_macos_config(stand)
+
+            class FakeProc:
+                def poll(self) -> None:
+                    return None
+
+            clock = [0.0]
+
+            def monotonic() -> float:
+                return clock[0]
+
+            def sleep(seconds: float) -> None:
+                clock[0] += seconds
+
+            attempts = 0
+
+            def fake_ssh(*args: object, **kwargs: object) -> subprocess.CompletedProcess[str]:
+                nonlocal attempts
+                attempts += 1
+                rc = 0 if clock[0] >= 45.0 else 255
+                return subprocess.CompletedProcess('ssh', rc, '', 'refused' if rc else '')
+
+            sent_at: list[float] = []
+
+            def fake_send(sock: Path, keys: tuple[str, ...]) -> None:
+                self.assertEqual(keys, ('ret',))
+                sent_at.append(clock[0])
+
+            with (
+                patch.object(sonoma_stand.time, 'monotonic', side_effect=monotonic),
+                patch.object(sonoma_stand.time, 'sleep', side_effect=sleep),
+                patch.object(sonoma_stand.subprocess, 'run', side_effect=fake_ssh),
+                patch.object(sonoma_stand, 'send_monitor_keys', side_effect=fake_send),
+            ):
+                sonoma_stand.wait_for_ssh(cfg, FakeProc(), monitor_socket=Path(tmp) / 'monitor.sock')
+
+            self.assertEqual(len(sent_at), 2)
+            self.assertGreaterEqual(sent_at[0], 20.0)
+            self.assertGreaterEqual(sent_at[1] - sent_at[0], 20.0)
 
     def test_lab_socks5_server_echoes_sentinel_and_refuses_other_targets(self) -> None:
         import ipaddress
