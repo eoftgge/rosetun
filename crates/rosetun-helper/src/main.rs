@@ -720,8 +720,7 @@ fn initialize(
     engines.register(Box::new(singbox));
     engines.register_xray(xray);
 
-    let helper =
-        Helper::new(engines, routing, gate).with_list_store(lists, run_dir.join("sing-box"));
+    let helper = Helper::new(engines, routing, gate).with_list_store(lists);
     #[cfg(target_os = "linux")]
     let helper = helper.with_upgrade_marker(UPGRADE_MARKER.into());
     let helper = Arc::new(helper);

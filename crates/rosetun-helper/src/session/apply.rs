@@ -333,7 +333,6 @@ impl Helper {
         let target = next.unwrap_or(&current);
 
         if can_soft_reconnect(&current, target)
-            && session.has_proxy_session()
             && let Some(endpoint) = resolve_node_for_apply(
                 &target.node,
                 session.endpoints.last.as_ref(),

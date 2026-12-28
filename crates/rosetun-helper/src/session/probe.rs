@@ -7,7 +7,6 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use rosetun_config::{ConnectionState, DelayMode, EngineKind, Node, Outbound, uses_xray};
-use rosetun_dataplane::DelayInbound;
 use rosetun_engines::workers::{PreparedProbe, ProbeNode, ProbePlan};
 use rosetun_engines::{EngineBackend, PROBE_TIMEOUT, PROBE_URLS, UrlTestTarget};
 use rosetun_ipc::{
@@ -474,7 +473,8 @@ impl Helper {
         drop(session);
         let measure = |target: UrlTestTarget<'_>| {
             let Some(account) = entry.account(target.tag()) else {
-                return repeated_outcome(Some(&entry), target);
+                tracing::debug!("delay check: no entry for the target");
+                return ProbeOutcome::Fails;
             };
             probe_outcome(match mode {
                 DelayMode::Full => super::repeated::full_delay_any(
@@ -541,24 +541,6 @@ impl Helper {
     #[cfg(test)]
     pub fn tunnel_delay(&self, mode: DelayMode) -> Result<TunnelDelays, HelperError> {
         self.tunnel_delay_as(&super::test_caller(), mode, None)
-    }
-}
-
-/// A repeated check of `target` through the session's entry. A session with no
-/// entry, or an entry with no account for `target`, has nothing to time.
-fn repeated_outcome(entry: Option<&DelayInbound>, target: UrlTestTarget<'_>) -> ProbeOutcome {
-    let Some((entry, account)) =
-        entry.and_then(|entry| Some((entry, entry.account(target.tag())?)))
-    else {
-        tracing::debug!("repeated delay: no entry for the target");
-        return ProbeOutcome::Fails;
-    };
-    match repeated_delay_any(entry.address, account, &PROBE_URLS, PROBE_TIMEOUT) {
-        Ok(delay) => probe_outcome::<()>(Ok(delay)),
-        Err(reason) => {
-            tracing::debug!(%reason, "repeated delay gave no answer");
-            ProbeOutcome::Fails
-        }
     }
 }
 

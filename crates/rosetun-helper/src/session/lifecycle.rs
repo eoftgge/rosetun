@@ -33,7 +33,6 @@ use super::traffic::TrafficMonitor;
 use super::validate::{native_tun_requested, validate_request};
 use super::watchdog::DnsWatchdog;
 use super::{Caller, Helper, Session, access_denied};
-use crate::list_store::valid_tag;
 
 #[cfg(not(test))]
 const NETWORK_WAIT_INTERVAL: Duration = Duration::from_secs(2);
@@ -510,37 +509,6 @@ impl Session {
         }
     }
 
-    fn clear_staged_lists(&self) -> Result<(), HelperError> {
-        let Some(directory) = &self.list_run_dir else {
-            return Ok(());
-        };
-        if !directory.exists() {
-            return Ok(());
-        }
-        for entry in std::fs::read_dir(directory)
-            .map_err(|_| HelperError::new(ErrorCode::Internal, "cannot inspect staged lists"))?
-        {
-            let entry = entry.map_err(|_| {
-                HelperError::new(ErrorCode::Internal, "cannot inspect staged lists")
-            })?;
-            let name = entry.file_name();
-            let name = name.to_string_lossy();
-            let file_name = name
-                .strip_prefix('.')
-                .and_then(|name| name.strip_suffix(".part"))
-                .unwrap_or(&name);
-            let Some((tag, extension)) = file_name.rsplit_once('.') else {
-                continue;
-            };
-            if tag.starts_with("list-") && valid_tag(tag) && matches!(extension, "srs" | "json") {
-                std::fs::remove_file(entry.path()).map_err(|_| {
-                    HelperError::new(ErrorCode::Internal, "cannot remove a staged list")
-                })?;
-            }
-        }
-        Ok(())
-    }
-
     pub(super) fn resolve_node_endpoints(
         &self,
         node: &Node,
@@ -845,13 +813,8 @@ impl Session {
 
     pub(super) fn teardown(&mut self) {
         self.close_lockdown_permits();
-        match self.stop_engine() {
-            Ok(()) => {
-                if let Err(error) = self.clear_staged_lists() {
-                    tracing::warn!(code = ?error.code, "could not clean staged lists");
-                }
-            }
-            Err(error) => tracing::error!(%error, "failed to stop the engine"),
+        if let Err(error) = self.stop_engine() {
+            tracing::error!(%error, "failed to stop the engine");
         }
         self.pin_lists(&[]);
         self.protection.release("failed to roll back routes");

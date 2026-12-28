@@ -105,26 +105,17 @@ impl Session {
             &shared_addresses,
             &self.shared.cancelled,
         )?;
-        let listen = match listener {
-            Some(listen) => listen,
-            None if native_requested => rosetun_dataplane::LocalProxyListen {
-                addresses: if cfg!(test) {
-                    vec![std::net::SocketAddr::from((
-                        std::net::Ipv4Addr::LOCALHOST,
-                        0,
-                    ))]
-                } else {
-                    Vec::new()
-                },
-                dns: std::net::SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, 0)),
+        let listen = listener.unwrap_or_else(|| rosetun_dataplane::LocalProxyListen {
+            addresses: if cfg!(test) {
+                vec![std::net::SocketAddr::from((
+                    std::net::Ipv4Addr::LOCALHOST,
+                    0,
+                ))]
+            } else {
+                Vec::new()
             },
-            None => {
-                return Err(HelperError::new(
-                    ErrorCode::InvalidState,
-                    "local proxy listener is unavailable",
-                ));
-            }
-        };
+            dns: std::net::SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, 0)),
+        });
         let lookup = NameLookup::new(state.enabled, false);
         let outer = request.primary_via.as_ref().unwrap_or(&request.node);
         let endpoint = match options.endpoint {
@@ -382,10 +373,6 @@ impl Session {
                 Err(error) => return Err(super::native_tun::route_error(error)),
             }
         }
-    }
-
-    pub(super) fn has_proxy_session(&self) -> bool {
-        self.running.proxy.is_some()
     }
 
     pub(super) fn apply_proxy(
@@ -820,7 +807,6 @@ impl Session {
             server,
             self.timing.dns_timeout.min(timeout),
             self.timing.dns_attempt_timeout.min(timeout),
-            None,
             || {
                 Ok((
                     proxy.exited().1.is_none(),

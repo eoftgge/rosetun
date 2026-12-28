@@ -158,7 +158,6 @@ struct Session {
     shared: SharedHandles,
     routing: Box<dyn RoutingBackend>,
     gate: VerboseGate,
-    list_run_dir: Option<PathBuf>,
     timing: SessionTiming,
     hooks: SessionHooks,
     protection: protection::ProtectionRuntime,
@@ -214,7 +213,6 @@ impl Helper {
                 shared,
                 routing,
                 gate,
-                list_run_dir: None,
                 timing: SessionTiming::default(),
                 hooks,
                 protection: protection::ProtectionRuntime::new(protection_report),
@@ -265,11 +263,10 @@ impl Helper {
         self
     }
 
-    pub(crate) fn with_list_store(mut self, store: ListStore, run_dir: PathBuf) -> Self {
+    pub(crate) fn with_list_store(mut self, store: ListStore) -> Self {
         let lists = Arc::new(Mutex::new(store));
         let session = self.session.get_mut().expect("new session is not poisoned");
         session.shared.lists = Some(Arc::clone(&lists));
-        session.list_run_dir = Some(run_dir);
         self.shared.lists = Some(lists);
         self
     }

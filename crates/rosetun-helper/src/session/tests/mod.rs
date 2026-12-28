@@ -1592,7 +1592,7 @@ impl ListSessionDirectory {
     fn helper(&self) -> (Helper, Arc<EngineControls>) {
         let (helper, controls, _, _) = supervised_helper(true);
         let lists = ListStore::open_for_test(self.0.join("lists")).unwrap();
-        (helper.with_list_store(lists, self.0.join("run")), controls)
+        (helper.with_list_store(lists), controls)
     }
 }
 

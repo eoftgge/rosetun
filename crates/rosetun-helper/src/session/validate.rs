@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
 use rosetun_config::{
-    ConnectionMode, EngineKind, LocalProxySettings, RuleMatcher, RuleSet, RuleTarget, list_tag,
+    ConnectionMode, LocalProxySettings, RuleMatcher, RuleSet, RuleTarget, list_tag,
 };
 use rosetun_ipc::{ConnectRequest, ErrorCode, HelperError, MAX_EXTRA_NODES, MAX_TEMPORARY_RULES};
 
@@ -128,16 +128,6 @@ pub(super) fn validate_request(request: &ConnectRequest) -> Result<(), HelperErr
         return Err(HelperError::new(
             ErrorCode::InvalidRequest,
             "exit rule has no matching extra node",
-        ));
-    }
-    if request.settings.engine != EngineKind::SingBox
-        && rules
-            .enabled()
-            .any(|rule| matches!(rule.matcher, RuleMatcher::List { .. }))
-    {
-        return Err(HelperError::new(
-            ErrorCode::UnsupportedRules,
-            "engine does not support list rules",
         ));
     }
     let expected: HashSet<_> = rules

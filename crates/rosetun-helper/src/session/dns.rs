@@ -333,14 +333,13 @@ pub(super) fn check_observed(
     attempt_timeout: Duration,
     observe: impl FnMut() -> Result<(bool, rosetun_engines::OutboundFailures), EngineError>,
 ) -> Result<(), HelperError> {
-    check_cancellable(server, timeout, attempt_timeout, None, observe, || false)
+    check_cancellable(server, timeout, attempt_timeout, observe, || false)
 }
 
 pub(super) fn check_cancellable(
     server: SocketAddr,
     timeout: Duration,
     attempt_timeout: Duration,
-    grace_deadline: Option<Instant>,
     mut observe: impl FnMut() -> Result<(bool, rosetun_engines::OutboundFailures), EngineError>,
     stopped: impl Fn() -> bool,
 ) -> Result<(), HelperError> {
@@ -353,7 +352,6 @@ pub(super) fn check_cancellable(
         failure.set(counters.delta(baseline).threshold(3));
         Ok(running)
     };
-    let mut grace_pending = grace_deadline.is_some();
     if timeout.is_zero() || attempt_timeout.is_zero() {
         return Err(failed("DNS check timeouts must be nonzero"));
     }
@@ -435,19 +433,8 @@ pub(super) fn check_cancellable(
 
         ensure_running(&mut is_running)?;
 
-        // Failures seen while a slow adapter was still settling must not count
-        // towards the verdict after the grace ends: start counting afresh.
-        if grace_pending && grace_deadline.is_some_and(|deadline| Instant::now() >= deadline) {
-            grace_pending = false;
-            initial.set(None);
-            failure.set(None);
-            ensure_running(&mut is_running)?;
-        }
-
         // A valid DNS reply above wins over diagnostics from concurrent traffic.
-        if let Some(category) = failure.get()
-            && grace_deadline.is_none_or(|deadline| Instant::now() >= deadline)
-        {
+        if let Some(category) = failure.get() {
             let code = match category {
                 rosetun_engines::OutboundFailure::Unreachable => ErrorCode::ServerUnreachable,
                 rosetun_engines::OutboundFailure::Rejected => ErrorCode::ServerRejected,
@@ -626,55 +613,6 @@ mod tests {
         })
         .unwrap_err();
         assert_eq!(error.code, ErrorCode::DnsTimeout);
-    }
-
-    fn unreachable(count: u64) -> rosetun_engines::OutboundFailures {
-        rosetun_engines::OutboundFailures {
-            unreachable: count,
-            ..Default::default()
-        }
-    }
-
-    /// Three failures during a 100 ms grace; after it either nothing new
-    /// happens or a failure is added on every observation.
-    fn check_with_grace(failing_after_grace: bool) -> Result<(), HelperError> {
-        let server = Server::new(Behavior::Silent);
-        let grace = Instant::now() + Duration::from_millis(100);
-        let mut calls = 0;
-        let mut after = 0;
-        check_cancellable(
-            server.address(),
-            Duration::from_millis(400),
-            ATTEMPT_TIMEOUT,
-            Some(grace),
-            || {
-                calls += 1;
-                let count = if calls == 1 {
-                    0
-                } else if Instant::now() < grace {
-                    3
-                } else if failing_after_grace {
-                    after += 1;
-                    3 + after
-                } else {
-                    3
-                };
-                Ok((true, unreachable(count)))
-            },
-            || false,
-        )
-    }
-
-    #[test]
-    fn failures_during_the_grace_do_not_count_after_it() {
-        let error = check_with_grace(false).unwrap_err();
-        assert_eq!(error.code, ErrorCode::DnsTimeout);
-    }
-
-    #[test]
-    fn three_new_failures_after_the_grace_still_fail() {
-        let error = check_with_grace(true).unwrap_err();
-        assert_eq!(error.code, ErrorCode::ServerUnreachable);
     }
 
     #[test]
