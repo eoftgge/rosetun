@@ -159,6 +159,7 @@ pub(super) struct LanRuntime {
     broadcast_route_failure: Option<u32>,
     /// The segment Lockdown's set was last written for without a session.
     lockdown_segment: LanSegment,
+    lockdown_watch: LanWatch,
 }
 
 impl Default for LanRuntime {
@@ -177,6 +178,7 @@ impl Default for LanRuntime {
             broadcast_route_release: test_release,
             broadcast_route_failure: None,
             lockdown_segment: LanSegment::default(),
+            lockdown_watch: LanWatch::default(),
         }
     }
 }
@@ -278,11 +280,19 @@ impl LanRuntime {
         self.watch.observe(&self.access.segment, read)
     }
 
+    /// Records the segment Lockdown's rules were just written for (or clears it
+    /// when Lockdown or its "Local network" is off), resetting its debounce
+    /// watch so the supervisor does not rewrite the same segment.
+    pub(super) fn record_lockdown_segment(&mut self, lan: Option<&LanAccess>) {
+        self.lockdown_segment = lan.map(|access| access.segment.clone()).unwrap_or_default();
+        self.lockdown_watch = LanWatch::default();
+    }
+
     /// One tick without a session: the new segment, once it has held.
     fn lockdown_segment_changed(&mut self) -> Option<LanSegment> {
         let default_tun = TunSettings::default();
         let read = self.read_segment(&default_tun, &default_tun.name, &[], false);
-        self.watch.observe(&self.lockdown_segment, read)
+        self.lockdown_watch.observe(&self.lockdown_segment, read)
     }
 }
 
@@ -339,6 +349,7 @@ impl Session {
         self.routing
             .enable_lockdown(Some(&lan), &self.lockdown_programs())
             .map_err(|error| HelperError::new(ErrorCode::RoutingFailed, error.to_string()))?;
+        self.lan.record_lockdown_segment(Some(&lan));
         Ok(())
     }
 
@@ -409,7 +420,7 @@ impl Session {
             .enable_lockdown(Some(&lan), &self.lockdown_programs())
         {
             Ok(_) => {
-                self.lan.lockdown_segment = lan.segment;
+                self.lan.record_lockdown_segment(Some(&lan));
                 tracing::info!("Lockdown's local network follows the new network");
             }
             Err(error) => tracing::error!(

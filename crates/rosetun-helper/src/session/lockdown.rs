@@ -95,7 +95,7 @@ impl Helper {
                 "only an administrator can change virtual network access",
             ));
         }
-        let mut session = self.session_for(SessionHolder::Lockdown)?;
+        let mut session = self.session_for_lockdown()?;
         if !enabled {
             session.close_virtual_networks();
             return Ok(());
@@ -150,7 +150,7 @@ impl Helper {
                 "invalid server ports",
             ));
         }
-        let mut session = self.session_for(SessionHolder::Lockdown)?;
+        let mut session = self.session_for_lockdown()?;
         if ports.is_empty() {
             session.close_server_ports();
             return Ok(());
@@ -207,7 +207,7 @@ impl Helper {
                 "Lockdown is not available on this system",
             ));
         }
-        let mut session = self.session_for(SessionHolder::Lockdown)?;
+        let mut session = self.session_for_lockdown()?;
         if self.with_status(|status| status.state.is_transitional()) {
             return Err(HelperError::new(
                 ErrorCode::Busy,
@@ -238,7 +238,7 @@ impl Helper {
     /// with no session, for any local account, as a disconnect would.
     pub(crate) fn open_network_as(&self, caller: &Caller) -> Result<(), HelperError> {
         self.check_owner(caller)?;
-        let mut session = self.session_for(SessionHolder::Lockdown)?;
+        let mut session = self.session_for_lockdown()?;
         self.check_owner(caller)?;
         if !read(&session.lockdown).upgrade_hold {
             return Ok(());
@@ -266,7 +266,7 @@ impl Helper {
     /// partial set by adding what is missing; on any doubt the objects stay
     /// as they are, which keeps the machine closed rather than open.
     pub fn restore_lockdown(&self) {
-        let session = self
+        let mut session = self
             .session
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -300,13 +300,16 @@ impl Helper {
             .routing
             .enable_lockdown(lan.as_ref(), &(session.lockdown_apps)())
         {
-            Ok(repaired) => tracing::info!(
-                allow_lan = status.allow_lan,
-                complete_before = status.complete,
-                complete = repaired.complete,
-                sublayer_weight = %format_weight(repaired.sublayer_weight),
-                "Lockdown is on"
-            ),
+            Ok(repaired) => {
+                session.lan.record_lockdown_segment(lan.as_ref());
+                tracing::info!(
+                    allow_lan = status.allow_lan,
+                    complete_before = status.complete,
+                    complete = repaired.complete,
+                    sublayer_weight = %format_weight(repaired.sublayer_weight),
+                    "Lockdown is on"
+                );
+            }
             Err(error) => tracing::error!(
                 %error,
                 complete = status.complete,
@@ -426,6 +429,7 @@ impl Session {
             }
         };
         write(&self.lockdown, next_state);
+        self.lan.record_lockdown_segment(lan.as_ref());
         tracing::info!(
             allow_lan,
             private_networks,
@@ -561,6 +565,7 @@ impl Session {
             }
         };
         write(&self.lockdown, LockdownState::default());
+        self.lan.record_lockdown_segment(None);
         self.protection.programs_restored();
         tracing::info!(removed, "Lockdown turned off");
         self.release_forced_kill_switch();
@@ -633,6 +638,7 @@ impl Session {
             .enable_lockdown(lan.as_ref(), &(self.lockdown_apps)())
         {
             Ok(_) => {
+                self.lan.record_lockdown_segment(lan.as_ref());
                 self.protection.programs_restored();
                 tracing::info!("Lockdown permits for Rosetun's programs restored");
             }
@@ -664,21 +670,21 @@ pub(super) fn sync_lan(
     apps: &LockdownApps,
     caller: &Caller,
     lan: Option<&rosetun_policy::lan::LanAccess>,
-) -> Result<(), HelperError> {
+) -> Result<bool, HelperError> {
     let allow_lan = lan.is_some();
     let private_networks = lan.is_some_and(|lan| lan.private_networks);
     let state = read(shared);
     if !state.enabled
         || (state.allow_lan == allow_lan && state.private_networks == private_networks)
     {
-        return Ok(());
+        return Ok(false);
     }
     if !caller.administrator {
         tracing::info!(
             allow_lan = state.allow_lan,
             "Lockdown LAN access stays: only an administrator changes it"
         );
-        return Ok(());
+        return Ok(false);
     }
     routing.enable_lockdown(lan, apps).map_err(routing_failed)?;
     write(
@@ -695,7 +701,7 @@ pub(super) fn sync_lan(
         private_networks,
         "Lockdown LAN access follows the connect request"
     );
-    Ok(())
+    Ok(true)
 }
 
 #[cfg(test)]
@@ -1468,5 +1474,123 @@ mod tests {
         assert!(!status.upgrade_hold);
         assert!(!status.lockdown);
         assert!(calls.enabled.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn supervisor_does_not_rewrite_lockdown_after_restore_or_enable_when_lan_is_unchanged() {
+        use std::sync::atomic::AtomicBool;
+        use std::time::{Duration, Instant};
+
+        static SECOND_SEGMENT: AtomicBool = AtomicBool::new(false);
+        fn switching_segment(
+            query: &rosetun_policy::lan::SegmentQuery<'_>,
+        ) -> std::io::Result<rosetun_policy::lan::SegmentScan> {
+            let addr = if SECOND_SEGMENT.load(Ordering::Acquire) {
+                "198.51.100.0"
+            } else {
+                "192.0.2.0"
+            };
+            let prefix = rosetun_config::IpPrefix::new(addr.parse().unwrap(), 24).unwrap();
+            Ok(rosetun_policy::lan::SegmentScan {
+                segment: rosetun_policy::lan::LanSegment::for_tests(&[prefix])
+                    .leaving_out(query.servers),
+                skipped: Vec::new(),
+            })
+        }
+
+        SECOND_SEGMENT.store(false, Ordering::Release);
+        let calls = Arc::new(Calls::default());
+        *calls.installed.lock().unwrap() = Some(LockdownStatus {
+            enabled: true,
+            complete: true,
+            allow_lan: true,
+            private_networks: true,
+            sublayer_weight: None,
+            upgrade_hold: false,
+            hold_after_crash: false,
+        });
+        let helper = lockdown_helper(&calls).with_lan_scan(switching_segment);
+        helper.restore_lockdown();
+        assert_eq!(calls.enabled.lock().unwrap().len(), 1);
+
+        let base = Instant::now();
+        for tick in 1..=5 {
+            helper.supervise(base + Duration::from_millis(500 * tick));
+        }
+        assert_eq!(
+            calls.enabled.lock().unwrap().len(),
+            1,
+            "unchanged segment after restore_lockdown must not rewrite Lockdown"
+        );
+
+        // A genuine segment change still updates Lockdown once it settles.
+        SECOND_SEGMENT.store(true, Ordering::Release);
+        for tick in 6..=10 {
+            helper.supervise(base + Duration::from_millis(500 * tick));
+        }
+        assert_eq!(calls.enabled.lock().unwrap().len(), 2);
+
+        // Disabling and re-enabling with LAN also records the current segment.
+        let admin = Caller::fake(b"admin", true);
+        helper.set_lockdown_as(&admin, false, false, false).unwrap();
+        helper.set_lockdown_as(&admin, true, true, true).unwrap();
+        assert_eq!(calls.enabled.lock().unwrap().len(), 3);
+        for tick in 11..=15 {
+            helper.supervise(base + Duration::from_millis(500 * tick));
+        }
+        assert_eq!(
+            calls.enabled.lock().unwrap().len(),
+            3,
+            "unchanged segment after enable_lockdown must not rewrite Lockdown"
+        );
+    }
+
+    #[test]
+    fn disable_lockdown_waits_for_supervisor_maintenance_beyond_session_wait() {
+        use std::sync::mpsc::channel;
+        use std::time::{Duration, Instant};
+
+        let calls = Arc::new(Calls::default());
+        let helper = Arc::new(lockdown_helper(&calls));
+        let admin = Caller::fake(b"admin", true);
+        helper.set_lockdown_as(&admin, true, true, false).unwrap();
+
+        let (entered_tx, entered_rx) = channel();
+        let holder = {
+            let helper = Arc::clone(&helper);
+            std::thread::spawn(move || {
+                let guard = helper
+                    .try_session(SessionHolder::Supervisor)
+                    .expect("session is free");
+                entered_tx.send(()).unwrap();
+                std::thread::sleep(super::SESSION_WAIT + Duration::from_millis(150));
+                drop(guard);
+            })
+        };
+        entered_rx.recv().unwrap();
+
+        let started = Instant::now();
+        helper
+            .set_lockdown_as(&admin, false, false, false)
+            .expect("lockdown off waits for supervisor maintenance");
+        assert!(started.elapsed() >= super::SESSION_WAIT);
+        assert!(!helper.status().lockdown);
+        holder.join().unwrap();
+
+        // While the supervisor holds the session in a transitional state
+        // (Reconnecting), Lockdown still fails with Busy after SESSION_WAIT.
+        helper.set_lockdown_as(&admin, true, false, false).unwrap();
+        helper.with_status(|status| status.state = rosetun_config::ConnectionState::Reconnecting);
+        let held = helper
+            .try_session(SessionHolder::Supervisor)
+            .expect("session is free");
+        let started = Instant::now();
+        let error = helper
+            .set_lockdown_as(&admin, false, false, false)
+            .unwrap_err();
+        assert_eq!(error.code, ErrorCode::Busy);
+        assert!(started.elapsed() >= super::SESSION_WAIT);
+        assert!(started.elapsed() < Duration::from_millis(1000));
+        drop(held);
     }
 }

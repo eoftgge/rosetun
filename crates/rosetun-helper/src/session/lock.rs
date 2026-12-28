@@ -26,6 +26,13 @@ pub(super) const SESSION_WAIT: Duration = Duration::from_secs(2);
 /// enough that a hold of 100 ms ends well inside it.
 #[cfg(test)]
 pub(super) const SESSION_WAIT: Duration = Duration::from_millis(500);
+/// How long Lockdown changes wait while the supervisor holds the session for
+/// background firewall maintenance (such as rewriting LAN rules or repairing
+/// `pf`/`nft` rules during a slow boot) with no transitional tunnel operation.
+#[cfg(not(test))]
+const LOCKDOWN_SUPERVISOR_WAIT: Duration = Duration::from_secs(15);
+#[cfg(test)]
+const LOCKDOWN_SUPERVISOR_WAIT: Duration = Duration::from_millis(1200);
 /// The pause between two attempts to take a busy session.
 pub(super) const SESSION_POLL: Duration = Duration::from_millis(10);
 
@@ -197,6 +204,52 @@ impl Helper {
         Ok(session)
     }
 
+    /// The session for a Lockdown change: uses [`SESSION_WAIT`] when another
+    /// operation holds the session, and extends the wait up to
+    /// [`LOCKDOWN_SUPERVISOR_WAIT`] while the supervisor holds it for
+    /// background firewall maintenance without a transitional tunnel state.
+    pub(super) fn session_for_lockdown(&self) -> Result<SessionGuard<'_>, HelperError> {
+        let started = Instant::now();
+        let short_deadline = started + SESSION_WAIT;
+        let long_deadline = started + LOCKDOWN_SUPERVISOR_WAIT;
+        loop {
+            match self.try_session(SessionHolder::Lockdown) {
+                Some(Acquired::Locked(session)) => {
+                    if session.stopping {
+                        return Err(HelperError::new(
+                            ErrorCode::InvalidState,
+                            "helper is shutting down",
+                        ));
+                    }
+                    return Ok(session);
+                }
+                Some(Acquired::Poisoned(_)) => {
+                    return Err(HelperError::new(
+                        ErrorCode::Internal,
+                        "helper state poisoned by an earlier panic",
+                    ));
+                }
+                None => {}
+            }
+            let now = Instant::now();
+            let waiting_on_maintenance = self.session_holder() == SessionHolder::Supervisor
+                && !self.with_status(|status| status.state.is_transitional());
+            let deadline = if waiting_on_maintenance {
+                long_deadline
+            } else {
+                short_deadline
+            };
+            if now >= deadline {
+                return Err(self.session_busy_after(
+                    SessionHolder::Lockdown,
+                    now.saturating_duration_since(started),
+                    "another tunnel operation is in progress",
+                ));
+            }
+            thread::sleep(SESSION_POLL.min(deadline - now));
+        }
+    }
+
     #[cfg(test)]
     pub(super) fn session(&self) -> Result<SessionGuard<'_>, HelperError> {
         self.session_for(SessionHolder::Query)
@@ -209,10 +262,19 @@ impl Helper {
         requested: SessionHolder,
         message: &'static str,
     ) -> HelperError {
+        self.session_busy_after(requested, SESSION_WAIT, message)
+    }
+
+    fn session_busy_after(
+        &self,
+        requested: SessionHolder,
+        waited: Duration,
+        message: &'static str,
+    ) -> HelperError {
         tracing::debug!(
             requested = requested.name(),
             held_by = self.session_holder().name(),
-            waited_ms = SESSION_WAIT.as_millis() as u64,
+            waited_ms = waited.as_millis() as u64,
             "session busy"
         );
         HelperError::new(ErrorCode::Busy, message)

@@ -1201,13 +1201,15 @@ impl Helper {
             request.settings.allow_lan,
             request.settings.private_networks,
         );
-        lockdown::sync_lan(
+        if lockdown::sync_lan(
             session.routing.as_ref(),
             &session.lockdown,
             &session.lockdown_programs(),
             caller,
             lockdown_lan.as_ref(),
-        )?;
+        )? {
+            session.lan.record_lockdown_segment(lockdown_lan.as_ref());
+        }
         let previous_owner = self.begin_connect(caller)?;
         session.close_lockdown_permits();
         session.request = None;
