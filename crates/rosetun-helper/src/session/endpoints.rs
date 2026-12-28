@@ -350,3 +350,40 @@ pub(super) fn node_with_endpoints(node: &Node, endpoints: &ResolvedNodeEndpoints
 
     prepared
 }
+
+#[cfg(test)]
+mod tests {
+    use rosetun_config::{
+        Hysteria2Params, Node, NodeId, Outbound, StreamSettings, TlsMode, TlsParams,
+    };
+
+    use super::node_with_endpoint;
+
+    #[test]
+    fn resolved_hysteria2_endpoint_keeps_the_server_name_for_tls() {
+        let node = Node {
+            id: NodeId::new("test"),
+            name: "Test".into(),
+            server: "example.com".into(),
+            port: 443,
+            outbound: Outbound::Hysteria2(Hysteria2Params {
+                password: "test-secret".into(),
+                obfs_password: None,
+                port_ranges: Vec::new(),
+                up_mbps: None,
+                down_mbps: None,
+            }),
+            stream: StreamSettings {
+                tls: TlsMode::Tls(TlsParams::default()),
+                ..Default::default()
+            },
+            raw: None,
+        };
+        let prepared = node_with_endpoint(&node, "192.0.2.1".parse().unwrap());
+        assert_eq!(prepared.server, "192.0.2.1");
+        let TlsMode::Tls(tls) = prepared.stream.tls else {
+            panic!("expected TLS");
+        };
+        assert_eq!(tls.sni.as_deref(), Some("example.com"));
+    }
+}
