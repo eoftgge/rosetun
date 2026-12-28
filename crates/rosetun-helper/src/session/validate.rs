@@ -21,7 +21,7 @@ pub(super) fn validate_tun_name(name: &str) -> Result<(), HelperError> {
     Ok(())
 }
 
-pub(super) fn native_tun_requested(request: &ConnectRequest) -> bool {
+pub(super) fn uses_tun(request: &ConnectRequest) -> bool {
     request.settings.connection_mode == ConnectionMode::Tun
 }
 
@@ -33,7 +33,7 @@ pub(super) fn looks_at_programs(rules: &RuleSet) -> bool {
 }
 
 pub(super) fn validate_request(request: &ConnectRequest) -> Result<(), HelperError> {
-    if native_tun_requested(request)
+    if uses_tun(request)
         && !cfg!(any(
             target_os = "linux",
             target_os = "macos",

@@ -141,7 +141,7 @@ impl Helper {
         if !lockdown.enabled
             || lockdown.upgrade_hold
             || session.recovery.stopping
-            || session.running.proxy.is_none()
+            || session.running.dataplane.is_none()
             || !self.with_status(|s| s.state == rosetun_config::ConnectionState::Connected)
         {
             return Err(invalid());
@@ -150,7 +150,7 @@ impl Helper {
             .endpoints
             .request
             .as_ref()
-            .filter(|r| super::native_tun_requested(r) && r.settings.tun.auto_route)
+            .filter(|r| super::uses_tun(r) && r.settings.tun.auto_route)
             .ok_or_else(invalid)?;
         let tunnel = rosetun_policy::TunnelInterface::try_from(&request.settings.tun)
             .map_err(routing_failed)?;
@@ -482,10 +482,10 @@ impl Session {
         #[cfg(all(windows, any(target_arch = "x86_64", target_arch = "aarch64")))]
         if !cfg!(test)
             && let Some(request) = self.endpoints.request.as_ref()
-            && super::native_tun_requested(request)
-            && let Some(proxy) = self.running.proxy.as_ref()
+            && super::uses_tun(request)
+            && let Some(running) = self.running.dataplane.as_ref()
         {
-            self.authorize_native_listeners(&proxy.dataplane)?;
+            self.authorize_native_listeners(&running.dataplane)?;
         }
         Ok(())
     }
@@ -513,7 +513,7 @@ impl Session {
         if !lockdown.enabled
             || lockdown.upgrade_hold
             || self.recovery.stopping
-            || self.running.proxy.is_none()
+            || self.running.dataplane.is_none()
         {
             self.close_lockdown_permits();
             return;
@@ -539,7 +539,7 @@ impl Session {
             }
         }
         if self.permits.requested_virtual_networks {
-            if !super::native_tun_requested(request) || !request.settings.tun.auto_route {
+            if !super::uses_tun(request) || !request.settings.tun.auto_route {
                 self.close_virtual_networks();
                 return;
             }

@@ -1,4 +1,4 @@
-//! The local proxy and its outbound-only engine processes.
+//! The dataplane session (TUN or local proxy) and its outbound-only engine processes.
 
 use std::path::PathBuf;
 use std::time::Instant;
@@ -23,7 +23,7 @@ use super::{
 
 type ExitTags = Vec<(ExitId, Option<String>)>;
 
-pub(super) struct ProxySession {
+pub(super) struct DataplaneSession {
     pub(super) dataplane: Dataplane,
     pub(super) entry: DelayInbound,
     workers: Workers,
@@ -37,7 +37,7 @@ pub(super) struct ProxySession {
     native: Option<super::native_tun::NativeTun>,
 }
 
-impl ProxySession {
+impl DataplaneSession {
     pub(super) fn main_uses_xray(&self) -> bool {
         self.workers.main_uses_xray()
     }
@@ -90,14 +90,14 @@ impl ProxySession {
 }
 
 impl Session {
-    pub(super) fn start_proxy(
+    pub(super) fn start_dataplane(
         &mut self,
         request: &ConnectRequest,
         options: StartOptions,
     ) -> Result<(), HelperError> {
         let settings = &request.settings;
         let state = lockdown::read(&self.shared.lockdown);
-        let native_requested = super::native_tun_requested(request);
+        let tun_mode = super::uses_tun(request);
         let shared_addresses = (self.hooks.shared_proxy_addresses)();
         let listener = local_proxy::listen_for(
             settings,
@@ -133,13 +133,13 @@ impl Session {
                 lookup,
             )
         });
-        let (lan, servers) = self.proxy_lan(settings, &endpoint, &extra_endpoints);
+        let (lan, servers) = self.dataplane_lan(settings, &endpoint, &extra_endpoints);
         self.follow_servers_in_lockdown(&servers)?;
         let shared_proxy = local_proxy::shared_port(settings, &state);
         #[cfg(test)]
         let test_dns = self.hooks.test_local_dns;
         #[cfg(test)]
-        let tunnel_dns = !native_requested || test_dns.is_some();
+        let tunnel_dns = !tun_mode || test_dns.is_some();
         #[cfg(not(test))]
         let tunnel_dns = true;
         let scope = protection::protection_scope(
@@ -147,7 +147,7 @@ impl Session {
             settings.kill_switch,
             tunnel_dns,
             state.enabled,
-            !native_requested,
+            !tun_mode,
             shared_proxy.is_some(),
         );
         let plan = RoutingPlan {
@@ -161,7 +161,7 @@ impl Session {
         let mut workers = Workers::default();
         let tags = exits::exit_tags(&request.extra_nodes, &extra_endpoints);
         let entry = delay_entry(None, &[], &tags)?;
-        let rules = self.proxy_rules(request, &extra_endpoints, &lan)?;
+        let rules = self.dataplane_rules(request, &extra_endpoints, &lan)?;
         let mut engine = Some(RuleEngine::compile(&rules).map_err(rule_error)?);
         let verbose = settings
             .verbose_log_until
@@ -182,7 +182,7 @@ impl Session {
                 match self.protection.install(self.routing.as_mut(), &plan) {
                     Ok(()) => {}
                     Err(error)
-                        if native_requested
+                        if tun_mode
                             && requested_scope == rosetun_policy::ProtectionScope::DnsOnly =>
                     {
                         tracing::warn!(
@@ -210,7 +210,7 @@ impl Session {
             target_os = "macos",
             all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
         ))]
-        let mut native = if native_requested && !cfg!(test) {
+        let mut native = if tun_mode && !cfg!(test) {
             Some(super::native_tun::NativeTun::open(&settings.tun)?)
         } else {
             None
@@ -220,7 +220,7 @@ impl Session {
             target_os = "macos",
             all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
         ))]
-        if native_requested {
+        if tun_mode {
             let actual_name = native.as_ref().map_or_else(
                 || Ok(settings.tun.name.clone()),
                 super::native_tun::NativeTun::name,
@@ -301,7 +301,7 @@ impl Session {
             address: dataplane.delay_addr().unwrap_or(entry.address),
             ..entry
         };
-        self.running.proxy = Some(ProxySession {
+        self.running.dataplane = Some(DataplaneSession {
             dataplane,
             entry,
             workers,
@@ -317,19 +317,19 @@ impl Session {
         #[cfg(not(test))]
         let server = Some(addr);
         #[cfg(test)]
-        let server = test_dns.or_else(|| (!native_requested).then_some(addr));
+        let server = test_dns.or_else(|| (!tun_mode).then_some(addr));
         self.running.tunnel_dns = server;
         if server.is_some() {
             self.stage(ConnectStage::CheckingServer)?;
             self.check_live_tunnel(options.dns_timeout)?;
         }
         self.lan.begin_session(lan, servers);
-        if native_requested && settings.allow_lan {
+        if tun_mode && settings.allow_lan {
             self.lan.release_broadcast_route(&settings.tun);
         }
         self.running.shared_addresses = shared_addresses;
         self.running.shared_address_watch = lan::LanWatch::default();
-        self.remember_proxy_endpoints(request, endpoint, &extra_endpoints, tags);
+        self.remember_dataplane_endpoints(request, endpoint, &extra_endpoints, tags);
         check_cancelled(&self.shared.cancelled)
     }
 
@@ -375,27 +375,27 @@ impl Session {
         }
     }
 
-    pub(super) fn apply_proxy(
+    pub(super) fn apply_dataplane(
         &mut self,
         current: &ConnectRequest,
         request: &ConnectRequest,
         endpoint: ResolvedNodeEndpoints,
         extra_endpoints: &[Option<ResolvedNodeEndpoints>],
     ) -> Result<(), HelperError> {
-        self.apply_proxy_inner(current, request, endpoint, extra_endpoints, false, false)
+        self.apply_dataplane_inner(current, request, endpoint, extra_endpoints, false, false)
     }
 
-    pub(super) fn soft_reconnect_proxy(
+    pub(super) fn soft_reconnect_dataplane(
         &mut self,
         current: &ConnectRequest,
         request: &ConnectRequest,
         endpoint: ResolvedNodeEndpoints,
         extra_endpoints: &[Option<ResolvedNodeEndpoints>],
     ) -> Result<(), HelperError> {
-        self.apply_proxy_inner(current, request, endpoint, extra_endpoints, true, true)
+        self.apply_dataplane_inner(current, request, endpoint, extra_endpoints, true, true)
     }
 
-    fn apply_proxy_inner(
+    fn apply_dataplane_inner(
         &mut self,
         current: &ConnectRequest,
         request: &ConnectRequest,
@@ -405,11 +405,14 @@ impl Session {
         sync_protection: bool,
     ) -> Result<(), HelperError> {
         let tags = exits::exit_tags(&request.extra_nodes, extra_endpoints);
-        let (lan, servers) = self.proxy_lan(&request.settings, &endpoint, extra_endpoints);
-        let engine = RuleEngine::compile(&self.proxy_rules(request, extra_endpoints, &lan)?)
+        let (lan, servers) = self.dataplane_lan(&request.settings, &endpoint, extra_endpoints);
+        let engine = RuleEngine::compile(&self.dataplane_rules(request, extra_endpoints, &lan)?)
             .map_err(rule_error)?;
-        let mut proxy = self.running.proxy.take().ok_or_else(|| {
-            HelperError::new(ErrorCode::InvalidState, "the local proxy is unavailable")
+        let mut proxy = self.running.dataplane.take().ok_or_else(|| {
+            HelperError::new(
+                ErrorCode::InvalidState,
+                "the dataplane session is unavailable",
+            )
         })?;
         let result = (|| {
             let entry = delay_entry(Some(&proxy.entry), &self.endpoints.exit_tags, &tags)?;
@@ -427,11 +430,11 @@ impl Session {
             )?;
             let state = lockdown::read(&self.shared.lockdown);
             let shared_proxy = local_proxy::shared_port(&request.settings, &state);
-            let native_requested = super::native_tun_requested(request);
+            let tun_mode = super::uses_tun(request);
             let previous_scope = self.protection.scope();
             let desired_scope = if sync_protection {
                 #[cfg(test)]
-                let tunnel_dns = !native_requested || self.hooks.test_local_dns.is_some();
+                let tunnel_dns = !tun_mode || self.hooks.test_local_dns.is_some();
                 #[cfg(not(test))]
                 let tunnel_dns = true;
                 protection::protection_scope(
@@ -439,7 +442,7 @@ impl Session {
                     request.settings.kill_switch,
                     tunnel_dns,
                     state.enabled,
-                    !native_requested,
+                    !tun_mode,
                     shared_proxy.is_some(),
                 )
             } else {
@@ -562,7 +565,7 @@ impl Session {
                             })
                     };
                     if let Err(restore) = restore {
-                        tracing::error!(code = ?restore.code, "failed to restore the previous proxy protection");
+                        tracing::error!(code = ?restore.code, "failed to restore the previous session protection");
                     }
                 }
                 if replace_lockdown_lan {
@@ -606,10 +609,10 @@ impl Session {
             proxy.outbounds = outbounds;
             proxy.plan = plan;
             self.lan.begin_session(lan, servers);
-            self.remember_proxy_endpoints(request, endpoint, extra_endpoints, tags);
+            self.remember_dataplane_endpoints(request, endpoint, extra_endpoints, tags);
             Ok(())
         })();
-        self.running.proxy = Some(proxy);
+        self.running.dataplane = Some(proxy);
         result
     }
 
@@ -618,7 +621,7 @@ impl Session {
         request: &ConnectRequest,
         _dataplane: &Dataplane,
     ) -> Result<(), HelperError> {
-        if super::native_tun_requested(request) {
+        if super::uses_tun(request) {
             let error = |error: rosetun_policy::RoutingError| {
                 HelperError::new(ErrorCode::RoutingFailed, error.to_string())
             };
@@ -654,7 +657,7 @@ impl Session {
             .map_err(super::native_tun::route_error)
     }
 
-    fn proxy_rules(
+    fn dataplane_rules(
         &self,
         request: &ConnectRequest,
         endpoints: &[Option<ResolvedNodeEndpoints>],
@@ -675,7 +678,7 @@ impl Session {
                 request
                     .lists
                     .iter()
-                    .map(|reference| store.verified_path_for_staging(reference))
+                    .map(|reference| store.reverify_path(reference))
                     .collect::<Result<Vec<_>, _>>()?
             };
             let files = request
@@ -762,7 +765,7 @@ impl Session {
         }
     }
 
-    fn proxy_lan(
+    fn dataplane_lan(
         &self,
         settings: &Settings,
         endpoint: &ResolvedNodeEndpoints,
@@ -776,7 +779,7 @@ impl Session {
         (self.lan.access_for(settings, &servers), servers)
     }
 
-    fn remember_proxy_endpoints(
+    fn remember_dataplane_endpoints(
         &mut self,
         request: &ConnectRequest,
         endpoint: ResolvedNodeEndpoints,
@@ -790,18 +793,25 @@ impl Session {
     }
 
     pub(super) fn delay_entry(&self) -> Option<&DelayInbound> {
-        self.running.proxy.as_ref().map(|proxy| &proxy.entry)
+        self.running
+            .dataplane
+            .as_ref()
+            .map(|running| &running.entry)
     }
 
-    pub(super) fn check_proxy_dns(
+    pub(super) fn check_dataplane_dns(
         &mut self,
         timeout: std::time::Duration,
     ) -> Result<(), HelperError> {
-        let server = self.running.tunnel_dns.ok_or_else(|| {
-            HelperError::new(ErrorCode::DnsTimeout, "local proxy DNS is unavailable")
-        })?;
-        let proxy = self.running.proxy.as_mut().ok_or_else(|| {
-            HelperError::new(ErrorCode::EngineFailed, "local proxy is unavailable")
+        let server = self
+            .running
+            .tunnel_dns
+            .ok_or_else(|| HelperError::new(ErrorCode::DnsTimeout, "tunnel DNS is unavailable"))?;
+        let running = self.running.dataplane.as_mut().ok_or_else(|| {
+            HelperError::new(
+                ErrorCode::EngineFailed,
+                "the dataplane session is unavailable",
+            )
         })?;
         dns::check_cancellable(
             server,
@@ -809,8 +819,8 @@ impl Session {
             self.timing.dns_attempt_timeout.min(timeout),
             || {
                 Ok((
-                    proxy.exited().1.is_none(),
-                    proxy.workers.outbound_failures(),
+                    running.exited().1.is_none(),
+                    running.workers.outbound_failures(),
                 ))
             },
             || {

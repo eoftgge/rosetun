@@ -111,7 +111,7 @@ pub(super) struct DnsWatchdog {
 }
 
 impl DnsWatchdog {
-    pub(super) fn start_proxy(
+    pub(super) fn start(
         status: Arc<Mutex<Status>>,
         server: SocketAddr,
         entry: rosetun_dataplane::DelayInbound,

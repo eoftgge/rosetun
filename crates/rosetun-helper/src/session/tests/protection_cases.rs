@@ -385,7 +385,7 @@ fn clients_at_once_do_not_block_each_other_and_leave_the_state_right() {
     assert_eq!(status.protection, ProtectionState::default());
     let session = helper.session().unwrap();
     assert!(!session.protection.is_active());
-    assert!(session.running.proxy.is_none());
+    assert!(session.running.dataplane.is_none());
     assert!(session.endpoints.request.is_none());
     drop(session);
     assert!(controls.spawns() > 0, "no client got anywhere");

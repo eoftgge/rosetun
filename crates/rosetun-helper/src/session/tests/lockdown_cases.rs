@@ -797,7 +797,7 @@ fn proxy_apply_reuses_listeners_and_only_restarts_workers_that_change() {
     helper.connect(&request).unwrap();
     let bound = || {
         let session = helper.session().unwrap();
-        let proxy = session.running.proxy.as_ref().unwrap();
+        let proxy = session.running.dataplane.as_ref().unwrap();
         (
             proxy.dataplane.proxy_addrs().to_vec(),
             proxy.dataplane.dns_addr(),

@@ -1,8 +1,9 @@
 //! Crash-safe macOS system DNS registration via `SCDynamicStore` session keys.
 //!
-//! `sing-box`'s CLI TUN on macOS configures `utun` addresses and routes, and
-//! intercepts port 53 traffic to the tunnel DNS address, but does not register
-//! DNS servers with `configd`. Publishing a dedicated per-session key
+//! `NativeTun` configures `utun` addresses and routes on macOS while
+//! `rosetun-dataplane` intercepts port 53 traffic to the tunnel DNS address,
+//! without registering DNS servers with `configd`. Publishing a dedicated
+//! per-session key
 //! (`State:/Network/Service/io.github.eoftgge.rosetun.dns/DNS`) with
 //! `kSCDynamicStoreUseSessionKeys = true`, `SupplementalMatchDomains = [""]`,
 //! and `SupplementalMatchOrders = [100000]` lets `configd`/`IPMonitor` update

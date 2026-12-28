@@ -15,7 +15,7 @@ use rosetun_ipc::{
 };
 use rosetun_policy::RoutingGuard;
 
-use super::proxy_session::worker_error;
+use super::dataplane_session::worker_error;
 use super::repeated::repeated_delay_any;
 use super::{
     Acquired, Caller, Helper, NameLookup, ResolvedNodeEndpoints, SESSION_WAIT, SessionHolder,

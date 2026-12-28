@@ -215,9 +215,9 @@ fn xray_is_permitted_when_only_an_extra_node_needs_it() {
             .session()
             .unwrap()
             .running
-            .proxy
+            .dataplane
             .as_ref()
-            .is_some_and(proxy_session::ProxySession::main_uses_xray)
+            .is_some_and(dataplane_session::DataplaneSession::main_uses_xray)
     );
     assert!(!helper.status().xray);
 }
@@ -236,9 +236,9 @@ fn xray_is_not_permitted_when_no_node_needs_it() {
             .session()
             .unwrap()
             .running
-            .proxy
+            .dataplane
             .as_ref()
-            .is_some_and(proxy_session::ProxySession::main_uses_xray)
+            .is_some_and(dataplane_session::DataplaneSession::main_uses_xray)
     );
 }
 
@@ -483,9 +483,9 @@ fn a_first_hop_through_xray_connects_and_b_gets_no_direct_path() {
     assert!(
         session
             .running
-            .proxy
+            .dataplane
             .as_ref()
-            .is_some_and(proxy_session::ProxySession::main_uses_xray)
+            .is_some_and(dataplane_session::DataplaneSession::main_uses_xray)
     );
     assert!(
         session

@@ -447,10 +447,8 @@ impl ListStore {
         self.verify(reference, false)
     }
 
-    pub(crate) fn verified_path_for_staging(
-        &mut self,
-        reference: &ListRef,
-    ) -> Result<PathBuf, HelperError> {
+    /// Re-hashes the stored file on disk before returning its path to the dataplane.
+    pub(crate) fn reverify_path(&mut self, reference: &ListRef) -> Result<PathBuf, HelperError> {
         self.verify(reference, true)
     }
 

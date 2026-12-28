@@ -799,7 +799,7 @@ fn a_repeated_delay_asks_the_entry_with_the_account_of_each_outbound() {
         .session()
         .unwrap()
         .running
-        .proxy
+        .dataplane
         .as_mut()
         .unwrap()
         .entry
@@ -831,7 +831,7 @@ fn a_repeated_delay_without_an_answering_entry_does_not_fall_back_to_the_full_ch
         .session()
         .unwrap()
         .running
-        .proxy
+        .dataplane
         .as_mut()
         .unwrap()
         .entry
@@ -856,7 +856,7 @@ fn a_full_delay_uses_the_authenticated_entry() {
         .session()
         .unwrap()
         .running
-        .proxy
+        .dataplane
         .as_mut()
         .unwrap()
         .entry
@@ -1027,7 +1027,7 @@ fn cancellation_at_each_stage_releases_the_session_and_guard() {
         assert_eq!(helper.status(), Status::default());
         let session = helper.session().expect("session lock is released");
         assert!(!session.protection.is_active());
-        assert!(session.running.proxy.is_none());
+        assert!(session.running.dataplane.is_none());
         assert!(session.endpoints.request.is_none());
         drop(session);
         if stage != ConnectStage::WaitingForAdapter {

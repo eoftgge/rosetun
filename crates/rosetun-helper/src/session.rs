@@ -1,6 +1,7 @@
 mod apply;
 mod bypass;
 mod connections;
+mod dataplane_session;
 mod dns;
 mod dns_cache;
 mod endpoints;
@@ -22,7 +23,6 @@ mod native_tun;
 mod native_tun;
 mod probe;
 mod protection;
-mod proxy_session;
 mod queries;
 mod repeated;
 mod startup;
@@ -95,15 +95,13 @@ use supervise::{RECONNECT_ATTEMPTS, SUPERVISOR_TICK, slept};
 pub use supervise::{spawn_list_reaper, spawn_supervisor};
 #[cfg(test)]
 use traffic::{MONITOR_TICK, TRAFFIC_POLL_INTERVAL, TrafficMonitor, rates};
-use validate::{native_tun_requested, validate_request, validate_tun_name};
+use validate::{uses_tun, validate_request, validate_tun_name};
 #[cfg(test)]
 use watchdog::DnsWatchdog;
 use watchdog::WatchdogTiming;
 
 const TUNNEL_DNS_TIMEOUT: Duration = Duration::from_secs(60);
 const TUNNEL_DNS_ATTEMPT_TIMEOUT: Duration = Duration::from_secs(1);
-/// Starts repeated when the engine reports that Windows is still removing the
-/// previous tunnel adapter; the next start one or two seconds later succeeds.
 const WATCHDOG_TIMING: WatchdogTiming = WatchdogTiming {
     interval: Duration::from_secs(30),
     retry: Duration::from_secs(5),

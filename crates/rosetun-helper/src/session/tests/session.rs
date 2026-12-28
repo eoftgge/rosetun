@@ -483,7 +483,7 @@ fn fresh_dns_timeout_stops_workers_and_retains_the_kill_switch() {
 
         let session = helper.session().expect("session");
         assert_eq!(session.protection.is_active(), kill_switch);
-        assert!(session.running.proxy.is_none());
+        assert!(session.running.dataplane.is_none());
         assert!(session.endpoints.last.is_none());
         assert!(session.running.tunnel_dns.is_none());
         assert!(session.running.watchdog.is_none());
@@ -612,7 +612,7 @@ fn protected_dns_timeout_stops_engine_but_retains_guard_and_cache() {
 
     let session = helper.session().expect("session");
     assert!(session.protection.is_active());
-    assert!(session.running.proxy.is_none());
+    assert!(session.running.dataplane.is_none());
     assert!(session.running.tunnel_dns.is_none());
     assert!(session.running.watchdog.is_none());
     let cached = session.endpoints.last.as_ref().expect("retained cache");

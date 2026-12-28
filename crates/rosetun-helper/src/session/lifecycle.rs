@@ -15,6 +15,7 @@ use rosetun_ipc::{ConnectRequest, ErrorCode, HelperError};
 use rosetun_policy::{ProtectionScope, RoutingPlan};
 
 use super::connections::Translation;
+use super::dataplane_session::DataplaneSession;
 use super::dns_cache;
 use super::endpoints::{
     NameLookup, ResolvedNodeEndpoints, Unresolved, normalize_server, select_endpoint,
@@ -23,14 +24,13 @@ use super::env::RunningState;
 use super::lan;
 use super::lock::{Acquired, SESSION_POLL, SESSION_WAIT, SessionGuard, SessionHolder};
 use super::lockdown;
-use super::proxy_session::ProxySession;
 use super::startup::{
     check_cancelled, failure_kind, sleep_cancellable, wait_for_previous_adapter_cancellable,
 };
 #[cfg(test)]
 use super::test_caller;
 use super::traffic::TrafficMonitor;
-use super::validate::{native_tun_requested, validate_request};
+use super::validate::{uses_tun, validate_request};
 use super::watchdog::DnsWatchdog;
 use super::{Caller, Helper, Session, access_denied};
 
@@ -147,7 +147,7 @@ impl Helper {
                 }
                 let protected = session.protection.keeps_protection()
                     && (mode == StartMode::ProtectedReconnect
-                        || native_tun_requested(request)
+                        || uses_tun(request)
                         || error.code == ErrorCode::XrayStartFailed);
                 if protected {
                     if let Err(cleanup_error) = session.stop_engine() {
@@ -653,7 +653,7 @@ impl Session {
             }
         }
 
-        self.start_proxy(
+        self.start_dataplane(
             request,
             StartOptions {
                 mode,
@@ -677,15 +677,15 @@ impl Session {
         status.record_chain(&request.node, &request.settings);
         status.xray = self
             .running
-            .proxy
+            .dataplane
             .as_ref()
-            .is_some_and(ProxySession::main_uses_xray);
+            .is_some_and(DataplaneSession::main_uses_xray);
         status.fragmented &= status.xray;
     }
 
     pub(super) fn start_monitor(&mut self) {
-        if let Some(proxy) = &self.running.proxy {
-            let probe = proxy.dataplane.traffic_probe();
+        if let Some(running) = &self.running.dataplane {
+            let probe = running.dataplane.traffic_probe();
             let mut hidden: Vec<PathBuf> = std::env::current_exe().into_iter().collect();
             if let Some(xray) = self.shared.engines.xray()
                 && let Ok(binary) = xray.binary_path()
@@ -714,13 +714,13 @@ impl Session {
         };
         #[cfg(target_os = "linux")]
         self.check_linux_system_dns();
-        let Some(proxy) = &self.running.proxy else {
+        let Some(running) = &self.running.dataplane else {
             return;
         };
-        let watchdog = DnsWatchdog::start_proxy(
+        let watchdog = DnsWatchdog::start(
             Arc::clone(&self.shared.status),
             server,
-            proxy.entry.clone(),
+            running.entry.clone(),
             self.timing.watchdog,
         );
         match watchdog {
@@ -731,13 +731,13 @@ impl Session {
 
     pub(super) fn live_engine_running(&mut self) -> bool {
         self.running
-            .proxy
+            .dataplane
             .as_mut()
-            .is_some_and(|proxy| proxy.exited().1.is_none())
+            .is_some_and(|running| running.exited().1.is_none())
     }
 
     pub(super) fn check_live_tunnel(&mut self, timeout: Duration) -> Result<(), HelperError> {
-        self.check_proxy_dns(timeout)
+        self.check_dataplane_dns(timeout)
     }
 
     pub(super) fn stop_engine(&mut self) -> Result<(), HelperError> {
@@ -751,7 +751,7 @@ impl Session {
             .bypass_detected = false;
         self.gate.close();
         let RunningState {
-            proxy,
+            dataplane,
             monitor,
             watchdog,
             tunnel_dns,
@@ -787,7 +787,7 @@ impl Session {
                 .clear();
         }
         let mut reconnect_plan = None;
-        if let Some(running) = proxy.as_mut() {
+        if let Some(running) = dataplane.as_mut() {
             running.stop()?;
             if let Some(scope) = self
                 .protection
@@ -804,7 +804,7 @@ impl Session {
                 reconnect_plan = Some(plan);
             }
         }
-        proxy.take();
+        dataplane.take();
         if let Some(plan) = reconnect_plan {
             self.protection.prepare_reconnect(&plan)?;
         }

@@ -154,11 +154,13 @@ impl Helper {
         if (current.settings.connection_mode == ConnectionMode::SystemProxy
             && request.settings.connection_mode == ConnectionMode::SystemProxy
             && current.settings.local_proxy == request.settings.local_proxy)
-            || (super::native_tun_requested(&current) && super::native_tun_requested(request))
+            || (super::uses_tun(&current) && super::uses_tun(request))
         {
             session.reserve_lists(request, Some(&current))?;
             let previous_exit_tags = session.endpoints.exit_tags.clone();
-            if let Err(error) = session.apply_proxy(&current, request, endpoint, &extra_endpoints) {
+            if let Err(error) =
+                session.apply_dataplane(&current, request, endpoint, &extra_endpoints)
+            {
                 if error.code == ErrorCode::Cancelled {
                     self.finish_cancelled(session);
                 } else {
@@ -352,7 +354,7 @@ impl Helper {
             self.begin_attempt(ConnectionState::Reconnecting);
             let previous_exit_tags = session.endpoints.exit_tags.clone();
             match session
-                .soft_reconnect_proxy(&current, target, endpoint, &extra_endpoints)
+                .soft_reconnect_dataplane(&current, target, endpoint, &extra_endpoints)
                 .and_then(|()| {
                     session.endpoints.request = Some(target.clone());
                     session.pin_lists(&target.lists);
@@ -506,8 +508,8 @@ impl Helper {
 }
 
 pub(super) fn can_soft_reconnect(current: &ConnectRequest, next: &ConnectRequest) -> bool {
-    super::native_tun_requested(current)
-        && super::native_tun_requested(next)
+    super::uses_tun(current)
+        && super::uses_tun(next)
         && current.settings.engine == next.settings.engine
         && current.settings.tun == next.settings.tun
         && current.settings.allow_lan == next.settings.allow_lan

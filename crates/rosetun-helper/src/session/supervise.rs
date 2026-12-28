@@ -9,8 +9,8 @@ use std::time::{Duration, Instant, SystemTime};
 use rosetun_config::ConnectionState;
 use rosetun_ipc::ErrorCode;
 
+use super::dataplane_session::DataplaneSession;
 use super::lock::{Acquired, SessionHolder};
-use super::proxy_session::ProxySession;
 use super::startup::failure_kind;
 #[cfg(target_os = "linux")]
 use super::system_dns_linux;
@@ -126,7 +126,7 @@ impl Helper {
             .recovery
             .missing_route_since
             .is_some_and(|since| now.saturating_duration_since(since) >= NETWORK_GRACE);
-        let has_engine = session.running.proxy.is_some();
+        let has_engine = session.running.dataplane.is_some();
         let exited = has_engine && !session.live_engine_running();
         if has_engine && (expired || exited) {
             tracing::info!(
@@ -154,7 +154,7 @@ impl Helper {
             .is_some_and(|reconnect| reconnect.cause == "network lost");
         if from_network_loss
             && loss_duration.is_some_and(|duration| duration < NETWORK_GRACE)
-            && session.running.proxy.is_some()
+            && session.running.dataplane.is_some()
             && session
                 .running
                 .tunnel_egress
@@ -221,9 +221,9 @@ impl Helper {
         auto_reconnect: bool,
         current_physical: Option<&String>,
     ) -> bool {
-        let (xray_exited, exited) = session.running.proxy.as_mut().map_or_else(
+        let (xray_exited, exited) = session.running.dataplane.as_mut().map_or_else(
             || (false, Some("the dataplane is missing".to_owned())),
-            ProxySession::exited,
+            DataplaneSession::exited,
         );
         if let Some(reason) = exited {
             if xray_exited {
@@ -489,9 +489,9 @@ impl Session {
         }
         let Some(servers) = self
             .running
-            .proxy
+            .dataplane
             .as_ref()
-            .and_then(ProxySession::tunnel_dns_servers)
+            .and_then(DataplaneSession::tunnel_dns_servers)
         else {
             return;
         };
@@ -545,8 +545,8 @@ impl Session {
             return;
         }
         self.running.last_dns_check = Some(now);
-        if let Some(proxy) = self.running.proxy.as_mut() {
-            proxy.reconcile_dns();
+        if let Some(running) = self.running.dataplane.as_mut() {
+            running.reconcile_dns();
         }
         self.check_linux_system_dns();
     }

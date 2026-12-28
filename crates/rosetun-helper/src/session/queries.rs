@@ -255,8 +255,8 @@ impl Helper {
         if !self.check_connections_owner(caller)? {
             return Ok(());
         }
-        if let Some(proxy) = &session.running.proxy {
-            proxy.dataplane.close_connection(id);
+        if let Some(running) = &session.running.dataplane {
+            running.dataplane.close_connection(id);
         }
         Ok(())
     }

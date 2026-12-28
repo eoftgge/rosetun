@@ -108,8 +108,8 @@ pub(crate) fn data_dir() -> io::Result<PathBuf> {
     Ok(parent.join("data"))
 }
 
-/// sing-box runs as SYSTEM with a config here, so only SYSTEM and
-/// Administrators may write files it will consume.
+/// The helper service runs as SYSTEM with configs, engine copies, and lists
+/// here, so only SYSTEM and Administrators may write files it will consume.
 pub(crate) fn secure(dir: &Path) -> io::Result<()> {
     fs::create_dir_all(dir)?;
     let descriptor = SecurityDescriptor::from_sddl(DATA_DACL)?;

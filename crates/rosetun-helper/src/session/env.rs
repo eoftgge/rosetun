@@ -17,12 +17,12 @@ use rosetun_policy::LockdownApps;
 use super::NETWORK_WAIT;
 use super::bypass::BypassWatch;
 use super::connections::ConnectionBook;
+use super::dataplane_session::DataplaneSession;
 #[cfg(not(test))]
 use super::endpoints::network_down;
 use super::endpoints::{NameLookup, SuccessfulEndpoint, Unresolved, lookup_name};
 use super::lan::LanWatch;
 use super::lockdown::SharedLockdown;
-use super::proxy_session::ProxySession;
 #[cfg(test)]
 use super::test_physical_interface;
 use super::traffic::TrafficMonitor;
@@ -154,7 +154,7 @@ impl Default for SessionHooks {
 /// Cleared together in `Session::stop_engine`.
 #[derive(Default)]
 pub(super) struct RunningState {
-    pub(super) proxy: Option<ProxySession>,
+    pub(super) dataplane: Option<DataplaneSession>,
     pub(super) monitor: Option<TrafficMonitor>,
     pub(super) watchdog: Option<DnsWatchdog>,
     pub(super) tunnel_dns: Option<SocketAddr>,

@@ -195,10 +195,7 @@ fn verification_cache_tracks_file_metadata_and_staging_always_rehashes() {
             .is_empty()
     );
     assert_eq!(
-        store
-            .verified_path_for_staging(&reference)
-            .unwrap_err()
-            .code,
+        store.reverify_path(&reference).unwrap_err().code,
         ErrorCode::ListMissing
     );
     assert_eq!(store.status(&[digest], now).unwrap().len(), 1);

@@ -148,9 +148,9 @@ pub(super) enum NameLookup {
     /// queries leave from Dnscache, which Lockdown must never permit, since
     /// every program's lookups go through it.
     Direct,
-    /// The engine's own DNS on loopback, in the proxy mode: there is no tunnel
-    /// to carry the system resolver's queries, and with a kill switch they
-    /// could not leave at all.
+    /// The dataplane's own loopback DNS, used while a session is up (in both
+    /// TUN and local proxy modes) so server lookups stay inside the tunnel and
+    /// work under a kill switch.
     Engine(SocketAddr),
 }
 

@@ -371,7 +371,7 @@ fn engine_exit_during_network_loss_restarts_only_when_route_returns() {
             assert_waiting_for_network(&helper, &controls, &reverted, 1);
         }
     }
-    assert!(helper.session().unwrap().running.proxy.is_none());
+    assert!(helper.session().unwrap().running.dataplane.is_none());
     helper.supervise(now + 20 * SUPERVISOR_TICK);
     assert_eq!(helper.status().state, ConnectionState::Connected);
     assert_eq!(helper.status().reconnect_failure_kind, None);
@@ -435,9 +435,9 @@ fn network_loss_longer_than_grace_stops_engine_and_restarts_on_return() {
             assert_waiting_for_network(&helper, &controls, &reverted, 1);
         }
         if tick < 30 {
-            assert!(helper.session().unwrap().running.proxy.is_some());
+            assert!(helper.session().unwrap().running.dataplane.is_some());
         } else {
-            assert!(helper.session().unwrap().running.proxy.is_none());
+            assert!(helper.session().unwrap().running.dataplane.is_none());
         }
     }
     helper.supervise(now + 65 * SUPERVISOR_TICK);
@@ -505,7 +505,7 @@ fn network_reconnect_does_not_wait_for_the_full_dns_timeout() {
             assert_waiting_for_network(&helper, &controls, &reverted, 1);
         }
     }
-    assert!(helper.session().unwrap().running.proxy.is_none());
+    assert!(helper.session().unwrap().running.dataplane.is_none());
     let started = Instant::now();
     helper.supervise(now + 32 * SUPERVISOR_TICK);
     assert!(
@@ -537,7 +537,7 @@ fn network_loss_without_auto_reconnect_keeps_live_session() {
         assert_eq!(helper.status().reconnect_failure_kind, None);
         assert_eq!(helper.status().since_unix, since);
         assert!(helper.session().unwrap().endpoints.request.is_some());
-        assert!(helper.session().unwrap().running.proxy.is_some());
+        assert!(helper.session().unwrap().running.dataplane.is_some());
         assert_eq!(controls.spawns(), 1);
         assert_eq!(prepared.load(Ordering::Acquire), 0);
         assert_eq!(reverted.load(Ordering::Acquire), 0);
@@ -763,7 +763,7 @@ fn dns_lock_is_released_when_reconnects_are_exhausted() {
     assert_eq!(reverted.load(Ordering::Acquire), 1);
     let session = helper.session().expect("session");
     assert!(!session.protection.is_active());
-    assert!(session.running.proxy.is_none());
+    assert!(session.running.dataplane.is_none());
     assert!(session.running.tunnel_dns.is_none());
     assert!(session.running.watchdog.is_none());
 }
@@ -790,7 +790,7 @@ fn dns_lock_is_released_when_auto_reconnect_is_off() {
     assert_eq!(reverted.load(Ordering::Acquire), 1);
     let session = helper.session().expect("session");
     assert!(!session.protection.is_active());
-    assert!(session.running.proxy.is_none());
+    assert!(session.running.dataplane.is_none());
     assert!(session.running.tunnel_dns.is_none());
     assert!(session.running.watchdog.is_none());
 }
@@ -1199,7 +1199,7 @@ fn xray_stop_without_auto_reconnect_is_a_protected_failure() {
             ..
         }
     ));
-    assert!(helper.session().unwrap().running.proxy.is_none());
+    assert!(helper.session().unwrap().running.dataplane.is_none());
     assert!(helper.session().unwrap().protection.is_active());
     helper.disconnect().unwrap();
 }
