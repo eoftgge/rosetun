@@ -772,7 +772,6 @@ impl Session {
     fn worker_launcher(&self) -> WorkerLauncher<'_> {
         WorkerLauncher {
             engines: &self.shared.engines,
-            xray: self.shared.xray.as_deref(),
         }
     }
 

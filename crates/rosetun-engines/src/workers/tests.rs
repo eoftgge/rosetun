@@ -154,7 +154,6 @@ impl XrayRunner for FakeXray {
 struct Fixture {
     log: Arc<Log>,
     engines: EngineRegistry,
-    xray: FakeXray,
     settings: Settings,
     workers: Workers,
 }
@@ -164,12 +163,12 @@ impl Fixture {
         let log = Arc::new(Log::default());
         let mut engines = EngineRegistry::new();
         engines.register(Box::new(FakeSingBox(Arc::clone(&log))));
+        engines.register_xray(FakeXray {
+            log: Arc::clone(&log),
+            installed: xray_installed,
+        });
         Self {
             engines,
-            xray: FakeXray {
-                log: Arc::clone(&log),
-                installed: xray_installed,
-            },
             log,
             settings: Settings::default(),
             workers: Workers::default(),
@@ -179,7 +178,6 @@ impl Fixture {
     fn launcher(&self) -> WorkerLauncher<'_> {
         WorkerLauncher {
             engines: &self.engines,
-            xray: Some(&self.xray),
         }
     }
 
@@ -463,10 +461,7 @@ fn probe(
         .collect::<Vec<_>>();
     PreparedProbe::new(
         Arc::new(FakeSingBox(Arc::clone(&fixture.log))),
-        Some(Arc::new(FakeXray {
-            log: Arc::clone(&fixture.log),
-            installed: fixture.xray.installed,
-        })),
+        fixture.engines.xray_shared(),
         &ProbePlan {
             nodes: &nodes,
             via,

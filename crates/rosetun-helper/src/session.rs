@@ -56,8 +56,8 @@ use rosetun_config::{ConnectionState, ListRef, Node, Status, list_tag};
 #[cfg(test)]
 use rosetun_dataplane::{TrafficProbe, TrafficTotals};
 use rosetun_engines::EngineRegistry;
+#[cfg(test)]
 use rosetun_engines::workers::XrayRunner;
-use rosetun_engines::xray::XrayHelper;
 use rosetun_ipc::transport::AccountIdentity;
 #[cfg(test)]
 use rosetun_ipc::{ConnectRequest, ErrorCode, HelperError, MAX_EXTRA_NODES, MAX_TEMPORARY_RULES};
@@ -226,20 +226,6 @@ impl Helper {
                 cold_start: true,
             }),
         }
-    }
-
-    pub(crate) fn with_xray(self, xray: XrayHelper) -> Self {
-        self.with_xray_runner(Arc::new(xray))
-    }
-
-    fn with_xray_runner(mut self, xray: Arc<dyn XrayRunner>) -> Self {
-        self.session
-            .get_mut()
-            .expect("new session is not poisoned")
-            .shared
-            .xray = Some(Arc::clone(&xray));
-        self.shared.xray = Some(xray);
-        self
     }
 
     #[cfg(test)]

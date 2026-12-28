@@ -719,7 +719,7 @@ impl Session {
         if let Some(proxy) = &self.running.proxy {
             let probe = proxy.dataplane.traffic_probe();
             let mut hidden: Vec<PathBuf> = std::env::current_exe().into_iter().collect();
-            if let Some(xray) = self.shared.xray.as_ref()
+            if let Some(xray) = self.shared.engines.xray()
                 && let Ok(binary) = xray.binary_path()
             {
                 hidden.push(binary);

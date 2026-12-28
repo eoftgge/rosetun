@@ -340,12 +340,12 @@ impl std::fmt::Debug for WorkerPlan<'_> {
 #[derive(Debug, Clone, Copy)]
 pub struct WorkerLauncher<'a> {
     pub engines: &'a EngineRegistry,
-    pub xray: Option<&'a dyn XrayRunner>,
 }
 
 impl WorkerLauncher<'_> {
     fn xray(&self) -> Result<&dyn XrayRunner, WorkerError> {
-        self.xray
+        self.engines
+            .xray()
             .ok_or_else(|| WorkerError::xray("Xray helper is unavailable"))
     }
 

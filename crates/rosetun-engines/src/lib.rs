@@ -372,6 +372,7 @@ pub trait EngineProcess: Send + std::fmt::Debug {
 #[derive(Debug, Default)]
 pub struct EngineRegistry {
     backends: Vec<Arc<dyn EngineBackend>>,
+    xray: Option<Arc<dyn workers::XrayRunner>>,
 }
 
 impl EngineRegistry {
@@ -381,6 +382,16 @@ impl EngineRegistry {
 
     pub fn register(&mut self, backend: Box<dyn EngineBackend>) -> &mut Self {
         self.backends.push(Arc::from(backend));
+        self
+    }
+
+    pub fn register_xray(&mut self, xray: impl workers::XrayRunner + 'static) -> &mut Self {
+        self.xray = Some(Arc::new(xray));
+        self
+    }
+
+    pub fn register_xray_shared(&mut self, xray: Arc<dyn workers::XrayRunner>) -> &mut Self {
+        self.xray = Some(xray);
         self
     }
 
@@ -396,6 +407,14 @@ impl EngineRegistry {
             .iter()
             .find(|backend| backend.kind() == kind)
             .map(Arc::clone)
+    }
+
+    pub fn xray(&self) -> Option<&dyn workers::XrayRunner> {
+        self.xray.as_deref()
+    }
+
+    pub fn xray_shared(&self) -> Option<Arc<dyn workers::XrayRunner>> {
+        self.xray.clone()
     }
 }
 

@@ -1046,6 +1046,7 @@ fn xray_chain_helper() -> XrayChainHelper {
         binary: Some(binary),
         last_config: Mutex::new(Vec::new()),
     });
+    engines.register_xray_shared(Arc::clone(&runner) as Arc<dyn XrayRunner>);
     let helper = Helper::new(
         engines,
         Box::new(RecordingRouting {
@@ -1056,7 +1057,6 @@ fn xray_chain_helper() -> XrayChainHelper {
         }),
         VerboseGate::default(),
     )
-    .with_xray_runner(Arc::clone(&runner) as Arc<dyn XrayRunner>)
     .with_test_physical_interface(|_| Some("Ethernet".into()));
     (helper, controls, runner, binaries, prepared, reverted)
 }
@@ -1354,6 +1354,48 @@ fn probe_fixture(
     blocked: Option<(Sender<()>, Receiver<()>)>,
 ) -> (Helper, Arc<AtomicUsize>, PathBuf) {
     probe_fixture_with_failures(ready, blocked, false, false)
+}
+
+fn probe_fixture_with_xray() -> (Helper, Arc<FakeXrayRunner>, Arc<AtomicUsize>, PathBuf) {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let dir = std::env::temp_dir().join(format!(
+        "rosetun-probe-xray-test-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    std::fs::create_dir(&dir).unwrap();
+    let stopped = Arc::new(AtomicUsize::new(0));
+    let runner = Arc::new(FakeXrayRunner {
+        controls: Arc::new(EngineControls::default()),
+        running: Mutex::new(None),
+        starts: AtomicUsize::new(0),
+        endpoint_count: AtomicUsize::new(0),
+        fail_next: AtomicBool::new(false),
+        probe_path: dir.join("xray-probe.json"),
+        binary: None,
+        last_config: Mutex::new(Vec::new()),
+    });
+    let mut engines = EngineRegistry::new();
+    engines.register(Box::new(ProbeEngine {
+        dir: dir.clone(),
+        stopped: Arc::clone(&stopped),
+        completed: Arc::new(AtomicUsize::new(0)),
+        ready: true,
+        fail_spawn: false,
+        panic_url: false,
+        outcomes: [
+            ("probe-0".to_owned(), Some(17)),
+            ("probe-4".to_owned(), Some(45)),
+            ("proxy".to_owned(), Some(23)),
+            ("exit-0".to_owned(), Some(61)),
+        ]
+        .into(),
+        blocked: Mutex::new(None),
+    }));
+    engines.register_xray_shared(Arc::clone(&runner) as Arc<dyn XrayRunner>);
+    let helper = Helper::new(engines, Box::new(UnusedRouting), VerboseGate::default())
+        .with_test_physical_interface(|_| Some("Ethernet".into()));
+    (helper, runner, stopped, dir)
 }
 
 fn probe_fixture_with_failures(

@@ -9,7 +9,6 @@ use std::time::{Duration, Instant};
 
 use rosetun_config::{ExitId, Status, TunSettings};
 use rosetun_engines::EngineRegistry;
-use rosetun_engines::workers::XrayRunner;
 use rosetun_ipc::ConnectRequest;
 use rosetun_ipc::transport::AccountIdentity;
 use rosetun_policy::LockdownApps;
@@ -38,7 +37,6 @@ pub(super) struct SharedHandles {
     pub(super) connections: Arc<Mutex<ConnectionBook>>,
     pub(super) owner: Arc<Mutex<Option<AccountIdentity>>>,
     pub(super) engines: Arc<EngineRegistry>,
-    pub(super) xray: Option<Arc<dyn XrayRunner>>,
     pub(super) lists: Option<Arc<Mutex<ListStore>>>,
     pub(super) cancelled: Arc<AtomicBool>,
     pub(super) lockdown: SharedLockdown,
@@ -54,7 +52,6 @@ impl SharedHandles {
             connections: Arc::new(Mutex::new(ConnectionBook::default())),
             owner: Arc::new(Mutex::new(None)),
             engines,
-            xray: None,
             lists: None,
             cancelled: Arc::new(AtomicBool::new(false)),
             lockdown: SharedLockdown::default(),

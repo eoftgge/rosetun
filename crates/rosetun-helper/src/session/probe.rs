@@ -346,7 +346,7 @@ impl Helper {
         }
         let probe = PreparedProbe::new(
             backend,
-            self.shared.xray.clone(),
+            self.shared.engines.xray_shared(),
             &ProbePlan {
                 nodes: &nodes,
                 via: resolved_via.as_ref(),

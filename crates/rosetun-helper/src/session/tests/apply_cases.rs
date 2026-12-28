@@ -520,20 +520,7 @@ fn probe_mixes_plain_and_reality_nodes_in_one_xray_process() {
     let _dns_slots = DNS_SLOTS
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let (helper, stopped, dir) = probe_fixture(true, None);
-    let runner = Arc::new(FakeXrayRunner {
-        controls: Arc::new(EngineControls::default()),
-        running: Mutex::new(None),
-        starts: AtomicUsize::new(0),
-        endpoint_count: AtomicUsize::new(0),
-        fail_next: AtomicBool::new(false),
-        probe_path: dir.join("xray-probe.json"),
-        binary: None,
-        last_config: Mutex::new(Vec::new()),
-    });
-    let helper = helper
-        .with_xray_runner(Arc::clone(&runner) as Arc<dyn XrayRunner>)
-        .with_test_physical_interface(|_| Some("Ethernet".into()));
+    let (helper, runner, stopped, dir) = probe_fixture_with_xray();
     let mut request = probe_request();
     request.settings.xray = rosetun_config::XrayUse::Auto;
     let reality = reality_request().node;
@@ -559,20 +546,7 @@ fn probe_takes_the_fragmented_path_of_the_connection() {
     let _dns_slots = DNS_SLOTS
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let (helper, stopped, dir) = probe_fixture(true, None);
-    let runner = Arc::new(FakeXrayRunner {
-        controls: Arc::new(EngineControls::default()),
-        running: Mutex::new(None),
-        starts: AtomicUsize::new(0),
-        endpoint_count: AtomicUsize::new(0),
-        fail_next: AtomicBool::new(false),
-        probe_path: dir.join("xray-probe.json"),
-        binary: None,
-        last_config: Mutex::new(Vec::new()),
-    });
-    let helper = helper
-        .with_xray_runner(Arc::clone(&runner) as Arc<dyn XrayRunner>)
-        .with_test_physical_interface(|_| Some("Ethernet".into()));
+    let (helper, runner, stopped, dir) = probe_fixture_with_xray();
     let mut request = probe_request();
     request.settings.xray = rosetun_config::XrayUse::Auto;
     request.settings.tls_fragment.enabled = true;
