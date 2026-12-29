@@ -32,7 +32,7 @@ pub(super) const SESSION_WAIT: Duration = Duration::from_millis(500);
 #[cfg(not(test))]
 const LOCKDOWN_SUPERVISOR_WAIT: Duration = Duration::from_secs(15);
 #[cfg(test)]
-const LOCKDOWN_SUPERVISOR_WAIT: Duration = Duration::from_millis(1200);
+const LOCKDOWN_SUPERVISOR_WAIT: Duration = Duration::from_millis(3000);
 /// The pause between two attempts to take a busy session.
 pub(super) const SESSION_POLL: Duration = Duration::from_millis(10);
 
@@ -103,7 +103,7 @@ impl<'a> SessionGuard<'a> {
         mark: &'a AtomicU8,
         holder: SessionHolder,
     ) -> Self {
-        mark.store(holder as u8, Ordering::Relaxed);
+        mark.store(holder as u8, Ordering::Release);
         Self { guard, mark }
     }
 }
@@ -127,7 +127,7 @@ impl Drop for SessionGuard<'_> {
         // The mutex is released after this, so the next holder marks itself
         // only once this store is done.
         self.mark
-            .store(SessionHolder::Nobody as u8, Ordering::Relaxed);
+            .store(SessionHolder::Nobody as u8, Ordering::Release);
     }
 }
 
@@ -212,6 +212,10 @@ impl Helper {
         let started = Instant::now();
         let short_deadline = started + SESSION_WAIT;
         let long_deadline = started + LOCKDOWN_SUPERVISOR_WAIT;
+        // `SessionGuard::drop` clears the holder mark to `Nobody` right before
+        // unlocking `self.session`; keep the extended deadline across that
+        // handoff window so we do not return `Busy` as the supervisor unlocks.
+        let mut saw_maintenance = false;
         loop {
             match self.try_session(SessionHolder::Lockdown) {
                 Some(Acquired::Locked(session)) => {
@@ -232,8 +236,15 @@ impl Helper {
                 None => {}
             }
             let now = Instant::now();
-            let waiting_on_maintenance = self.session_holder() == SessionHolder::Supervisor
-                && !self.with_status(|status| status.state.is_transitional());
+            let current = self.session_holder();
+            let waiting_on_maintenance = !self.with_status(|status| status.state.is_transitional())
+                && (current == SessionHolder::Supervisor
+                    || (saw_maintenance && current == SessionHolder::Nobody));
+            if current == SessionHolder::Supervisor && waiting_on_maintenance {
+                saw_maintenance = true;
+            } else if current != SessionHolder::Nobody {
+                saw_maintenance = false;
+            }
             let deadline = if waiting_on_maintenance {
                 long_deadline
             } else {
@@ -281,6 +292,6 @@ impl Helper {
     }
 
     pub(super) fn session_holder(&self) -> SessionHolder {
-        SessionHolder::from_raw(self.session_holder.load(Ordering::Relaxed))
+        SessionHolder::from_raw(self.session_holder.load(Ordering::Acquire))
     }
 }
