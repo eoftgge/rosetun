@@ -22,7 +22,7 @@ fn an_xray_only_proxy_session_skips_singbox_and_closes_the_proxy_when_xray_exits
         helper.status().state,
         ConnectionState::FailedProtected { .. }
     ));
-    assert!(helper.session().unwrap().running.dataplane.is_none());
+    assert!(helper.session().unwrap().running.is_none());
     assert_eq!(reverted.load(Ordering::Acquire), 0);
 }
 

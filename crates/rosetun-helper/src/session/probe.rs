@@ -469,7 +469,7 @@ impl Helper {
                 "the session probe entry is unavailable",
             )
         })?;
-        let exit_tags = session.endpoints.exit_tags.clone();
+        let exit_tags = session.endpoints.exit_tags().to_vec();
         drop(session);
         let measure = |target: UrlTestTarget<'_>| {
             let Some(account) = entry.account(target.tag()) else {

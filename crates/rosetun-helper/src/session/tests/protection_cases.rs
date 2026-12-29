@@ -181,8 +181,7 @@ fn enabling_lockdown_on_live_native_tun_keeps_helper_permit_and_uses_live_policy
     let recorded = Arc::clone(&updates);
     {
         let mut session = helper.session().unwrap();
-        session.endpoints.request = Some(request);
-        session.running.tunnel_dns = Some("127.0.0.1:53".parse().unwrap());
+        session.endpoints.set_request(request);
         session.protection.install_for_test(
             RoutingGuard::new_with_live_policy(
                 |_, _| panic!("enabling Lockdown must update live policy without discarding the tunnel"),
@@ -214,22 +213,31 @@ fn enabling_lockdown_on_live_native_tun_keeps_helper_permit_and_uses_live_policy
 
 #[test]
 fn disabling_lockdown_keeps_the_live_native_dns_lock_and_tunnel_permits() {
+    use super::dns::test_support::{Behavior, Server};
+
+    let server = Server::new(Behavior::Noerror);
+    let controls = Arc::new(EngineControls::default());
+    let mut engines = EngineRegistry::new();
+    engines.register(Box::new(ControlledEngine {
+        controls: Arc::clone(&controls),
+    }));
     let helper = Helper::new(
-        EngineRegistry::new(),
+        engines,
         Box::new(WholeLockdownRouting),
         VerboseGate::default(),
     );
+    shorten_dns_timeouts(&helper);
+    helper.session().unwrap().hooks.test_local_dns = Some(server.address());
     let caller = Caller::fake(b"admin", true);
     helper.set_lockdown_as(&caller, true, false, false).unwrap();
     let mut request = connect_request();
     request.settings.connection_mode = ConnectionMode::Tun;
     request.settings.kill_switch = false;
+    helper.connect_as(&caller, &request).unwrap();
     let scopes = Arc::new(Mutex::new(Vec::new()));
     let recorded = Arc::clone(&scopes);
     {
         let mut session = helper.session().unwrap();
-        session.endpoints.request = Some(request);
-        session.running.tunnel_dns = Some("127.0.0.1:53".parse().unwrap());
         session.protection.install_for_test(
             RoutingGuard::new_with_live_policy(
                 |_, _| {
@@ -385,8 +393,8 @@ fn clients_at_once_do_not_block_each_other_and_leave_the_state_right() {
     assert_eq!(status.protection, ProtectionState::default());
     let session = helper.session().unwrap();
     assert!(!session.protection.is_active());
-    assert!(session.running.dataplane.is_none());
-    assert!(session.endpoints.request.is_none());
+    assert!(session.running.is_none());
+    assert!(session.endpoints.request().is_none());
     drop(session);
     assert!(controls.spawns() > 0, "no client got anywhere");
 }

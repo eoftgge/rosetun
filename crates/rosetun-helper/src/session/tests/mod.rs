@@ -808,10 +808,11 @@ fn assert_waiting_for_network(
 
 fn signal_dns_stall(helper: &Helper) {
     let mut session = helper.session().expect("session");
-    if let Some(watchdog) = session.running.watchdog.take() {
-        watchdog.stop();
-    }
-    session.running.watchdog = Some(DnsWatchdog::stalled_for_test());
+    session
+        .running
+        .as_mut()
+        .expect("running engine")
+        .replace_watchdog(DnsWatchdog::stalled_for_test());
 }
 
 fn protected_helper(
@@ -847,7 +848,7 @@ fn protected_helper(
             ),
             ProtectionScope::AllTraffic,
         );
-        session.endpoints.last = Some(SuccessfulEndpoint {
+        session.endpoints.set_last(SuccessfulEndpoint {
             // This domain must never be resolved during reconnect.
             server: "cached.invalid".to_owned(),
             address: "203.0.113.10".parse().expect("IP"),
@@ -1658,8 +1659,7 @@ fn last_extra_servers(helper: &Helper) -> Vec<String> {
     let session = helper.session().unwrap();
     session
         .endpoints
-        .request
-        .as_ref()
+        .request()
         .unwrap()
         .extra_nodes
         .iter()
@@ -1669,7 +1669,7 @@ fn last_extra_servers(helper: &Helper) -> Vec<String> {
             } else {
                 session
                     .endpoints
-                    .last_extra
+                    .last_extra()
                     .get(&extra.exit)
                     .map(|endpoint| endpoint.address)
             }

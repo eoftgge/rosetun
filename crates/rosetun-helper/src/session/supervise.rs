@@ -9,13 +9,12 @@ use std::time::{Duration, Instant, SystemTime};
 use rosetun_config::ConnectionState;
 use rosetun_ipc::ErrorCode;
 
-use super::dataplane_session::DataplaneSession;
+use super::env::RunningEngine;
 use super::lock::{Acquired, SessionHolder};
 use super::startup::failure_kind;
 #[cfg(target_os = "linux")]
 use super::system_dns_linux;
-use super::watchdog::DnsWatchdog;
-use super::{Helper, Reconnect, Session, StartOptions, now_unix};
+use super::{Helper, Session, StartOptions, now_unix};
 
 /// Failed automatic attempts before the helper gives up.
 pub(super) const RECONNECT_ATTEMPTS: u32 = 5;
@@ -47,7 +46,7 @@ impl Helper {
         else {
             return;
         };
-        if session.recovery.stopping {
+        if session.recovery.is_stopping() {
             return;
         }
         session.observe_bypass(now);
@@ -61,8 +60,7 @@ impl Helper {
         }
         let Some(auto_reconnect) = session
             .endpoints
-            .request
-            .as_ref()
+            .request()
             .map(|request| request.settings.auto_reconnect)
         else {
             session.recovery.clear_missing_route();
@@ -74,26 +72,25 @@ impl Helper {
         let active_tun = session.effective_tun_name(
             &session
                 .endpoints
-                .request
-                .as_ref()
+                .request()
                 .expect("active request")
                 .settings
                 .tun,
         );
         let current_physical = (session.hooks.physical_interface)(&active_tun);
         let network_available = current_physical.is_some();
-        let loss_duration = session
+        let loss_duration = session.recovery.missing_route_duration(now);
+        if !session
             .recovery
-            .missing_route_since
-            .map(|since| now.saturating_duration_since(since));
-        if !track_physical_network(&mut session, now, network_available, loss_duration) {
+            .observe_physical_network(now, network_available, loss_duration)
+        {
             return;
         }
         if !network_available && auto_reconnect {
             self.handle_network_loss(&mut session, now);
             return;
         }
-        let ready_to_reconnect = if session.recovery.reconnect.is_some() {
+        let ready_to_reconnect = if session.recovery.has_reconnect() {
             self.tick_pending_reconnect(&mut session, now, loss_duration, current_physical.as_ref())
         } else {
             self.detect_reconnect_trigger(
@@ -109,13 +106,9 @@ impl Helper {
     }
 
     fn handle_network_loss(&self, session: &mut Session, now: Instant) {
-        if session.recovery.reconnect.is_none() {
+        if !session.recovery.has_reconnect() {
             self.begin_attempt(ConnectionState::Reconnecting);
-            session.recovery.reconnect = Some(Reconnect {
-                failures: 0,
-                next_at: now,
-                cause: "network lost",
-            });
+            session.recovery.schedule_reconnect(0, now, "network lost");
         }
         self.with_status(|status| {
             status.reconnect_failure_kind = Some(rosetun_config::FailureKind::NoNetwork);
@@ -124,9 +117,9 @@ impl Helper {
         });
         let expired = session
             .recovery
-            .missing_route_since
-            .is_some_and(|since| now.saturating_duration_since(since) >= NETWORK_GRACE);
-        let has_engine = session.running.dataplane.is_some();
+            .missing_route_duration(now)
+            .is_some_and(|duration| duration >= NETWORK_GRACE);
+        let has_engine = session.running.is_some();
         let exited = has_engine && !session.live_engine_running();
         if has_engine && (expired || exited) {
             tracing::info!(
@@ -149,17 +142,15 @@ impl Helper {
     ) -> bool {
         let from_network_loss = session
             .recovery
-            .reconnect
-            .as_ref()
+            .reconnect()
             .is_some_and(|reconnect| reconnect.cause == "network lost");
         if from_network_loss
             && loss_duration.is_some_and(|duration| duration < NETWORK_GRACE)
-            && session.running.dataplane.is_some()
-            && session
-                .running
-                .tunnel_egress
-                .as_ref()
-                .is_none_or(|interface| Some(interface) == current_physical)
+            && session.running.as_ref().is_some_and(|running| {
+                running
+                    .tunnel_egress()
+                    .is_none_or(|interface| current_physical.map(String::as_str) == Some(interface))
+            })
             && session.live_engine_running()
         {
             tracing::info!("checking live tunnel after physical network returned");
@@ -177,9 +168,9 @@ impl Helper {
                         }
                         tracing::warn!(code = ?error.code, "could not confirm tunnel recovery; restarting");
                     } else {
-                        session.recovery.reconnect = None;
-                        if let Some(watchdog) = session.running.watchdog.take() {
-                            watchdog.stop();
+                        session.recovery.clear_reconnect();
+                        if let Some(running) = session.running.as_mut() {
+                            running.stop_watchdog();
                         }
                         session.start_watchdog();
                         tracing::info!("tunnel recovered without an engine restart");
@@ -199,17 +190,11 @@ impl Helper {
             status.reconnect_failure_kind == Some(rosetun_config::FailureKind::NoNetwork)
         });
         if had_no_network {
-            session
-                .recovery
-                .reconnect
-                .as_mut()
-                .expect("pending reconnect")
-                .next_at = now;
+            session.recovery.expedite_reconnect(now);
         }
         now >= session
             .recovery
-            .reconnect
-            .as_ref()
+            .reconnect()
             .expect("pending reconnect")
             .next_at
     }
@@ -221,9 +206,9 @@ impl Helper {
         auto_reconnect: bool,
         current_physical: Option<&String>,
     ) -> bool {
-        let (xray_exited, exited) = session.running.dataplane.as_mut().map_or_else(
+        let (xray_exited, exited) = session.running.as_mut().map_or_else(
             || (false, Some("the dataplane is missing".to_owned())),
-            DataplaneSession::exited,
+            |running| running.dataplane.exited(),
         );
         if let Some(reason) = exited {
             if xray_exited {
@@ -256,21 +241,21 @@ impl Helper {
                     status.stage_since_unix = None;
                 });
                 session.close_lockdown_permits();
-                session.endpoints.request = None;
+                session.endpoints.clear_request();
                 session.pin_lists(&[]);
                 return false;
             }
             tracing::warn!(%reason, protected, "the engine terminated; reconnecting");
             self.begin_attempt(ConnectionState::Reconnecting);
-            session.recovery.reconnect = Some(Reconnect {
-                failures: 0,
-                next_at: now,
-                cause: if xray_exited {
+            session.recovery.schedule_reconnect(
+                0,
+                now,
+                if xray_exited {
                     "xray stopped"
                 } else {
                     "engine exited"
                 },
-            });
+            );
             return true;
         }
         if self.resumed.swap(false, Ordering::AcqRel) {
@@ -279,18 +264,15 @@ impl Helper {
             }
             tracing::info!("resumed from sleep; reconnecting tunnel");
             self.begin_attempt(ConnectionState::Reconnecting);
-            session.recovery.reconnect = Some(Reconnect {
-                failures: 0,
-                next_at: now + RESUME_DELAY,
-                cause: "resume",
-            });
+            session
+                .recovery
+                .schedule_reconnect(0, now + RESUME_DELAY, "resume");
             return false;
         }
         if session
             .running
-            .watchdog
             .as_ref()
-            .is_some_and(DnsWatchdog::take_stalled)
+            .is_some_and(RunningEngine::take_dns_stalled)
         {
             if !auto_reconnect {
                 tracing::warn!("DNS through the tunnel stalled; auto-reconnect is disabled");
@@ -298,29 +280,22 @@ impl Helper {
             }
             tracing::warn!("DNS through the tunnel stalled; reconnecting");
             self.begin_attempt(ConnectionState::Reconnecting);
-            session.recovery.reconnect = Some(Reconnect {
-                failures: 0,
-                next_at: now,
-                cause: "dns stalled",
-            });
+            session.recovery.schedule_reconnect(0, now, "dns stalled");
             return true;
         }
-        if session
-            .running
-            .tunnel_egress
-            .as_ref()
-            .is_some_and(|interface| Some(interface) != current_physical)
-        {
+        if session.running.as_ref().is_some_and(|running| {
+            running
+                .tunnel_egress()
+                .is_some_and(|interface| current_physical.map(String::as_str) != Some(interface))
+        }) {
             if !auto_reconnect {
                 tracing::warn!("the physical TUN egress changed; auto-reconnect is disabled");
                 return false;
             }
             self.begin_attempt(ConnectionState::Reconnecting);
-            session.recovery.reconnect = Some(Reconnect {
-                failures: 0,
-                next_at: now,
-                cause: "physical interface changed",
-            });
+            session
+                .recovery
+                .schedule_reconnect(0, now, "physical interface changed");
             return true;
         }
         if session.local_network_changed() {
@@ -333,11 +308,9 @@ impl Helper {
             // The new segment's filters and the engine's routes come
             // with the restart; the protection stays up meanwhile.
             self.begin_attempt(ConnectionState::Reconnecting);
-            session.recovery.reconnect = Some(Reconnect {
-                failures: 0,
-                next_at: now,
-                cause: "local network changed",
-            });
+            session
+                .recovery
+                .schedule_reconnect(0, now, "local network changed");
             return true;
         }
         false
@@ -347,13 +320,12 @@ impl Helper {
         self.resumed.store(false, Ordering::Release);
         let request = session
             .endpoints
-            .request
-            .clone()
+            .request()
+            .cloned()
             .expect("active request is present");
         let reconnect = session
             .recovery
-            .reconnect
-            .take()
+            .take_reconnect()
             .expect("reconnect is scheduled");
         let attempt = reconnect.failures + 1;
         let mode = session.protection.restart_mode();
@@ -405,11 +377,11 @@ impl Helper {
                     if let Err(cleanup_error) = session.stop_engine() {
                         tracing::error!(%cleanup_error, "failed to stop engine after network loss");
                     }
-                    session.recovery.reconnect = Some(Reconnect {
-                        failures: reconnect.failures,
-                        next_at: Instant::now(),
-                        cause: reconnect.cause,
-                    });
+                    session.recovery.schedule_reconnect(
+                        reconnect.failures,
+                        Instant::now(),
+                        reconnect.cause,
+                    );
                     self.with_status(|status| {
                         status.reconnect_failure_kind =
                             Some(rosetun_config::FailureKind::NoNetwork);
@@ -422,11 +394,11 @@ impl Helper {
                     if let Err(cleanup_error) = session.stop_engine() {
                         tracing::error!(%cleanup_error, "failed to stop engine after reconnect failure");
                     }
-                    session.recovery.reconnect = Some(Reconnect {
+                    session.recovery.schedule_reconnect(
                         failures,
-                        next_at: Instant::now() + RECONNECT_BACKOFF[(failures - 1) as usize],
-                        cause: reconnect.cause,
-                    });
+                        Instant::now() + RECONNECT_BACKOFF[(failures - 1) as usize],
+                        reconnect.cause,
+                    );
                     tracing::warn!(cause = reconnect.cause, attempt, %error, "tunnel reconnect failed; retrying");
                 } else {
                     let protected = session.protection.keeps_protection();
@@ -464,7 +436,7 @@ impl Helper {
                         status.stage_since_unix = None;
                     });
                     session.close_lockdown_permits();
-                    session.endpoints.request = None;
+                    session.endpoints.clear_request();
                     session.pin_lists(&[]);
                 }
                 if self.shared.cancelled.load(Ordering::Acquire) {
@@ -481,7 +453,7 @@ impl Session {
         if cfg!(test) {
             return;
         }
-        let Some(request) = &self.endpoints.request else {
+        let Some(request) = self.endpoints.request() else {
             return;
         };
         if request.settings.connection_mode != rosetun_config::ConnectionMode::Tun {
@@ -489,9 +461,8 @@ impl Session {
         }
         let Some(servers) = self
             .running
-            .dataplane
             .as_ref()
-            .and_then(DataplaneSession::tunnel_dns_servers)
+            .and_then(|running| running.dataplane.tunnel_dns_servers())
         else {
             return;
         };
@@ -533,55 +504,18 @@ impl Session {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .state
             == ConnectionState::Connected;
+        let Some(running) = self.running.as_mut() else {
+            return;
+        };
         if !connected {
-            self.running.last_dns_check = None;
+            running.reset_linux_dns_check();
             return;
         }
-        if self
-            .running
-            .last_dns_check
-            .is_some_and(|last| now.saturating_duration_since(last) < LINUX_DNS_RECONCILE_INTERVAL)
-        {
+        if !running.should_check_linux_dns(now, LINUX_DNS_RECONCILE_INTERVAL) {
             return;
         }
-        self.running.last_dns_check = Some(now);
-        if let Some(running) = self.running.dataplane.as_mut() {
-            running.reconcile_dns();
-        }
+        running.dataplane.reconcile_dns();
         self.check_linux_system_dns();
-    }
-}
-
-/// Returns `false` on the first unconfirmed missing-route tick so brief
-/// interface transitions do not trigger a reconnect.
-fn track_physical_network(
-    session: &mut Session,
-    now: Instant,
-    network_available: bool,
-    loss_duration: Option<Duration>,
-) -> bool {
-    if network_available {
-        if session.recovery.missing_route_ticks >= 2
-            && let Some(duration) = loss_duration
-        {
-            tracing::info!(
-                elapsed_ms = duration.as_millis() as u64,
-                "physical network returned"
-            );
-        }
-        session.recovery.clear_missing_route();
-        true
-    } else {
-        session.recovery.missing_route_since.get_or_insert(now);
-        let first_confirmed = session.recovery.missing_route_ticks == 1;
-        session.recovery.missing_route_ticks = (session.recovery.missing_route_ticks + 1).min(2);
-        if session.recovery.missing_route_ticks < 2 {
-            return false;
-        }
-        if first_confirmed {
-            tracing::info!("physical network lost");
-        }
-        true
     }
 }
 

@@ -76,7 +76,7 @@ use endpoints::{
 #[cfg(test)]
 use endpoints::{Unresolved, protected_endpoint};
 use env::{
-    EndpointMemory, RecoveryWatch, RunningState, SessionHooks, SessionTiming, SharedHandles,
+    EndpointMemory, RecoveryWatch, RunningEngine, SessionHooks, SessionTiming, SharedHandles,
 };
 use lifecycle::{StartMode, StartOptions, now_unix};
 use lock::{Acquired, SESSION_WAIT, SessionHolder};
@@ -161,7 +161,7 @@ struct Session {
     protection: protection::ProtectionRuntime,
     lan: lan::LanRuntime,
     permits: lockdown::SessionPermits,
-    running: RunningState,
+    running: Option<RunningEngine>,
     endpoints: EndpointMemory,
     recovery: RecoveryWatch,
     /// No engine has been started since the service started. After a power
@@ -216,7 +216,7 @@ impl Helper {
                 protection: protection::ProtectionRuntime::new(protection_report),
                 lan: lan::LanRuntime::default(),
                 permits: lockdown::SessionPermits::default(),
-                running: RunningState::default(),
+                running: None,
                 endpoints: EndpointMemory::default(),
                 recovery: RecoveryWatch::default(),
                 cold_start: true,

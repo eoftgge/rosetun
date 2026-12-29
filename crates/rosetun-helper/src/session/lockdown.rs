@@ -34,13 +34,43 @@ pub(super) type SharedLockdown = Arc<Mutex<LockdownState>>;
 /// engine stops, cleared on disconnect or teardown).
 #[derive(Default)]
 pub(super) struct SessionPermits {
-    pub(super) guest: Option<RoutingGuard>,
-    pub(super) server: Option<RoutingGuard>,
-    pub(super) requested_virtual_networks: bool,
-    pub(super) requested_server_ports: Vec<u16>,
+    guest: Option<RoutingGuard>,
+    server: Option<RoutingGuard>,
+    requested_virtual_networks: bool,
+    requested_server_ports: Vec<u16>,
 }
 
 impl SessionPermits {
+    pub(super) fn set_guest(&mut self, permit: RoutingGuard) {
+        self.guest = Some(permit);
+        self.requested_virtual_networks = true;
+    }
+
+    pub(super) fn restore_guest(&mut self, permit: RoutingGuard) {
+        self.guest = Some(permit);
+    }
+
+    pub(super) fn has_server(&self) -> bool {
+        self.server.is_some() || !self.requested_server_ports.is_empty()
+    }
+
+    pub(super) fn set_server(&mut self, permit: RoutingGuard, ports: Vec<u16>) {
+        self.server = Some(permit);
+        self.requested_server_ports = ports;
+    }
+
+    pub(super) fn restore_server(&mut self, permit: RoutingGuard) {
+        self.server = Some(permit);
+    }
+
+    pub(super) fn requested_server_ports(&self) -> &[u16] {
+        &self.requested_server_ports
+    }
+
+    pub(super) fn requested_virtual_networks(&self) -> bool {
+        self.requested_virtual_networks
+    }
+
     pub(super) fn suspend_guards(&mut self) {
         self.guest = None;
         self.server = None;
@@ -140,27 +170,24 @@ impl Helper {
         };
         if !lockdown.enabled
             || lockdown.upgrade_hold
-            || session.recovery.stopping
-            || session.running.dataplane.is_none()
+            || session.recovery.is_stopping()
+            || session.running.is_none()
             || !self.with_status(|s| s.state == rosetun_config::ConnectionState::Connected)
         {
             return Err(invalid());
         }
         let request = session
             .endpoints
-            .request
-            .as_ref()
+            .request()
             .filter(|r| super::uses_tun(r) && r.settings.tun.auto_route)
             .ok_or_else(invalid)?;
         let tunnel = rosetun_policy::TunnelInterface::try_from(&request.settings.tun)
             .map_err(routing_failed)?;
-        session.permits.guest = Some(
-            session
-                .routing
-                .permit_virtual_networks(&tunnel)
-                .map_err(routing_failed)?,
-        );
-        session.permits.requested_virtual_networks = true;
+        let permit = session
+            .routing
+            .permit_virtual_networks(&tunnel)
+            .map_err(routing_failed)?;
+        session.permits.set_guest(permit);
         self.with_status(|status| status.virtual_networks = true);
         Ok(())
     }
@@ -190,7 +217,7 @@ impl Helper {
         let lockdown = read(&session.shared.lockdown);
         if !lockdown.enabled
             || lockdown.upgrade_hold
-            || session.recovery.stopping
+            || session.recovery.is_stopping()
             || !self
                 .with_status(|status| status.state == rosetun_config::ConnectionState::Connected)
         {
@@ -199,19 +226,17 @@ impl Helper {
                 "server ports require a connected Lockdown session",
             ));
         }
-        if session.permits.server.is_some() || !session.permits.requested_server_ports.is_empty() {
+        if session.permits.has_server() {
             return Err(HelperError::new(
                 ErrorCode::InvalidState,
                 "close the current server ports first",
             ));
         }
-        session.permits.server = Some(
-            session
-                .routing
-                .permit_server_ports(ports)
-                .map_err(routing_failed)?,
-        );
-        session.permits.requested_server_ports = ports.to_vec();
+        let permit = session
+            .routing
+            .permit_server_ports(ports)
+            .map_err(routing_failed)?;
+        session.permits.set_server(permit, ports.to_vec());
         self.with_status(|status| status.server_ports = ports.to_vec());
         Ok(())
     }
@@ -425,7 +450,7 @@ impl Session {
             private_networks,
             ..previous_state
         };
-        let has_session = self.protection.is_active() || self.endpoints.request.is_some();
+        let has_session = self.protection.is_active() || self.endpoints.has_request();
         let lan = self.lockdown_lan(allow_lan, private_networks);
         // During a session the GUI and the CLI get no permits: the session's
         // filters land in the Lockdown sublayer, above its block but below
@@ -475,17 +500,17 @@ impl Session {
     fn cover_with_lockdown(&mut self, state: &LockdownState) -> Result<(), HelperError> {
         self.protection.cover_with_lockdown(
             self.routing.as_mut(),
-            self.endpoints.request.as_ref(),
+            self.endpoints.request(),
             self.lan.access(),
             state,
         )?;
         #[cfg(all(windows, any(target_arch = "x86_64", target_arch = "aarch64")))]
         if !cfg!(test)
-            && let Some(request) = self.endpoints.request.as_ref()
+            && let Some(request) = self.endpoints.request()
             && super::uses_tun(request)
-            && let Some(running) = self.running.dataplane.as_ref()
+            && let Some(running) = self.running.as_ref()
         {
-            self.authorize_native_listeners(&running.dataplane)?;
+            self.authorize_native_listeners(&running.dataplane.dataplane)?;
         }
         Ok(())
     }
@@ -512,25 +537,22 @@ impl Session {
         let lockdown = read(&self.shared.lockdown);
         if !lockdown.enabled
             || lockdown.upgrade_hold
-            || self.recovery.stopping
-            || self.running.dataplane.is_none()
+            || self.recovery.is_stopping()
+            || self.running.is_none()
         {
             self.close_lockdown_permits();
             return;
         }
-        if !self.permits.requested_server_ports.is_empty() {
-            match self
-                .routing
-                .permit_server_ports(&self.permits.requested_server_ports)
-            {
+        if !self.permits.requested_server_ports().is_empty() {
+            let ports = self.permits.requested_server_ports().to_vec();
+            match self.routing.permit_server_ports(&ports) {
                 Ok(permit) => {
-                    self.permits.server = Some(permit);
+                    self.permits.restore_server(permit);
                     self.shared
                         .status
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .server_ports
-                        .clone_from(&self.permits.requested_server_ports);
+                        .server_ports = ports;
                 }
                 Err(error) => {
                     tracing::warn!(%error, "could not restore temporary server ports after reconnect");
@@ -538,7 +560,7 @@ impl Session {
                 }
             }
         }
-        if self.permits.requested_virtual_networks {
+        if self.permits.requested_virtual_networks() {
             if !super::uses_tun(request) || !request.settings.tun.auto_route {
                 self.close_virtual_networks();
                 return;
@@ -547,7 +569,7 @@ impl Session {
                 .and_then(|tunnel| self.routing.permit_virtual_networks(&tunnel));
             match restored {
                 Ok(permit) => {
-                    self.permits.guest = Some(permit);
+                    self.permits.restore_guest(permit);
                     self.shared
                         .status
                         .lock()
@@ -684,19 +706,12 @@ impl Session {
     }
 
     fn release_forced_kill_switch(&mut self) {
-        let Some(settings) = self
-            .endpoints
-            .request
-            .as_ref()
-            .map(|request| &request.settings)
-        else {
+        let Some(settings) = self.endpoints.request().map(|request| &request.settings) else {
             return;
         };
-        self.protection.release_forced_kill_switch(
-            settings,
-            self.running.tunnel_dns.is_some(),
-            self.lan.access(),
-        );
+        let tunnel_dns = self.tunnel_dns().is_some();
+        self.protection
+            .release_forced_kill_switch(settings, tunnel_dns, self.lan.access());
     }
 }
 

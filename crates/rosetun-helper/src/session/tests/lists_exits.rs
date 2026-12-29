@@ -141,10 +141,10 @@ fn protected_reconnect_blocks_rules_of_an_extra_name_without_an_address() {
     {
         let mut session = helper.session().unwrap();
         // This name must never be resolved under the kill switch.
-        session.endpoints.request.as_mut().unwrap().extra_nodes[0]
+        session.endpoints.request_mut().unwrap().extra_nodes[0]
             .node
             .server = "exit.invalid".into();
-        session.endpoints.last_extra.clear();
+        session.endpoints.last_extra_mut().clear();
     }
 
     controls.kill();
@@ -156,9 +156,12 @@ fn protected_reconnect_blocks_rules_of_an_extra_name_without_an_address() {
     assert_eq!(reverted.load(Ordering::Acquire), 0);
     assert!(last_extra_servers(&helper).is_empty());
     let session = helper.session().unwrap();
-    assert_eq!(session.endpoints.exit_tags, [(ExitId::new("other"), None)]);
     assert_eq!(
-        session.endpoints.last.as_ref().unwrap().address,
+        session.endpoints.exit_tags(),
+        [(ExitId::new("other"), None)]
+    );
+    assert_eq!(
+        session.endpoints.last().unwrap().address,
         "203.0.113.10".parse::<IpAddr>().unwrap()
     );
 }
@@ -172,13 +175,13 @@ fn protected_reconnect_uses_the_remembered_extra_address() {
     {
         let mut session = helper.session().unwrap();
         assert_eq!(
-            session.endpoints.last_extra[&ExitId::new("other")].address,
+            session.endpoints.last_extra()[&ExitId::new("other")].address,
             "198.51.100.20".parse::<IpAddr>().unwrap()
         );
-        session.endpoints.request.as_mut().unwrap().extra_nodes[0]
+        session.endpoints.request_mut().unwrap().extra_nodes[0]
             .node
             .server = "EXIT.INVALID.".into();
-        session.endpoints.last_extra.insert(
+        session.endpoints.last_extra_mut().insert(
             ExitId::new("other"),
             SuccessfulEndpoint {
                 server: "exit.invalid".into(),
@@ -215,9 +218,8 @@ fn xray_is_permitted_when_only_an_extra_node_needs_it() {
             .session()
             .unwrap()
             .running
-            .dataplane
             .as_ref()
-            .is_some_and(dataplane_session::DataplaneSession::main_uses_xray)
+            .is_some_and(|running| running.dataplane.main_uses_xray())
     );
     assert!(!helper.status().xray);
 }
@@ -236,9 +238,8 @@ fn xray_is_not_permitted_when_no_node_needs_it() {
             .session()
             .unwrap()
             .running
-            .dataplane
             .as_ref()
-            .is_some_and(dataplane_session::DataplaneSession::main_uses_xray)
+            .is_some_and(|running| running.dataplane.main_uses_xray())
     );
 }
 
@@ -436,7 +437,7 @@ fn native_chain_apply_rollback_and_protected_reconnect_keep_the_path() {
     controls.fail_next(1);
     assert!(helper.apply(&failing).is_err());
     assert_eq!(
-        helper.session().unwrap().endpoints.request.as_ref(),
+        helper.session().unwrap().endpoints.request(),
         Some(&changed)
     );
     controls.kill();
@@ -483,20 +484,19 @@ fn a_first_hop_through_xray_connects_and_b_gets_no_direct_path() {
     assert!(
         session
             .running
-            .dataplane
             .as_ref()
-            .is_some_and(dataplane_session::DataplaneSession::main_uses_xray)
+            .is_some_and(|running| running.dataplane.main_uses_xray())
     );
     assert!(
         session
             .endpoints
-            .last_extra
+            .last_extra()
             .contains_key(&ExitId::new("parent"))
     );
     assert!(
         !session
             .endpoints
-            .last_extra
+            .last_extra()
             .contains_key(&ExitId::new("child"))
     );
 }
@@ -642,7 +642,12 @@ fn native_tunnel_reconnects_when_physical_interface_changes() {
     helper.connect(&request).unwrap();
     assert_eq!(runner.starts.load(Ordering::Acquire), 1);
     assert_eq!(
-        helper.session().unwrap().running.tunnel_egress.as_deref(),
+        helper
+            .session()
+            .unwrap()
+            .running
+            .as_ref()
+            .and_then(RunningEngine::tunnel_egress),
         Some("en0")
     );
 
@@ -651,7 +656,12 @@ fn native_tunnel_reconnects_when_physical_interface_changes() {
     assert_eq!(helper.status().state, ConnectionState::Connected);
     assert_eq!(runner.starts.load(Ordering::Acquire), 2);
     assert_eq!(
-        helper.session().unwrap().running.tunnel_egress.as_deref(),
+        helper
+            .session()
+            .unwrap()
+            .running
+            .as_ref()
+            .and_then(RunningEngine::tunnel_egress),
         Some("en5")
     );
 }
@@ -847,7 +857,7 @@ fn xray_balancer_endpoints_preserve_sni_failover_on_partial_dns_and_cache_for_re
     assert_eq!(runner.starts.load(Ordering::Acquire), 1);
     {
         let session = helper.session.lock().unwrap();
-        let saved = session.endpoints.last.as_ref().unwrap();
+        let saved = session.endpoints.last().unwrap();
         assert!(saved.contains_address("192.0.2.10".parse().unwrap()));
         assert!(saved.contains_address("192.0.2.11".parse().unwrap()));
     }

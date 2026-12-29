@@ -195,7 +195,7 @@ impl Helper {
                 return Err(self.session_busy(holder, "another tunnel operation is in progress"));
             }
         };
-        if session.recovery.stopping {
+        if session.recovery.is_stopping() {
             return Err(HelperError::new(
                 ErrorCode::InvalidState,
                 "helper is shutting down",
@@ -215,7 +215,7 @@ impl Helper {
         loop {
             match self.try_session(SessionHolder::Lockdown) {
                 Some(Acquired::Locked(session)) => {
-                    if session.recovery.stopping {
+                    if session.recovery.is_stopping() {
                         return Err(HelperError::new(
                             ErrorCode::InvalidState,
                             "helper is shutting down",

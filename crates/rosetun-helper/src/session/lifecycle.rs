@@ -9,19 +9,17 @@ use std::sync::atomic::Ordering;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
-use rosetun_config::{ConnectionState, ListRef, Node, Status, Traffic};
+use rosetun_config::{ConnectionState, ListRef, Node, Status};
 use rosetun_ipc::transport::AccountIdentity;
 use rosetun_ipc::{ConnectRequest, ErrorCode, HelperError};
 use rosetun_policy::{ProtectionScope, RoutingPlan};
 
 use super::connections::Translation;
-use super::dataplane_session::DataplaneSession;
 use super::dns_cache;
 use super::endpoints::{
     NameLookup, ResolvedNodeEndpoints, Unresolved, normalize_server, select_endpoint,
 };
-use super::env::RunningState;
-use super::lan;
+use super::env::RunningEngine;
 use super::lock::{Acquired, SESSION_POLL, SESSION_WAIT, SessionGuard, SessionHolder};
 use super::lockdown;
 use super::startup::{
@@ -107,8 +105,8 @@ impl Helper {
         }
         let previous_owner = self.begin_connect(caller)?;
         session.close_lockdown_permits();
-        session.endpoints.request = None;
-        session.recovery.reconnect = None;
+        session.endpoints.clear_request();
+        session.recovery.clear_reconnect();
         session.recovery.clear_missing_route();
 
         match session.start(request, mode, None, None).and_then(|()| {
@@ -121,7 +119,7 @@ impl Helper {
             })
         }) {
             Ok(()) => {
-                session.endpoints.request = Some(request.clone());
+                session.endpoints.set_request(request.clone());
                 self.resumed.store(false, Ordering::Release);
                 // The tunnel is up under the hold's block; the hold is
                 // lifted only now. A failure keeps the network closed and
@@ -222,14 +220,14 @@ impl Helper {
             thread::sleep(SESSION_POLL);
         };
         self.check_owner(caller)?;
-        if session.recovery.stopping {
+        if session.recovery.is_stopping() {
             return Err(HelperError::new(
                 ErrorCode::InvalidState,
                 "helper is shutting down",
             ));
         }
-        session.endpoints.request = None;
-        session.recovery.reconnect = None;
+        session.endpoints.clear_request();
+        session.recovery.clear_reconnect();
         session.teardown();
         self.with_status(|status| *status = Status::default());
         if poisoned {
@@ -258,9 +256,8 @@ impl Helper {
             &self.session_holder,
             SessionHolder::Teardown,
         );
-        session.recovery.stopping = true;
-        session.endpoints.request = None;
-        session.recovery.reconnect = None;
+        session.recovery.mark_stopping();
+        session.endpoints.clear_request();
         if self
             .upgrade_marker
             .as_deref()
@@ -382,8 +379,8 @@ impl Helper {
     }
 
     pub(super) fn finish_cancelled(&self, session: &mut Session) {
-        session.endpoints.request = None;
-        session.recovery.reconnect = None;
+        session.endpoints.clear_request();
+        session.recovery.clear_reconnect();
         session.teardown();
         self.with_status(|status| *status = Status::default());
     }
@@ -625,10 +622,12 @@ impl Session {
             HelperError::new(ErrorCode::NoNetwork, "physical network is unavailable")
         })?;
 
-        if settings.connection_mode == rosetun_config::ConnectionMode::Tun {
+        let tunnel_egress = if settings.connection_mode == rosetun_config::ConnectionMode::Tun {
             self.wait_for_previous_adapter(&settings.tun.name)?;
-            self.running.tunnel_egress = Some(physical);
-        }
+            Some(physical)
+        } else {
+            None
+        };
 
         if mode == StartMode::Fresh {
             self.protection
@@ -661,15 +660,19 @@ impl Session {
                 extra_endpoints,
                 dns_timeout,
             },
+            tunnel_egress,
         )?;
         self.restore_lockdown_permits(request);
         Ok(())
     }
 
+    pub(super) fn tunnel_dns(&self) -> Option<std::net::SocketAddr> {
+        self.running.as_ref().and_then(RunningEngine::tunnel_dns)
+    }
+
     /// Who looks a new server's name up during this session.
     pub(super) fn engine_lookup(&self) -> NameLookup {
-        self.running
-            .tunnel_dns
+        self.tunnel_dns()
             .map_or(NameLookup::System, NameLookup::Engine)
     }
 
@@ -677,63 +680,67 @@ impl Session {
         status.record_chain(&request.node, &request.settings);
         status.xray = self
             .running
-            .dataplane
             .as_ref()
-            .is_some_and(DataplaneSession::main_uses_xray);
+            .is_some_and(|running| running.dataplane.main_uses_xray());
         status.fragmented &= status.xray;
     }
 
     pub(super) fn start_monitor(&mut self) {
-        if let Some(running) = &self.running.dataplane {
-            let probe = running.dataplane.traffic_probe();
-            let mut hidden: Vec<PathBuf> = std::env::current_exe().into_iter().collect();
-            if let Some(xray) = self.shared.engines.xray()
-                && let Ok(binary) = xray.binary_path()
-            {
-                hidden.push(binary);
-            }
-            let translation = Translation {
-                exit_tags: self.endpoints.exit_tags.clone(),
-                hidden,
-            };
-            match TrafficMonitor::start(
-                probe,
-                Arc::clone(&self.shared.status),
-                Arc::clone(&self.shared.connections),
-                translation,
-            ) {
-                Ok(monitor) => self.running.monitor = Some(monitor),
-                Err(error) => tracing::warn!(%error, "traffic monitor is unavailable"),
-            }
+        let Some(running) = self.running.as_mut() else {
+            return;
+        };
+        let probe = running.dataplane.dataplane.traffic_probe();
+        let mut hidden: Vec<PathBuf> = std::env::current_exe().into_iter().collect();
+        if let Some(xray) = self.shared.engines.xray()
+            && let Ok(binary) = xray.binary_path()
+        {
+            hidden.push(binary);
+        }
+        let translation = Translation {
+            exit_tags: self.endpoints.exit_tags().to_vec(),
+            hidden,
+        };
+        match TrafficMonitor::start(
+            probe,
+            Arc::clone(&self.shared.status),
+            Arc::clone(&self.shared.connections),
+            translation,
+        ) {
+            Ok(monitor) => running.set_monitor(monitor),
+            Err(error) => tracing::warn!(%error, "traffic monitor is unavailable"),
         }
     }
 
+    pub(super) fn restart_monitor(&mut self) {
+        if let Some(running) = self.running.as_mut() {
+            running.stop_monitor();
+        }
+        self.start_monitor();
+    }
+
     pub(super) fn start_watchdog(&mut self) {
-        let Some(server) = self.running.tunnel_dns else {
+        let Some(server) = self.tunnel_dns() else {
             return;
         };
         #[cfg(target_os = "linux")]
         self.check_linux_system_dns();
-        let Some(running) = &self.running.dataplane else {
+        let Some(running) = self.running.as_mut() else {
             return;
         };
         let watchdog = DnsWatchdog::start(
             Arc::clone(&self.shared.status),
             server,
-            running.entry.clone(),
+            running.dataplane.entry.clone(),
             self.timing.watchdog,
         );
         match watchdog {
-            Ok(watchdog) => self.running.watchdog = Some(watchdog),
+            Ok(watchdog) => running.set_watchdog(watchdog),
             Err(error) => tracing::warn!(%error, "DNS watchdog is unavailable"),
         }
     }
 
     pub(super) fn live_engine_running(&mut self) -> bool {
-        self.running
-            .dataplane
-            .as_mut()
-            .is_some_and(|running| running.exited().1.is_none())
+        self.running.as_mut().is_some_and(RunningEngine::is_alive)
     }
 
     pub(super) fn check_live_tunnel(&mut self, timeout: Duration) -> Result<(), HelperError> {
@@ -750,61 +757,30 @@ impl Session {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .bypass_detected = false;
         self.gate.close();
-        let RunningState {
-            dataplane,
-            monitor,
-            watchdog,
-            tunnel_dns,
-            tunnel_egress,
-            shared_addresses,
-            shared_address_watch,
-            #[cfg(target_os = "linux")]
-            last_dns_check,
-        } = &mut self.running;
-        *tunnel_egress = None;
-        *tunnel_dns = None;
-        shared_addresses.clear();
-        *shared_address_watch = lan::LanWatch::default();
-        #[cfg(target_os = "linux")]
-        {
-            *last_dns_check = None;
-        }
-        if let Some(watchdog) = watchdog.take() {
-            watchdog.stop();
-        }
-        if let Some(monitor) = monitor.take() {
-            monitor.stop();
-        } else {
-            self.shared
-                .status
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .traffic = Traffic::default();
-            self.shared
-                .connections
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .clear();
-        }
         let mut reconnect_plan = None;
-        if let Some(running) = dataplane.as_mut() {
-            running.stop()?;
+        if let Some(mut running) = self.running.take() {
+            running.stop_auxiliary(&self.shared);
+            if let Err(error) = running.dataplane.stop() {
+                running.clear_observations();
+                self.running = Some(running);
+                return Err(error);
+            }
             if let Some(scope) = self
                 .protection
                 .scope()
                 .filter(|scope| *scope == ProtectionScope::AllTraffic)
             {
-                let plan = RoutingPlan {
+                reconnect_plan = Some(RoutingPlan {
                     proxy_application: None,
                     shared_proxy: None,
                     scope,
                     lockdown: lockdown::read(&self.shared.lockdown).enabled,
-                    ..running.plan.clone()
-                };
-                reconnect_plan = Some(plan);
+                    ..running.dataplane.plan.clone()
+                });
             }
+        } else {
+            self.shared.clear_traffic();
         }
-        dataplane.take();
         if let Some(plan) = reconnect_plan {
             self.protection.prepare_reconnect(&plan)?;
         }

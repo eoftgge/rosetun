@@ -42,7 +42,7 @@ impl<T> Default for LanWatch<T> {
 
 impl<T: PartialEq> LanWatch<T> {
     /// One read; the new segment once it has held for `SETTLE_READS`.
-    fn observe(&mut self, current: &T, read: T) -> Option<T> {
+    pub(super) fn observe(&mut self, current: &T, read: T) -> Option<T> {
         if read == *current {
             *self = Self::default();
             return None;
@@ -316,8 +316,7 @@ impl Session {
     fn lockdown_segment_around(&self, servers: &[IpAddr]) -> LanSegment {
         let tun = self
             .endpoints
-            .request
-            .as_ref()
+            .request()
             .map(|request| request.settings.tun.clone())
             .unwrap_or_default();
         let alias = self.effective_tun_name(&tun);
@@ -362,8 +361,7 @@ impl Session {
     pub(super) fn local_network_changed(&mut self) -> bool {
         let Some(settings) = self
             .endpoints
-            .request
-            .as_ref()
+            .request()
             .map(|request| request.settings.clone())
         else {
             return false;
@@ -378,9 +376,8 @@ impl Session {
             && let read = (self.hooks.shared_proxy_addresses)()
             && self
                 .running
-                .shared_address_watch
-                .observe(&self.running.shared_addresses, read)
-                .is_some()
+                .as_mut()
+                .is_some_and(|running| running.shared_addresses_changed(read))
         {
             tracing::info!("the addresses a shared proxy listens on changed");
             return true;

@@ -11,6 +11,7 @@ use rosetun_ipc::transport::{AccountIdentity, PeerIdentity};
 use rosetun_ipc::{ConnectRequest, ErrorCode, HelperError, ListFormat, SessionExit};
 
 use super::Helper;
+use super::env::RunningEngine;
 use super::lock::SessionHolder;
 use super::lockdown;
 use super::validate::looks_at_programs;
@@ -162,8 +163,7 @@ impl Helper {
         self.check_owner(caller)?;
         Ok(session
             .endpoints
-            .request
-            .as_ref()
+            .request()
             .map(|request| request.temporary_rules.clone())
             .unwrap_or_default())
     }
@@ -184,8 +184,7 @@ impl Helper {
         }
         let request = session
             .endpoints
-            .request
-            .as_ref()
+            .request()
             .filter(|_| owner.is_some())
             .ok_or_else(|| {
                 HelperError::new(ErrorCode::InvalidState, "the tunnel is not connected")
@@ -208,8 +207,7 @@ impl Helper {
         self.check_owner(caller)?;
         Ok(session
             .endpoints
-            .request
-            .as_ref()
+            .request()
             .map(session_exits)
             .unwrap_or_default())
     }
@@ -225,7 +223,12 @@ impl Helper {
             return Ok((Vec::new(), Vec::new()));
         }
         let session = self.session_for(SessionHolder::Query)?;
-        if !self.check_connections_owner(caller)? || session.running.monitor.is_none() {
+        if !self.check_connections_owner(caller)?
+            || !session
+                .running
+                .as_ref()
+                .is_some_and(RunningEngine::has_monitor)
+        {
             return Ok((Vec::new(), Vec::new()));
         }
         let mut book = self
@@ -255,8 +258,8 @@ impl Helper {
         if !self.check_connections_owner(caller)? {
             return Ok(());
         }
-        if let Some(running) = &session.running.dataplane {
-            running.dataplane.close_connection(id);
+        if let Some(running) = &session.running {
+            running.dataplane.dataplane.close_connection(id);
         }
         Ok(())
     }

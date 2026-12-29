@@ -278,7 +278,7 @@ fn a_kill_switch_connect_without_the_capability_is_refused_before_the_engine_sta
     assert_eq!(controls.spawns(), 0);
     assert_eq!(helper.status().state, ConnectionState::Disconnected);
     let session = helper.session().unwrap();
-    assert!(session.endpoints.request.is_none());
+    assert!(session.endpoints.request().is_none());
     assert!(!session.protection.is_active());
 }
 
@@ -314,7 +314,7 @@ fn a_connect_without_the_kill_switch_still_works_where_none_exists() {
     assert!(matches!(helper.status().state, ConnectionState::Connected));
     assert_eq!(controls.spawns(), 1);
     assert_eq!(
-        helper.session().unwrap().endpoints.request.as_ref(),
+        helper.session().unwrap().endpoints.request(),
         Some(&request)
     );
 }
@@ -393,7 +393,7 @@ fn an_apply_that_turns_the_kill_switch_on_is_refused_and_leaves_the_session_alon
     assert_eq!(controls.spawns(), 1);
     assert!(matches!(helper.status().state, ConnectionState::Connected));
     assert_eq!(
-        helper.session().unwrap().endpoints.request.as_ref(),
+        helper.session().unwrap().endpoints.request(),
         Some(&request)
     );
 }
@@ -413,7 +413,7 @@ fn an_apply_waits_for_a_session_another_thread_holds_briefly() {
     assert!(started.elapsed() >= Duration::from_millis(50));
     worker.join().expect("holder thread");
     assert_eq!(
-        helper.session().unwrap().endpoints.request.as_ref(),
+        helper.session().unwrap().endpoints.request(),
         Some(&changed)
     );
 }
@@ -797,7 +797,7 @@ fn proxy_apply_reuses_listeners_and_only_restarts_workers_that_change() {
     helper.connect(&request).unwrap();
     let bound = || {
         let session = helper.session().unwrap();
-        let proxy = session.running.dataplane.as_ref().unwrap();
+        let proxy = &session.running.as_ref().unwrap().dataplane;
         (
             proxy.dataplane.proxy_addrs().to_vec(),
             proxy.dataplane.dns_addr(),

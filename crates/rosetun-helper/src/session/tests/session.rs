@@ -16,7 +16,7 @@ fn invalid_proxy_apply_is_rejected_before_the_running_session_changes() {
         ErrorCode::InvalidRequest
     );
     assert_eq!(
-        helper.session().unwrap().endpoints.request.as_ref(),
+        helper.session().unwrap().endpoints.request(),
         Some(&request)
     );
     assert_eq!(helper.status().state, ConnectionState::Connected);
@@ -416,9 +416,16 @@ fn fresh_connect_waits_for_dns_with_and_without_kill_switch() {
         assert!(matches!(helper.status().state, ConnectionState::Connected));
         assert_eq!(stopped.load(Ordering::Acquire), 0);
         assert_eq!(reverted.load(Ordering::Acquire), 0);
-        assert!(helper.session().expect("session").endpoints.last.is_some());
+        assert!(
+            helper
+                .session()
+                .expect("session")
+                .endpoints
+                .last()
+                .is_some()
+        );
         assert_eq!(
-            helper.session().expect("session").running.tunnel_dns,
+            helper.session().expect("session").tunnel_dns(),
             Some(server.address())
         );
         assert!(
@@ -426,8 +433,8 @@ fn fresh_connect_waits_for_dns_with_and_without_kill_switch() {
                 .session()
                 .expect("session")
                 .running
-                .watchdog
-                .is_some()
+                .as_ref()
+                .is_some_and(RunningEngine::has_watchdog)
         );
         assert_eq!(
             helper.session().expect("session").protection.scope(),
@@ -483,10 +490,9 @@ fn fresh_dns_timeout_stops_workers_and_retains_the_kill_switch() {
 
         let session = helper.session().expect("session");
         assert_eq!(session.protection.is_active(), kill_switch);
-        assert!(session.running.dataplane.is_none());
-        assert!(session.endpoints.last.is_none());
-        assert!(session.running.tunnel_dns.is_none());
-        assert!(session.running.watchdog.is_none());
+        assert!(session.running.is_none());
+        assert!(session.endpoints.last().is_none());
+        assert!(session.tunnel_dns().is_none());
     }
 }
 
@@ -517,12 +523,12 @@ fn dns_lock_failure_does_not_block_connect() {
                 ConnectionState::Failed { .. }
             ));
             assert!(
-                helper
+                !helper
                     .session()
                     .expect("session")
                     .running
-                    .watchdog
-                    .is_none()
+                    .as_ref()
+                    .is_some_and(RunningEngine::has_watchdog)
             );
         } else {
             helper
@@ -531,8 +537,13 @@ fn dns_lock_failure_does_not_block_connect() {
             assert!(matches!(helper.status().state, ConnectionState::Connected));
             let session = helper.session().expect("session");
             assert!(!session.protection.is_active());
-            assert_eq!(session.running.tunnel_dns, Some(server.address()));
-            assert!(session.running.watchdog.is_some());
+            assert_eq!(session.tunnel_dns(), Some(server.address()));
+            assert!(
+                session
+                    .running
+                    .as_ref()
+                    .is_some_and(RunningEngine::has_watchdog)
+            );
             assert_eq!(stopped.load(Ordering::Acquire), 0);
         }
     }
@@ -577,7 +588,7 @@ fn dns_lock_is_dropped_when_the_tunnel_cannot_be_authorized() {
             assert!(matches!(helper.status().state, ConnectionState::Connected));
             let session = helper.session().expect("session");
             assert!(!session.protection.is_active());
-            assert_eq!(session.running.tunnel_dns, Some(server.address()));
+            assert_eq!(session.tunnel_dns(), Some(server.address()));
         }
         assert_eq!(reverted.load(Ordering::Acquire), usize::from(!kill_switch));
     }
@@ -612,10 +623,9 @@ fn protected_dns_timeout_stops_engine_but_retains_guard_and_cache() {
 
     let session = helper.session().expect("session");
     assert!(session.protection.is_active());
-    assert!(session.running.dataplane.is_none());
-    assert!(session.running.tunnel_dns.is_none());
-    assert!(session.running.watchdog.is_none());
-    let cached = session.endpoints.last.as_ref().expect("retained cache");
+    assert!(session.running.is_none());
+    assert!(session.tunnel_dns().is_none());
+    let cached = session.endpoints.last().expect("retained cache");
     assert_eq!(cached.server, "cached.invalid");
     assert_eq!(
         cached.address,
@@ -644,21 +654,14 @@ fn backend_without_dns_server_connects_without_checking_dns() {
 
     assert!(matches!(helper.status().state, ConnectionState::Connected));
     assert_eq!(stopped.load(Ordering::Acquire), 0);
+    assert!(helper.session().expect("session").tunnel_dns().is_none());
     assert!(
-        helper
+        !helper
             .session()
             .expect("session")
             .running
-            .tunnel_dns
-            .is_none()
-    );
-    assert!(
-        helper
-            .session()
-            .expect("session")
-            .running
-            .watchdog
-            .is_none()
+            .as_ref()
+            .is_some_and(RunningEngine::has_watchdog)
     );
 }
 

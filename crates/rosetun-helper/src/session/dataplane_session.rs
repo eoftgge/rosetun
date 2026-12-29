@@ -16,9 +16,10 @@ use rosetun_policy::RoutingPlan;
 use rosetun_policy::lan::LanAccess;
 
 use super::{
-    NameLookup, ResolvedNodeEndpoints, Session, StartMode, StartOptions, check_cancelled, dns,
+    NameLookup, ResolvedNodeEndpoints, RunningEngine, Session, StartMode, StartOptions,
+    check_cancelled, dns,
     exits::{self, ExtraNodes},
-    lan, local_proxy, lockdown, node_with_endpoints, now_unix, protected_endpoints, protection,
+    local_proxy, lockdown, node_with_endpoints, now_unix, protected_endpoints, protection,
 };
 
 type ExitTags = Vec<(ExitId, Option<String>)>;
@@ -94,6 +95,7 @@ impl Session {
         &mut self,
         request: &ConnectRequest,
         options: StartOptions,
+        tunnel_egress: Option<String>,
     ) -> Result<(), HelperError> {
         let settings = &request.settings;
         let state = lockdown::read(&self.shared.lockdown);
@@ -121,7 +123,7 @@ impl Session {
         let endpoint = match options.endpoint {
             Some(endpoint) => endpoint,
             None if options.mode == StartMode::ProtectedReconnect => {
-                protected_endpoints(outer, self.endpoints.last.as_ref())?
+                protected_endpoints(outer, self.endpoints.last())?
             }
             None => self.resolve_node_endpoints(outer, lookup)?,
         };
@@ -129,7 +131,7 @@ impl Session {
             exits::start_endpoints(
                 &request.extra_nodes,
                 options.mode,
-                &self.endpoints.last_extra,
+                self.endpoints.last_extra(),
                 lookup,
             )
         });
@@ -301,24 +303,28 @@ impl Session {
             address: dataplane.delay_addr().unwrap_or(entry.address),
             ..entry
         };
-        self.running.dataplane = Some(DataplaneSession {
-            dataplane,
-            entry,
-            workers,
-            outbounds,
-            plan,
-            #[cfg(any(
-                target_os = "linux",
-                target_os = "macos",
-                all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
-            ))]
-            native,
-        });
         #[cfg(not(test))]
         let server = Some(addr);
         #[cfg(test)]
         let server = test_dns.or_else(|| (!tun_mode).then_some(addr));
-        self.running.tunnel_dns = server;
+        self.running = Some(RunningEngine::new(
+            DataplaneSession {
+                dataplane,
+                entry,
+                workers,
+                outbounds,
+                plan,
+                #[cfg(any(
+                    target_os = "linux",
+                    target_os = "macos",
+                    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
+                ))]
+                native,
+            },
+            server,
+            tunnel_egress,
+            shared_addresses,
+        ));
         if server.is_some() {
             self.stage(ConnectStage::CheckingServer)?;
             self.check_live_tunnel(options.dns_timeout)?;
@@ -327,9 +333,8 @@ impl Session {
         if tun_mode && settings.allow_lan {
             self.lan.release_broadcast_route(&settings.tun);
         }
-        self.running.shared_addresses = shared_addresses;
-        self.running.shared_address_watch = lan::LanWatch::default();
-        self.remember_dataplane_endpoints(request, endpoint, &extra_endpoints, tags);
+        self.endpoints
+            .remember(request, endpoint, &extra_endpoints, tags);
         check_cancelled(&self.shared.cancelled)
     }
 
@@ -408,14 +413,15 @@ impl Session {
         let (lan, servers) = self.dataplane_lan(&request.settings, &endpoint, extra_endpoints);
         let engine = RuleEngine::compile(&self.dataplane_rules(request, extra_endpoints, &lan)?)
             .map_err(rule_error)?;
-        let mut proxy = self.running.dataplane.take().ok_or_else(|| {
+        let mut running = self.running.take().ok_or_else(|| {
             HelperError::new(
                 ErrorCode::InvalidState,
                 "the dataplane session is unavailable",
             )
         })?;
         let result = (|| {
-            let entry = delay_entry(Some(&proxy.entry), &self.endpoints.exit_tags, &tags)?;
+            let proxy = &mut running.dataplane;
+            let entry = delay_entry(Some(&proxy.entry), self.endpoints.exit_tags(), &tags)?;
             let verbose = request
                 .settings
                 .verbose_log_until
@@ -609,10 +615,11 @@ impl Session {
             proxy.outbounds = outbounds;
             proxy.plan = plan;
             self.lan.begin_session(lan, servers);
-            self.remember_dataplane_endpoints(request, endpoint, extra_endpoints, tags);
+            self.endpoints
+                .remember(request, endpoint, extra_endpoints, tags);
             Ok(())
         })();
-        self.running.dataplane = Some(proxy);
+        self.running = Some(running);
         result
     }
 
@@ -779,24 +786,10 @@ impl Session {
         (self.lan.access_for(settings, &servers), servers)
     }
 
-    fn remember_dataplane_endpoints(
-        &mut self,
-        request: &ConnectRequest,
-        endpoint: ResolvedNodeEndpoints,
-        extra: &[Option<ResolvedNodeEndpoints>],
-        tags: ExitTags,
-    ) {
-        let outer = request.primary_via.as_ref().unwrap_or(&request.node);
-        self.endpoints.last = Some(endpoint.into_successful(&outer.server));
-        exits::remember(&mut self.endpoints.last_extra, &request.extra_nodes, extra);
-        self.endpoints.exit_tags = tags;
-    }
-
     pub(super) fn delay_entry(&self) -> Option<&DelayInbound> {
         self.running
-            .dataplane
             .as_ref()
-            .map(|running| &running.entry)
+            .map(|running| &running.dataplane.entry)
     }
 
     pub(super) fn check_dataplane_dns(
@@ -804,10 +797,9 @@ impl Session {
         timeout: std::time::Duration,
     ) -> Result<(), HelperError> {
         let server = self
-            .running
-            .tunnel_dns
+            .tunnel_dns()
             .ok_or_else(|| HelperError::new(ErrorCode::DnsTimeout, "tunnel DNS is unavailable"))?;
-        let running = self.running.dataplane.as_mut().ok_or_else(|| {
+        let running = self.running.as_mut().ok_or_else(|| {
             HelperError::new(
                 ErrorCode::EngineFailed,
                 "the dataplane session is unavailable",
@@ -819,8 +811,8 @@ impl Session {
             self.timing.dns_attempt_timeout.min(timeout),
             || {
                 Ok((
-                    running.exited().1.is_none(),
-                    running.workers.outbound_failures(),
+                    running.is_alive(),
+                    running.dataplane.workers.outbound_failures(),
                 ))
             },
             || {

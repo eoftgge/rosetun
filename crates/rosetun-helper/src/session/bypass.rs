@@ -62,7 +62,7 @@ impl Session {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone();
-        let eligible = self.endpoints.request.as_ref().filter(|request| {
+        let eligible = self.endpoints.request().filter(|request| {
             status.state == ConnectionState::Connected
                 && request.settings.connection_mode == ConnectionMode::Tun
                 && !request.settings.kill_switch
@@ -92,16 +92,7 @@ impl Session {
         let excluded = |address: &IpAddr| {
             let outer = request.primary_via.as_ref().unwrap_or(&request.node);
             literal_matches(outer, address)
-                || self
-                    .endpoints
-                    .last
-                    .as_ref()
-                    .is_some_and(|server| server.contains_address(*address))
-                || self
-                    .endpoints
-                    .last_extra
-                    .values()
-                    .any(|server| server.contains_address(*address))
+                || self.endpoints.contains_address(*address)
                 || request
                     .extra_nodes
                     .iter()
