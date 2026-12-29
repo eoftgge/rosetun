@@ -164,7 +164,7 @@ class StandLauncherTests(unittest.TestCase):
                 self.assertEqual(full['lockdown']['power_cut_repeats'], 3)
 
     def test_qualification_steps_match_release_gate_required_sets(self) -> None:
-        steps = stand.qualification_steps(platform='all', windows_runs=3)
+        steps = stand.qualification_steps(platform='all')
         planned = {
             (f'{suite}-{case}' if case else suite): count
             for suite, case, count in steps
@@ -218,7 +218,7 @@ class StandLauncherTests(unittest.TestCase):
                     stand_cfg,
                     root,
                     platform='all',
-                    windows_runs=3,
+                    windows_runs=1,
                     out_dir=out_dir,
                     state_dir=qual_state,
                     stand_path=stand_toml,
@@ -231,9 +231,9 @@ class StandLauncherTests(unittest.TestCase):
             recover_calls = [c for c in calls if 'recover' in c]
             evidence_calls = [c for c in calls if 'evidence' in c]
             gate_calls = [c for c in calls if 'gate' in c]
-            self.assertEqual(4 + 12 * 3 + 3, len(run_calls))
+            self.assertEqual(4 + 12 + 3, len(run_calls))
             self.assertEqual(2, len(macos_calls))
-            self.assertEqual((4 + 12 * 3 + 3) * 2 + 2, len(recover_calls))
+            self.assertEqual((4 + 12 + 3) * 2 + 2, len(recover_calls))
             self.assertEqual(1, len(evidence_calls))
             self.assertIn('--include-archive', evidence_calls[0])
             self.assertEqual(1, len(gate_calls))

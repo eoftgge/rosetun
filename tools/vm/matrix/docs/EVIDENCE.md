@@ -131,15 +131,15 @@ missing `attached: false` on non-lab runs), `pcap-does-not-match-its-record`, `s
 `gate` verifies an evidence pack (`rosetun.matrix.release-gate.v1`) and fails closed unless every
 requirement holds:
 
-- **Required sets (21 total):**
-  - Linux (`>= 1` clean run each): `linux-l3`, `linux-l4`, `linux-l5`, `linux-proxy`.
-  - Windows (`>= 3` consecutive clean runs each): `windows-proxy`, `windows-lan`, `windows-twohop`,
-    all 7 `windows-failure` cases (`engine-killed`, `helper-killed`, `no-network`, `apply-rules`,
-    `reconnect`, `temporary`, `dns-lock`), and the `windows-lockdown` cases `reboot` and `full`.
-    `full` runs every check of `core`, so a `core` run is only a quick trial.
-  - Windows (`>= 1` clean run each): `windows-list`, `windows-upgrade`, `windows-protocols`.
-  - macOS (`>= 1` clean run each): `macos-pf`, `macos-tunnel` (from QEMU KVM or a physical macOS
-    machine via `--connect-running`).
+- **Required sets (21 total, `>= 1` clean run each):**
+  - Linux: `linux-l3`, `linux-l4`, `linux-l5`, `linux-proxy`.
+  - Windows: `windows-list`, `windows-proxy`, `windows-lan`, `windows-upgrade`,
+    `windows-protocols`, `windows-twohop`, all 7 `windows-failure` cases (`engine-killed`,
+    `helper-killed`, `no-network`, `apply-rules`, `reconnect`, `temporary`, `dns-lock`), and the
+    `windows-lockdown` cases `reboot` and `full`. `full` runs every check of `core`, so a `core`
+    run is only a quick trial.
+  - macOS: `macos-pf`, `macos-tunnel` (from QEMU KVM or a physical macOS machine via
+    `--connect-running`).
 - **Single clean commit:** every set and run shares one 40-hex commit SHA (`source_dirty: false`),
   matching `--commit` when supplied.
 - **File integrity:** every file in `manifest.json` matches its recorded size and SHA-256 on disk,

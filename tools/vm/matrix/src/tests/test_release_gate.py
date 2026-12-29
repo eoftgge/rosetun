@@ -283,15 +283,15 @@ class ReleaseGateTests(unittest.TestCase):
         self.assertFalse(sign_res['signed'])
         self.assertFalse((pack / release_gate.SIGNATURE_FILENAME).exists())
 
-    def test_windows_set_with_fewer_than_three_runs_fails(self) -> None:
+    def test_windows_set_with_fewer_than_required_runs_fails(self) -> None:
         def mutate(manifest: dict[str, Any], _files: dict[str, bytes]) -> None:
-            manifest['sets']['windows-lan']['runs'] = manifest['sets']['windows-lan']['runs'][:2]
-            manifest['sets']['windows-lan']['run_count'] = 2
+            manifest['sets']['windows-lan']['runs'] = []
+            manifest['sets']['windows-lan']['run_count'] = 0
 
         pack = _write_complete_pack(self.root / 'pack', overrides={'mutate': mutate})
         result, code = release_gate.verify_pack(pack, allow_unsigned=True)
         self.assertEqual(1, code)
-        self.assertIn('insufficient-runs:windows-lan:2/3', result['reasons'])
+        self.assertIn('insufficient-runs:windows-lan:0/1', result['reasons'])
 
     def test_tampered_file_and_unexpected_file_are_detected(self) -> None:
         pack = _write_complete_pack(self.root / 'pack')

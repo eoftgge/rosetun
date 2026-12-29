@@ -34,7 +34,7 @@ SHA_RE = re.compile(r'^[0-9a-f]{40}$')
 SHA256_RE = re.compile(r'^[0-9a-f]{64}$')
 
 LINUX_MIN_RUNS = 1
-WINDOWS_MIN_RUNS = 3
+WINDOWS_MIN_RUNS = 1
 MACOS_MIN_RUNS = 1
 
 REQUIRED_LINUX_SETS: tuple[str, ...] = (

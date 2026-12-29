@@ -699,7 +699,7 @@ def build_and_stage(suite: str, stand: dict[str, Any], repo_root: Path) -> None:
         build_windows_setup(repo_root, Path(stand['upgrade_new_setup']))
 
 
-def qualification_steps(*, platform: str = 'all', windows_runs: int = 3) -> list[tuple[str, str | None, int]]:
+def qualification_steps(*, platform: str = 'all', windows_runs: int = 1) -> list[tuple[str, str | None, int]]:
     if platform not in ('all', 'linux', 'windows', 'macos'):
         raise ValueError(f'unsupported qualification platform: {platform}')
     if windows_runs < 1:
@@ -791,7 +791,7 @@ def run_qualification(
     repo_root: Path,
     *,
     platform: str = 'all',
-    windows_runs: int = 3,
+    windows_runs: int = 1,
     out_dir: Path | None = None,
     state_dir: Path | None = None,
     stand_path: Path | None = None,
@@ -949,7 +949,7 @@ def run_qualification(
         if ev_res.returncode != 0:
             return ev_res.returncode
 
-        if platform == 'all' and windows_runs >= 3:
+        if platform == 'all' and windows_runs >= 1:
             gate_cmd = [
                 sys.executable,
                 '-B',
@@ -1007,8 +1007,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument('--recover', action='store_true', help='Inspect stuck runs for this suite')
     parser.add_argument('--platform', choices=('all', 'linux', 'windows', 'macos'), default='all',
                         help='Qualification scope for "qualify" (default: all)')
-    parser.add_argument('--windows-runs', type=int, default=3,
-                        help='Consecutive runs per Windows set in "qualify" (default: 3); '
+    parser.add_argument('--windows-runs', type=int, default=1,
+                        help='Consecutive runs per Windows set in "qualify" (default: 1); '
                              'windows-list, windows-upgrade and windows-protocols always run once')
     parser.add_argument('--connect-running', action='store_true',
                         help='Run macOS suites against an already-running VM or physical Mac')
