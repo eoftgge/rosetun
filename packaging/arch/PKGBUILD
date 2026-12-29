@@ -24,7 +24,7 @@ source=("$url/releases/download/v$_release/rosetun-$_release-linux-amd64.tar.gz"
 # Fail closed until the owner imports the checksum of the published release.
 sha256sums=('NOT_RELEASED_RUN_tools/arch/update-pkgbuild.sh'
             'f0f08999f5932a759f7635cd9be9b7cf35b61164c62e15b71f6c625530b871cb'
-            '4cf6590741fc64eac9e981696131c6f037300949c3504a4b8e331cd2ba1c68ac')
+            '09bf1aca34628f4074fde66918b0370f3237c17db48d4ca430e9d8ef57ad4a1e')
 
 package() {
     cp -a "$srcdir/usr" "$pkgdir/"

@@ -293,6 +293,31 @@ class ReleaseAssemblyTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     verify_evidence_gate(sha='a' * 40, evidence_archive=archive)
 
+    def test_arch_pkgbuild_local_source_checksums_match_files(self):
+        import re
+
+        repo_root = Path(__file__).resolve().parents[2]
+        arch_dir = repo_root / 'packaging' / 'arch'
+        pkgbuild = (arch_dir / 'PKGBUILD').read_text(encoding='utf-8')
+        src_match = re.search(r'^source=\((.*?)\)', pkgbuild, re.M | re.S)
+        sum_match = re.search(r'^sha256sums=\((.*?)\)', pkgbuild, re.M | re.S)
+        self.assertIsNotNone(src_match, 'PKGBUILD missing source=()')
+        self.assertIsNotNone(sum_match, 'PKGBUILD missing sha256sums=()')
+        assert src_match is not None and sum_match is not None
+        sources = re.findall(r"""['"]([^'"]+)['"]""", src_match.group(1))
+        sums = re.findall(r"""['"]([^'"]+)['"]""", sum_match.group(1))
+        self.assertEqual(len(sources), len(sums))
+        checked = 0
+        for source, expected in zip(sources, sums):
+            if '://' in source or source.startswith('$'):
+                continue
+            target = arch_dir / source
+            self.assertTrue(target.is_file(), f'missing PKGBUILD source {source}')
+            raw = target.read_bytes().replace(b'\r\n', b'\n')
+            self.assertEqual(hashlib.sha256(raw).hexdigest(), expected, f'stale sha256sum for {source}')
+            checked += 1
+        self.assertGreaterEqual(checked, 2)
+
 
 if __name__ == '__main__':
     unittest.main()
