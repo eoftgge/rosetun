@@ -491,6 +491,10 @@ impl Entry {
 
 type Record = (Option<String>, Entry);
 
+/// The name under which a skipped server is reported. A name listed here is
+/// recognised, not necessarily supported: the parsers in `links.rs` and
+/// `json.rs` decide that. The result is a constant, never the input, because a
+/// malformed subscription can carry a secret where the scheme should be.
 pub(crate) fn known_scheme(scheme: &str) -> Option<&'static str> {
     Some(match scheme {
         "vless" => "vless",
