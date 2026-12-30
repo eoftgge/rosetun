@@ -22,6 +22,14 @@ On the connection screen and in **Settings → Connection**, Lockdown is under K
 - Server, rules and DNS can change live while connected (Live Apply), without recreating TUN. Active TCP connections are reset selectively, only if their route changed. The kill switch keeps protecting meanwhile.
 - **Reconnect automatically** after sleep, a network outage or an engine failure, with a DNS watchdog while connected.
 
+## What apps can see on your computer {#local-privacy}
+
+An app that can read network settings may see the virtual TUN adapter or the system proxy. Kill switch and Lockdown restrict network connections. The app’s permissions determine which files, device details and system settings it can read.
+
+Open **Connections** on the **Traffic** tab to see the destination and the rule that matched. If an app sends telemetry to a separate domain, you can create a **Block** [rule](../rules/) for that domain. If telemetry and regular requests share an HTTPS connection, blocking it interrupts both.
+
+Rules by program require TUN mode. Rosetun cannot identify the program in system proxy mode. Even in TUN mode, if Rosetun cannot identify the program, a rule for that program will not match. The remaining rules and the default action then determine what happens.
+
 ## Virtual networks on Windows {#virtual-networks}
 
 **Settings → Advanced → Virtual networks (experimental)** lets guests on supported Hyper-V NAT adapters, such as the Hyper-V Default Switch and eligible WSL 2 or Docker Desktop networks, use the current TUN connection under Lockdown.

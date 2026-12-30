@@ -39,6 +39,7 @@ toc_labels = { "history" = "History" }
 
 ## Documentation history {#history}
 
+- [1.0.0 release notes](https://github.com/eoftgge/rosetun/releases/tag/v1.0.0)
 - [0.10.0 release notes](https://github.com/eoftgge/rosetun/releases/tag/v0.10.0)
 - [0.9.0 release notes](https://github.com/eoftgge/rosetun/releases/tag/v0.9.0)
 - [0.8.0 release notes](https://github.com/eoftgge/rosetun/releases/tag/v0.8.0)
