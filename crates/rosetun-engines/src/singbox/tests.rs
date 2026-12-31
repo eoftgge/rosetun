@@ -32,6 +32,7 @@ fn node() -> Node {
                 public_key: "PUBKEY".to_owned(),
                 short_id: Some("ab".to_owned()),
                 fingerprint: None,
+                mldsa65_verify: None,
             }),
             finalmask: None,
         },

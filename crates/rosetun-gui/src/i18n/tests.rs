@@ -482,6 +482,7 @@ fn rejected_reality_node_uses_its_own_hint_and_tls_keeps_the_existing_one() {
                 public_key: "test-public-key".to_owned(),
                 short_id: None,
                 fingerprint: None,
+                mldsa65_verify: None,
             }),
             ..StreamSettings::default()
         },

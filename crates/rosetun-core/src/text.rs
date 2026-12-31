@@ -503,6 +503,7 @@ mod tests {
                                 public_key: "pubkey".into(),
                                 short_id: None,
                                 fingerprint: Some("firefox".into()),
+                                mldsa65_verify: None,
                             }),
                             finalmask: None,
                         },

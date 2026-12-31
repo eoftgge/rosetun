@@ -198,8 +198,10 @@ impl fmt::Display for SkipReason {
                 f.write_str("Shadowsocks method is not supported")
             }
             Self::UnsupportedObfs => f.write_str("Hysteria2 obfuscation type is not supported"),
-            Self::UnsupportedPin => f.write_str("certificate pin is not supported"),
-            Self::UnsupportedEch => f.write_str("Encrypted Client Hello (ECH) is not supported"),
+            Self::UnsupportedPin => f.write_str("this kind of certificate pin is not supported"),
+            Self::UnsupportedEch => {
+                f.write_str("Encrypted Client Hello (ECH) works only with keys in the link itself")
+            }
             Self::UnsupportedFinalmask => f.write_str("finalmask type is not supported"),
             Self::UnsupportedOption(name) => {
                 write!(f, "option or its value is not supported: {name}")

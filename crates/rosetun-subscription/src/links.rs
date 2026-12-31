@@ -3,7 +3,7 @@ use url::{Host, Url};
 
 use crate::common::{
     Fields, build, clean, decode_base64, hysteria_ports, is_service_address, parse_bool,
-    percent_decode, put_link_tls_limits, truth,
+    percent_decode, put_link_tls_checks, truth,
 };
 use crate::{Entry, Record, SkipReason, UnsupportedTransport};
 
@@ -78,6 +78,7 @@ fn ordinary(line: &str, protocol: &str) -> Result<rosetun_config::Node, SkipReas
         ("fp", "fingerprint"),
         ("pbk", "public_key"),
         ("sid", "short_id"),
+        ("pqv", "mldsa65_verify"),
     ] {
         if let Some(value) = query.get(source) {
             fields.insert(target.to_owned(), value.clone());
@@ -88,7 +89,7 @@ fn ordinary(line: &str, protocol: &str) -> Result<rosetun_config::Node, SkipReas
     {
         fields.insert("insecure".to_owned(), "true".to_owned());
     }
-    put_link_tls_limits(&mut fields, &query);
+    put_link_tls_checks(&mut fields, &query);
     with_finalmask(
         build(protocol, &fields)?,
         query.get("fm").map(String::as_str),
@@ -189,9 +190,7 @@ fn tuic(line: &str) -> Result<rosetun_config::Node, SkipReason> {
                 }
             }
             "ech" => {
-                if !value.is_empty() {
-                    return Err(SkipReason::UnsupportedEch);
-                }
+                fields.insert("ech".to_owned(), value.into_owned());
             }
             "pbk" | "sid" => {
                 if !value.is_empty() {
@@ -292,9 +291,7 @@ fn anytls(line: &str) -> Result<rosetun_config::Node, SkipReason> {
                 }
             }
             "ech" => {
-                if !value.is_empty() {
-                    return Err(SkipReason::UnsupportedEch);
-                }
+                fields.insert("ech".to_owned(), value.into_owned());
             }
             "tfo" | "fastopen" | "tcp_fast_open" => {
                 if parse_bool(&value)? {
@@ -379,7 +376,7 @@ fn hysteria2(rest: &str) -> Result<rosetun_config::Node, SkipReason> {
     if query.get("insecure").is_some_and(|value| truth(value)) {
         fields.insert("insecure".into(), "true".into());
     }
-    put_link_tls_limits(&mut fields, &query);
+    put_link_tls_checks(&mut fields, &query);
     build("hysteria2", &fields)
 }
 
@@ -431,7 +428,7 @@ fn vmess(rest: &str) -> Result<rosetun_config::Node, SkipReason> {
         .flatten()
         .filter_map(|(key, value)| Some((key.clone(), scalar(Some(value))?)))
         .collect();
-    put_link_tls_limits(&mut fields, &options);
+    put_link_tls_checks(&mut fields, &options);
     match fields.get("transport").map(String::as_str) {
         Some("grpc") => {
             if let Some(path) = fields.get("path").cloned() {

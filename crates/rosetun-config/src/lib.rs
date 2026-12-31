@@ -29,7 +29,7 @@ pub use list_validation::{
 };
 pub use node::{
     AnyTlsParams, BalancerMember, BalancerStrategy, BurstObservatory, FinalMask, HeaderCustomItem,
-    HeaderCustomPacket, HeaderCustomPacketType, HeaderCustomTcp, Hysteria2Params,
+    HeaderCustomPacket, HeaderCustomPacketType, HeaderCustomTcp, HelloSplit, Hysteria2Params,
     LeastLoadSettings, MAX_BALANCER_MEMBERS, MAX_FINALMASK_ITEMS, MAX_FINALMASK_LAYERS,
     MAX_FINALMASK_PAYLOAD, MAX_FINALMASK_STEPS, Node, Outbound, ProxyCredentials, RealityParams,
     ShadowsocksParams, StandardObservatory, StreamSettings, TcpFinalMask, TlsMode, TlsParams,

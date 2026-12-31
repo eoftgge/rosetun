@@ -12,7 +12,7 @@ use crate::json::{SING_BOX_CERTIFICATE_CHECKS, XRAY_CERTIFICATE_CHECKS, is_set};
 const MAX_NAME_LENGTH: usize = 64;
 const MAX_NAMES: usize = 16;
 
-/// Certificate checks and ECH: they refuse the server or are off.
+/// Certificate checks and ECH: they are followed, refuse the server or are off.
 const LINK_LIMITS: &[&str] = &["pcs", "vcn", "pinSHA256", "hpkp", "ech"];
 
 const VLESS_TROJAN: &[&str] = &[
@@ -36,6 +36,7 @@ const VLESS_TROJAN: &[&str] = &[
     "fm",
     // The page Xray opens when the Reality check has already failed.
     "spx",
+    "pqv",
     "packetEncoding",
 ];
 const HYSTERIA2: &[&str] = &[
@@ -371,6 +372,8 @@ pub(crate) fn in_xray(outbound: &Value) -> Vec<String> {
                     "fingerprint",
                     "allowInsecure",
                     "enableSessionResumption",
+                    "pinnedPeerCertSha256",
+                    "verifyPeerCertByName",
                     "echConfigList",
                     // Work only together with ECH, or on the server.
                     "echForceQuery",
@@ -393,6 +396,7 @@ pub(crate) fn in_xray(outbound: &Value) -> Vec<String> {
                 "publicKey",
                 "password",
                 "spiderX",
+                "mldsa65Verify",
                 "show",
                 // The server's half, which some panels export as well.
                 "target",
@@ -545,6 +549,16 @@ pub(crate) fn in_sing_box(outbound: &Value) -> Vec<String> {
 
     let tls = &outbound["tls"];
     if tls.get("enabled").and_then(Value::as_bool) != Some(false) {
+        let reality = tls.pointer("/reality/enabled").and_then(Value::as_bool) == Some(true);
+        let quic = matches!(
+            outbound.get("type").and_then(Value::as_str),
+            Some("hysteria2" | "tuic")
+        );
+        let split: &[&str] = if reality || quic {
+            &[]
+        } else {
+            &["fragment", "record_fragment", "fragment_fallback_delay"]
+        };
         names.object(
             tls,
             "tls.",
@@ -560,12 +574,14 @@ pub(crate) fn in_sing_box(outbound: &Value) -> Vec<String> {
                     "ech",
                     "kernel_tx",
                     "kernel_rx",
+                    "certificate_public_key_sha256",
                 ],
+                split,
                 SING_BOX_CERTIFICATE_CHECKS,
             ],
         );
         names.object(&tls["utls"], "tls.utls.", &[&["enabled", "fingerprint"]]);
-        if tls.pointer("/reality/enabled").and_then(Value::as_bool) == Some(true) {
+        if reality {
             names.object(
                 &tls["reality"],
                 "tls.reality.",

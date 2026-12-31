@@ -391,6 +391,7 @@ fn tuic_outbound_matches_golden_and_handles_optional_fields() {
                 fingerprint: Some("firefox".into()),
                 allow_insecure: true,
                 enable_session_resumption: None,
+                ..Default::default()
             }),
             ..Default::default()
         },
@@ -441,6 +442,7 @@ fn tuic_outbound_matches_golden_and_handles_optional_fields() {
         public_key: "test-key".into(),
         short_id: None,
         fingerprint: None,
+        mldsa65_verify: None,
     });
     assert!(matches!(
         proxy_outbound(&node, "proxy"),
@@ -474,6 +476,7 @@ fn anytls_outbound_matches_golden_and_supports_reality() {
                 fingerprint: Some("firefox".into()),
                 allow_insecure: false,
                 enable_session_resumption: None,
+                ..Default::default()
             }),
             ..Default::default()
         },
@@ -497,6 +500,7 @@ fn anytls_outbound_matches_golden_and_supports_reality() {
         public_key: "test-pubkey".into(),
         short_id: Some("abcd".into()),
         fingerprint: Some("chrome".into()),
+        mldsa65_verify: None,
     });
     let reality = proxy_outbound(&node, "proxy").unwrap();
     assert_eq!(reality["type"], "anytls");

@@ -747,6 +747,7 @@ fn xray_balancer_endpoints_preserve_sni_failover_on_partial_dns_and_cache_for_re
                             public_key: "test-public-key".into(),
                             short_id: None,
                             fingerprint: Some("firefox".into()),
+                            mldsa65_verify: None,
                         }),
                         finalmask: None,
                     },

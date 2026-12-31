@@ -58,6 +58,7 @@ pub(crate) fn legacy_config() -> AppConfig {
                 public_key: "test-reality-public-key".to_owned(),
                 short_id: Some("01234567".to_owned()),
                 fingerprint: Some("chrome".to_owned()),
+                mldsa65_verify: None,
             }),
             finalmask: None,
         },
@@ -83,6 +84,7 @@ pub(crate) fn legacy_config() -> AppConfig {
                 allow_insecure: true,
                 fingerprint: Some("firefox".to_owned()),
                 enable_session_resumption: None,
+                ..Default::default()
             }),
             finalmask: None,
         },
@@ -105,6 +107,7 @@ pub(crate) fn legacy_config() -> AppConfig {
                 allow_insecure: false,
                 fingerprint: None,
                 enable_session_resumption: None,
+                ..Default::default()
             }),
             finalmask: None,
         },

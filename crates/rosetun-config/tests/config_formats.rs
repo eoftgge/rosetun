@@ -70,6 +70,7 @@ fn current_config() -> AppConfig {
                 allow_insecure: false,
                 fingerprint: Some("chrome".to_owned()),
                 enable_session_resumption: None,
+                ..Default::default()
             }),
             finalmask: None,
         },
@@ -188,6 +189,7 @@ fn format_six_config() -> AppConfig {
                 public_key: "test-public-key".to_owned(),
                 short_id: Some("0123abcd".to_owned()),
                 fingerprint: Some("chrome".to_owned()),
+                mldsa65_verify: None,
             }),
             finalmask: None,
         },
@@ -380,6 +382,7 @@ fn current_configuration_fixture_guards_the_serialized_format() {
                 allow_insecure: false,
                 fingerprint: None,
                 enable_session_resumption: None,
+                ..Default::default()
             }),
             finalmask: None,
         },
@@ -404,6 +407,7 @@ fn current_configuration_fixture_guards_the_serialized_format() {
                 allow_insecure: false,
                 fingerprint: Some("chrome".into()),
                 enable_session_resumption: None,
+                ..Default::default()
             }),
             finalmask: None,
         },
@@ -448,6 +452,7 @@ fn current_configuration_fixture_guards_the_serialized_format() {
                             public_key: "test-public-key".into(),
                             short_id: None,
                             fingerprint: Some("firefox".into()),
+                            mldsa65_verify: None,
                         }),
                         finalmask: None,
                     },
@@ -468,6 +473,7 @@ fn current_configuration_fixture_guards_the_serialized_format() {
                             allow_insecure: false,
                             fingerprint: Some("firefox".into()),
                             enable_session_resumption: Some(false),
+                            ..Default::default()
                         }),
                         finalmask: Some(FinalMask {
                             tcp: vec![TcpFinalMask::HeaderCustom(HeaderCustomTcp {

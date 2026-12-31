@@ -1958,17 +1958,17 @@ fn sing_box_tls(protocol: &str, options: &str) -> String {
 }
 
 #[test]
-fn a_pinned_certificate_is_refused_and_never_becomes_any_certificate() {
+fn a_certificate_check_that_cannot_be_followed_refuses_the_server() {
     for body in [
         vless("security=tls&pcs=aabb&allowInsecure=1", "a"),
-        vless("security=tls&vcn=other.example.com", "a"),
+        vless("security=tls&pinSHA256=aabb", "a"),
         "trojan://pw@example.com:443?pcs=aabb&allowInsecure=1#a".to_owned(),
         "hy2://pw@example.com:443?pcs=aabb&insecure=1#a".to_owned(),
         "anytls://pw@example.com:443?vcn=other.example.com#a".to_owned(),
         vmess(r#","tls":"tls","pcs":"aabb","allowInsecure":true"#),
         xray_tls(r#","allowInsecure":true,"pinnedPeerCertSha256":"aabb""#),
         xray_tls(r#","pinnedPeerCertificateChainSha256":["aabb"]"#),
-        xray_tls(r#","verifyPeerCertByName":"other.example.com""#),
+        xray_tls(r#","verifyPeerCertInNames":["other.example.com"]"#),
         xray_tls(r#","disableSystemRoot":true"#),
         sing_box_tls(
             "vless",
@@ -1981,9 +1981,122 @@ fn a_pinned_certificate_is_refused_and_never_becomes_any_certificate() {
     }
 }
 
+fn only_tls(body: &str) -> rosetun_config::TlsParams {
+    let result = parsed(body);
+    assert!(result.skipped.is_empty(), "{body}: {:?}", result.skipped);
+    assert!(result.unknown_options.is_empty(), "{body}");
+    let TlsMode::Tls(params) = &result.nodes[0].stream.tls else {
+        panic!("expected TLS: {body}");
+    };
+    params.clone()
+}
+
+#[test]
+fn certificate_pins_and_names_are_kept_next_to_allow_insecure() {
+    let pin = "ab".repeat(32);
+    let colons = vec!["AB"; 32].join(":");
+    for body in [
+        vless(
+            &format!("security=tls&pcs={colons}&vcn=a.example.com,b.example.com&allowInsecure=1"),
+            "a",
+        ),
+        format!(
+            "trojan://pw@example.com:443?pcs={pin}&vcn=a.example.com,b.example.com&allowInsecure=1#a"
+        ),
+        vmess(&format!(
+            r#","tls":"tls","pcs":"{pin}","vcn":"a.example.com,b.example.com","allowInsecure":true"#
+        )),
+        xray_tls(&format!(
+            r#","allowInsecure":true,"pinnedPeerCertSha256":"{pin}","verifyPeerCertByName":"a.example.com, b.example.com""#
+        )),
+    ] {
+        let tls = only_tls(&body);
+        assert_eq!(tls.pinned_certificates, [pin.as_str()], "{body}");
+        assert_eq!(tls.verify_names, ["a.example.com", "b.example.com"]);
+        assert!(tls.allow_insecure && !tls.accepts_any_certificate());
+        assert!(parsed(&body).nodes[0].requires_xray());
+    }
+
+    let key = STANDARD.encode([7; 32]);
+    let tls = only_tls(&sing_box_tls(
+        "vless",
+        &format!(r#","insecure":true,"certificate_public_key_sha256":["{key}"]"#),
+    ));
+    assert_eq!(tls.pinned_public_keys, [key]);
+    assert!(!tls.accepts_any_certificate());
+}
+
+#[test]
+fn ech_keys_are_read_from_every_format() {
+    let mut keys = vec![0, 62];
+    keys.extend([0xfb; 62]);
+    let keys = STANDARD.encode(keys);
+    assert!(keys.contains('+'));
+    let escaped = keys.replace('+', "%2B");
+    let pem = format!(
+        r#","ech":{{"enabled":true,"config":["-----BEGIN ECH CONFIGS-----","{keys}","-----END ECH CONFIGS-----"]}}"#
+    );
+    for body in [
+        vless(&format!("security=tls&ech={escaped}"), "a"),
+        vless(&format!("security=tls&ech={keys}"), "a"),
+        format!("hy2://pw@example.com:443?ech={escaped}#a"),
+        format!("tuic://{UUID}:pw@example.com:443?ech={escaped}#a"),
+        format!("anytls://pw@example.com:443?ech={escaped}#a"),
+        vmess(&format!(r#","tls":"tls","ech":"{keys}""#)),
+        xray_tls(&format!(r#","echConfigList":"{keys}""#)),
+        sing_box_tls("vless", &pem),
+        sing_box_tls("hysteria2", &pem),
+    ] {
+        assert_eq!(
+            only_tls(&body).ech.as_deref(),
+            Some(keys.as_str()),
+            "{body}"
+        );
+    }
+}
+
+#[test]
+fn a_reality_server_keeps_its_post_quantum_key() {
+    let key = URL_SAFE_NO_PAD.encode([7; 1952]);
+    let link = |key: &str| vless(&format!("security=reality&pbk=key&pqv={key}"), "a");
+    let result = parsed(&link(&key));
+    let TlsMode::Reality(reality) = &result.nodes[0].stream.tls else {
+        panic!("expected REALITY");
+    };
+    assert_eq!(reality.mldsa65_verify.as_deref(), Some(key.as_str()));
+    assert!(result.nodes[0].requires_xray());
+    assert_eq!(only_skip(&link("test")), unsupported_option("pqv"));
+}
+
+#[test]
+fn a_sing_box_server_keeps_how_its_hello_is_split() {
+    let tls = only_tls(&sing_box_tls(
+        "vless",
+        r#","fragment":true,"record_fragment":true,"fragment_fallback_delay":"300ms""#,
+    ));
+    assert_eq!(
+        tls.hello_split,
+        Some(rosetun_config::HelloSplit {
+            segments: true,
+            records: true,
+            fallback_delay: Some("300ms".into()),
+        })
+    );
+    let tls = only_tls(&sing_box_tls("vless", r#","fragment":false"#));
+    assert_eq!(tls.hello_split, None);
+}
+
 #[test]
 fn a_server_that_hides_its_name_is_refused_instead_of_showing_it() {
     for body in [
+        vless(
+            "security=tls&ech=example.com%2Bhttps%3A%2F%2Fdns.example.com%2Fdns-query",
+            "a",
+        ),
+        sing_box_tls(
+            "vless",
+            r#","ech":{"enabled":true,"config_path":"ech.pem"}"#,
+        ),
         vless("security=tls&ech=AAAA", "a"),
         "trojan://pw@example.com:443?ech=AAAA#a".to_owned(),
         "hy2://pw@example.com:443?ech=AAAA#a".to_owned(),
@@ -2062,12 +2175,12 @@ fn unknown_options_are_named_in_every_format() {
     let ss = STANDARD.encode("aes-256-gcm:pw");
     let reality = xray_tls("").replace(
         r#""security":"tls","tlsSettings":{"serverName":"example.com"}"#,
-        r#""security":"reality","sockopt":{"dialerProxy":"other","mark":255},"realitySettings":{"publicKey":"key","spiderX":"/","mldsa65Verify":"test"}"#,
+        r#""security":"reality","sockopt":{"dialerProxy":"other","mark":255},"realitySettings":{"publicKey":"key","spiderX":"/","new":"test"}"#,
     );
     for (body, names) in [
         (
-            vless("security=tls&new=1&pqv=test", "a"),
-            vec!["new", "pqv"],
+            vless("security=tls&new=1&other=test", "a"),
+            vec!["new", "other"],
         ),
         (
             vless("security=tls&type=xhttp&extra=%7B%22new%22%3A1%7D", "a"),
@@ -2089,13 +2202,14 @@ fn unknown_options_are_named_in_every_format() {
         (format!("ss://{ss}@example.com:443?type=ws#a"), vec!["type"]),
         (vmess(r#","new":"1""#), vec!["new"]),
         (xray_tls(r#","new":true"#), vec!["tlsSettings.new"]),
+        (reality, vec!["realitySettings.new", "sockopt.dialerProxy"]),
         (
-            reality,
-            vec!["realitySettings.mldsa65Verify", "sockopt.dialerProxy"],
+            sing_box_tls("vless", r#","new":true},"detour":"other","x":{"y":1"#),
+            vec!["detour", "tls.new", "x"],
         ),
         (
-            sing_box_tls("vless", r#","fragment":true},"detour":"other","x":{"y":1"#),
-            vec!["detour", "tls.fragment", "x"],
+            sing_box_tls("hysteria2", r#","fragment":true"#),
+            vec!["tls.fragment"],
         ),
     ] {
         assert_eq!(unknown(&body), names, "{body}");

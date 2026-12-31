@@ -13,6 +13,8 @@ pub fn uses_xray(node: &Node, settings: &Settings) -> bool {
         // Balancers and finalmask are Xray-only features.
         _ if node.requires_xray() => true,
         _ if node.stream.xray_refuses_tls() => false,
+        // The user's own split replaces the one the server asks sing-box for.
+        _ if node.stream.splits_hello() && !settings.tls_fragment.enabled => false,
         // Splitting the packets to the server is Xray's feature, so a node it can run goes there.
         _ if settings.tls_fragment.applies_to(node) => true,
         XrayUse::Auto | XrayUse::Always => xray_supports(&node.outbound),
@@ -225,6 +227,10 @@ pub const WIREGUARD_MTU_MAX: u16 = 9000;
 
 /// Checks a canonical 44-character standard Base64 32-byte WireGuard key.
 pub fn is_valid_wireguard_key(value: &str) -> bool {
+    is_valid_base64_32(value)
+}
+
+fn is_valid_base64_32(value: &str) -> bool {
     let bytes = value.as_bytes();
     if bytes.len() != 44 || bytes[43] != b'=' {
         return false;
@@ -283,17 +289,55 @@ fn is_valid_host(server: &str) -> bool {
 
 impl StreamSettings {
     /// Xray 26 does not start with `allowInsecure`, so a server without certificate
-    /// verification goes to sing-box. XHTTP has no other engine and is refused there.
+    /// verification goes to sing-box, as does one with a pinned public key. XHTTP has no
+    /// other engine and is refused there.
     pub(crate) fn xray_refuses_tls(&self) -> bool {
-        matches!(&self.tls, TlsMode::Tls(params) if params.allow_insecure)
+        matches!(&self.tls, TlsMode::Tls(params)
+            if params.accepts_any_certificate() || !params.pinned_public_keys.is_empty())
             && !matches!(self.transport, Transport::Xhttp { .. })
+    }
+
+    /// Whether the settings ask for something only Xray does.
+    fn requires_xray(&self) -> bool {
+        self.finalmask.is_some()
+            || match &self.tls {
+                TlsMode::Plain => false,
+                TlsMode::Tls(params) => {
+                    !params.pinned_certificates.is_empty() || !params.verify_names.is_empty()
+                }
+                TlsMode::Reality(params) => params.mldsa65_verify.is_some(),
+            }
+    }
+
+    fn splits_hello(&self) -> bool {
+        matches!(&self.tls, TlsMode::Tls(params) if params.hello_split.is_some())
+    }
+
+    fn validate_tls(&self, outbound: &Outbound) -> Result<(), &'static str> {
+        match &self.tls {
+            TlsMode::Plain => {}
+            TlsMode::Tls(params) => params.validate()?,
+            TlsMode::Reality(params) => params.validate()?,
+        }
+        if self.requires_xray() {
+            if !xray_supports_member(outbound) {
+                return Err("these certificate checks are only supported on Xray outbounds");
+            }
+            if self.splits_hello()
+                || matches!(&self.tls, TlsMode::Tls(params) if !params.pinned_public_keys.is_empty())
+            {
+                return Err("no engine supports this combination of TLS options");
+            }
+        }
+        Ok(())
     }
 }
 
 impl Node {
-    /// Whether this node uses an Xray-only feature (a balancer or `finalmask`).
+    /// Whether this node uses an Xray-only feature: a balancer, `finalmask` or one of the
+    /// certificate checks sing-box lacks.
     pub fn requires_xray(&self) -> bool {
-        matches!(self.outbound, Outbound::XrayBalancer(_)) || self.stream.finalmask.is_some()
+        matches!(self.outbound, Outbound::XrayBalancer(_)) || self.stream.requires_xray()
     }
 
     /// Validates external proxies and strict native protocols at both storage and engine boundaries.
@@ -304,6 +348,7 @@ impl Node {
             }
             finalmask.validate()?;
         }
+        self.stream.validate_tls(&self.outbound)?;
         match &self.outbound {
             Outbound::Http(credentials) | Outbound::Socks5(credentials) => {
                 if !is_valid_host(&self.server) || self.port == 0 {
@@ -874,6 +919,92 @@ pub struct TlsParams {
     pub fingerprint: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub enable_session_resumption: Option<bool>,
+    /// SHA-256 of the certificates to accept, or of the CA that signed them, as lowercase
+    /// hex. Xray only.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pinned_certificates: Vec<String>,
+    /// SHA-256 of the public keys to accept, as Base64. sing-box only.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pinned_public_keys: Vec<String>,
+    /// The certificate must be valid for one of these names instead of `sni`. Xray only.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub verify_names: Vec<String>,
+    /// The `ECHConfigList` of the server, as Base64.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ech: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hello_split: Option<HelloSplit>,
+}
+
+/// How sing-box splits the TLS hello to this server.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct HelloSplit {
+    #[serde(default)]
+    pub segments: bool,
+    #[serde(default)]
+    pub records: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fallback_delay: Option<String>,
+}
+
+const MAX_CERTIFICATE_CHECKS: usize = 16;
+/// Base64 length of an `ECHConfigList`; real ones take about a hundred characters.
+const MAX_ECH_LENGTH: usize = 8192;
+/// An ML-DSA-65 public key of 1952 bytes in unpadded Base64.
+const MLDSA65_KEY_LENGTH: usize = 2603;
+
+impl TlsParams {
+    /// A pin or a name to verify decides about the certificate even next to `allow_insecure`.
+    pub fn accepts_any_certificate(&self) -> bool {
+        self.allow_insecure
+            && self.pinned_certificates.is_empty()
+            && self.pinned_public_keys.is_empty()
+            && self.verify_names.is_empty()
+    }
+
+    fn validate(&self) -> Result<(), &'static str> {
+        if self.pinned_certificates.len() > MAX_CERTIFICATE_CHECKS
+            || !self.pinned_certificates.iter().all(|pin| {
+                pin.len() == 64 && pin.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+            })
+        {
+            return Err("a certificate pin must be a SHA-256 in lowercase hex");
+        }
+        if self.pinned_public_keys.len() > MAX_CERTIFICATE_CHECKS
+            || !self
+                .pinned_public_keys
+                .iter()
+                .all(|pin| is_valid_base64_32(pin))
+        {
+            return Err("a public key pin must be a SHA-256 in Base64");
+        }
+        if self.verify_names.len() > MAX_CERTIFICATE_CHECKS
+            || !self.verify_names.iter().all(|name| is_valid_host(name))
+        {
+            return Err("a certificate name must be a DNS name or an IP address");
+        }
+        if self.ech.as_ref().is_some_and(|ech| {
+            ech.is_empty()
+                || ech.len() > MAX_ECH_LENGTH
+                || !ech.len().is_multiple_of(4)
+                || !ech
+                    .trim_end_matches('=')
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/'))
+        }) {
+            return Err("ECH keys must be Base64");
+        }
+        if self.hello_split.as_ref().is_some_and(|split| {
+            !(split.segments || split.records)
+                || split
+                    .fallback_delay
+                    .as_deref()
+                    .is_some_and(|delay| !is_valid_duration(delay))
+        }) {
+            return Err("TLS hello split settings are invalid");
+        }
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -885,6 +1016,23 @@ pub struct RealityParams {
     pub short_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fingerprint: Option<String>,
+    /// The post-quantum key the server also signs with, as Base64. Xray only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mldsa65_verify: Option<String>,
+}
+
+impl RealityParams {
+    fn validate(&self) -> Result<(), &'static str> {
+        if self.mldsa65_verify.as_ref().is_some_and(|key| {
+            key.len() != MLDSA65_KEY_LENGTH
+                || !key
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+        }) {
+            return Err("the ML-DSA-65 key must be 1952 bytes in Base64");
+        }
+        Ok(())
+    }
 }
 
 pub const MAX_BALANCER_MEMBERS: usize = 16;
@@ -1107,6 +1255,7 @@ impl XrayBalancer {
             if let Some(finalmask) = &member.stream.finalmask {
                 finalmask.validate()?;
             }
+            member.stream.validate_tls(&member.outbound)?;
         }
         if self.selector.is_empty() || self.selector.len() > MAX_BALANCER_MEMBERS {
             return Err("Xray balancer requires at least one selector prefix");
@@ -1421,6 +1570,7 @@ mod tests {
             public_key: "test-public-key".into(),
             short_id: None,
             fingerprint: None,
+            mldsa65_verify: None,
         });
         let outbounds = [
             (node.outbound.clone(), true),
@@ -1638,6 +1788,63 @@ mod tests {
                 node.stream.transport = xhttp();
                 assert!(uses_xray(&node, &with_xray(XrayUse::Auto)));
             }
+        }
+    }
+
+    #[test]
+    fn certificate_checks_choose_the_engine_that_has_them() {
+        let vless = || every_outbound().remove(0).0;
+        let node = |params: TlsParams| example_node(vless(), TlsMode::Tls(params));
+        let pin = "ab".repeat(32);
+        let key = "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=".to_owned();
+        let certificate = node(TlsParams {
+            allow_insecure: true,
+            pinned_certificates: vec![pin.clone()],
+            ..TlsParams::default()
+        });
+        let public_key = node(TlsParams {
+            pinned_public_keys: vec![key.clone()],
+            ..TlsParams::default()
+        });
+        let split = node(TlsParams {
+            hello_split: Some(HelloSplit {
+                records: true,
+                ..HelloSplit::default()
+            }),
+            ..TlsParams::default()
+        });
+        for node in [&certificate, &public_key, &split] {
+            assert_eq!(node.validate_proxy(), Ok(()));
+        }
+        let auto = with_xray(XrayUse::Auto);
+        let fragment = with_fragment(XrayUse::Auto, "tlshello");
+        assert!(uses_xray(&certificate, &auto) && uses_xray(&certificate, &fragment));
+        assert!(!uses_xray(&public_key, &auto) && !uses_xray(&public_key, &fragment));
+        assert!(!uses_xray(&split, &auto) && uses_xray(&split, &fragment));
+
+        let mut hysteria = certificate.clone();
+        hysteria.outbound = every_outbound().remove(5).0;
+        assert!(hysteria.validate_proxy().is_err());
+        for broken in [
+            TlsParams {
+                pinned_certificates: vec![pin.clone()],
+                pinned_public_keys: vec![key],
+                ..TlsParams::default()
+            },
+            TlsParams {
+                pinned_certificates: vec![pin.to_uppercase()],
+                ..TlsParams::default()
+            },
+            TlsParams {
+                verify_names: vec!["a b".into()],
+                ..TlsParams::default()
+            },
+            TlsParams {
+                ech: Some("https://dns.example.com".into()),
+                ..TlsParams::default()
+            },
+        ] {
+            assert!(node(broken).validate_proxy().is_err());
         }
     }
 
@@ -1900,6 +2107,7 @@ mod tests {
             public_key: "test-public-key".into(),
             short_id: None,
             fingerprint: None,
+            mldsa65_verify: None,
         });
         assert!(bad.validate_proxy().is_err());
 
@@ -1938,6 +2146,7 @@ mod tests {
                 public_key: "test-public-key".into(),
                 short_id: Some("0123".into()),
                 fingerprint: Some("chrome".into()),
+                mldsa65_verify: None,
             }),
         );
         assert!(anytls.validate_proxy().is_ok());

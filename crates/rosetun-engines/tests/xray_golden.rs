@@ -25,6 +25,7 @@ fn reality_node() -> Node {
                 public_key: "test-public-key".into(),
                 short_id: Some("01234567".into()),
                 fingerprint: Some("firefox".into()),
+                mldsa65_verify: None,
             }),
             ..Default::default()
         },

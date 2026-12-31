@@ -53,6 +53,7 @@ fn a_first_hop_through_xray_is_accepted_only_where_sing_box_reaches_it() {
         public_key: "test-public-key".into(),
         short_id: None,
         fingerprint: None,
+        mldsa65_verify: None,
     });
     assert_eq!(request.settings.xray, rosetun_config::XrayUse::Auto);
     assert!(rosetun_config::uses_xray(&first, &request.settings));
@@ -266,7 +267,7 @@ fn classified_errors_round_trip() {
         serde_json::to_string(&super::ErrorCode::AccessDenied).unwrap(),
         "\"access_denied\""
     );
-    assert_eq!(super::PROTOCOL_VERSION, 35);
+    assert_eq!(super::PROTOCOL_VERSION, 36);
     assert_eq!(
         serde_json::to_string(&Request::OpenNetwork).unwrap(),
         "\"open_network\""

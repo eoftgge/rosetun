@@ -479,10 +479,13 @@ fn parse_xray_outbound(outbound: &Value, remarks: Option<&Value>) -> Result<Node
         ("fingerprint", "fingerprint"),
         ("allowInsecure", "insecure"),
         ("enableSessionResumption", "enable_session_resumption"),
+        ("pinnedPeerCertSha256", "certificate_pins"),
+        ("verifyPeerCertByName", "verify_names"),
+        ("echConfigList", "ech"),
     ] {
         put(&mut fields, target, tls.get(source));
     }
-    put_tls_limits(&mut fields, tls, XRAY_CERTIFICATE_CHECKS, "echConfigList");
+    put_refused_checks(&mut fields, tls, XRAY_CERTIFICATE_CHECKS);
     if fields
         .get("security")
         .is_some_and(|value| value == "reality")
@@ -492,6 +495,7 @@ fn parse_xray_outbound(outbound: &Value, remarks: Option<&Value>) -> Result<Node
             ("serverName", "sni"),
             ("shortId", "short_id"),
             ("fingerprint", "fingerprint"),
+            ("mldsa65Verify", "mldsa65_verify"),
         ] {
             put(&mut fields, target, reality.get(source));
         }
@@ -560,31 +564,53 @@ fn parse_xray_outbound(outbound: &Value, remarks: Option<&Value>) -> Result<Node
     Ok(node)
 }
 
-/// Xray and sing-box settings that decide which certificate is accepted.
+/// Xray and sing-box settings that decide which certificate is accepted and that Rosetun
+/// cannot follow.
 pub(crate) const XRAY_CERTIFICATE_CHECKS: &[&str] = &[
-    "pinnedPeerCertSha256",
     "pinnedPeerCertificateSha256",
     "pinnedPeerCertificateChainSha256",
     "pinnedPeerCertificatePublicKeySha256",
-    "verifyPeerCertByName",
     "verifyPeerCertInNames",
     "disableSystemRoot",
     "certificates",
 ];
-pub(crate) const SING_BOX_CERTIFICATE_CHECKS: &[&str] = &[
-    "certificate_public_key_sha256",
-    "certificate",
-    "certificate_path",
-];
+pub(crate) const SING_BOX_CERTIFICATE_CHECKS: &[&str] = &["certificate", "certificate_path"];
 
-/// Notes the certificate checks and ECH the settings ask for, so that `build` can refuse them.
-fn put_tls_limits(fields: &mut Fields, tls: &Value, checks: &[&str], ech: &str) {
+/// Notes the certificate checks the settings ask for, so that `build` can refuse them.
+fn put_refused_checks(fields: &mut Fields, tls: &Value, checks: &[&str]) {
     if checks.iter().any(|key| is_set(tls.get(key))) {
         fields.insert("pin".to_owned(), "true".to_owned());
     }
-    if is_set(tls.get(ech)) {
-        fields.insert("ech".to_owned(), "true".to_owned());
-    }
+}
+
+/// The keys inside sing-box's PEM. Anything else that turns ECH on, such as a file or a DNS
+/// query, stays in the field for `build` to refuse.
+fn put_sing_box_ech(fields: &mut Fields, ech: Option<&Value>) {
+    let Some(ech) = ech.filter(|ech| is_set(Some(ech))) else {
+        return;
+    };
+    let lines = match ech.get("config") {
+        Some(Value::String(text)) => text.lines().collect(),
+        Some(Value::Array(lines)) => lines
+            .iter()
+            .filter_map(Value::as_str)
+            .flat_map(str::lines)
+            .collect(),
+        _ => Vec::new(),
+    };
+    let keys = lines
+        .iter()
+        .map(|line| line.trim())
+        .filter(|line| !line.starts_with("-----"))
+        .collect::<String>();
+    fields.insert(
+        "ech".to_owned(),
+        if keys.is_empty() {
+            "?".to_owned()
+        } else {
+            keys
+        },
+    );
 }
 
 /// Exporters write options nobody set as empty values.
@@ -1303,10 +1329,18 @@ fn sing_box(outbound: &Value) -> Record {
             ("server_name", "sni"),
             ("alpn", "alpn"),
             ("insecure", "insecure"),
+            ("certificate_public_key_sha256", "public_key_pins"),
         ] {
             put(&mut fields, target, tls.get(source));
         }
-        put_tls_limits(&mut fields, tls, SING_BOX_CERTIFICATE_CHECKS, "ech");
+        // QUIC has no TCP stream to split.
+        if !matches!(protocol, "hysteria2" | "tuic") {
+            for key in ["fragment", "record_fragment", "fragment_fallback_delay"] {
+                put(&mut fields, key, tls.get(key));
+            }
+        }
+        put_refused_checks(&mut fields, tls, SING_BOX_CERTIFICATE_CHECKS);
+        put_sing_box_ech(&mut fields, tls.get("ech"));
         put(&mut fields, "fingerprint", tls.pointer("/utls/fingerprint"));
         if tls.pointer("/reality/enabled").and_then(Value::as_bool) == Some(true) {
             fields.insert("security".to_owned(), "reality".to_owned());

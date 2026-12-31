@@ -4,9 +4,10 @@ use std::net::IpAddr;
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD, URL_SAFE, URL_SAFE_NO_PAD};
 use rosetun_config::{
-    AnyTlsParams, Hysteria2Params, Node, NodeId, Outbound, RealityParams, ShadowsocksParams,
-    StreamSettings, TlsMode, TlsParams, Transport, TrojanParams, TuicCongestionControl, TuicParams,
-    TuicUdpRelayMode, VlessParams, VmessParams, XhttpMode, is_valid_duration, is_valid_uuid,
+    AnyTlsParams, HelloSplit, Hysteria2Params, Node, NodeId, Outbound, RealityParams,
+    ShadowsocksParams, StreamSettings, TlsMode, TlsParams, Transport, TrojanParams,
+    TuicCongestionControl, TuicParams, TuicUdpRelayMode, VlessParams, VmessParams, XhttpMode,
+    is_valid_duration, is_valid_uuid,
 };
 
 use crate::{SkipReason, UnsupportedTransport, xhttp};
@@ -109,20 +110,24 @@ fn valid_port(value: &str) -> Result<u16, SkipReason> {
         .ok_or(SkipReason::InvalidPort)
 }
 
-/// Link options that name the only certificate to accept.
-const LINK_PINS: &[&str] = &["pcs", "vcn", "pinSHA256", "hpkp"];
-
-/// Notes the certificate checks and ECH a link asks for, so that `tls` can refuse them.
-pub(crate) fn put_link_tls_limits(fields: &mut Fields, options: &Fields) {
+/// Copies the certificate checks and ECH a link asks for. No engine here can follow a
+/// `pinSHA256` or `hpkp`, so `tls` refuses the server.
+pub(crate) fn put_link_tls_checks(fields: &mut Fields, options: &Fields) {
     for (key, value) in options {
         let is = |name: &str| key.eq_ignore_ascii_case(name);
         if value.is_empty() {
             continue;
         }
-        if LINK_PINS.iter().any(|pin| is(pin)) {
-            fields.insert("pin".to_owned(), value.clone());
-        } else if is("ech") {
-            fields.insert("ech".to_owned(), value.clone());
+        for (name, target) in [
+            ("pcs", "certificate_pins"),
+            ("vcn", "verify_names"),
+            ("ech", "ech"),
+            ("pinSHA256", "pin"),
+            ("hpkp", "pin"),
+        ] {
+            if is(name) {
+                fields.insert(target.to_owned(), value.clone());
+            }
         }
     }
 }
@@ -322,10 +327,8 @@ pub(crate) fn build(protocol: &str, fields: &Fields) -> Result<Node, SkipReason>
         },
         raw: None,
     };
-    if matches!(node.outbound, Outbound::Tuic(_) | Outbound::AnyTls(_)) {
-        node.validate_proxy()
-            .map_err(|_| SkipReason::InvalidRecord)?;
-    }
+    node.validate_proxy()
+        .map_err(|_| SkipReason::InvalidRecord)?;
     Ok(node)
 }
 
@@ -375,6 +378,57 @@ fn transport(fields: &Fields) -> Result<Transport, SkipReason> {
     }
 }
 
+fn list(value: &str) -> impl Iterator<Item = &str> {
+    value
+        .split(',')
+        .map(str::trim)
+        .filter(|entry| !entry.is_empty())
+}
+
+/// SHA-256 of a certificate in hex; OpenSSL prints it with colons.
+fn certificate_pin(value: &str) -> Result<String, SkipReason> {
+    let pin = value.replace(':', "").to_ascii_lowercase();
+    if pin.len() == 64 && pin.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        Ok(pin)
+    } else {
+        Err(SkipReason::UnsupportedPin)
+    }
+}
+
+fn public_key_pin(value: &str) -> Result<String, SkipReason> {
+    decode_base64(value)
+        .filter(|hash| hash.len() == 32)
+        .map(|hash| STANDARD.encode(hash))
+        .ok_or(SkipReason::UnsupportedPin)
+}
+
+/// An `ECHConfigList`: its own length in two bytes, then the configs. A DNS server in place of
+/// the keys is refused: the engine would ask it outside the routes of the session.
+fn ech_keys(value: &str) -> Result<String, SkipReason> {
+    // A link that leaves `+` unescaped gives a space.
+    decode_base64(&value.replace(' ', "+"))
+        .filter(|keys| {
+            keys.len() > 2 && usize::from(u16::from_be_bytes([keys[0], keys[1]])) == keys.len() - 2
+        })
+        .map(|keys| STANDARD.encode(keys))
+        .ok_or(SkipReason::UnsupportedEch)
+}
+
+fn hello_split(fields: &Fields) -> Result<Option<HelloSplit>, SkipReason> {
+    let segments = parse_bool(field(fields, "fragment"))?;
+    let records = parse_bool(field(fields, "record_fragment"))?;
+    if !segments && !records {
+        return Ok(None);
+    }
+    Ok(Some(HelloSplit {
+        segments,
+        records,
+        fallback_delay: optional(fields, "fragment_fallback_delay")
+            .map(|value| parse_duration(&value))
+            .transpose()?,
+    }))
+}
+
 fn tls(protocol: &str, fields: &Fields) -> Result<TlsMode, SkipReason> {
     let security = fields.get("security").map_or(
         if matches!(protocol, "trojan" | "hysteria2" | "tuic" | "anytls") {
@@ -396,9 +450,25 @@ fn tls(protocol: &str, fields: &Fields) -> Result<TlsMode, SkipReason> {
             if !field(fields, "pin").is_empty() {
                 return Err(SkipReason::UnsupportedPin);
             }
-            if !field(fields, "ech").is_empty() {
-                return Err(SkipReason::UnsupportedEch);
+            let pinned_certificates = list(field(fields, "certificate_pins"))
+                .map(certificate_pin)
+                .collect::<Result<Vec<_>, _>>()?;
+            let verify_names = list(field(fields, "verify_names"))
+                .map(str::to_owned)
+                .collect::<Vec<_>>();
+            // Only Xray checks these, and it does not run these protocols.
+            let sing_box_only = matches!(protocol, "hysteria2" | "tuic" | "anytls")
+                || !matches!(field(fields, "aid"), "" | "0");
+            if sing_box_only && !(pinned_certificates.is_empty() && verify_names.is_empty()) {
+                return Err(SkipReason::UnsupportedPin);
             }
+            let pinned_public_keys = list(field(fields, "public_key_pins"))
+                .map(public_key_pin)
+                .collect::<Result<Vec<_>, _>>()?;
+            let ech = match field(fields, "ech") {
+                "" => None,
+                value => Some(ech_keys(value)?),
+            };
             let enable_session_resumption = match field(fields, "enable_session_resumption") {
                 "" => None,
                 value => Some(parse_bool(value)?),
@@ -418,6 +488,11 @@ fn tls(protocol: &str, fields: &Fields) -> Result<TlsMode, SkipReason> {
                 },
                 fingerprint: optional(fields, "fingerprint"),
                 enable_session_resumption,
+                pinned_certificates,
+                pinned_public_keys,
+                verify_names,
+                ech,
+                hello_split: hello_split(fields)?,
             }))
         }
         "reality" => Ok(TlsMode::Reality(RealityParams {
@@ -426,6 +501,15 @@ fn tls(protocol: &str, fields: &Fields) -> Result<TlsMode, SkipReason> {
                 .ok_or(SkipReason::MissingRealityPublicKey)?,
             short_id: optional(fields, "short_id"),
             fingerprint: optional(fields, "fingerprint"),
+            mldsa65_verify: match field(fields, "mldsa65_verify") {
+                "" => None,
+                value => Some(
+                    decode_base64(value)
+                        .filter(|key| key.len() == 1952)
+                        .map(|key| URL_SAFE_NO_PAD.encode(key))
+                        .ok_or_else(|| SkipReason::option("pqv"))?,
+                ),
+            },
         })),
         _ => Err(SkipReason::UnsupportedSecurity),
     }

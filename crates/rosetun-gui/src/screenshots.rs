@@ -201,6 +201,7 @@ fn demo_vless(id: &str, name: &str, ip: &str) -> Node {
                 public_key: "fixture-public-key".to_owned(),
                 short_id: Some("01234567".to_owned()),
                 fingerprint: Some("chrome".to_owned()),
+                mldsa65_verify: None,
             }),
             ..Default::default()
         },

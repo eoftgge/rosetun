@@ -1126,6 +1126,7 @@ fn xray_settings_count_reality_nodes_and_keep_running_chain() {
             public_key: "test-public-key".into(),
             short_id: None,
             fingerprint: None,
+            mldsa65_verify: None,
         });
     state.config.settings.xray = XrayUse::Off;
     assert_eq!(state.xray_reality_count(), 1);
@@ -1156,6 +1157,7 @@ fn reality_rejection_button_persists_auto_before_connect() {
             public_key: "test-public-key".into(),
             short_id: None,
             fingerprint: None,
+            mldsa65_verify: None,
         });
     state.config.settings.xray = XrayUse::Off;
     state.status.state = ConnectionState::Failed {

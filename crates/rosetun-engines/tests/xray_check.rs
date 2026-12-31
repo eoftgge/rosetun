@@ -69,6 +69,7 @@ fn balanced_node(observatory: Option<XrayObservatory>, strategy: BalancerStrateg
                 public_key: "SbVKOEMjK0sIlbwg4akyBg5mL5KZwwB-ed4eEE7YnRc".into(),
                 short_id: Some("0123abcd".into()),
                 fingerprint: Some("firefox".into()),
+                mldsa65_verify: None,
             }),
             finalmask: None,
         },
@@ -89,6 +90,7 @@ fn balanced_node(observatory: Option<XrayObservatory>, strategy: BalancerStrateg
                 allow_insecure: false,
                 fingerprint: Some("firefox".into()),
                 enable_session_resumption: Some(false),
+                ..Default::default()
             }),
             finalmask: Some(FinalMask {
                 tcp: vec![TcpFinalMask::HeaderCustom(HeaderCustomTcp {
@@ -150,6 +152,7 @@ fn xray_test_accepts_rendered_session_and_probe_configs() {
         public_key: "SbVKOEMjK0sIlbwg4akyBg5mL5KZwwB-ed4eEE7YnRc".into(),
         short_id: Some("0123abcd".into()),
         fingerprint: None,
+        mldsa65_verify: None,
     });
     let tls = TlsMode::Tls(TlsParams {
         sni: Some("example.com".into()),
@@ -157,6 +160,7 @@ fn xray_test_accepts_rendered_session_and_probe_configs() {
         allow_insecure: false,
         fingerprint: None,
         enable_session_resumption: None,
+        ..Default::default()
     });
     let fragments = [
         ("off", TlsFragment::default()),
@@ -199,7 +203,24 @@ fn xray_test_accepts_rendered_session_and_probe_configs() {
             check_config(&binary, &directory, &format!("xhttp-{name}-{mode}"), config);
         }
     }
-    for (name, tls) in [("reality-vision", reality.clone()), ("tls-vision", tls)] {
+    let checked = TlsMode::Tls(TlsParams {
+        sni: Some("example.com".into()),
+        allow_insecure: true,
+        pinned_certificates: vec!["ab".repeat(32), "cd".repeat(32)],
+        verify_names: vec!["a.example.com".into(), "b.example.com".into()],
+        ech: Some("AAT+DQAA".into()),
+        ..TlsParams::default()
+    });
+    let TlsMode::Reality(mut signed) = reality.clone() else {
+        unreachable!()
+    };
+    signed.mldsa65_verify = Some("A".repeat(2603));
+    for (name, tls) in [
+        ("reality-vision", reality.clone()),
+        ("tls-vision", tls),
+        ("tls-checked", checked),
+        ("reality-signed", TlsMode::Reality(signed)),
+    ] {
         let mut node = xhttp_node(tls);
         node.stream.transport = Transport::Tcp;
         for (mode, fragment) in &fragments {

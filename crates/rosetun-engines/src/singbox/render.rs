@@ -217,9 +217,10 @@ fn socks_outbound(socks: SocksProxy<'_>, tag: &str) -> Value {
 fn proxy_outbound(node: &Node, tag: &str) -> Result<Value, EngineError> {
     node.validate_proxy()
         .map_err(|message| EngineError::Unsupported(message.into()))?;
-    if node.stream.finalmask.is_some() {
+    // Without the check the server would connect with less protection than it asks for.
+    if node.requires_xray() {
         return Err(EngineError::Unsupported(
-            "finalmask is only supported by the Xray backend".into(),
+            "the server uses options only the Xray backend supports".into(),
         ));
     }
     let mut outbound = Map::new();
@@ -441,6 +442,32 @@ fn tls_section(mode: &TlsMode, use_utls: bool) -> Option<Value> {
             }
             if params.allow_insecure {
                 tls.insert("insecure".into(), true.into());
+            }
+            if !params.pinned_public_keys.is_empty() {
+                tls.insert(
+                    "certificate_public_key_sha256".into(),
+                    params.pinned_public_keys.clone().into(),
+                );
+            }
+            if let Some(ech) = &params.ech {
+                tls.insert(
+                    "ech".into(),
+                    json!({
+                        "enabled": true,
+                        "config": ["-----BEGIN ECH CONFIGS-----", ech, "-----END ECH CONFIGS-----"],
+                    }),
+                );
+            }
+            if let Some(split) = &params.hello_split {
+                if split.segments {
+                    tls.insert("fragment".into(), true.into());
+                }
+                if split.records {
+                    tls.insert("record_fragment".into(), true.into());
+                }
+                if let Some(delay) = &split.fallback_delay {
+                    tls.insert("fragment_fallback_delay".into(), delay.clone().into());
+                }
             }
             if use_utls {
                 let fingerprint = params.fingerprint.as_deref().unwrap_or(DEFAULT_FINGERPRINT);

@@ -1074,6 +1074,7 @@ fn reality_request() -> ConnectRequest {
         public_key: "test-public-key".into(),
         short_id: None,
         fingerprint: None,
+        mldsa65_verify: None,
     });
     request
 }

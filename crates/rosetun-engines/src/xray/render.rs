@@ -529,7 +529,12 @@ fn proxy_outbound_parts(
     match &stream_settings.tls {
         TlsMode::Plain => {}
         TlsMode::Tls(params) => {
-            if params.allow_insecure {
+            if !params.pinned_public_keys.is_empty() {
+                return Err(EngineError::Unsupported(
+                    "Xray cannot check a pinned public key".into(),
+                ));
+            }
+            if params.accepts_any_certificate() {
                 return Err(EngineError::Unsupported(
                     "Xray no longer connects without certificate verification".into(),
                 ));
@@ -547,6 +552,15 @@ fn proxy_outbound_parts(
             }
             if let Some(resumption) = params.enable_session_resumption {
                 tls["enableSessionResumption"] = resumption.into();
+            }
+            if !params.pinned_certificates.is_empty() {
+                tls["pinnedPeerCertSha256"] = params.pinned_certificates.join(",").into();
+            }
+            if !params.verify_names.is_empty() {
+                tls["verifyPeerCertByName"] = params.verify_names.join(",").into();
+            }
+            if let Some(ech) = &params.ech {
+                tls["echConfigList"] = ech.clone().into();
             }
             stream["tlsSettings"] = tls;
         }
@@ -567,6 +581,9 @@ fn proxy_outbound_parts(
             });
             if let Some(sni) = &params.sni {
                 reality["serverName"] = sni.clone().into();
+            }
+            if let Some(key) = &params.mldsa65_verify {
+                reality["mldsa65Verify"] = key.clone().into();
             }
             stream["realitySettings"] = reality;
         }
@@ -746,6 +763,7 @@ mod tests {
                     public_key: "test-public-key".into(),
                     short_id: Some("01234567".into()),
                     fingerprint: Some("firefox".into()),
+                    mldsa65_verify: None,
                 }),
                 finalmask: None,
             },
@@ -898,6 +916,7 @@ mod tests {
             allow_insecure: false,
             fingerprint: None,
             enable_session_resumption: None,
+            ..Default::default()
         });
         let stream = stream_of(&xhttp_node(tls, XhttpExtra::default()))["streamSettings"].take();
         assert_eq!(stream["network"], "xhttp");
@@ -1191,6 +1210,7 @@ mod tests {
                     allow_insecure: false,
                     fingerprint: Some("firefox".into()),
                     enable_session_resumption: Some(false),
+                    ..Default::default()
                 }),
                 finalmask: Some(FinalMask {
                     tcp: vec![TcpFinalMask::HeaderCustom(HeaderCustomTcp {

@@ -131,6 +131,7 @@ fn sing_box_check_accepts_worker_and_probe_configs() {
         allow_insecure: true,
         fingerprint: None,
         enable_session_resumption: None,
+        ..Default::default()
     });
     let mut anytls = node.clone();
     anytls.port = 8445;
@@ -146,6 +147,29 @@ fn sing_box_check_accepts_worker_and_probe_configs() {
         allow_insecure: false,
         fingerprint: Some("firefox".into()),
         enable_session_resumption: None,
+        ..Default::default()
+    });
+    let checks = rosetun_config::TlsParams {
+        sni: Some("example.com".into()),
+        allow_insecure: true,
+        pinned_public_keys: vec!["AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=".into()],
+        ech: Some("AAT+DQAA".into()),
+        hello_split: Some(rosetun_config::HelloSplit {
+            segments: true,
+            records: true,
+            fallback_delay: Some("300ms".into()),
+        }),
+        ..Default::default()
+    };
+    let mut checked = node.clone();
+    checked.outbound = Outbound::Trojan(rosetun_config::TrojanParams {
+        password: "fixture-password".into(),
+    });
+    checked.stream.tls = rosetun_config::TlsMode::Tls(checks.clone());
+    let mut checked_quic = tuic.clone();
+    checked_quic.stream.tls = rosetun_config::TlsMode::Tls(rosetun_config::TlsParams {
+        hello_split: None,
+        ..checks
     });
     let mut anytls_reality = anytls.clone();
     anytls_reality.stream.tls = rosetun_config::TlsMode::Reality(rosetun_config::RealityParams {
@@ -153,6 +177,7 @@ fn sing_box_check_accepts_worker_and_probe_configs() {
         public_key: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA".into(),
         short_id: Some("01234567".into()),
         fingerprint: Some("chrome".into()),
+        mldsa65_verify: None,
     });
     let mut wireguard = node.clone();
     wireguard.port = 51820;
@@ -175,6 +200,8 @@ fn sing_box_check_accepts_worker_and_probe_configs() {
         ("tuic", &tuic),
         ("anytls", &anytls),
         ("anytls-reality", &anytls_reality),
+        ("checked", &checked),
+        ("checked-quic", &checked_quic),
         ("wireguard", &wireguard),
     ] {
         for verbose in [false, true] {
