@@ -21,7 +21,8 @@ pub fn render_outbound_worker(
 ) -> Result<RenderedConfig, EngineError> {
     let mut inbounds = Vec::with_capacity(nodes.len());
     let mut outbounds = Vec::with_capacity(nodes.len());
-    let mut fragments = Vec::new();
+    // The `freedom` and `loopback` outbounds, which must come after every server.
+    let mut helpers = Vec::new();
     let mut rules = Vec::with_capacity(nodes.len());
     let mut balancers = Vec::new();
     let mut burst_obs: Option<BurstObservatory> = None;
@@ -38,7 +39,7 @@ pub fn render_outbound_worker(
                     balancer,
                     fragment,
                     &mut outbounds,
-                    &mut fragments,
+                    &mut helpers,
                     &mut balancers,
                     &mut rules,
                     &mut burst_obs,
@@ -55,7 +56,7 @@ pub fn render_outbound_worker(
                     None,
                     fragment,
                 )?);
-                fragments.extend(fragment_outbound_parts(
+                helpers.extend(fragment_outbound_parts(
                     &node.outbound,
                     &node.stream,
                     tag,
@@ -70,7 +71,7 @@ pub fn render_outbound_worker(
             }
         }
     }
-    outbounds.extend(fragments);
+    outbounds.extend(helpers);
     let mut config = json!({
         "log": log_section(verbose, log_level),
         "inbounds": inbounds,
@@ -103,7 +104,7 @@ fn render_balancer_entry(
     balancer: &XrayBalancer,
     fragment: &TlsFragment,
     outbounds: &mut Vec<Value>,
-    fragments: &mut Vec<Value>,
+    helpers: &mut Vec<Value>,
     balancers: &mut Vec<Value>,
     rules: &mut Vec<Value>,
     burst_obs: &mut Option<BurstObservatory>,
@@ -123,7 +124,7 @@ fn render_balancer_entry(
             None,
             fragment,
         )?);
-        fragments.extend(fragment_outbound_parts(
+        helpers.extend(fragment_outbound_parts(
             &member.outbound,
             &member.stream,
             &member_tag,
@@ -131,26 +132,46 @@ fn render_balancer_entry(
             fragment,
         ));
     }
-    let bal_tag = format!("{tag}-bal");
-    let selector: Vec<String> = balancer
-        .selector
-        .iter()
-        .map(|prefix| balancer_member_tag(tag, prefix))
-        .collect();
-    let mut entry = json!({
-        "tag": bal_tag,
-        "selector": selector,
-        "strategy": render_balancer_strategy(&balancer.strategy),
-    });
-    if let Some(fallback) = &balancer.fallback_tag {
-        entry["fallbackTag"] = balancer_member_tag(tag, fallback).into();
+    // A balancer falls back to an outbound only, so each reserve is reached through a
+    // `loopback` outbound. Its tag must not match a selector, all of which start with
+    // `<tag>--`.
+    let reserve_tag = |index: usize| format!("{tag}-reserve-{index}");
+    let mut group_inbound = inbound_tag.to_owned();
+    for (index, (selector, strategy)) in balancer.groups().enumerate() {
+        let selector: Vec<String> = selector
+            .iter()
+            .map(|prefix| balancer_member_tag(tag, prefix))
+            .collect();
+        let bal_tag = if index == 0 {
+            format!("{tag}-bal")
+        } else {
+            format!("{}-bal", reserve_tag(index))
+        };
+        let mut entry = json!({
+            "tag": bal_tag,
+            "selector": selector,
+            "strategy": render_balancer_strategy(strategy),
+        });
+        rules.push(json!({
+            "type": "field",
+            "inboundTag": [group_inbound],
+            "balancerTag": bal_tag,
+        }));
+        if index < balancer.reserves.len() {
+            let next = reserve_tag(index + 1);
+            group_inbound = format!("{next}-in");
+            entry["fallbackTag"] = next.clone().into();
+            // Not first in the list: Xray sends unrouted traffic there.
+            helpers.push(json!({
+                "tag": next,
+                "protocol": "loopback",
+                "settings": { "inboundTag": group_inbound },
+            }));
+        } else if let Some(fallback) = &balancer.fallback_tag {
+            entry["fallbackTag"] = balancer_member_tag(tag, fallback).into();
+        }
+        balancers.push(entry);
     }
-    balancers.push(entry);
-    rules.push(json!({
-        "type": "field",
-        "inboundTag": [inbound_tag],
-        "balancerTag": bal_tag,
-    }));
 
     match &balancer.observatory {
         Some(XrayObservatory::Burst(obs)) => {
@@ -1234,6 +1255,7 @@ mod tests {
             port: 443,
             outbound: Outbound::XrayBalancer(Box::new(XrayBalancer {
                 members: vec![primary, mask],
+                reserves: Vec::new(),
                 selector: vec!["proxy".into()],
                 strategy: BalancerStrategy::LeastLoad(LeastLoadSettings {
                     max_rtt: Some("3000ms".into()),
@@ -1247,6 +1269,57 @@ mod tests {
             stream: StreamSettings::default(),
             raw: None,
         }
+    }
+
+    #[test]
+    fn a_reserve_group_is_reached_through_loopback_outbounds_after_the_servers() {
+        use rosetun_config::{BalancerReserve, BalancerStrategy};
+        let mut node = balanced_node_with_mask(None);
+        let Outbound::XrayBalancer(balancer) = &mut node.outbound else {
+            unreachable!()
+        };
+        balancer.reserves = vec![BalancerReserve {
+            selector: vec!["mask".into()],
+            strategy: BalancerStrategy::RoundRobin,
+        }];
+        balancer.fallback_tag = Some("proxy".into());
+        let socks = SocksEndpoint::local().unwrap();
+        let second = reality_node();
+        let value: Value = serde_json::from_slice(
+            &render_outbound_worker(
+                &[("proxy", &node, &socks), ("exit-0", &second, &socks)],
+                &TlsFragment::default(),
+                false,
+                LogLevel::Info,
+            )
+            .unwrap()
+            .body,
+        )
+        .unwrap();
+        let outbounds = value["outbounds"].as_array().unwrap();
+        assert_eq!(
+            outbounds.iter().map(|o| &o["tag"]).collect::<Vec<_>>(),
+            ["proxy--proxy", "proxy--mask", "exit-0", "proxy-reserve-1"]
+        );
+        assert_eq!(
+            outbounds[3],
+            json!({ "tag": "proxy-reserve-1", "protocol": "loopback",
+                "settings": { "inboundTag": "proxy-reserve-1-in" } })
+        );
+        assert_eq!(
+            value["routing"]["rules"],
+            json!([
+                { "type": "field", "inboundTag": ["proxy-in"], "balancerTag": "proxy-bal" },
+                { "type": "field", "inboundTag": ["proxy-reserve-1-in"],
+                    "balancerTag": "proxy-reserve-1-bal" },
+                { "type": "field", "inboundTag": ["exit-0-in"], "outboundTag": "exit-0" },
+            ])
+        );
+        let balancers = value["routing"]["balancers"].as_array().unwrap();
+        assert_eq!(balancers[0]["fallbackTag"], "proxy-reserve-1");
+        assert_eq!(balancers[1]["selector"], json!(["proxy--mask"]));
+        assert_eq!(balancers[1]["strategy"]["type"], "roundRobin");
+        assert_eq!(balancers[1]["fallbackTag"], "proxy--proxy");
     }
 
     #[test]

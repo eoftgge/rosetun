@@ -318,12 +318,20 @@ pub(super) fn node_with_endpoints(node: &Node, endpoints: &ResolvedNodeEndpoints
         balancer.fallback_tag = None;
     }
 
-    balancer.selector.retain(|prefix| {
-        balancer
-            .members
-            .iter()
-            .any(|m| m.tag.starts_with(prefix.as_str()))
-    });
+    let members = &balancer.members;
+    let has_member = |prefix: &String| members.iter().any(|m| m.tag.starts_with(prefix.as_str()));
+    balancer.selector.retain(has_member);
+    for reserve in &mut balancer.reserves {
+        reserve.selector.retain(has_member);
+    }
+    balancer
+        .reserves
+        .retain(|reserve| !reserve.selector.is_empty());
+    if balancer.selector.is_empty() && !balancer.reserves.is_empty() {
+        let next = balancer.reserves.remove(0);
+        balancer.selector = next.selector;
+        balancer.strategy = next.strategy;
+    }
     if balancer.selector.is_empty() {
         let first_tag = balancer.members[0].tag.clone();
         if balancer.fallback_tag.as_deref() == Some(first_tag.as_str()) {

@@ -1,15 +1,16 @@
 mod support;
 
 use rosetun_config::{
-    AccentPreset, AnyTlsParams, AppConfig, BalancerMember, BalancerStrategy, BurstObservatory,
-    CONFIG_VERSION, ConfigError, ConnectionMode, CountryCode, DelayMode, DomainMatch, EngineKind,
-    Exit, ExitId, ExitTarget, FinalMask, FormatError, HeaderCustomItem, HeaderCustomPacket,
-    HeaderCustomPacketType, HeaderCustomTcp, HwidScope, Hysteria2Params, LeastLoadSettings, List,
-    ListFormat, ListId, ListSource, LocalProxySettings, Node, NodeId, Outbound, ProcessMatch,
-    QuitAction, RealityParams, Rule, RuleId, RuleMatcher, RuleTarget, RuleTemplate, Selection,
-    StreamSettings, SubscriptionId, TcpFinalMask, TlsFragment, TlsMode, TlsParams, Transport,
-    TuicCongestionControl, TuicParams, TuicUdpRelayMode, VlessParams, WireGuardParams, XhttpExtra,
-    XhttpMode, XhttpRange, XhttpXmux, XrayBalancer, XrayObservatory, from_json,
+    AccentPreset, AnyTlsParams, AppConfig, BalancerMember, BalancerReserve, BalancerStrategy,
+    BurstObservatory, CONFIG_VERSION, ConfigError, ConnectionMode, CountryCode, DelayMode,
+    DomainMatch, EngineKind, Exit, ExitId, ExitTarget, FinalMask, FormatError, HeaderCustomItem,
+    HeaderCustomPacket, HeaderCustomPacketType, HeaderCustomTcp, HelloSplit, HwidScope,
+    Hysteria2Params, LeastLoadSettings, List, ListFormat, ListId, ListSource, LocalProxySettings,
+    Node, NodeId, Outbound, ProcessMatch, QuitAction, RealityParams, Rule, RuleId, RuleMatcher,
+    RuleTarget, RuleTemplate, Selection, StreamSettings, SubscriptionId, TcpFinalMask, TlsFragment,
+    TlsMode, TlsParams, Transport, TuicCongestionControl, TuicParams, TuicUdpRelayMode,
+    VlessParams, WireGuardParams, XhttpExtra, XhttpMode, XhttpRange, XhttpXmux, XrayBalancer,
+    XrayObservatory, from_json,
 };
 use serde_json::{Value, json};
 
@@ -32,6 +33,7 @@ const V14: &[u8] = include_bytes!("fixtures/v14.json");
 const V15: &[u8] = include_bytes!("fixtures/v15.json");
 const V16: &[u8] = include_bytes!("fixtures/v16.json");
 const V17: &[u8] = include_bytes!("fixtures/v17.json");
+const V18: &[u8] = include_bytes!("fixtures/v18.json");
 
 #[test]
 fn subscription_vpn_updates_are_enabled_when_migrating_released_settings() {
@@ -309,8 +311,8 @@ fn migration_from_fourteen_remaps_accents_to_format_fifteen() {
 #[test]
 fn released_configurations_migrate_to_the_expected_configuration() {
     assert_eq!(
-        CONFIG_VERSION, 17,
-        "add a fixture when bumping the settings format; v17.json and older are frozen"
+        CONFIG_VERSION, 18,
+        "add a fixture when bumping the settings format; v18.json and older are frozen"
     );
     let expected = expected_migrated_legacy_config();
 
@@ -493,6 +495,7 @@ fn current_configuration_fixture_guards_the_serialized_format() {
                     },
                 },
             ],
+            reserves: Vec::new(),
             selector: vec!["proxy".into()],
             fallback_tag: Some("mask".into()),
             strategy: BalancerStrategy::LeastLoad(LeastLoadSettings {
@@ -556,7 +559,83 @@ fn current_configuration_fixture_guards_the_serialized_format() {
         nodes: vec![expected.subscriptions[1].nodes[0].id.clone()],
     }];
     expected.subscriptions[1].favorites = vec![expected.subscriptions[1].nodes[0].id.clone()];
-    let (loaded, migrated_from) = from_json(V17).expect("current fixture should load");
+    let Outbound::XrayBalancer(mut chain) = expected.subscriptions[1]
+        .nodes
+        .last()
+        .unwrap()
+        .outbound
+        .clone()
+    else {
+        panic!("the balancer is the last node of format 17");
+    };
+    chain.reserves = vec![BalancerReserve {
+        selector: vec!["mask".into()],
+        strategy: BalancerStrategy::RoundRobin,
+    }];
+    chain.fallback_tag = None;
+    let vless = || {
+        Outbound::Vless(VlessParams {
+            uuid: "00000000-0000-4000-8000-000000000045".into(),
+            flow: None,
+        })
+    };
+    let ech = Some("AAT+DQAA".to_owned());
+    for (id, outbound, tls) in [
+        (
+            "xray-balancer-chain",
+            Outbound::XrayBalancer(chain),
+            TlsMode::Plain,
+        ),
+        (
+            "certificate-pin",
+            vless(),
+            TlsMode::Tls(TlsParams {
+                pinned_certificates: vec!["ab".repeat(32)],
+                verify_names: vec!["name.example.com".into()],
+                ech: ech.clone(),
+                ..TlsParams::default()
+            }),
+        ),
+        (
+            "public-key-pin",
+            vless(),
+            TlsMode::Tls(TlsParams {
+                pinned_public_keys: vec!["AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=".into()],
+                ech,
+                hello_split: Some(HelloSplit {
+                    segments: true,
+                    records: true,
+                    fallback_delay: Some("300ms".into()),
+                }),
+                ..TlsParams::default()
+            }),
+        ),
+        (
+            "post-quantum",
+            vless(),
+            TlsMode::Reality(RealityParams {
+                sni: None,
+                public_key: "test-public-key".into(),
+                short_id: None,
+                fingerprint: None,
+                mldsa65_verify: Some("A".repeat(2603)),
+            }),
+        ),
+    ] {
+        expected.subscriptions[1].nodes.push(Node {
+            id: NodeId::new(id),
+            name: id.into(),
+            server: "192.0.2.45".into(),
+            port: 443,
+            outbound,
+            stream: StreamSettings {
+                tls,
+                ..StreamSettings::default()
+            },
+            raw: None,
+        });
+    }
+    let (loaded, migrated_from) = from_json(V18).expect("current fixture should load");
 
     assert_eq!(migrated_from, None);
     assert_eq!(loaded, expected);
@@ -588,8 +667,8 @@ fn current_configuration_fixture_guards_the_serialized_format() {
     );
     assert_eq!(
         serde_json::to_value(&expected).expect("serialize expected configuration"),
-        value(V17),
-        "the serialized configuration shape changed; format 17 is frozen, so open the next one"
+        value(V18),
+        "the serialized configuration shape changed; rewrite v18.json until a release freezes format 18, then open the next one"
     );
 }
 
@@ -614,6 +693,15 @@ fn migration_from_sixteen_shows_the_startup_reminder_and_preserves_saved_setting
     assert_eq!(migrated_from, Some(16));
     assert!(!config.interface.startup_reminder_hidden);
     let mut expected = value(V16);
+    expected["version"] = json!(CONFIG_VERSION);
+    assert_eq!(serde_json::to_value(config).unwrap(), expected);
+}
+
+#[test]
+fn migration_from_seventeen_preserves_saved_settings() {
+    let (config, migrated_from) = from_json(V17).unwrap();
+    assert_eq!(migrated_from, Some(17));
+    let mut expected = value(V17);
     expected["version"] = json!(CONFIG_VERSION);
     assert_eq!(serde_json::to_value(config).unwrap(), expected);
 }

@@ -1036,6 +1036,7 @@ impl RealityParams {
 }
 
 pub const MAX_BALANCER_MEMBERS: usize = 16;
+pub const MAX_BALANCER_RESERVES: usize = 4;
 pub const MAX_FINALMASK_LAYERS: usize = 8;
 pub const MAX_FINALMASK_STEPS: usize = 16;
 pub const MAX_FINALMASK_ITEMS: usize = 16;
@@ -1226,8 +1227,13 @@ fn is_valid_probe_url(value: &str) -> bool {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct XrayBalancer {
+    /// The servers of the main group and of every reserve.
     pub members: Vec<BalancerMember>,
     pub selector: Vec<String>,
+    /// Groups that take over in turn when no server of the group before answers.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reserves: Vec<BalancerReserve>,
+    /// The server to use when the last group has none left.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fallback_tag: Option<String>,
     #[serde(default)]
@@ -1236,7 +1242,23 @@ pub struct XrayBalancer {
     pub observatory: Option<XrayObservatory>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BalancerReserve {
+    pub selector: Vec<String>,
+    #[serde(default)]
+    pub strategy: BalancerStrategy,
+}
+
 impl XrayBalancer {
+    /// Every group in the order Xray tries them.
+    pub fn groups(&self) -> impl Iterator<Item = (&[String], &BalancerStrategy)> {
+        std::iter::once((self.selector.as_slice(), &self.strategy)).chain(
+            self.reserves
+                .iter()
+                .map(|group| (group.selector.as_slice(), &group.strategy)),
+        )
+    }
+
     pub fn validate(&self) -> Result<(), &'static str> {
         if self.members.is_empty() || self.members.len() > MAX_BALANCER_MEMBERS {
             return Err("Xray balancer requires between 1 and 16 member outbounds");
@@ -1257,23 +1279,28 @@ impl XrayBalancer {
             }
             member.stream.validate_tls(&member.outbound)?;
         }
-        if self.selector.is_empty() || self.selector.len() > MAX_BALANCER_MEMBERS {
-            return Err("Xray balancer requires at least one selector prefix");
+        if self.reserves.len() > MAX_BALANCER_RESERVES {
+            return Err("Xray balancer has too many reserve groups");
         }
-        for prefix in &self.selector {
-            if !is_valid_balancer_tag(prefix)
-                || !self.members.iter().any(|m| m.tag.starts_with(prefix))
-            {
-                return Err("Xray balancer selector must match at least one member");
+        for (selector, strategy) in self.groups() {
+            if selector.is_empty() || selector.len() > MAX_BALANCER_MEMBERS {
+                return Err("Xray balancer requires at least one selector prefix");
+            }
+            for prefix in selector {
+                if !is_valid_balancer_tag(prefix)
+                    || !self.members.iter().any(|m| m.tag.starts_with(prefix))
+                {
+                    return Err("Xray balancer selector must match at least one member");
+                }
+            }
+            if let BalancerStrategy::LeastLoad(settings) = strategy {
+                settings.validate()?;
             }
         }
         if let Some(fallback) = self.fallback_tag.as_deref()
             && !tags.contains(fallback)
         {
             return Err("Xray balancer fallbackTag must match a member tag");
-        }
-        if let BalancerStrategy::LeastLoad(settings) = &self.strategy {
-            settings.validate()?;
         }
         if let Some(observatory) = &self.observatory {
             observatory.validate(&self.members)?;

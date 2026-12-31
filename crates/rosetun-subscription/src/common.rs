@@ -620,12 +620,17 @@ pub(crate) fn stable_id(node: &Node) -> String {
                 })
                 .collect::<Vec<_>>()
                 .join(",");
-            format!(
+            let mut canonical = format!(
                 "xray_balancer|{}|{}|{}",
                 balancer.selector.join(","),
                 balancer.fallback_tag.as_deref().unwrap_or(""),
                 members
-            )
+            );
+            for reserve in &balancer.reserves {
+                canonical.push('|');
+                canonical.push_str(&reserve.selector.join(","));
+            }
+            canonical
         }
         _ => canonical_parts(&node.server, node.port, &node.outbound, &node.stream),
     };

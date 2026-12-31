@@ -509,6 +509,7 @@ mod tests {
                         },
                     },
                 ],
+                reserves: Vec::new(),
                 selector: vec!["proxy".into()],
                 strategy: rosetun_config::BalancerStrategy::Random,
                 fallback_tag: Some("mask".into()),

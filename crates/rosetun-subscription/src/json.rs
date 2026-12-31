@@ -1,7 +1,8 @@
 use rosetun_config::{
-    BalancerMember, BalancerStrategy, BurstObservatory, FinalMask, HeaderCustomItem,
-    HeaderCustomPacket, HeaderCustomPacketType, HeaderCustomTcp, LeastLoadSettings, Node, NodeId,
-    Outbound, StandardObservatory, StreamSettings, TcpFinalMask, XrayBalancer, XrayObservatory,
+    BalancerMember, BalancerReserve, BalancerStrategy, BurstObservatory, FinalMask,
+    HeaderCustomItem, HeaderCustomPacket, HeaderCustomPacketType, HeaderCustomTcp,
+    LeastLoadSettings, MAX_BALANCER_RESERVES, Node, NodeId, Outbound, StandardObservatory,
+    StreamSettings, TcpFinalMask, XrayBalancer, XrayObservatory,
 };
 use serde_json::Value;
 
@@ -138,9 +139,26 @@ fn active_xray_balancer(config: &Value) -> Option<&Value> {
         return None;
     }
     if let Some(rules) = config.pointer("/routing/rules").and_then(Value::as_array) {
+        // A rule for what a `loopback` outbound sends back leads to a reserve group.
+        let loopbacks: Vec<&Value> = config
+            .get("outbounds")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter(|outbound| outbound.get("protocol").and_then(Value::as_str) == Some("loopback"))
+            .filter_map(|outbound| outbound.pointer("/settings/inboundTag"))
+            .collect();
+        let is_reserve = |rule: &Value| match rule.get("inboundTag") {
+            Some(Value::Array(tags)) => {
+                !tags.is_empty() && tags.iter().all(|tag| loopbacks.contains(&tag))
+            }
+            Some(tag) => loopbacks.contains(&tag),
+            None => false,
+        };
         let balancer_rules: Vec<&Value> = rules
             .iter()
             .filter(|rule| rule.get("balancerTag").and_then(Value::as_str).is_some())
+            .filter(|rule| !is_reserve(rule))
             .collect();
         let chosen_tag = balancer_rules
             .iter()
@@ -168,34 +186,17 @@ fn active_xray_balancer(config: &Value) -> Option<&Value> {
 fn xray_balanced(config: &Value, outbounds: &[Value], balancer: &Value) -> Record {
     let mut unknown = std::collections::BTreeSet::new();
     let result = (|| -> Result<Node, SkipReason> {
-        let selector = balancer
-            .get("selector")
-            .and_then(Value::as_array)
-            .ok_or(SkipReason::MissingField)?
-            .iter()
-            .map(|value| {
-                value
-                    .as_str()
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_owned)
-                    .ok_or(SkipReason::InvalidRecord)
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        if selector.is_empty() {
-            return Err(SkipReason::MissingField);
-        }
-        let fallback_tag = balancer
-            .get("fallbackTag")
-            .and_then(Value::as_str)
-            .filter(|tag| !tag.is_empty())
-            .map(str::to_owned);
+        let (mut groups, fallback_tag) = balancer_groups(config, outbounds, balancer)?;
 
         let mut members = Vec::new();
         for outbound in outbounds {
             let Some(tag) = outbound.get("tag").and_then(Value::as_str) else {
                 continue;
             };
-            let matches_selector = selector.iter().any(|prefix| tag.starts_with(prefix));
+            let matches_selector = groups
+                .iter()
+                .flat_map(|group| &group.selector)
+                .any(|prefix| tag.starts_with(prefix));
             let matches_fallback = fallback_tag.as_deref() == Some(tag);
             if !matches_selector && !matches_fallback {
                 continue;
@@ -221,14 +222,15 @@ fn xray_balanced(config: &Value, outbounds: &[Value], balancer: &Value) -> Recor
             return Err(SkipReason::MissingField);
         }
 
-        let strategy = parse_balancer_strategy(balancer.get("strategy"))?;
+        let main = groups.remove(0);
         let observatory = parse_xray_observatory(config, &members)?;
 
         let xray_balancer = XrayBalancer {
             members,
-            selector,
+            selector: main.selector,
+            reserves: groups,
             fallback_tag,
-            strategy,
+            strategy: main.strategy,
             observatory,
         };
         xray_balancer
@@ -264,6 +266,114 @@ fn xray_balanced(config: &Value, outbounds: &[Value], balancer: &Value) -> Recor
 
     let entry = Entry::from(result).with_unknown(|| unknown.into_iter().collect());
     (Some("xray".to_owned()), entry)
+}
+
+fn tag(value: &Value) -> Option<&str> {
+    value.get("tag").and_then(Value::as_str)
+}
+
+/// The balancer and those its `fallbackTag` leads to through `loopback` outbounds, never
+/// empty, and the server the last of them falls back to.
+fn balancer_groups(
+    config: &Value,
+    outbounds: &[Value],
+    balancer: &Value,
+) -> Result<(Vec<BalancerReserve>, Option<String>), SkipReason> {
+    let mut groups = Vec::new();
+    let mut seen = Vec::new();
+    let mut balancer = balancer;
+    loop {
+        if groups.len() > MAX_BALANCER_RESERVES || seen.contains(&tag(balancer)) {
+            return Err(SkipReason::balancer_member("loopback"));
+        }
+        seen.push(tag(balancer));
+        groups.push(balancer_group(balancer)?);
+        let Some(fallback) = balancer
+            .get("fallbackTag")
+            .and_then(Value::as_str)
+            .filter(|tag| !tag.is_empty())
+        else {
+            return Ok((groups, None));
+        };
+        let inbound = outbounds
+            .iter()
+            .find(|outbound| tag(outbound) == Some(fallback))
+            .filter(|outbound| outbound.get("protocol").and_then(Value::as_str) == Some("loopback"))
+            .map(|outbound| outbound.pointer("/settings/inboundTag"));
+        let Some(inbound) = inbound else {
+            return Ok((groups, Some(fallback.to_owned())));
+        };
+        let rule = inbound
+            .and_then(Value::as_str)
+            .and_then(|inbound| loopback_rule(config, inbound))
+            .ok_or_else(|| SkipReason::balancer_member("loopback"))?;
+        match rule.get("balancerTag").and_then(Value::as_str) {
+            Some(next) => {
+                balancer = config
+                    .pointer("/routing/balancers")
+                    .and_then(Value::as_array)
+                    .and_then(|list| list.iter().find(|entry| tag(entry) == Some(next)))
+                    .ok_or_else(|| SkipReason::balancer_member("loopback"))?;
+            }
+            None => {
+                let outbound = rule
+                    .get("outboundTag")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| SkipReason::balancer_member("loopback"))?;
+                return Ok((groups, Some(outbound.to_owned())));
+            }
+        }
+    }
+}
+
+fn balancer_group(balancer: &Value) -> Result<BalancerReserve, SkipReason> {
+    let selector = balancer
+        .get("selector")
+        .and_then(Value::as_array)
+        .ok_or(SkipReason::MissingField)?
+        .iter()
+        .map(|value| {
+            value
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .ok_or(SkipReason::InvalidRecord)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    if selector.is_empty() {
+        return Err(SkipReason::MissingField);
+    }
+    Ok(BalancerReserve {
+        selector,
+        strategy: parse_balancer_strategy(balancer.get("strategy"))?,
+    })
+}
+
+/// The first rule that takes everything a `loopback` outbound sends back in. Rules for some
+/// sites or ports only are the provider's own routing, which Rosetun does not follow.
+fn loopback_rule<'a>(config: &'a Value, inbound: &str) -> Option<&'a Value> {
+    config
+        .pointer("/routing/rules")?
+        .as_array()?
+        .iter()
+        .find(|rule| {
+            let takes_inbound = match rule.get("inboundTag") {
+                None | Some(Value::Null) => true,
+                Some(Value::String(tag)) => tag == inbound,
+                Some(Value::Array(tags)) => tags.iter().any(|tag| tag.as_str() == Some(inbound)),
+                Some(_) => false,
+            };
+            takes_inbound
+                && rule.as_object().is_some_and(|rule| {
+                    rule.iter().all(|(key, value)| match key.as_str() {
+                        "type" | "ruleTag" | "inboundTag" | "outboundTag" | "balancerTag" => true,
+                        "network" => value
+                            .as_str()
+                            .is_some_and(|value| value.contains("tcp") && value.contains("udp")),
+                        _ => !is_set(Some(value)),
+                    })
+                })
+        })
 }
 
 fn parse_balancer_strategy(value: Option<&Value>) -> Result<BalancerStrategy, SkipReason> {

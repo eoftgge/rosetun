@@ -114,6 +114,7 @@ fn balanced_node(observatory: Option<XrayObservatory>, strategy: BalancerStrateg
         port: 443,
         outbound: Outbound::XrayBalancer(Box::new(XrayBalancer {
             members: vec![primary, mask],
+            reserves: Vec::new(),
             selector: vec!["proxy".into()],
             strategy,
             fallback_tag: Some("mask".into()),
@@ -261,7 +262,18 @@ fn xray_test_accepts_rendered_session_and_probe_configs() {
         })),
         BalancerStrategy::LeastPing,
     );
-    for (name, node) in [("balanced-burst", &burst), ("balanced-standard", &standard)] {
+    let mut chain = standard.clone();
+    if let Outbound::XrayBalancer(balancer) = &mut chain.outbound {
+        balancer.reserves = vec![rosetun_config::BalancerReserve {
+            selector: vec!["mask".into()],
+            strategy: BalancerStrategy::RoundRobin,
+        }];
+    }
+    for (name, node) in [
+        ("balanced-burst", &burst),
+        ("balanced-standard", &standard),
+        ("balanced-chain", &chain),
+    ] {
         for (mode, fragment) in &fragments {
             let socks = SocksEndpoint::local().unwrap();
             let config =

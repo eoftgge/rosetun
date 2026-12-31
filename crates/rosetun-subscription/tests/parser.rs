@@ -2276,6 +2276,109 @@ fn a_key_in_place_of_an_option_name_is_not_shown() {
     assert_eq!(only_skip(&named), unsupported_option("Jitter"));
 }
 
+fn chained(rules: serde_json::Value) -> String {
+    let server = |tag: &str, address: &str| {
+        serde_json::json!({
+            "tag": tag, "protocol": "trojan",
+            "settings": { "servers": [{ "address": address, "port": 443, "password": "pw" }] },
+            "streamSettings": { "network": "tcp", "security": "tls",
+                "tlsSettings": { "serverName": "example.com" } }
+        })
+    };
+    serde_json::json!([{
+        "remarks": "Chain",
+        "outbounds": [
+            server("main-1", "a.example.com"),
+            server("reserve-1", "b.example.com"),
+            server("reserve-2", "c.example.com"),
+            server("last", "d.example.com"),
+            { "tag": "to-reserve", "protocol": "loopback",
+              "settings": { "inboundTag": "reserve-in" } },
+            { "tag": "direct", "protocol": "freedom" }
+        ],
+        "observatory": { "subjectSelector": ["main", "reserve"] },
+        "routing": { "rules": rules, "balancers": [
+            { "tag": "main-bal", "selector": ["main"], "fallbackTag": "to-reserve",
+              "strategy": { "type": "leastPing" } },
+            { "tag": "reserve-bal", "selector": ["reserve"], "fallbackTag": "last",
+              "strategy": { "type": "roundRobin" } }
+        ] }
+    }])
+    .to_string()
+}
+
+#[test]
+fn a_loopback_fallback_keeps_the_reserve_group() {
+    use serde_json::json;
+    let main = json!({ "type": "field", "network": "tcp,udp", "balancerTag": "main-bal" });
+    let result = parsed(&chained(json!([
+        { "type": "field", "domain": ["example.org"], "outboundTag": "direct" },
+        { "type": "field", "inboundTag": ["reserve-in"], "balancerTag": "reserve-bal" },
+        main
+    ])));
+    assert!(result.skipped.is_empty(), "{:?}", result.skipped);
+    let Outbound::XrayBalancer(balancer) = &result.nodes[0].outbound else {
+        panic!("expected a balancer");
+    };
+    let tags = |list: &[rosetun_config::BalancerMember]| {
+        list.iter().map(|m| m.tag.clone()).collect::<Vec<_>>()
+    };
+    assert_eq!(
+        tags(&balancer.members),
+        ["main-1", "reserve-1", "reserve-2", "last"]
+    );
+    assert_eq!(balancer.selector, ["main"]);
+    assert_eq!(balancer.reserves.len(), 1);
+    assert_eq!(balancer.reserves[0].selector, ["reserve"]);
+    assert_eq!(
+        balancer.reserves[0].strategy,
+        rosetun_config::BalancerStrategy::RoundRobin
+    );
+    assert_eq!(balancer.fallback_tag.as_deref(), Some("last"));
+    assert_eq!(result.nodes[0].server, "a.example.com");
+
+    // The order of the rules does not make the reserve group the main one.
+    let result = parsed(&chained(json!([
+        { "type": "field", "inboundTag": ["socks"], "balancerTag": "main-bal" },
+        { "type": "field", "inboundTag": ["reserve-in"], "balancerTag": "reserve-bal" }
+    ])));
+    assert_eq!(result.nodes[0].server, "a.example.com");
+
+    // Straight to one server.
+    let result = parsed(&chained(json!([
+        { "type": "field", "inboundTag": "reserve-in", "outboundTag": "last" },
+        main
+    ])));
+    let Outbound::XrayBalancer(balancer) = &result.nodes[0].outbound else {
+        panic!("expected a balancer");
+    };
+    assert!(balancer.reserves.is_empty());
+    assert_eq!(balancer.fallback_tag.as_deref(), Some("last"));
+
+    for rules in [
+        // Back into the same balancer, nowhere, or only for some sites.
+        json!([{ "inboundTag": ["reserve-in"], "balancerTag": "main-bal" }, main]),
+        json!([main]),
+        json!([{ "inboundTag": ["reserve-in"], "balancerTag": "missing" }, main]),
+        json!([
+            { "inboundTag": ["reserve-in"], "domain": ["example.org"], "balancerTag": "reserve-bal" },
+            main
+        ]),
+    ] {
+        assert_eq!(
+            only_skip(&chained(rules.clone())),
+            unsupported_option("balancers (loopback)"),
+            "{rules}"
+        );
+    }
+    assert_eq!(
+        only_skip(&chained(json!([
+            { "inboundTag": ["reserve-in"], "outboundTag": "direct" }, main
+        ]))),
+        unsupported_option("balancers (freedom)")
+    );
+}
+
 #[test]
 fn a_balancer_names_the_protocol_it_cannot_use() {
     for (protocol, shown) in [("hysteria", "hysteria"), ("a b", "?"), ("", "?")] {

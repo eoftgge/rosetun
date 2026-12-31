@@ -28,15 +28,16 @@ pub use list_validation::{
     validate_srs,
 };
 pub use node::{
-    AnyTlsParams, BalancerMember, BalancerStrategy, BurstObservatory, FinalMask, HeaderCustomItem,
-    HeaderCustomPacket, HeaderCustomPacketType, HeaderCustomTcp, HelloSplit, Hysteria2Params,
-    LeastLoadSettings, MAX_BALANCER_MEMBERS, MAX_FINALMASK_ITEMS, MAX_FINALMASK_LAYERS,
-    MAX_FINALMASK_PAYLOAD, MAX_FINALMASK_STEPS, Node, Outbound, ProxyCredentials, RealityParams,
-    ShadowsocksParams, StandardObservatory, StreamSettings, TcpFinalMask, TlsMode, TlsParams,
-    Transport, TrojanParams, TuicCongestionControl, TuicParams, TuicUdpRelayMode, VlessParams,
-    VmessParams, WIREGUARD_MTU_MAX, WIREGUARD_MTU_MIN, WireGuardParams, XhttpExtra, XhttpMode,
-    XhttpRange, XhttpXmux, XrayBalancer, XrayObservatory, fragments_tls, is_valid_duration,
-    is_valid_uuid, is_valid_wireguard_address, is_valid_wireguard_key, node_country, uses_xray,
+    AnyTlsParams, BalancerMember, BalancerReserve, BalancerStrategy, BurstObservatory, FinalMask,
+    HeaderCustomItem, HeaderCustomPacket, HeaderCustomPacketType, HeaderCustomTcp, HelloSplit,
+    Hysteria2Params, LeastLoadSettings, MAX_BALANCER_MEMBERS, MAX_BALANCER_RESERVES,
+    MAX_FINALMASK_ITEMS, MAX_FINALMASK_LAYERS, MAX_FINALMASK_PAYLOAD, MAX_FINALMASK_STEPS, Node,
+    Outbound, ProxyCredentials, RealityParams, ShadowsocksParams, StandardObservatory,
+    StreamSettings, TcpFinalMask, TlsMode, TlsParams, Transport, TrojanParams,
+    TuicCongestionControl, TuicParams, TuicUdpRelayMode, VlessParams, VmessParams,
+    WIREGUARD_MTU_MAX, WIREGUARD_MTU_MIN, WireGuardParams, XhttpExtra, XhttpMode, XhttpRange,
+    XhttpXmux, XrayBalancer, XrayObservatory, fragments_tls, is_valid_duration, is_valid_uuid,
+    is_valid_wireguard_address, is_valid_wireguard_key, node_country, uses_xray,
 };
 pub use prefix::{IpPrefix, LINK_LOCAL_V4, LINK_LOCAL_V6, is_private_address};
 pub use report::{
@@ -67,7 +68,7 @@ use serde_json::{Map, Value};
 
 /// Bump for every serialized format change, including defaulted fields older releases drop on save.
 /// Add a Value migration and a new fixture; never edit fixtures of released formats.
-pub const CONFIG_VERSION: u32 = 17;
+pub const CONFIG_VERSION: u32 = 18;
 
 pub const EXIT_TRACE_IP: &str = "1.1.1.1";
 pub const EXIT_TRACE_PORT: u16 = 443;
@@ -553,6 +554,7 @@ pub fn from_json(bytes: &[u8]) -> Result<(AppConfig, Option<u32>), FormatError> 
             14 => migrate_14_to_15(config),
             15 => migrate_15_to_16(config),
             16 => migrate_16_to_17(config),
+            17 => migrate_17_to_18(config),
             _ => return Err(FormatError::UnexpectedValue),
         }
         version += 1;
@@ -719,6 +721,11 @@ fn migrate_16_to_17(_config: &mut Map<String, Value>) {
     // `startup_reminder_hidden` and `favorites` have defaults; bumping the version stops older
     // releases from silently dropping them on save. The store reads the favorites of 0.10 from
     // their own file.
+}
+
+fn migrate_17_to_18(_config: &mut Map<String, Value>) {
+    // Certificate checks, ECH, the TLS hello split and reserve balancer groups have defaults;
+    // bumping the version stops older releases from dropping a server's checks on save.
 }
 
 impl AppConfig {

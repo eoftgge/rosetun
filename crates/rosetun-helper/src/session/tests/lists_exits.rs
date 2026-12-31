@@ -767,6 +767,7 @@ fn xray_balancer_endpoints_preserve_sni_failover_on_partial_dns_and_cache_for_re
                     },
                 },
             ],
+            reserves: Vec::new(),
             selector: vec!["proxy".into()],
             strategy: BalancerStrategy::LeastLoad(LeastLoadSettings {
                 max_rtt: Some("3000ms".into()),
@@ -810,7 +811,7 @@ fn xray_balancer_endpoints_preserve_sni_failover_on_partial_dns_and_cache_for_re
         TlsMode::Tls(t) if t.sni.as_deref() == Some("nl4.example.invalid")
     ));
 
-    let cached = both.into_successful(&balanced.server);
+    let cached = both.clone().into_successful(&balanced.server);
     let reconnected = protected_endpoints(&balanced, Some(&cached)).unwrap();
     let mut ips = Vec::new();
     reconnected.push_unique_ips(&mut ips);
@@ -835,6 +836,26 @@ fn xray_balancer_endpoints_preserve_sni_failover_on_partial_dns_and_cache_for_re
         panic!("expected burst observatory");
     };
     assert_eq!(obs.subject_selector, ["mask"]);
+
+    // The same with a reserve group: it takes the place of the main one with its strategy.
+    let mut chained = balanced.clone();
+    if let Outbound::XrayBalancer(bal) = &mut chained.outbound {
+        bal.fallback_tag = None;
+        bal.reserves = vec![rosetun_config::BalancerReserve {
+            selector: vec!["mask".into()],
+            strategy: BalancerStrategy::RoundRobin,
+        }];
+    }
+    for (endpoints, selector, reserves) in [(&both, "proxy", 1), (&fallback_only, "mask", 0)] {
+        let prepared = node_with_endpoints(&chained, endpoints);
+        prepared.validate_proxy().unwrap();
+        let Outbound::XrayBalancer(bal) = &prepared.outbound else {
+            panic!("expected balancer");
+        };
+        assert_eq!(bal.selector, [selector]);
+        assert_eq!(bal.reserves.len(), reserves);
+        assert_eq!(bal.strategy == BalancerStrategy::RoundRobin, reserves == 0);
+    }
 
     // Case 3: connecting a balanced node via helper resolves both members and starts Xray,
     // and probing with XrayUse::Off marks it Unsupported.
