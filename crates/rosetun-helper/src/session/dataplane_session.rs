@@ -1,20 +1,28 @@
 //! The dataplane session (TUN or local proxy) and its outbound-only engine processes.
 
-use std::path::PathBuf;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use rosetun_config::{ConnectStage, ExitId, Settings};
 use rosetun_dataplane::rules::{RuleEngine, RulePlan};
 use rosetun_dataplane::{
-    Dataplane, DataplaneConfig, DelayInbound, ExitUpstream, OutboundEndpoints,
+    Dataplane, DataplaneConfig, DelayInbound, ExitUpstream, LocalProxyListen, OutboundEndpoints,
     SUBSCRIPTION_PROXY_USER, UpstreamProxy, load_list_files,
 };
 use rosetun_engines::PROXY_TAG;
 use rosetun_engines::workers::{WorkerError, WorkerLauncher, WorkerPlan, WorkerUpdate, Workers};
 use rosetun_ipc::{ConnectRequest, ErrorCode, HelperError};
-use rosetun_policy::RoutingPlan;
 use rosetun_policy::lan::LanAccess;
+use rosetun_policy::{ProtectionScope, RoutingPlan};
 
+use super::lockdown::LockdownState;
+#[cfg(any(
+    target_os = "linux",
+    target_os = "macos",
+    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
+))]
+use super::native_tun::NativeTun;
 use super::{
     NameLookup, ResolvedNodeEndpoints, RunningEngine, Session, StartMode, StartOptions,
     check_cancelled, dns,
@@ -23,6 +31,8 @@ use super::{
 };
 
 type ExitTags = Vec<(ExitId, Option<String>)>;
+/// Addresses of the extra nodes in request order, `None` for a name without one.
+type ExtraEndpoints = Vec<Option<ResolvedNodeEndpoints>>;
 
 pub(super) struct DataplaneSession {
     pub(super) dataplane: Dataplane,
@@ -35,7 +45,56 @@ pub(super) struct DataplaneSession {
         target_os = "macos",
         all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
     ))]
-    native: Option<super::native_tun::NativeTun>,
+    native: Option<NativeTun>,
+}
+
+/// How a running session takes a new request.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LiveChange {
+    /// Only the workers that differ are replaced, and the protection keeps its scope.
+    Apply,
+    /// Every worker starts anew, and the protection follows the request.
+    SoftReconnect,
+}
+
+/// What a live change moves the running session to.
+struct LiveTarget<'a> {
+    kind: LiveChange,
+    current: &'a ConnectRequest,
+    request: &'a ConnectRequest,
+    endpoint: ResolvedNodeEndpoints,
+    extra_endpoints: &'a [Option<ResolvedNodeEndpoints>],
+    tags: ExitTags,
+    lan: LanAccess,
+    servers: Vec<IpAddr>,
+}
+
+/// What a live change does to the protection, with what its rollback needs.
+struct ProtectionChange {
+    plan: RoutingPlan,
+    scope: Option<ProtectionScope>,
+    previous_scope: Option<ProtectionScope>,
+    replace_guard: bool,
+    replace_lockdown_lan: bool,
+    previous_binaries: Vec<PathBuf>,
+    next_binaries: Vec<PathBuf>,
+}
+
+impl ProtectionChange {
+    fn previous_binaries(&self) -> Vec<&Path> {
+        self.previous_binaries
+            .iter()
+            .map(PathBuf::as_path)
+            .collect()
+    }
+
+    fn next_binaries(&self) -> Vec<&Path> {
+        self.next_binaries.iter().map(PathBuf::as_path).collect()
+    }
+
+    fn binaries_changed(&self) -> bool {
+        self.previous_binaries != self.next_binaries
+    }
 }
 
 impl DataplaneSession {
@@ -68,10 +127,8 @@ impl DataplaneSession {
     }
 
     #[cfg(target_os = "linux")]
-    pub(super) fn tunnel_dns_servers(&self) -> Option<Vec<std::net::IpAddr>> {
-        self.native
-            .as_ref()
-            .map(super::native_tun::NativeTun::dns_servers)
+    pub(super) fn tunnel_dns_servers(&self) -> Option<Vec<IpAddr>> {
+        self.native.as_ref().map(NativeTun::dns_servers)
     }
 
     pub(super) fn stop(&mut self) -> Result<(), HelperError> {
@@ -91,6 +148,9 @@ impl DataplaneSession {
 }
 
 impl Session {
+    /// Starts the session in the order that keeps it closed: protection for the prepared
+    /// workers' files first, then the adapter and the data plane, the workers, and the
+    /// capture of traffic last.
     pub(super) fn start_dataplane(
         &mut self,
         request: &ConnectRequest,
@@ -98,63 +158,20 @@ impl Session {
         tunnel_egress: Option<String>,
     ) -> Result<(), HelperError> {
         let settings = &request.settings;
+        let (mode, dns_timeout) = (options.mode, options.dns_timeout);
         let state = lockdown::read(&self.shared.lockdown);
         let tun_mode = super::uses_tun(request);
         let shared_addresses = (self.hooks.shared_proxy_addresses)();
-        let listener = local_proxy::listen_for(
-            settings,
-            local_proxy::sharing_allowed(&state),
-            &shared_addresses,
-            &self.shared.cancelled,
-        )?;
-        let listen = listener.unwrap_or_else(|| rosetun_dataplane::LocalProxyListen {
-            addresses: if cfg!(test) {
-                vec![std::net::SocketAddr::from((
-                    std::net::Ipv4Addr::LOCALHOST,
-                    0,
-                ))]
-            } else {
-                Vec::new()
-            },
-            dns: std::net::SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, 0)),
-        });
-        let lookup = NameLookup::new(state.enabled, false);
-        let outer = request.primary_via.as_ref().unwrap_or(&request.node);
-        let endpoint = match options.endpoint {
-            Some(endpoint) => endpoint,
-            None if options.mode == StartMode::ProtectedReconnect => {
-                protected_endpoints(outer, self.endpoints.last())?
-            }
-            None => self.resolve_node_endpoints(outer, lookup)?,
-        };
-        let extra_endpoints = options.extra_endpoints.unwrap_or_else(|| {
-            exits::start_endpoints(
-                &request.extra_nodes,
-                options.mode,
-                self.endpoints.last_extra(),
-                lookup,
-            )
-        });
+        let listen = self.proxy_listen(settings, &state, &shared_addresses)?;
+        let (endpoint, extra_endpoints) =
+            self.start_endpoints(request, options, NameLookup::new(state.enabled, false))?;
         let (lan, servers) = self.dataplane_lan(settings, &endpoint, &extra_endpoints);
         self.follow_servers_in_lockdown(&servers)?;
         let shared_proxy = local_proxy::shared_port(settings, &state);
-        #[cfg(test)]
-        let test_dns = self.hooks.test_local_dns;
-        #[cfg(test)]
-        let tunnel_dns = !tun_mode || test_dns.is_some();
-        #[cfg(not(test))]
-        let tunnel_dns = true;
-        let scope = protection::protection_scope(
-            options.mode,
-            settings.kill_switch,
-            tunnel_dns,
-            state.enabled,
-            !tun_mode,
-            shared_proxy.is_some(),
-        );
+        let scope = self.requested_scope(request, mode, &state, shared_proxy.is_some());
         let plan = RoutingPlan {
             proxy_application: Some(local_proxy::application()?),
-            scope: scope.unwrap_or(rosetun_policy::ProtectionScope::SharedProxy),
+            scope: scope.unwrap_or(ProtectionScope::SharedProxy),
             allow_lan: settings.allow_lan,
             lan: lan.clone(),
             lockdown: state.enabled,
@@ -164,10 +181,8 @@ impl Session {
         let tags = exits::exit_tags(&request.extra_nodes, &extra_endpoints);
         let entry = delay_entry(None, &[], &tags)?;
         let rules = self.dataplane_rules(request, &extra_endpoints, &lan)?;
-        let mut engine = Some(RuleEngine::compile(&rules).map_err(rule_error)?);
-        let verbose = settings
-            .verbose_log_until
-            .filter(|until| now_unix() < *until);
+        let engine = RuleEngine::compile(&rules).map_err(rule_error)?;
+        let verbose = verbose_until(settings);
         self.stage(ConnectStage::CheckingEngine)?;
         let mut update = self.prepare_workers(
             request,
@@ -178,32 +193,7 @@ impl Session {
             false,
         )?;
         self.protection.permit_binaries(&update.binaries(&workers));
-        match (scope, options.mode) {
-            (Some(_), StartMode::ProtectedReconnect) => self.protection.prepare_reconnect(&plan)?,
-            (Some(requested_scope), StartMode::Fresh) => {
-                match self.protection.install(self.routing.as_mut(), &plan) {
-                    Ok(()) => {}
-                    Err(error)
-                        if tun_mode
-                            && requested_scope == rosetun_policy::ProtectionScope::DnsOnly =>
-                    {
-                        tracing::warn!(
-                            %error,
-                            "DNS lock is unavailable for native TUN; connecting without it"
-                        );
-                        self.protection
-                            .record_shortfall(protection::shortfall_of(&error));
-                    }
-                    Err(error) => {
-                        return Err(HelperError::new(
-                            ErrorCode::RoutingFailed,
-                            error.to_string(),
-                        ));
-                    }
-                }
-            }
-            (None, _) => self.protection.release("failed to remove the DNS lock"),
-        }
+        self.protect_start(scope, mode, tun_mode, &plan)?;
         if let Some(until) = verbose {
             self.gate.open_until(until);
         }
@@ -212,69 +202,29 @@ impl Session {
             target_os = "macos",
             all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
         ))]
-        let mut native = if tun_mode && !cfg!(test) {
-            Some(super::native_tun::NativeTun::open(&settings.tun)?)
-        } else {
-            None
-        };
-        #[cfg(any(
-            target_os = "linux",
-            target_os = "macos",
-            all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
-        ))]
-        if tun_mode {
-            let actual_name = native.as_ref().map_or_else(
-                || Ok(settings.tun.name.clone()),
-                super::native_tun::NativeTun::name,
-            )?;
-            #[cfg(test)]
-            let actual_name = self.hooks.test_tun_name.clone().unwrap_or(actual_name);
-            self.shared.set_active_tun(Some(actual_name));
-            self.authorize_native_tunnel(&settings.tun, options.mode)?;
-        }
+        let mut native = self.open_native_tunnel(request, mode)?;
         let outbounds = outbound_endpoints(&update, &workers, &tags);
-        let config = || DataplaneConfig {
-            listen: listen.clone(),
-            dns: settings.dns.clone(),
-            dns_options: Default::default(),
-            rules: rules.clone(),
-            outbounds: outbounds.clone(),
-            delay: Some(entry.clone()),
-            router: Default::default(),
-            sniff: Default::default(),
-            direct_resolver: None,
-        };
-        let mut start = |tunnel| match engine.take() {
-            Some(engine) => Dataplane::start_prepared(config(), tunnel, engine),
-            None => Dataplane::start(config()),
-        };
-        #[cfg(any(
-            target_os = "linux",
-            target_os = "macos",
-            all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
-        ))]
-        let dataplane = if let Some(native) = &native {
-            let dataplane =
-                start(Some(native.tunnel()?)).map_err(super::native_tun::route_error)?;
-            #[cfg(all(windows, any(target_arch = "x86_64", target_arch = "aarch64")))]
-            if self.protection.is_active() {
-                self.authorize_native_listeners(&dataplane)?;
-            }
-            dataplane
-        } else {
-            local_proxy::start(settings.local_proxy.port, &self.shared.cancelled, || {
-                start(None)
-            })?
-        };
-        #[cfg(not(any(
-            target_os = "linux",
-            target_os = "macos",
-            all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
-        )))]
-        let dataplane =
-            local_proxy::start(settings.local_proxy.port, &self.shared.cancelled, || {
-                start(None)
-            })?;
+        let dataplane = self.launch_dataplane(
+            settings.local_proxy.port,
+            #[cfg(any(
+                target_os = "linux",
+                target_os = "macos",
+                all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
+            ))]
+            native.as_ref(),
+            engine,
+            || DataplaneConfig {
+                listen: listen.clone(),
+                dns: settings.dns.clone(),
+                dns_options: Default::default(),
+                rules: rules.clone(),
+                outbounds: outbounds.clone(),
+                delay: Some(entry.clone()),
+                router: Default::default(),
+                sniff: Default::default(),
+                direct_resolver: None,
+            },
+        )?;
         self.stage(ConnectStage::StartingEngine)?;
         self.start_workers(settings, &mut update)?;
         update.commit(&mut workers);
@@ -284,19 +234,16 @@ impl Session {
             all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
         ))]
         if let Some(native) = &mut native {
-            let bypass = if settings.allow_lan {
-                lan.segment.route_networks()
-            } else {
-                Vec::new()
-            };
-            #[cfg(windows)]
-            {
-                let mut binaries = workers.binaries();
-                binaries.extend(plan.proxy_application.as_deref());
-                native.capture(&bypass, &servers, settings.tun.auto_route, &binaries)?;
-            }
-            #[cfg(not(windows))]
-            native.capture(&bypass, &servers, settings.tun.auto_route)?;
+            capture_traffic(
+                native,
+                settings,
+                &lan,
+                &servers,
+                #[cfg(windows)]
+                &workers,
+                #[cfg(windows)]
+                &plan,
+            )?;
         }
         let addr = dataplane.dns_addr();
         let entry = DelayInbound {
@@ -306,7 +253,10 @@ impl Session {
         #[cfg(not(test))]
         let server = Some(addr);
         #[cfg(test)]
-        let server = test_dns.or_else(|| (!tun_mode).then_some(addr));
+        let server = self
+            .hooks
+            .test_local_dns
+            .or_else(|| (!tun_mode).then_some(addr));
         self.running = Some(RunningEngine::new(
             DataplaneSession {
                 dataplane,
@@ -327,7 +277,7 @@ impl Session {
         ));
         if server.is_some() {
             self.stage(ConnectStage::CheckingServer)?;
-            self.check_live_tunnel(options.dns_timeout)?;
+            self.check_live_tunnel(dns_timeout)?;
         }
         self.lan.begin_session(lan, servers);
         if tun_mode && settings.allow_lan {
@@ -336,6 +286,181 @@ impl Session {
         self.endpoints
             .remember(request, endpoint, &extra_endpoints, tags);
         check_cancelled(&self.shared.cancelled)
+    }
+
+    /// Where the local proxy listens; nowhere in a TUN session.
+    fn proxy_listen(
+        &self,
+        settings: &Settings,
+        state: &LockdownState,
+        shared_addresses: &[IpAddr],
+    ) -> Result<LocalProxyListen, HelperError> {
+        let listen = local_proxy::listen_for(
+            settings,
+            local_proxy::sharing_allowed(state),
+            shared_addresses,
+            &self.shared.cancelled,
+        )?;
+        Ok(listen.unwrap_or_else(|| LocalProxyListen {
+            addresses: if cfg!(test) {
+                vec![SocketAddr::from((Ipv4Addr::LOCALHOST, 0))]
+            } else {
+                Vec::new()
+            },
+            dns: SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
+        }))
+    }
+
+    /// The addresses of the outer server and of the extra nodes: those `options` brings,
+    /// else looked up.
+    fn start_endpoints(
+        &self,
+        request: &ConnectRequest,
+        options: StartOptions,
+        lookup: NameLookup,
+    ) -> Result<(ResolvedNodeEndpoints, ExtraEndpoints), HelperError> {
+        let outer = request.primary_via.as_ref().unwrap_or(&request.node);
+        let endpoint = match options.endpoint {
+            Some(endpoint) => endpoint,
+            None if options.mode == StartMode::ProtectedReconnect => {
+                protected_endpoints(outer, self.endpoints.last())?
+            }
+            None => self.resolve_node_endpoints(outer, lookup)?,
+        };
+        let extra_endpoints = options.extra_endpoints.unwrap_or_else(|| {
+            exits::start_endpoints(
+                &request.extra_nodes,
+                options.mode,
+                self.endpoints.last_extra(),
+                lookup,
+            )
+        });
+        Ok((endpoint, extra_endpoints))
+    }
+
+    /// The protection `request` asks for.
+    fn requested_scope(
+        &self,
+        request: &ConnectRequest,
+        mode: StartMode,
+        state: &LockdownState,
+        shares_proxy: bool,
+    ) -> Option<ProtectionScope> {
+        let tun_mode = super::uses_tun(request);
+        #[cfg(test)]
+        let tunnel_dns = !tun_mode || self.hooks.test_local_dns.is_some();
+        #[cfg(not(test))]
+        let tunnel_dns = true;
+        protection::protection_scope(
+            mode,
+            request.settings.kill_switch,
+            tunnel_dns,
+            state.enabled,
+            !tun_mode,
+            shares_proxy,
+        )
+    }
+
+    /// Puts the protection of a new session in place. Only the DNS lock of a fresh TUN
+    /// session may be missing: the session then goes on without it and reports the shortfall.
+    fn protect_start(
+        &mut self,
+        scope: Option<ProtectionScope>,
+        mode: StartMode,
+        tun_mode: bool,
+        plan: &RoutingPlan,
+    ) -> Result<(), HelperError> {
+        let Some(scope) = scope else {
+            self.protection.release("failed to remove the DNS lock");
+            return Ok(());
+        };
+        if mode == StartMode::ProtectedReconnect {
+            return self.protection.prepare_reconnect(plan);
+        }
+        match self.protection.install(self.routing.as_mut(), plan) {
+            Ok(()) => Ok(()),
+            Err(error) if tun_mode && scope == ProtectionScope::DnsOnly => {
+                tracing::warn!(
+                    %error,
+                    "DNS lock is unavailable for native TUN; connecting without it"
+                );
+                self.protection
+                    .record_shortfall(protection::shortfall_of(&error));
+                Ok(())
+            }
+            Err(error) => Err(HelperError::new(
+                ErrorCode::RoutingFailed,
+                error.to_string(),
+            )),
+        }
+    }
+
+    /// Opens the adapter of a TUN session, publishes its name and permits it in the
+    /// protection. Tests have no adapter.
+    #[cfg(any(
+        target_os = "linux",
+        target_os = "macos",
+        all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
+    ))]
+    fn open_native_tunnel(
+        &mut self,
+        request: &ConnectRequest,
+        mode: StartMode,
+    ) -> Result<Option<NativeTun>, HelperError> {
+        if !super::uses_tun(request) {
+            return Ok(None);
+        }
+        let settings = &request.settings.tun;
+        let native = if cfg!(test) {
+            None
+        } else {
+            Some(NativeTun::open(settings)?)
+        };
+        let actual_name = native
+            .as_ref()
+            .map_or_else(|| Ok(settings.name.clone()), NativeTun::name)?;
+        #[cfg(test)]
+        let actual_name = self.hooks.test_tun_name.clone().unwrap_or(actual_name);
+        self.shared.set_active_tun(Some(actual_name));
+        self.authorize_native_tunnel(settings, mode)?;
+        Ok(native)
+    }
+
+    /// Starts the data plane on the native adapter when there is one, else on the local
+    /// listeners alone.
+    fn launch_dataplane(
+        &self,
+        port: u16,
+        #[cfg(any(
+            target_os = "linux",
+            target_os = "macos",
+            all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
+        ))]
+        native: Option<&NativeTun>,
+        engine: RuleEngine,
+        config: impl Fn() -> DataplaneConfig,
+    ) -> Result<Dataplane, HelperError> {
+        #[cfg(any(
+            target_os = "linux",
+            target_os = "macos",
+            all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
+        ))]
+        if let Some(native) = native {
+            let tunnel = native.tunnel()?;
+            let dataplane = Dataplane::start_prepared(config(), Some(tunnel), engine)
+                .map_err(super::native_tun::route_error)?;
+            #[cfg(all(windows, any(target_arch = "x86_64", target_arch = "aarch64")))]
+            if self.protection.is_active() {
+                self.authorize_native_listeners(&dataplane)?;
+            }
+            return Ok(dataplane);
+        }
+        // A retry after a busy port compiles the rules again: the first try took the engine.
+        let mut engine = Some(engine);
+        local_proxy::start(port, &self.shared.cancelled, || match engine.take() {
+            Some(engine) => Dataplane::start_prepared(config(), None, engine),
+            None => Dataplane::start(config()),
+        })
     }
 
     #[cfg(any(
@@ -365,8 +490,7 @@ impl Session {
                 }
                 Err(error)
                     if mode == StartMode::Fresh
-                        && self.protection.scope()
-                            == Some(rosetun_policy::ProtectionScope::DnsOnly) =>
+                        && self.protection.scope() == Some(ProtectionScope::DnsOnly) =>
                 {
                     tracing::warn!(%error, "DNS lock cannot authorize native TUN; connecting without it");
                     self.protection.release("failed to roll back DNS lock");
@@ -387,7 +511,13 @@ impl Session {
         endpoint: ResolvedNodeEndpoints,
         extra_endpoints: &[Option<ResolvedNodeEndpoints>],
     ) -> Result<(), HelperError> {
-        self.apply_dataplane_inner(current, request, endpoint, extra_endpoints, false, false)
+        self.change_dataplane(
+            LiveChange::Apply,
+            current,
+            request,
+            endpoint,
+            extra_endpoints,
+        )
     }
 
     pub(super) fn soft_reconnect_dataplane(
@@ -397,17 +527,22 @@ impl Session {
         endpoint: ResolvedNodeEndpoints,
         extra_endpoints: &[Option<ResolvedNodeEndpoints>],
     ) -> Result<(), HelperError> {
-        self.apply_dataplane_inner(current, request, endpoint, extra_endpoints, true, true)
+        self.change_dataplane(
+            LiveChange::SoftReconnect,
+            current,
+            request,
+            endpoint,
+            extra_endpoints,
+        )
     }
 
-    fn apply_dataplane_inner(
+    fn change_dataplane(
         &mut self,
+        kind: LiveChange,
         current: &ConnectRequest,
         request: &ConnectRequest,
         endpoint: ResolvedNodeEndpoints,
         extra_endpoints: &[Option<ResolvedNodeEndpoints>],
-        force_restart_workers: bool,
-        sync_protection: bool,
     ) -> Result<(), HelperError> {
         let tags = exits::exit_tags(&request.extra_nodes, extra_endpoints);
         let (lan, servers) = self.dataplane_lan(&request.settings, &endpoint, extra_endpoints);
@@ -419,208 +554,270 @@ impl Session {
                 "the dataplane session is unavailable",
             )
         })?;
-        let result = (|| {
-            let proxy = &mut running.session;
-            let entry = delay_entry(Some(&proxy.entry), self.endpoints.exit_tags(), &tags)?;
-            let verbose = request
-                .settings
-                .verbose_log_until
-                .filter(|until| now_unix() < *until);
-            let mut update = self.prepare_workers(
+        let result = self.change_running(
+            &mut running.session,
+            engine,
+            LiveTarget {
+                kind,
+                current,
                 request,
-                &endpoint,
+                endpoint,
                 extra_endpoints,
-                &proxy.workers,
-                verbose.is_some(),
-                force_restart_workers,
-            )?;
-            let state = lockdown::read(&self.shared.lockdown);
-            let shared_proxy = local_proxy::shared_port(&request.settings, &state);
-            let tun_mode = super::uses_tun(request);
-            let previous_scope = self.protection.scope();
-            let desired_scope = if sync_protection {
-                #[cfg(test)]
-                let tunnel_dns = !tun_mode || self.hooks.test_local_dns.is_some();
-                #[cfg(not(test))]
-                let tunnel_dns = true;
-                protection::protection_scope(
-                    StartMode::Fresh,
-                    request.settings.kill_switch,
-                    tunnel_dns,
-                    state.enabled,
-                    !tun_mode,
-                    shared_proxy.is_some(),
-                )
-            } else {
-                previous_scope
-            };
-            let plan = RoutingPlan {
-                lan: lan.clone(),
-                lockdown: state.enabled,
-                allow_lan: request.settings.allow_lan,
-                scope: desired_scope.unwrap_or(proxy.plan.scope),
-                shared_proxy,
-                ..proxy.plan.clone()
-            };
-            let previous_binaries = proxy.workers.binaries();
-            let next_binaries = update.binaries(&proxy.workers);
-            let binaries_changed = previous_binaries != next_binaries;
-            let scope_changed = sync_protection && previous_scope != desired_scope;
-            let replace_guard = scope_changed
-                || (self.protection.is_active() && (binaries_changed || proxy.plan != plan));
-            let replace_lockdown_lan = servers != self.lan.servers();
-            if replace_lockdown_lan {
-                self.follow_servers_in_lockdown(&servers)?;
-            }
-            self.protection.permit_binaries(&next_binaries);
-            let outbounds = outbound_endpoints(&update, &proxy.workers, &tags);
-            let result = (|| {
-                if replace_guard {
-                    if sync_protection {
-                        let target_plan = desired_scope.map(|_| &plan);
-                        if self
-                            .protection
-                            .sync_live_protection(self.routing.as_mut(), target_plan)?
-                        {
-                            self.authorize_native_after_apply(request, &proxy.dataplane)?;
-                        }
-                    } else {
-                        self.protection.prepare_reconnect(&plan)?;
-                        self.authorize_native_after_apply(request, &proxy.dataplane)?;
-                    }
-                }
-                #[cfg(any(
-                    target_os = "linux",
-                    target_os = "macos",
-                    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
-                ))]
-                if let Some(native) = proxy.native.as_mut() {
-                    native.ensure_endpoints(&servers)?;
-                }
-                #[cfg(all(windows, any(target_arch = "x86_64", target_arch = "aarch64")))]
-                if binaries_changed && let Some(native) = proxy.native.as_mut() {
-                    let mut binaries = previous_binaries.clone();
-                    binaries.extend(
-                        update
-                            .binaries(&proxy.workers)
-                            .iter()
-                            .copied()
-                            .filter(|path| !previous_binaries.contains(path)),
-                    );
-                    binaries.extend(plan.proxy_application.as_deref());
-                    native.permit_workers(&binaries)?;
-                }
-                self.start_workers(&request.settings, &mut update)?;
-                check_cancelled(&self.shared.cancelled)?;
-                let dns = (force_restart_workers
-                    || request.settings.dns != current.settings.dns
-                    || outbounds.proxy != proxy.outbounds.proxy)
-                    .then_some(&request.settings.dns);
-                proxy
-                    .dataplane
-                    .update_session(engine, outbounds.clone(), dns, &entry)
-                    .map_err(|error| {
-                        HelperError::new(ErrorCode::EngineFailed, error.to_string())
-                    })?;
-                Ok(())
-            })();
-            if let Err(error) = result {
-                drop(update);
-                #[cfg(any(
-                    target_os = "linux",
-                    target_os = "macos",
-                    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
-                ))]
-                if let Some(native) = proxy.native.as_mut() {
-                    native.retain_endpoints(self.lan.servers());
-                }
-                #[cfg(all(windows, any(target_arch = "x86_64", target_arch = "aarch64")))]
-                if binaries_changed && let Some(native) = proxy.native.as_mut() {
-                    let mut binaries = previous_binaries.clone();
-                    binaries.extend(plan.proxy_application.as_deref());
-                    if let Err(error) = native.permit_workers(&binaries) {
-                        tracing::error!(code = ?error.code, "failed to restore the native TUN worker permits");
-                    }
-                }
-                self.protection.permit_binaries(&previous_binaries);
-                if replace_guard {
-                    let restore_plan = RoutingPlan {
-                        lan: self.lan.access().clone(),
-                        allow_lan: current.settings.allow_lan,
-                        scope: previous_scope.unwrap_or(proxy.plan.scope),
-                        ..proxy.plan.clone()
-                    };
-                    let restore = if sync_protection {
-                        self.protection
-                            .sync_live_protection(
-                                self.routing.as_mut(),
-                                previous_scope.map(|_| &restore_plan),
-                            )
-                            .and_then(|active| {
-                                if active {
-                                    self.authorize_native_after_apply(current, &proxy.dataplane)
-                                } else {
-                                    Ok(())
-                                }
-                            })
-                    } else {
-                        self.protection
-                            .prepare_reconnect(&restore_plan)
-                            .and_then(|()| {
-                                self.authorize_native_after_apply(current, &proxy.dataplane)
-                            })
-                    };
-                    if let Err(restore) = restore {
-                        tracing::error!(code = ?restore.code, "failed to restore the previous session protection");
-                    }
-                }
-                if replace_lockdown_lan {
-                    let previous_servers = self.lan.servers().to_vec();
-                    if let Err(restore) = self.follow_servers_in_lockdown(&previous_servers) {
-                        tracing::error!(code = ?restore.code, "failed to restore the previous Lockdown network");
-                    }
-                }
-                return Err(error);
-            }
-            update.commit(&mut proxy.workers);
-            if force_restart_workers {
-                let closed = proxy.dataplane.close_proxied_connections();
-                tracing::debug!(
-                    closed,
-                    "soft reconnect restarted proxy workers and closed proxied flows"
-                );
-            }
-            #[cfg(all(windows, any(target_arch = "x86_64", target_arch = "aarch64")))]
-            if binaries_changed && let Some(native) = proxy.native.as_mut() {
-                let mut binaries = proxy.workers.binaries();
-                binaries.extend(plan.proxy_application.as_deref());
-                if let Err(error) = native.permit_workers(&binaries) {
-                    tracing::error!(code = ?error.code, "failed to retire old native TUN worker permits");
-                }
-            }
-            #[cfg(any(
-                target_os = "linux",
-                target_os = "macos",
-                all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
-            ))]
-            if let Some(native) = proxy.native.as_mut() {
-                native.retain_endpoints(&servers);
-            }
-            if let Some(until) = verbose {
-                self.gate.open_until(until);
-            } else {
-                self.gate.close();
-            }
-            proxy.entry = entry;
-            proxy.outbounds = outbounds;
-            proxy.plan = plan;
-            self.lan.begin_session(lan, servers);
-            self.endpoints
-                .remember(request, endpoint, extra_endpoints, tags);
-            Ok(())
-        })();
+                tags,
+                lan,
+                servers,
+            },
+        );
         self.running = Some(running);
         result
+    }
+
+    /// Moves the running session to `target`. The old workers serve until the data plane
+    /// has switched; a failure before that puts the protection back and keeps the session.
+    fn change_running(
+        &mut self,
+        live: &mut DataplaneSession,
+        engine: RuleEngine,
+        target: LiveTarget<'_>,
+    ) -> Result<(), HelperError> {
+        let settings = &target.request.settings;
+        let restart = target.kind == LiveChange::SoftReconnect;
+        let entry = delay_entry(Some(&live.entry), self.endpoints.exit_tags(), &target.tags)?;
+        let verbose = verbose_until(settings);
+        let mut update = self.prepare_workers(
+            target.request,
+            &target.endpoint,
+            target.extra_endpoints,
+            &live.workers,
+            verbose.is_some(),
+            restart,
+        )?;
+        let change = self.protection_change(live, &update, &target);
+        if change.replace_lockdown_lan {
+            self.follow_servers_in_lockdown(&target.servers)?;
+        }
+        self.protection.permit_binaries(&change.next_binaries());
+        let outbounds = outbound_endpoints(&update, &live.workers, &target.tags);
+        let dns = (restart
+            || settings.dns != target.current.settings.dns
+            || outbounds.proxy != live.outbounds.proxy)
+            .then_some(&settings.dns);
+        let switched = self
+            .switch_protection(live, &target, &change)
+            .and_then(|()| self.start_workers(settings, &mut update))
+            .and_then(|()| check_cancelled(&self.shared.cancelled))
+            .and_then(|()| {
+                live.dataplane
+                    .update_session(engine, outbounds.clone(), dns, &entry)
+                    .map_err(|error| HelperError::new(ErrorCode::EngineFailed, error.to_string()))
+            });
+        if let Err(error) = switched {
+            // The replacement workers stop before their permits go.
+            drop(update);
+            self.restore_protection(live, &target, &change);
+            return Err(error);
+        }
+        update.commit(&mut live.workers);
+        if restart {
+            let closed = live.dataplane.close_proxied_connections();
+            tracing::debug!(
+                closed,
+                "soft reconnect restarted proxy workers and closed proxied flows"
+            );
+        }
+        #[cfg(all(windows, any(target_arch = "x86_64", target_arch = "aarch64")))]
+        if change.binaries_changed()
+            && let Some(native) = live.native.as_mut()
+        {
+            let mut binaries = live.workers.binaries();
+            binaries.extend(change.plan.proxy_application.as_deref());
+            if let Err(error) = native.permit_workers(&binaries) {
+                tracing::error!(code = ?error.code, "failed to retire old native TUN worker permits");
+            }
+        }
+        #[cfg(any(
+            target_os = "linux",
+            target_os = "macos",
+            all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
+        ))]
+        if let Some(native) = live.native.as_mut() {
+            native.retain_endpoints(&target.servers);
+        }
+        if let Some(until) = verbose {
+            self.gate.open_until(until);
+        } else {
+            self.gate.close();
+        }
+        live.entry = entry;
+        live.outbounds = outbounds;
+        live.plan = change.plan;
+        self.lan.begin_session(target.lan, target.servers);
+        self.endpoints.remember(
+            target.request,
+            target.endpoint,
+            target.extra_endpoints,
+            target.tags,
+        );
+        Ok(())
+    }
+
+    /// What has to change around the running session, before anything does.
+    fn protection_change(
+        &self,
+        live: &DataplaneSession,
+        update: &WorkerUpdate,
+        target: &LiveTarget<'_>,
+    ) -> ProtectionChange {
+        let settings = &target.request.settings;
+        let state = lockdown::read(&self.shared.lockdown);
+        let shared_proxy = local_proxy::shared_port(settings, &state);
+        let previous_scope = self.protection.scope();
+        let scope = match target.kind {
+            LiveChange::Apply => previous_scope,
+            LiveChange::SoftReconnect => self.requested_scope(
+                target.request,
+                StartMode::Fresh,
+                &state,
+                shared_proxy.is_some(),
+            ),
+        };
+        let plan = RoutingPlan {
+            lan: target.lan.clone(),
+            lockdown: state.enabled,
+            allow_lan: settings.allow_lan,
+            scope: scope.unwrap_or(live.plan.scope),
+            shared_proxy,
+            ..live.plan.clone()
+        };
+        let owned = |binaries: Vec<&Path>| binaries.into_iter().map(Path::to_path_buf).collect();
+        let mut change = ProtectionChange {
+            replace_guard: false,
+            replace_lockdown_lan: target.servers != self.lan.servers(),
+            previous_binaries: owned(live.workers.binaries()),
+            next_binaries: owned(update.binaries(&live.workers)),
+            previous_scope,
+            scope,
+            plan,
+        };
+        change.replace_guard = previous_scope != scope
+            || (self.protection.is_active()
+                && (change.binaries_changed() || live.plan != change.plan));
+        change
+    }
+
+    /// Lets the new workers and servers through, next to the old ones, before the workers start.
+    fn switch_protection(
+        &mut self,
+        live: &mut DataplaneSession,
+        target: &LiveTarget<'_>,
+        change: &ProtectionChange,
+    ) -> Result<(), HelperError> {
+        if change.replace_guard {
+            self.move_guard(
+                target.kind,
+                change.scope,
+                &change.plan,
+                target.request,
+                live,
+            )?;
+        }
+        #[cfg(any(
+            target_os = "linux",
+            target_os = "macos",
+            all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
+        ))]
+        if let Some(native) = live.native.as_mut() {
+            native.ensure_endpoints(&target.servers)?;
+        }
+        #[cfg(all(windows, any(target_arch = "x86_64", target_arch = "aarch64")))]
+        if change.binaries_changed()
+            && let Some(native) = live.native.as_mut()
+        {
+            let mut binaries = change.previous_binaries();
+            binaries.extend(
+                change
+                    .next_binaries()
+                    .into_iter()
+                    .filter(|path| !change.previous_binaries.iter().any(|old| old == path)),
+            );
+            binaries.extend(change.plan.proxy_application.as_deref());
+            native.permit_workers(&binaries)?;
+        }
+        Ok(())
+    }
+
+    /// Moves the guard of a running session to `plan` and permits the tunnel of `request` in
+    /// it. A soft reconnect may also raise a guard or, with no `scope`, take it off; an apply
+    /// only changes the one there is.
+    fn move_guard(
+        &mut self,
+        kind: LiveChange,
+        scope: Option<ProtectionScope>,
+        plan: &RoutingPlan,
+        request: &ConnectRequest,
+        live: &DataplaneSession,
+    ) -> Result<(), HelperError> {
+        let active = match kind {
+            LiveChange::Apply => {
+                self.protection.prepare_reconnect(plan)?;
+                true
+            }
+            LiveChange::SoftReconnect => self
+                .protection
+                .sync_live_protection(self.routing.as_mut(), scope.map(|_| plan))?,
+        };
+        if active {
+            self.authorize_native_after_apply(request, &live.dataplane)?;
+        }
+        Ok(())
+    }
+
+    /// Puts back what a failed change did to the protection. A step that fails is logged and
+    /// the rest still run.
+    fn restore_protection(
+        &mut self,
+        live: &mut DataplaneSession,
+        target: &LiveTarget<'_>,
+        change: &ProtectionChange,
+    ) {
+        #[cfg(any(
+            target_os = "linux",
+            target_os = "macos",
+            all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
+        ))]
+        if let Some(native) = live.native.as_mut() {
+            native.retain_endpoints(self.lan.servers());
+        }
+        let previous_binaries = change.previous_binaries();
+        #[cfg(all(windows, any(target_arch = "x86_64", target_arch = "aarch64")))]
+        if change.binaries_changed()
+            && let Some(native) = live.native.as_mut()
+        {
+            let mut binaries = previous_binaries.clone();
+            binaries.extend(change.plan.proxy_application.as_deref());
+            if let Err(error) = native.permit_workers(&binaries) {
+                tracing::error!(code = ?error.code, "failed to restore the native TUN worker permits");
+            }
+        }
+        self.protection.permit_binaries(&previous_binaries);
+        if change.replace_guard {
+            let plan = RoutingPlan {
+                lan: self.lan.access().clone(),
+                allow_lan: target.current.settings.allow_lan,
+                scope: change.previous_scope.unwrap_or(live.plan.scope),
+                ..live.plan.clone()
+            };
+            let scope = change.previous_scope;
+            if let Err(error) = self.move_guard(target.kind, scope, &plan, target.current, live) {
+                tracing::error!(code = ?error.code, "failed to restore the previous session protection");
+            }
+        }
+        if change.replace_lockdown_lan {
+            let previous_servers = self.lan.servers().to_vec();
+            if let Err(error) = self.follow_servers_in_lockdown(&previous_servers) {
+                tracing::error!(code = ?error.code, "failed to restore the previous Lockdown network");
+            }
+        }
     }
 
     fn authorize_native_after_apply(
@@ -777,7 +974,7 @@ impl Session {
         settings: &Settings,
         endpoint: &ResolvedNodeEndpoints,
         extra: &[Option<ResolvedNodeEndpoints>],
-    ) -> (LanAccess, Vec<std::net::IpAddr>) {
+    ) -> (LanAccess, Vec<IpAddr>) {
         let mut servers = Vec::new();
         endpoint.push_unique_ips(&mut servers);
         for resolved in extra.iter().flatten() {
@@ -820,6 +1017,43 @@ impl Session {
             },
         )
     }
+}
+
+/// Sends the system's traffic into the adapter. The servers and, on Windows, the workers
+/// stay outside it.
+#[cfg(any(
+    target_os = "linux",
+    target_os = "macos",
+    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
+))]
+fn capture_traffic(
+    native: &mut NativeTun,
+    settings: &Settings,
+    lan: &LanAccess,
+    servers: &[IpAddr],
+    #[cfg(windows)] workers: &Workers,
+    #[cfg(windows)] plan: &RoutingPlan,
+) -> Result<(), HelperError> {
+    let bypass = if settings.allow_lan {
+        lan.segment.route_networks()
+    } else {
+        Vec::new()
+    };
+    #[cfg(windows)]
+    {
+        let mut binaries = workers.binaries();
+        binaries.extend(plan.proxy_application.as_deref());
+        native.capture(&bypass, servers, settings.tun.auto_route, &binaries)
+    }
+    #[cfg(not(windows))]
+    native.capture(&bypass, servers, settings.tun.auto_route)
+}
+
+/// The end of the detailed log the user asked for, if it is still ahead.
+fn verbose_until(settings: &Settings) -> Option<u64> {
+    settings
+        .verbose_log_until
+        .filter(|until| now_unix() < *until)
 }
 
 fn delay_entry(
