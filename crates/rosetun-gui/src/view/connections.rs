@@ -466,15 +466,17 @@ fn toolbar(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) -> Toolb
         };
         if rects.two_rows {
             let search_width = widgets::search_width_beside(ui, view_width);
-            ui.horizontal(|ui| primary(ui, search_width, &mut rects, actions));
-            ui.horizontal(|ui| secondary(ui, rects.compact_route, &mut rects, actions));
+            widgets::toolbar_row(ui, |ui| primary(ui, search_width, &mut rects, actions));
+            widgets::toolbar_row(ui, |ui| {
+                secondary(ui, rects.compact_route, &mut rects, actions);
+            });
         } else {
             let search_width = if rects.compact_route {
                 (available - compact_beside).clamp(widgets::MIN_SEARCH_WIDTH, widgets::SEARCH_WIDTH)
             } else {
                 widgets::SEARCH_WIDTH
             };
-            ui.horizontal(|ui| {
+            widgets::toolbar_row(ui, |ui| {
                 primary(ui, search_width, &mut rects, actions);
                 secondary(ui, rects.compact_route, &mut rects, actions);
             });
@@ -1287,6 +1289,21 @@ mod toolbar_tests {
                             rects.route.width() >= ROUTE_FILTER_WIDTH,
                             "{language:?} {width} {scale}"
                         );
+                    }
+                    let first_row = [rects.search, rects.view];
+                    let second_row = [rects.tabs, rects.route];
+                    let rows = if rects.two_rows {
+                        vec![first_row.to_vec(), second_row.to_vec()]
+                    } else {
+                        vec![[first_row, second_row].concat()]
+                    };
+                    for row in rows {
+                        for rect in &row {
+                            assert!(
+                                (rect.center().y - row[0].center().y).abs() < 0.5,
+                                "{language:?} {width} {scale}: {row:?}"
+                            );
+                        }
                     }
                     if rects.two_rows {
                         assert!(

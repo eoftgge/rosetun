@@ -2,7 +2,21 @@ use eframe::egui::{self, Color32, CornerRadius, Stroke, TextStyle};
 
 use crate::theme::{self, RADIUS, RADIUS_INNER};
 
-pub(crate) const SEGMENTED_HEIGHT: f32 = 38.0;
+const SEGMENTED_HEIGHT: f32 = 38.0;
+
+/// A full-width row for segmented controls beside fields and drop-downs.
+///
+/// `Ui::horizontal` starts at the height of a field and grows with the first segmented control, so a field before
+/// it stays above the centre line of the rest. This row has its full height from the start.
+pub(crate) fn toolbar_row<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    let height = SEGMENTED_HEIGHT.max(super::field_height(ui));
+    ui.allocate_ui_with_layout(
+        egui::vec2(ui.available_width(), height),
+        egui::Layout::left_to_right(egui::Align::Center),
+        add,
+    )
+    .inner
+}
 
 /// Natural widths are the text plus 14 on each side. With `fill`, every
 /// segment gets an equal share of the inner width, but never less than the
