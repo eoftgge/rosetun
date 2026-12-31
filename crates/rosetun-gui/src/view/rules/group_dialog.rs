@@ -383,7 +383,9 @@ fn condition_editor(
                     ui,
                     &mut dialog.programs.filter,
                     !busy,
-                    !busy && !dialog.programs.browsing,
+                    #[cfg(windows)]
+                    (!busy && !dialog.programs.browsing),
+                    #[cfg(windows)]
                     actions,
                 );
                 if response.changed() {

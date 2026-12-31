@@ -46,8 +46,15 @@ pub(super) fn process_input(
         }
         return valid;
     }
-    let (enabled, can_browse) = (!dialog.busy, !dialog.busy && !dialog.browsing);
-    let input = program_search(ui, &mut dialog.process_filter, enabled, can_browse, actions);
+    let input = program_search(
+        ui,
+        &mut dialog.process_filter,
+        !dialog.busy,
+        #[cfg(windows)]
+        (!dialog.busy && !dialog.browsing),
+        #[cfg(windows)]
+        actions,
+    );
     if dialog.focus_input {
         input.request_focus();
         dialog.focus_input = false;
@@ -62,34 +69,39 @@ pub(super) fn process_input(
     dialog.process_rules().is_some()
 }
 
-/// The search over a list of programs and, on Windows, "Other program…" at its right to pick a file.
+/// The search over a list of programs and, on Windows, "Other program…" at its right to
+/// pick a file.
 pub(in crate::view) fn program_search(
     ui: &mut egui::Ui,
     filter: &mut String,
     enabled: bool,
-    can_browse: bool,
-    actions: &mut Vec<Action>,
+    #[cfg(windows)] can_browse: bool,
+    #[cfg(windows)] actions: &mut Vec<Action>,
 ) -> egui::Response {
-    let mut search = |ui: &mut egui::Ui| {
+    let search = |ui: &mut egui::Ui| {
         let width = ui.available_width();
         ui.add_enabled_ui(enabled, |ui| {
             widgets::search_field(ui, filter, &tr!("find-app"), width)
         })
         .inner
     };
-    if !cfg!(windows) {
-        return search(ui);
+    #[cfg(not(windows))]
+    {
+        ui.scope(search).inner
     }
-    let (input, browse) = egui::Sides::new()
-        .shrink_left()
-        .spacing(theme::space::S)
-        .show(ui, search, |ui| {
-            widgets::outline_button(ui, tr!("other-program"), can_browse)
-        });
-    if browse.clicked() {
-        actions.push(Action::Rules(crate::state::RulesAction::BrowseExecutable));
+    #[cfg(windows)]
+    {
+        let (input, browse) = egui::Sides::new()
+            .shrink_left()
+            .spacing(theme::space::S)
+            .show(ui, search, |ui| {
+                widgets::outline_button(ui, tr!("other-program"), can_browse)
+            });
+        if browse.clicked() {
+            actions.push(Action::Rules(crate::state::RulesAction::BrowseExecutable));
+        }
+        input
     }
-    input
 }
 
 /// Above the list, at the right: how many programs are ticked and a link that unticks them.
