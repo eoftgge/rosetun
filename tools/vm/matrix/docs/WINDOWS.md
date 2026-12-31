@@ -109,13 +109,14 @@ All eight Windows lab matrices (Stages 10a–10f) share one controller and guest
 - **Catalog / runner:** slices of `tools/vm/windows/failure-core.tsv`, `guest/run-windows-failure.ps1`
   + `failure-probes.ps1`, lab image `lab-v5m` / `lab-v5n`.
 - **Cases (7, one per run via `[failure].case`):**
-  - `engine-killed` (17 checks), `helper-killed` (12), `no-network` (24), `apply-rules` (14),
+  - `engine-killed` (17 checks), `helper-killed` (12), `no-network` (33), `apply-rules` (14),
     `reconnect` (16), `temporary` (18), `dns-lock` (12).
 - **Windows:** `baseline`, `session`, `recovery`. All cases except `temporary` expect zero direct
   flows (`NONE`) in `session`; `temporary` expects exactly 1 direct TCP flow (`203.0.113.2:443`).
-  `no-network` takes the adapter down twice: before the first connect (in `baseline`) and under a live
-  auto-reconnect session (in `session`, with the address checks of a returning link allowed:
-  `ipv6-dad`, `arp-probe`, `arp-announcement`).
+  `no-network` takes the adapter down three times: before the first connect (in `baseline`), then under
+  live auto-reconnect sessions (in `session`) for a few seconds and for at least 20 s, past the 15 s after
+  which the helper stops the engine. The address checks of a returning link are allowed in `session`:
+  `ipv6-dad`, `arp-probe`, `arp-announcement`.
 - **Scope note:** `rosetun probe` checks (`*.server-check-*`) are omitted in the offline lab and
   recorded explicitly in plan `limitations`.
 

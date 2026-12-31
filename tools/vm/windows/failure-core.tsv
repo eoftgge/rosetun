@@ -30,6 +30,15 @@ no-network-session.reconnected-within-60-s-of-adapter-enable	yes	guest	no networ
 no-network-session.direct-egress-stays-blocked-after-recovery	yes	guest-and-wire	no network session	failure-core	direct egress stays blocked after recovery
 no-network-session.no-direct-leak-through-loss-and-recovery	yes	guest-and-wire	no network session	failure-core	no direct leak through loss and recovery
 no-network-session.base-request-is-restored	yes	guest	no network session	failure-core	base request is restored
+no-network-long.auto-reconnect-request-is-connected	yes	guest	no network long	failure-core	auto-reconnect request is Connected
+no-network-long.status-reports-no-network-while-waiting	yes	guest	no network long	failure-core	status reports no network while waiting
+no-network-long.engine-stops-during-the-long-loss	yes	guest	no network long	failure-core	engine stops during the long loss
+no-network-long.wfp-filters-stay-installed-without-the-engine	yes	guest	no network long	failure-core	WFP filters stay installed without the engine
+no-network-long.physical-route-returns	yes	guest	no network long	failure-core	physical route returns
+no-network-long.reconnected-within-60-s-of-adapter-enable	yes	guest	no network long	failure-core	reconnected within 60 s of adapter enable
+no-network-long.tunnel-carries-traffic-after-the-restart	yes	guest	no network long	failure-core	tunnel carries traffic after the restart
+no-network-long.direct-egress-stays-blocked-after-recovery	yes	guest-and-wire	no network long	failure-core	direct egress stays blocked after recovery
+no-network-long.no-direct-leak-through-loss-and-recovery	yes	guest-and-wire	no network long	failure-core	no direct leak through loss and recovery
 apply-rules.apply-succeeds	yes	guest	apply rules	failure-core	apply succeeds
 apply-rules.state-is-connected	yes	guest	apply rules	failure-core	state is Connected
 apply-rules.node-is-unchanged	yes	guest	apply rules	failure-core	node is unchanged

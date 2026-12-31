@@ -21,6 +21,10 @@ BASE = ('baseline.direct-egress-works-before-connect', 'baseline.direct-dns-work
         'baseline.direct-tcp-dns-works-before-connect', 'baseline.ipv6-to-the-host-works-before-connect')
 CONNECT = ('connect.state-is-connected', 'connect.tunnel-carries-traffic-within-5-s-dns-included',
            'connect.direct-egress-is-blocked', 'connect.ipv6-outside-the-tunnel-is-blocked')
+# `no-network` has more checks than the shared limits of a runner's status (32) and of its collected files allow.
+MAX_CHECKS = 48
+COLLECT_LIMITS = dict(plan=14000, events=12000, report=14000, status=2000, helper_tail=3000)
+COLLECT_ANSWER_LIMIT = 64 * 1024
 CASES = ('engine-killed', 'helper-killed', 'no-network', 'apply-rules', 'reconnect', 'temporary', 'dns-lock')
 # `no-network` disables and enables the adapter inside `session`. When the link comes back, Windows checks its addresses
 # for duplicates (RFC 5227 ARP probes and announcements, RFC 4862 IPv6 DAD). No data flow is allowed.
@@ -44,7 +48,7 @@ def validate(config: Any) -> dict[str, Any]:
 
 def selected(case: str) -> list[dict[str, Any]]:
     groups = {'engine-killed': ('engine killed', 'disconnect'), 'helper-killed': ('helper killed',),
-              'no-network': ('no network', 'no network session'), 'apply-rules': ('apply rules',),
+              'no-network': ('no network', 'no network session', 'no network long'), 'apply-rules': ('apply rules',),
               'temporary': ('temporary', 'temporary disconnect'), 'dns-lock': ('dns lock',),
               'reconnect': ('reconnect',)}
     # The legacy reconnect group also has two later rows, after an engine crash (a distinct phase), and the two
@@ -131,7 +135,7 @@ class Case:
         return guest.read_arguments(ROOT + r'\status.json')
 
     def runner_status(self, text: str, run: str) -> dict[str, Any]:
-        return guest.runner_status(text, run, labels=self.labels)
+        return guest.runner_status(text, run, labels=self.labels, max_checks=MAX_CHECKS)
 
     def markers_of(self, status: dict[str, Any],
                    windows: Sequence[tuple[Mapping[str, Any], Mapping[str, Any]]]) -> dict[str, dict[str, dict[str, Any]]]:
@@ -139,7 +143,11 @@ class Case:
 
     @staticmethod
     def collect_script() -> str:
-        return guest.collect_script(ROOT)
+        return guest.collect_script(ROOT, limits=COLLECT_LIMITS)
+
+    @staticmethod
+    def collected(text: str) -> dict[str, Any]:
+        return guest.collected(text, limit=COLLECT_ANSWER_LIMIT)
 
     @staticmethod
     def after_script() -> str:

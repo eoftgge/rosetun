@@ -36,7 +36,7 @@ EXAMPLE = CONFIGS / 'execution-windows-failure.example.toml'
 EXPECTED_COUNTS = {
     'engine-killed': 17,
     'helper-killed': 12,
-    'no-network': 24,
+    'no-network': 33,
     'apply-rules': 14,
     'reconnect': 16,
     'temporary': 18,
@@ -102,6 +102,27 @@ class CatalogAndPlanTests(unittest.TestCase):
             for index, label in enumerate(case.labels):
                 for word in ('open', 'close'):
                     self.assertEqual(f'rosetun-lab-marker:{RUN}.{index}.{word}.{label}', plan['markers'][label][word])
+
+    def test_the_recorder_files_and_the_status_of_every_case_fit_their_limits(self) -> None:
+        # Ids as long as the recorder's own, notes as long as the longest of the runner.
+        run, stamp = '11111111-2222-4333-8444-555555555555', '2026-01-01T00:00:00.000Z'
+        for name in failure.CASES:
+            with self.subTest(case=name):
+                case = failure.Case(name)
+                rows = [dict(schema=failure.PREFIX + 'event.v1', run_id=run, sequence=n + 1, id=check, result='PASS',
+                             reason='checked') for n, check in enumerate(case.checks)]
+                events = ''.join(json.dumps(row) + '\n' for row in rows)
+                files = dict(plan=json.dumps(dict(catalog=case.catalog, padding='x' * 600)), events=events,
+                             report=json.dumps(dict(checks=rows, padding='x' * 1000)), status='x' * 1000,
+                             helper_tail='x' * failure.COLLECT_LIMITS['helper_tail'])
+                for key, text in files.items():
+                    self.assertLessEqual(len(text.encode()), failure.COLLECT_LIMITS[key], key)
+                self.assertEqual(events, case.collected(json.dumps(dict(files, identity=dict(uuid=UUID))))['events'])
+                status = dict(schema=guest.STATUS_SCHEMA, run=RUN, state='finished', step='done', sequence=99, started_utc=stamp,
+                              updated_utc=stamp, checks=[dict(id=row['id'], scenario=row['group'], result='PASS', reason='checked',
+                                                              note='down 20.5 s- back after 10.5 s') for row in case.catalog],
+                              markers=[], notes=[], cleanup=None, error=None)
+                self.assertEqual(len(rows), len(case.runner_status(json.dumps(status), RUN)['checks']))
 
     def test_the_start_script_and_collection_scripts_use_the_failure_root_and_fit_the_qga_limit(self) -> None:
         case = failure.Case('engine-killed')
