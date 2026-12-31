@@ -420,7 +420,7 @@ impl Session {
             )
         })?;
         let result = (|| {
-            let proxy = &mut running.dataplane;
+            let proxy = &mut running.session;
             let entry = delay_entry(Some(&proxy.entry), self.endpoints.exit_tags(), &tags)?;
             let verbose = request
                 .settings
@@ -787,9 +787,7 @@ impl Session {
     }
 
     pub(super) fn delay_entry(&self) -> Option<&DelayInbound> {
-        self.running
-            .as_ref()
-            .map(|running| &running.dataplane.entry)
+        self.running.as_ref().map(|running| &running.session.entry)
     }
 
     pub(super) fn check_dataplane_dns(
@@ -812,7 +810,7 @@ impl Session {
             || {
                 Ok((
                     running.is_alive(),
-                    running.dataplane.workers.outbound_failures(),
+                    running.session.workers.outbound_failures(),
                 ))
             },
             || {

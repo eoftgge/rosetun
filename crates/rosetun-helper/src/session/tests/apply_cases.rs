@@ -773,7 +773,7 @@ fn a_repeated_delay_asks_the_entry_with_the_account_of_each_outbound() {
         .running
         .as_mut()
         .unwrap()
-        .dataplane
+        .session
         .entry
         .address = fake.address;
     let delays = helper.tunnel_delay(DelayMode::Repeated).unwrap();
@@ -805,7 +805,7 @@ fn a_repeated_delay_without_an_answering_entry_does_not_fall_back_to_the_full_ch
         .running
         .as_mut()
         .unwrap()
-        .dataplane
+        .session
         .entry
         .address
         .set_port(0);
@@ -830,7 +830,7 @@ fn a_full_delay_uses_the_authenticated_entry() {
         .running
         .as_mut()
         .unwrap()
-        .dataplane
+        .session
         .entry
         .address = fake.address;
     helper.tunnel_delay(DelayMode::Full).unwrap();

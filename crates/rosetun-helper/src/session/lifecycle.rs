@@ -19,12 +19,12 @@ use super::dns_cache;
 use super::endpoints::{
     NameLookup, ResolvedNodeEndpoints, Unresolved, normalize_server, select_endpoint,
 };
-use super::env::RunningEngine;
 use super::lock::{Acquired, SESSION_POLL, SESSION_WAIT, SessionGuard, SessionHolder};
 use super::lockdown;
 use super::startup::{
     check_cancelled, failure_kind, sleep_cancellable, wait_for_previous_adapter_cancellable,
 };
+use super::state::RunningEngine;
 #[cfg(test)]
 use super::test_caller;
 use super::traffic::TrafficMonitor;
@@ -681,7 +681,7 @@ impl Session {
         status.xray = self
             .running
             .as_ref()
-            .is_some_and(|running| running.dataplane.main_uses_xray());
+            .is_some_and(|running| running.session.main_uses_xray());
         status.fragmented &= status.xray;
     }
 
@@ -689,7 +689,7 @@ impl Session {
         let Some(running) = self.running.as_mut() else {
             return;
         };
-        let probe = running.dataplane.dataplane.traffic_probe();
+        let probe = running.session.dataplane.traffic_probe();
         let mut hidden: Vec<PathBuf> = std::env::current_exe().into_iter().collect();
         if let Some(xray) = self.shared.engines.xray()
             && let Ok(binary) = xray.binary_path()
@@ -730,7 +730,7 @@ impl Session {
         let watchdog = DnsWatchdog::start(
             Arc::clone(&self.shared.status),
             server,
-            running.dataplane.entry.clone(),
+            running.session.entry.clone(),
             self.timing.watchdog,
         );
         match watchdog {
@@ -760,7 +760,7 @@ impl Session {
         let mut reconnect_plan = None;
         if let Some(mut running) = self.running.take() {
             running.stop_auxiliary(&self.shared);
-            if let Err(error) = running.dataplane.stop() {
+            if let Err(error) = running.session.stop() {
                 running.clear_observations();
                 self.running = Some(running);
                 return Err(error);
@@ -775,7 +775,7 @@ impl Session {
                     shared_proxy: None,
                     scope,
                     lockdown: lockdown::read(&self.shared.lockdown).enabled,
-                    ..running.dataplane.plan.clone()
+                    ..running.session.plan.clone()
                 });
             }
         } else {

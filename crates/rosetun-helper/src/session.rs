@@ -5,7 +5,6 @@ mod dataplane_session;
 mod dns;
 mod dns_cache;
 mod endpoints;
-mod env;
 mod exits;
 mod lan;
 mod lifecycle;
@@ -26,6 +25,7 @@ mod protection;
 mod queries;
 mod repeated;
 mod startup;
+mod state;
 mod supervise;
 #[cfg(target_os = "linux")]
 mod system_dns_linux;
@@ -75,9 +75,6 @@ use endpoints::{
 };
 #[cfg(test)]
 use endpoints::{Unresolved, protected_endpoint};
-use env::{
-    EndpointMemory, RecoveryWatch, RunningEngine, SessionHooks, SessionTiming, SharedHandles,
-};
 use lifecycle::{StartMode, StartOptions, now_unix};
 use lock::{Acquired, SESSION_WAIT, SessionHolder};
 #[cfg(test)]
@@ -88,6 +85,9 @@ use startup::wait_for_previous_adapter;
 use startup::{
     TUNNEL_READY_POLL_INTERVAL, TUNNEL_READY_TIMEOUT, check_cancelled, failure_kind,
     sleep_cancellable,
+};
+use state::{
+    EndpointMemory, RecoveryWatch, RunningEngine, SessionHooks, SessionTiming, SharedHandles,
 };
 use supervise::RECONNECT_BACKOFF;
 #[cfg(test)]

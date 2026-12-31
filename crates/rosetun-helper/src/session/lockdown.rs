@@ -510,7 +510,7 @@ impl Session {
             && super::uses_tun(request)
             && let Some(running) = self.running.as_ref()
         {
-            self.authorize_native_listeners(&running.dataplane.dataplane)?;
+            self.authorize_native_listeners(&running.session.dataplane)?;
         }
         Ok(())
     }

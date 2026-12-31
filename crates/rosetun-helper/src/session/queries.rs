@@ -11,9 +11,9 @@ use rosetun_ipc::transport::{AccountIdentity, PeerIdentity};
 use rosetun_ipc::{ConnectRequest, ErrorCode, HelperError, ListFormat, SessionExit};
 
 use super::Helper;
-use super::env::RunningEngine;
 use super::lock::SessionHolder;
 use super::lockdown;
+use super::state::RunningEngine;
 use super::validate::looks_at_programs;
 use crate::list_store::{ListChunk, ListStore};
 
@@ -259,7 +259,7 @@ impl Helper {
             return Ok(());
         }
         if let Some(running) = &session.running {
-            running.dataplane.dataplane.close_connection(id);
+            running.session.dataplane.close_connection(id);
         }
         Ok(())
     }

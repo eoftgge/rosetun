@@ -9,9 +9,9 @@ use std::time::{Duration, Instant, SystemTime};
 use rosetun_config::ConnectionState;
 use rosetun_ipc::ErrorCode;
 
-use super::env::RunningEngine;
 use super::lock::{Acquired, SessionHolder};
 use super::startup::failure_kind;
+use super::state::RunningEngine;
 #[cfg(target_os = "linux")]
 use super::system_dns_linux;
 use super::{Helper, Session, StartOptions, now_unix};
@@ -208,7 +208,7 @@ impl Helper {
     ) -> bool {
         let (xray_exited, exited) = session.running.as_mut().map_or_else(
             || (false, Some("the dataplane is missing".to_owned())),
-            |running| running.dataplane.exited(),
+            |running| running.session.exited(),
         );
         if let Some(reason) = exited {
             if xray_exited {
@@ -462,7 +462,7 @@ impl Session {
         let Some(servers) = self
             .running
             .as_ref()
-            .and_then(|running| running.dataplane.tunnel_dns_servers())
+            .and_then(|running| running.session.tunnel_dns_servers())
         else {
             return;
         };
@@ -514,7 +514,7 @@ impl Session {
         if !running.should_check_linux_dns(now, LINUX_DNS_RECONCILE_INTERVAL) {
             return;
         }
-        running.dataplane.reconcile_dns();
+        running.session.reconcile_dns();
         self.check_linux_system_dns();
     }
 }

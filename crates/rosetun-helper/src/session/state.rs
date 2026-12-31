@@ -168,7 +168,7 @@ impl Default for SessionHooks {
 /// Held as `Option<RunningEngine>` on `Session` so `stop_engine` discards all
 /// runtime state together rather than clearing fields one by one.
 pub(super) struct RunningEngine {
-    pub(super) dataplane: DataplaneSession,
+    pub(super) session: DataplaneSession,
     monitor: Option<TrafficMonitor>,
     watchdog: Option<DnsWatchdog>,
     tunnel_dns: Option<SocketAddr>,
@@ -182,13 +182,13 @@ pub(super) struct RunningEngine {
 
 impl RunningEngine {
     pub(super) fn new(
-        dataplane: DataplaneSession,
+        session: DataplaneSession,
         tunnel_dns: Option<SocketAddr>,
         tunnel_egress: Option<String>,
         shared_addresses: Vec<IpAddr>,
     ) -> Self {
         Self {
-            dataplane,
+            session,
             monitor: None,
             watchdog: None,
             tunnel_dns,
@@ -241,7 +241,7 @@ impl RunningEngine {
     }
 
     pub(super) fn is_alive(&mut self) -> bool {
-        self.dataplane.exited().1.is_none()
+        self.session.exited().1.is_none()
     }
 
     pub(super) fn shared_addresses_changed(&mut self, current: Vec<IpAddr>) -> bool {
@@ -261,7 +261,7 @@ impl RunningEngine {
         }
     }
 
-    /// Clears runtime observations when `dataplane.stop()` fails and the
+    /// Clears runtime observations when `session.stop()` fails and the
     /// handle must be retained to prevent a second engine from starting.
     pub(super) fn clear_observations(&mut self) {
         self.tunnel_egress = None;
