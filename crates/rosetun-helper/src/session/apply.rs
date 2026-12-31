@@ -327,7 +327,9 @@ impl Helper {
         })?;
         let target = next.unwrap_or(&current);
 
-        if can_soft_reconnect(&current, target)
+        // A soft reconnect updates the running engine; without one only a whole start helps.
+        if session.running.is_some()
+            && can_soft_reconnect(&current, target)
             && let Some(endpoint) = resolve_node_for_apply(
                 &target.node,
                 session.endpoints.last(),

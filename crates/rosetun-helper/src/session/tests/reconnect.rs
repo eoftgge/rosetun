@@ -1272,6 +1272,21 @@ fn reconnect_replaces_the_engine_under_the_guard_without_teardown() {
 }
 
 #[test]
+fn reconnect_without_a_running_engine_starts_it_whole() {
+    let (helper, controls) = ordered_helper();
+    helper.connect(&killswitch_request(false)).unwrap();
+    helper.session().unwrap().stop_engine().unwrap();
+    assert_eq!(helper.status().state, ConnectionState::Connected);
+    controls.events.lock().unwrap().clear();
+
+    helper.reconnect().unwrap();
+
+    assert_eq!(helper.status().state, ConnectionState::Connected);
+    assert!(helper.session().unwrap().running.is_some());
+    assert!(controls.events.lock().unwrap().contains(&"sing-box"));
+}
+
+#[test]
 fn reconnect_is_refused_unless_connected() {
     let (helper, controls) = ordered_helper();
     assert_eq!(
