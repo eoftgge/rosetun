@@ -379,55 +379,29 @@ fn condition_editor(
                 );
             }
             (crate::state::GroupItemKind::Process, None) => {
-                #[cfg(windows)]
-                let can_browse = !busy && !dialog.programs.browsing;
-                egui::Sides::new()
-                    .shrink_left()
-                    .spacing(if cfg!(windows) { gap } else { 0.0 })
-                    .show(
-                        ui,
-                        |ui| {
-                            let width = ui.available_width();
-                            let response = ui
-                                .add_enabled_ui(!busy, |ui| {
-                                    widgets::search_field(
-                                        ui,
-                                        &mut dialog.programs.filter,
-                                        &tr!("find-app"),
-                                        width,
-                                    )
-                                })
-                                .inner;
-                            if response.changed() {
-                                dialog.input_error = None;
-                            }
-                            let (tip, example) = if cfg!(windows) {
-                                (
-                                    tr!("group-process-tip-windows"),
-                                    tr!("group-process-hint-windows"),
-                                )
-                            } else {
-                                (
-                                    tr!("group-process-tip-unix"),
-                                    tr!("group-process-hint-unix"),
-                                )
-                            };
-                            let patterns = tr!("group-patterns");
-                            response.on_hover_text(format!("{tip}\n{example}\n{patterns}"));
-                        },
-                        |ui| {
-                            #[cfg(not(windows))]
-                            let _ = ui;
-                            #[cfg(windows)]
-                            if widgets::outline_button(ui, tr!("other-program"), can_browse)
-                                .clicked()
-                            {
-                                actions.push(Action::Rules(
-                                    crate::state::RulesAction::BrowseExecutable,
-                                ));
-                            }
-                        },
-                    );
+                let response = crate::view::add_rule::process::program_search(
+                    ui,
+                    &mut dialog.programs.filter,
+                    !busy,
+                    !busy && !dialog.programs.browsing,
+                    actions,
+                );
+                if response.changed() {
+                    dialog.input_error = None;
+                }
+                let (tip, example) = if cfg!(windows) {
+                    (
+                        tr!("group-process-tip-windows"),
+                        tr!("group-process-hint-windows"),
+                    )
+                } else {
+                    (
+                        tr!("group-process-tip-unix"),
+                        tr!("group-process-hint-unix"),
+                    )
+                };
+                let patterns = tr!("group-patterns");
+                response.on_hover_text(format!("{tip}\n{example}\n{patterns}"));
                 let mut picked = None;
                 egui::ScrollArea::vertical()
                     .id_salt("group_programs")

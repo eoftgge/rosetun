@@ -46,11 +46,8 @@ pub(super) fn process_input(
         }
         return valid;
     }
-    let input = ui
-        .add_enabled_ui(!dialog.busy, |ui| {
-            widgets::search_field(ui, &mut dialog.process_filter, &tr!("find-app"), width)
-        })
-        .inner;
+    let (enabled, can_browse) = (!dialog.busy, !dialog.busy && !dialog.browsing);
+    let input = program_search(ui, &mut dialog.process_filter, enabled, can_browse, actions);
     if dialog.focus_input {
         input.request_focus();
         dialog.focus_input = false;
@@ -63,6 +60,36 @@ pub(super) fn process_input(
     chosen_header(ui, dialog);
     process_list(ui, dialog, actions);
     dialog.process_rules().is_some()
+}
+
+/// The search over a list of programs and, on Windows, "Other program…" at its right to pick a file.
+pub(in crate::view) fn program_search(
+    ui: &mut egui::Ui,
+    filter: &mut String,
+    enabled: bool,
+    can_browse: bool,
+    actions: &mut Vec<Action>,
+) -> egui::Response {
+    let mut search = |ui: &mut egui::Ui| {
+        let width = ui.available_width();
+        ui.add_enabled_ui(enabled, |ui| {
+            widgets::search_field(ui, filter, &tr!("find-app"), width)
+        })
+        .inner
+    };
+    if !cfg!(windows) {
+        return search(ui);
+    }
+    let (input, browse) = egui::Sides::new()
+        .shrink_left()
+        .spacing(theme::space::S)
+        .show(ui, search, |ui| {
+            widgets::outline_button(ui, tr!("other-program"), can_browse)
+        });
+    if browse.clicked() {
+        actions.push(Action::Rules(crate::state::RulesAction::BrowseExecutable));
+    }
+    input
 }
 
 /// Above the list, at the right: how many programs are ticked and a link that unticks them.
@@ -93,7 +120,7 @@ fn chosen_header(ui: &mut egui::Ui, dialog: &mut AddRuleDialog) {
 }
 
 /// The ticked programs the list does not show, then the running programs with windows, then
-/// the other processes, both narrowed by the search, and "Other program…" last.
+/// the other processes, both narrowed by the search.
 fn process_list(ui: &mut egui::Ui, dialog: &mut AddRuleDialog, actions: &mut Vec<Action>) {
     let filter = dialog.process_filter.trim().to_owned();
     let shown: Vec<usize> = dialog
@@ -139,8 +166,6 @@ fn process_list(ui: &mut egui::Ui, dialog: &mut AddRuleDialog, actions: &mut Vec
     let mut listed = None;
     let mut extra = None;
     let mut typed = false;
-    #[cfg(windows)]
-    let mut browse = false;
     egui::ScrollArea::vertical()
         .id_salt("running_processes")
         .max_height(ui.available_height())
@@ -179,7 +204,7 @@ fn process_list(ui: &mut egui::Ui, dialog: &mut AddRuleDialog, actions: &mut Vec
                             fill: theme::palette().border_strong,
                             icon: None,
                         },
-                        checked: Some(false),
+                        checked: false,
                     },
                     !dialog.busy,
                 );
@@ -216,28 +241,6 @@ fn process_list(ui: &mut egui::Ui, dialog: &mut AddRuleDialog, actions: &mut Vec
                     .color(theme::palette().text_dim),
                 );
             }
-            #[cfg(windows)]
-            {
-                ui.add_space(theme::space::XS);
-                let enabled = !dialog.busy && !dialog.browsing;
-                browse = process_row(
-                    ui,
-                    ProcessRow {
-                        name: &tr!("other-program"),
-                        detail: None,
-                        hover: None,
-                        tile: ProcessTile {
-                            letter: constants::EXPAND,
-                            fill: theme::palette().border,
-                            icon: None,
-                        },
-                        checked: None,
-                    },
-                    enabled,
-                )
-                .clicked()
-                    && enabled;
-            }
         });
     if let Some(index) = listed {
         dialog.toggle_listed(index);
@@ -250,10 +253,6 @@ fn process_list(ui: &mut egui::Ui, dialog: &mut AddRuleDialog, actions: &mut Vec
     }
     if typed {
         dialog.toggle_typed();
-    }
-    #[cfg(windows)]
-    if browse {
-        actions.push(Action::Rules(crate::state::RulesAction::BrowseExecutable));
     }
 }
 
@@ -279,7 +278,7 @@ fn extra_row(ui: &mut egui::Ui, program: &ChosenProgram, enabled: bool) -> egui:
                 fill: tile_color(&program.name),
                 icon: program.path.as_deref(),
             },
-            checked: Some(true),
+            checked: true,
         },
         enabled,
     )
@@ -332,7 +331,7 @@ pub(in crate::view) fn program_row(
                 fill: tile_color(&group.name),
                 icon: group.path.as_deref(),
             },
-            checked: Some(checked),
+            checked,
         },
         enabled,
     )
@@ -345,15 +344,14 @@ struct ProcessRow<'a> {
     detail: Option<&'a str>,
     hover: Option<&'a str>,
     tile: ProcessTile<'a>,
-    /// A tick box at the row's left edge and the row lit as chosen; `None` for a row that
-    /// is an action.
-    checked: Option<bool>,
+    /// Ticks the box at the row's left edge and lights the row as chosen.
+    checked: bool,
 }
 
-/// One row of the list. A click anywhere on a row with a tick box, or on the box, ticks it
-/// or unticks it: the response then reports a change.
+/// One row of the list. A click anywhere on the row ticks it or unticks it: the response then
+/// reports a change.
 fn process_row(ui: &mut egui::Ui, row: ProcessRow<'_>, enabled: bool) -> egui::Response {
-    let selected = row.checked == Some(true);
+    let selected = row.checked;
     let height = if row.detail.is_some() {
         PROCESS_ROW_HEIGHT_TWO_LINES
     } else {
@@ -388,23 +386,21 @@ fn process_row(ui: &mut egui::Ui, row: ProcessRow<'_>, enabled: bool) -> egui::R
         ),
         egui::StrokeKind::Inside,
     );
-    let mut tile_left = rect.left() + PROCESS_ROW_INSET;
-    let mut ticked = false;
-    if let Some(mut checked) = row.checked {
-        let tick_rect = egui::Rect::from_center_size(
-            egui::pos2(tile_left + PROCESS_TICK_SIDE / 2.0, rect.center().y),
-            egui::Vec2::splat(PROCESS_TICK_SIDE),
-        );
-        ticked = ui
-            .scope_builder(egui::UiBuilder::new().max_rect(tick_rect), |ui| {
-                ui.spacing_mut().interact_size = egui::Vec2::splat(PROCESS_TICK_SIDE);
-                widgets::checkbox(ui, &mut checked, "", enabled).changed()
-            })
-            .inner;
-        // The scope moved the cursor back to the bottom of the box, inside the row.
-        ui.advance_cursor_after_rect(rect);
-        tile_left += PROCESS_TICK_SIDE + PROCESS_ROW_INSET;
-    }
+    let tick_left = rect.left() + PROCESS_ROW_INSET;
+    let mut checked = row.checked;
+    let tick_rect = egui::Rect::from_center_size(
+        egui::pos2(tick_left + PROCESS_TICK_SIDE / 2.0, rect.center().y),
+        egui::Vec2::splat(PROCESS_TICK_SIDE),
+    );
+    let ticked = ui
+        .scope_builder(egui::UiBuilder::new().max_rect(tick_rect), |ui| {
+            ui.spacing_mut().interact_size = egui::Vec2::splat(PROCESS_TICK_SIDE);
+            widgets::checkbox(ui, &mut checked, "", enabled).changed()
+        })
+        .inner;
+    // The scope moved the cursor back to the bottom of the box, inside the row.
+    ui.advance_cursor_after_rect(rect);
+    let tile_left = tick_left + PROCESS_TICK_SIDE + PROCESS_ROW_INSET;
     let tile_rect = egui::Rect::from_min_size(
         egui::pos2(tile_left, rect.center().y - PROCESS_TILE_SIDE / 2.0),
         egui::Vec2::splat(PROCESS_TILE_SIDE),
@@ -477,7 +473,7 @@ fn process_row(ui: &mut egui::Ui, row: ProcessRow<'_>, enabled: bool) -> egui::R
         Some(hover) => response.on_hover_text(hover),
         None => response,
     };
-    if row.checked.is_some() && enabled && (ticked || response.clicked()) {
+    if enabled && (ticked || response.clicked()) {
         response.mark_changed();
     }
     if enabled {

@@ -424,6 +424,43 @@ fn subdomains_apply_only_when_the_field_has_a_domain() {
     assert!(dialog.has_domain());
 }
 
+#[cfg(windows)]
+#[test]
+fn other_program_stands_beside_the_search_whatever_the_list_holds() {
+    for language in [Language::English, Language::Russian] {
+        i18n::in_language(language, || {
+            let mut dialog = AddRuleDialog::new(RuleSetId::new("set"));
+            dialog.processes = processes(40);
+            dialog.processes_loaded = true;
+            let config = AppConfig::default();
+            let mut actions = Vec::new();
+            let mut screen = crate::test_ui::TestScreen::new(COMPACT);
+            let mut frame = |ui: &mut egui::Ui| {
+                show(ui.ctx(), &mut dialog, &config, true, 0, &[], &mut actions);
+            };
+            let texts = screen.settle(&mut frame);
+            let rect = |label: String| texts.iter().find(|(text, _)| *text == label).unwrap().1;
+            let (search, browse) = (rect(tr!("find-app")), rect(tr!("other-program")));
+            assert!(
+                (search.center().y - browse.center().y).abs() < 2.0,
+                "{language:?}"
+            );
+            assert!(search.right() < browse.left(), "{language:?}");
+            screen.click_text(&tr!("other-program"), &mut frame);
+            let browses = actions
+                .iter()
+                .filter(|action| {
+                    matches!(
+                        action,
+                        Action::Rules(crate::state::RulesAction::BrowseExecutable)
+                    )
+                })
+                .count();
+            assert_eq!(browses, 1, "{language:?}");
+        });
+    }
+}
+
 #[test]
 fn one_program_list_shows_running_programs_first_and_a_path_only_for_namesakes() {
     let mut dialog = AddRuleDialog::new(RuleSetId::new("set"));
@@ -450,8 +487,6 @@ fn one_program_list_shows_running_programs_first_and_a_path_only_for_namesakes()
     assert!(texts.contains(&r"C:\Other\Program1.exe".to_owned()));
     assert!(texts.contains(&r"C:\Apps\Program1.exe".to_owned()));
     assert!(!texts.contains(&r"C:\Apps\Program0.exe".to_owned()));
-    #[cfg(windows)]
-    assert!(position(&tr!("other-program")) > position("Program3.exe"));
     assert!(
         !texts.contains(&tr!("match-any-folder")),
         "no program is chosen"
