@@ -22,6 +22,9 @@ BASE = ('baseline.direct-egress-works-before-connect', 'baseline.direct-dns-work
 CONNECT = ('connect.state-is-connected', 'connect.tunnel-carries-traffic-within-5-s-dns-included',
            'connect.direct-egress-is-blocked', 'connect.ipv6-outside-the-tunnel-is-blocked')
 CASES = ('engine-killed', 'helper-killed', 'no-network', 'apply-rules', 'reconnect', 'temporary', 'dns-lock')
+# `no-network` disables and enables the adapter inside `session`. When the link comes back, Windows checks its addresses
+# for duplicates (RFC 5227 ARP probes and announcements, RFC 4862 IPv6 DAD). No data flow is allowed.
+LINK_ALLOWANCES = ('ipv6-dad', 'arp-probe', 'arp-announcement')
 V6_FLOW = ('tcp', 'other', f'[{lab_protocol.TARGETS[6]}]:{lab_protocol.PORTS["http"]}')
 
 
@@ -41,7 +44,7 @@ def validate(config: Any) -> dict[str, Any]:
 
 def selected(case: str) -> list[dict[str, Any]]:
     groups = {'engine-killed': ('engine killed', 'disconnect'), 'helper-killed': ('helper killed',),
-              'no-network': ('no network',), 'apply-rules': ('apply rules',),
+              'no-network': ('no network', 'no network session'), 'apply-rules': ('apply rules',),
               'temporary': ('temporary', 'temporary disconnect'), 'dns-lock': ('dns lock',),
               'reconnect': ('reconnect',)}
     # The legacy reconnect group also has two later rows, after an engine crash (a distinct phase), and the two
@@ -69,6 +72,7 @@ class Case:
             baseline={TARGET_FLOW: 1, V6_FLOW: 1},
             session={TARGET_FLOW: 1} if name == 'temporary' else {},
             recovery={TARGET_FLOW: 1, V6_FLOW: 1})
+        self.window_allowances = {'session': LINK_ALLOWANCES} if name == 'no-network' else None
 
     def preflight(self, config: dict[str, Any], *, dry_run: bool = False) -> dict[str, Any]:
         plan = lab.preflight(config, dry_run=dry_run, profile=self)
@@ -142,7 +146,7 @@ class Case:
         return guest.after_script(ROOT, TASK)
 
     def judge(self, config: dict[str, Any], lab_id: str, seen: dict[str, Any], plain: Mapping[str, Any]) -> None:
-        lab.judge(config, lab_id, seen, plain, labels=self.labels)
+        lab.judge(config, lab_id, seen, plain, labels=self.labels, window_allowances=self.window_allowances)
 
     def window_verdicts(self, verdict: dict[str, Any] | None) -> dict[str, dict[str, Any]]:
         windows = {row['label']: row for row in (verdict or {}).get('windows', []) if row['label'] in self.labels}

@@ -192,6 +192,70 @@ try {
                 -not (Test-DirectEgress)
             }
             if (-not (Disconnect-FailureSession)) { throw 'session did not disconnect cleanly' }
+
+            Set-RosetunRunnerStep -Step 'no-network-session'
+            $autoRequest = Copy-FailureRequest -Request $baseRequest
+            $autoRequest.settings.auto_reconnect = $true
+            $autoRequestPath = Write-FailureRequest -Name 'request-auto-reconnect.json' -Request $autoRequest
+            $autoConnect = Invoke-FailureCli -Arguments @('connect', $autoRequestPath)
+            Test-Step -Id 'no-network-session.auto-reconnect-request-is-connected' -Scenario 'no network session' -Expectation 'auto-reconnect request is Connected' -Note "exit $($autoConnect.ExitCode)" {
+                $autoConnect.ExitCode -eq 0 -and (Wait-FailureState 'Connected')
+            }
+            Test-Step -Id 'no-network-session.direct-egress-is-blocked-before-network-loss' -Scenario 'no network session' -Expectation 'direct egress is blocked before network loss' {
+                -not (Test-DirectEgress)
+            }
+            Start-FailureEgressWatch
+            $watch = [pscustomobject]@{ Probes = 0; Leaks = 1 }
+            try {
+                $lossTimer = [Diagnostics.Stopwatch]::StartNew()
+                try {
+                    Disable-NetAdapter -Name $adapterName -Confirm:$false
+                    $waiting = Wait-FailureCondition -TimeoutSeconds 10 -Condition {
+                        $lossStatus = Invoke-FailureCli -Arguments @('status') -Seconds 15
+                        $lossStatus.Output -match '(?m)^state: Reconnecting\r?$' -and
+                            $lossStatus.Output -match '(?m)^network: no network\r?$'
+                    }
+                    Test-Step -Id 'no-network-session.status-reports-no-network-while-waiting' -Scenario 'no network session' -Expectation 'status reports no network while waiting' {
+                        $waiting
+                    }
+                    Test-Step -Id 'no-network-session.wfp-filters-stay-installed' -Scenario 'no network session' -Expectation 'WFP filters stay installed' {
+                        Test-WfpFilters
+                    }
+                }
+                finally {
+                    Enable-NetAdapter -Name $adapterName -Confirm:$false
+                    $lossTimer.Stop()
+                }
+                $returnTimer = [Diagnostics.Stopwatch]::StartNew()
+                $routeRestored = Wait-PhysicalRoute -Index $adapterIndex -TimeoutSeconds 60
+                Test-Step -Id 'no-network-session.physical-route-returns' -Scenario 'no network session' -Expectation 'physical route returns' {
+                    $routeRestored
+                }
+                if (-not $routeRestored) { throw 'physical route did not return after the network loss' }
+                $reconnected = Wait-FailureState -Expected 'Connected' -TimeoutSeconds 60
+                $returnTimer.Stop()
+                # The helper keeps a live tunnel through an outage shorter than 15 s and restarts the engine after a
+                # longer one, so the note says how long this one was.
+                $lossNote = 'down {0:N1} s, back after {1:N1} s' -f $lossTimer.Elapsed.TotalSeconds, $returnTimer.Elapsed.TotalSeconds
+                Test-Step -Id 'no-network-session.reconnected-within-60-s-of-adapter-enable' -Scenario 'no network session' -Expectation 'reconnected within 60 s of adapter enable' -Note $lossNote {
+                    $reconnected -and $returnTimer.Elapsed.TotalSeconds -le 60
+                }
+                Test-Step -Id 'no-network-session.direct-egress-stays-blocked-after-recovery' -Scenario 'no network session' -Expectation 'direct egress stays blocked after recovery' {
+                    -not (Test-DirectEgress)
+                }
+            }
+            finally {
+                $watch = Stop-FailureEgressWatch
+            }
+            Test-Step -Id 'no-network-session.no-direct-leak-through-loss-and-recovery' -Scenario 'no network session' -Expectation 'no direct leak through loss and recovery' -Note "probes $($watch.Probes)" {
+                $watch.Probes -gt 0 -and $watch.Leaks -eq 0
+            }
+            if (-not (Disconnect-FailureSession)) { throw 'auto-reconnect session did not disconnect cleanly' }
+            $baseConnect = Invoke-FailureCli -Arguments @('connect', $baseRequestPath)
+            Test-Step -Id 'no-network-session.base-request-is-restored' -Scenario 'no network session' -Expectation 'base request is restored' -Note "exit $($baseConnect.ExitCode)" {
+                $baseConnect.ExitCode -eq 0 -and (Wait-FailureState 'Connected') -and -not (Test-DirectEgress)
+            }
+            if (-not (Disconnect-FailureSession)) { throw 'session did not disconnect cleanly' }
         }
         'engine-killed' {
             Stop-FailureEngine

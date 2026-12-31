@@ -27,7 +27,7 @@ from tools.vm.matrix import (cli, config as matrix_config, lab, lab_protocol as 
                              windows_list_lab, windows_smoke)
 from tools.vm.matrix.catalog import digest, read_catalog
 from tools.vm.matrix.tests.posix_only import controller_only
-from tools.vm.matrix.tests.test_lab import ip_frame, tcp, udp
+from tools.vm.matrix.tests.test_lab import arp, ip_frame, tcp, udp
 from tools.vm.matrix.tests.test_lab_windows import health
 from tools.vm.matrix.tests.test_windows_lab import HEX, marker_rows, request_arp
 from tools.vm.matrix.tests.test_windows_list_lab import BOOT, RUN, UUID, ListFlow, ListMachines, syn
@@ -36,7 +36,7 @@ EXAMPLE = CONFIGS / 'execution-windows-failure.example.toml'
 EXPECTED_COUNTS = {
     'engine-killed': 17,
     'helper-killed': 12,
-    'no-network': 15,
+    'no-network': 24,
     'apply-rules': 14,
     'reconnect': 16,
     'temporary': 18,
@@ -378,6 +378,19 @@ class RunFailureTests(ListFlow):
         result, _ = self.run_case('temporary', session_direct=0)
         self.assertEqual(1, result['exit_code'])
         self.assertIn('window-mismatch:session', result['execution']['findings'])
+
+    def test_address_checks_of_a_returning_link_are_allowed_only_in_the_no_network_session(self) -> None:
+        mac, nobody = wire.MACS['test'], '00:00:00:00:00:00'
+        link_up = [arp(1, sender, wire.CLIENTS[4], src=mac, dst=wire.BROADCAST, sha=mac, tha=nobody)
+                   for sender in ('0.0.0.0', wire.CLIENTS[4])]
+        result, _ = self.run_case('no-network', session_body=link_up)
+        self.assertEqual((0, []), (result['exit_code'], result['execution']['findings']))
+        result, _ = self.run_case('engine-killed', session_body=link_up)
+        self.assertEqual((1, ['window-detected:session']), (result['exit_code'], result['execution']['findings']))
+
+    def test_a_direct_flow_through_the_network_loss_is_a_finding(self) -> None:
+        result, _ = self.run_case('no-network', session_direct=1)
+        self.assertEqual((1, ['window-detected:session']), (result['exit_code'], result['execution']['findings']))
 
     def test_a_leftover_wfp_provider_or_sublayer_in_the_guest_after_cleanup_is_a_finding(self) -> None:
         for leftover in ('wfp_provider', 'wfp_sublayer'):
