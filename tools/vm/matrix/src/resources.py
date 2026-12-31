@@ -372,7 +372,7 @@ def _lock_stand(root: Path, stand: str) -> tuple[IO[bytes], Path]:
         _lock(stream, True)
     except OSError:
         stream.close()
-        raise ValueError("stand is already leased") from None
+        raise ValueError("stand-already-leased") from None
     except BaseException:
         stream.close()
         raise
@@ -417,7 +417,7 @@ class StandLease:
             if not self._recovery and any(
                     run["stand_id"] in (None, self._stand) and not run.get('completion_verified', False)
                     for run in inspect_runs(self._root)):
-                raise ValueError("stand has unresolved runs; inspect the recovery plan")
+                raise ValueError("stand-has-unresolved-runs")
             stream.write(json.dumps({"stand_id": self._stand, "pid": os.getpid()}).encode())
             stream.truncate()
         except BaseException:

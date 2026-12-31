@@ -17,6 +17,7 @@ uv run tools/vm/stand.py check                 # which suites have everything th
 uv run tools/vm/stand.py check linux-l3        # what this one still needs
 uv run tools/vm/stand.py linux-l3 --build      # build this checkout and run the suite
 uv run tools/vm/stand.py linux-l3 --dry-run    # check the inputs and print the plan
+uv run tools/vm/stand.py linux-l3 --rerun      # clear an interrupted run and start over
 ```
 
 A suite asks only for its own files. `uv` installs the pinned QMP dependency.
@@ -142,7 +143,8 @@ python3 -B -m tools.vm.matrix evidence --state-directory STATE [--include-archiv
 
 ## Stand recovery quick reference
 
-An unfinished run keeps its stand locked (`stand has unresolved runs`). Inspect first with `recover`
+An unfinished run keeps its stand locked (`stand-has-unresolved-runs`). To archive dead runs and
+start over in one step, use `stand.py SUITE [--case CASE] --rerun`. Otherwise inspect first with `recover`
 (read-only):
 
 1. `process_status: alive` -> close gracefully via QMP with `recover --run-id R --close` (or

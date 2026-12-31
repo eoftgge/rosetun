@@ -30,10 +30,10 @@ ancestors are rejected.
 ```
 
 - **Leasing (`StandLease`):** holds a nonblocking OS lock (`fcntl.flock` on POSIX, `msvcrt.locking`
-  on Windows). Another contender fails with `stand is already leased`. Lock files are permanent;
+  on Windows). Another contender fails with `stand-already-leased`. Lock files are permanent;
   process exit releases the OS lock but never marks resources cleaned.
 - **Unresolved runs block reuse:** after acquiring the stand lock, any prior run in `runs/` without
-  a verified `completion.json` blocks new runs (`stand has unresolved runs`). An unreadable or
+  a verified `completion.json` blocks new runs (`stand-has-unresolved-runs`). An unreadable or
   corrupted manifest blocks every stand because ownership cannot be established.
 - **Manifest (`rosetun.matrix.resources.v1`):** exact fields `schema`, `run_id`, `stand_id`,
   `owner_token`, `state`, `resources`, `reasons`. States: `preparing`, `prepared`, `starting`,
@@ -66,6 +66,9 @@ owner tokens). For each run, `recover` reports its state, reasons, and `process_
 
 Recovery actions:
 
+- **Start over after an interrupted run:** `stand.py SUITE [--case CASE] --rerun` archives the unfinished runs
+  of the suite when all of them are `absent`, then runs it from the start. It changes nothing if one is
+  `alive`, `unknown` or unreadable. The interrupted run is not continued.
 - **Archive a finished or `absent` run:**
   ```sh
   python3 -B -m tools.vm.matrix recover --state-directory STATE --run-id RUN_ID --archive

@@ -298,7 +298,7 @@ with StandLease(sys.argv[1], 'stand-a') as lease:
     assert os.waitstatus_to_exitcode(status) == 0
     code = 'from tools.vm.matrix.resources import StandLease; import sys; StandLease(sys.argv[1], "stand-a").acquire()'
     result = subprocess.run([sys.executable, '-B', '-c', code, sys.argv[1]], capture_output=True, timeout=5)
-    assert result.returncode != 0 and b'already leased' in result.stderr
+    assert result.returncode != 0 and b'stand-already-leased' in result.stderr
 """
         result = subprocess.run([sys.executable, "-B", "-c", code, str(self.root)], cwd=ROOT,
                                 capture_output=True, text=True, timeout=10)

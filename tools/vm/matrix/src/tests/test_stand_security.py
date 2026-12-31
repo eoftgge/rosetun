@@ -8,6 +8,7 @@ from pathlib import Path
 import socket
 import subprocess
 import tempfile
+from typing import Any
 import unittest
 from unittest.mock import Mock, patch
 
@@ -46,6 +47,53 @@ class StandSecurityTests(unittest.TestCase):
                     with self.assertRaises(SystemExit) as error:
                         stand.main([suite, '--stand', str(self.config), option])
                     self.assertEqual(error.exception.code, 2)
+            run.assert_not_called()
+
+    def rerun(self, runs: list[dict[str, Any]], *options: str, archive_code: int = 0) -> tuple[int, list[list[str]]]:
+        calls: list[list[str]] = []
+
+        def fake_run(cmd: list[str], **_: Any) -> Mock:
+            calls.append(cmd)
+            if '--archive' in cmd:
+                return Mock(returncode=archive_code, stdout='{}')
+            return Mock(returncode=0, stdout=json.dumps(dict(runs=runs)))
+
+        with patch.object(stand, 'render_config', return_value=''), \
+                patch.object(stand.subprocess, 'run', side_effect=fake_run), \
+                contextlib.redirect_stderr(io.StringIO()):
+            code = stand.main(['windows-failure', '--case', 'no-network', '--stand', str(self.config), '--rerun', *options])
+        return code, calls
+
+    def test_rerun_archives_both_machines_of_a_dead_run_and_starts_over(self) -> None:
+        code, calls = self.rerun([
+            dict(run_id='a' * 32 + '-lab', process_status='absent', completion_verified=True),
+            dict(run_id='a' * 32 + '-test', process_status='absent', completion_verified=False),
+            dict(run_id='b' * 32 + '-test', process_status='absent', completion_verified=True)])
+        self.assertEqual(0, code)
+        self.assertEqual(['a' * 32 + '-lab', 'a' * 32 + '-test'],
+                         [cmd[cmd.index('--run-id') + 1] for cmd in calls if '--archive' in cmd])
+        self.assertEqual(['run', 'windows-failure'], calls[-1][4:6])
+
+    def test_rerun_changes_nothing_when_a_run_may_be_alive(self) -> None:
+        dead = dict(run_id='a' * 32 + '-test', process_status='absent', completion_verified=False)
+        for other in (dict(run_id='b' * 32 + '-test', process_status='alive', completion_verified=False),
+                      dict(run_id='b' * 32 + '-test', process_status='unknown', completion_verified=False),
+                      dict(run_id=None, stand_id=None)):
+            with self.subTest(other=other), patch.object(stand, 'build_and_stage') as build:
+                code, calls = self.rerun([dead, other], '--build')
+                self.assertEqual((2, 1), (code, len(calls)))
+                build.assert_not_called()
+
+    def test_rerun_stops_when_a_run_could_not_be_archived(self) -> None:
+        dead = dict(run_id='a' * 32 + '-test', process_status='absent', completion_verified=False)
+        code, calls = self.rerun([dead], archive_code=1)
+        self.assertEqual((2, 2), (code, len(calls)))
+
+    def test_rerun_is_refused_where_it_has_no_meaning(self) -> None:
+        with patch.object(stand.subprocess, 'run') as run, contextlib.redirect_stderr(io.StringIO()):
+            for arguments in (['qualify'], ['macos-pf'], ['windows-list', '--dry-run'], ['windows-list', '--recover']):
+                with self.subTest(arguments=arguments), self.assertRaises(SystemExit):
+                    stand.main([*arguments, '--rerun', '--stand', str(self.config)])
             run.assert_not_called()
 
     def test_windows_build_requires_cargo_and_both_reported_outputs(self) -> None:

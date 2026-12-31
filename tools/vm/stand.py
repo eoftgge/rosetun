@@ -786,6 +786,34 @@ def _archive_finished_run(
     return 0
 
 
+def archive_dead_runs(state_dir: Path, repo_root: Path) -> int:
+    """Archive the runs that block this suite's stand; when one of them may still have a VM, archive nothing."""
+    recover = [sys.executable, '-B', '-m', 'tools.vm.matrix', 'recover', '--state-directory', str(state_dir)]
+    listed = subprocess.run(recover, cwd=repo_root, check=False, capture_output=True, text=True)
+    try:
+        runs = json.loads(listed.stdout)['runs']
+        blocking = {_strip_role_suffix(run['run_id'] or '') for run in runs if not run.get('completion_verified')}
+        # The machines of one lab run move together, also when only one of them did not finish.
+        members = [run for run in runs if _strip_role_suffix(run['run_id'] or '') in blocking]
+    except (ValueError, KeyError, TypeError):
+        print('stand.py: could not read the runs of this stand', file=sys.stderr)
+        return 2
+    refused = [run for run in members if run['run_id'] is None or run.get('process_status') != 'absent']
+    for run in refused:
+        print(f'stand.py: run {run["run_id"] or "with an unreadable manifest"} is not known to be dead '
+              f'(process: {run.get("process_status", "unknown")}); nothing was archived, see --recover', file=sys.stderr)
+    if refused:
+        return 2
+    for run in members:
+        moved = subprocess.run([*recover, '--run-id', run['run_id'], '--archive'], cwd=repo_root, check=False,
+                               capture_output=True, text=True)
+        if moved.returncode != 0:
+            print(f'stand.py: could not archive run {run["run_id"]}: {moved.stdout.strip()}', file=sys.stderr)
+            return 2
+        print(f'stand.py: archived dead run {run["run_id"]}', file=sys.stderr, flush=True)
+    return 0
+
+
 def run_qualification(
     stand: dict[str, Any],
     repo_root: Path,
@@ -1005,6 +1033,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument('--json', action='store_true', help='Print the full machine-readable result')
     parser.add_argument('--print-config', action='store_true', help='Print generated TOML and exit')
     parser.add_argument('--recover', action='store_true', help='Inspect stuck runs for this suite')
+    parser.add_argument('--rerun', action='store_true',
+                        help='Move the dead runs that block this suite to its archive, then run it from the start')
     parser.add_argument('--platform', choices=('all', 'linux', 'windows', 'macos'), default='all',
                         help='Qualification scope for "qualify" (default: all)')
     parser.add_argument('--windows-runs', type=int, default=1,
@@ -1020,6 +1050,10 @@ def main(argv: list[str] | None = None) -> int:
         parser.error('--recover and --print-config are unsupported for this suite')
     if args.recover and (args.dry_run or args.print_config or args.build):
         parser.error('--recover cannot be combined with preview or build options')
+    if args.rerun and args.suite in ('macos-pf', 'macos-tunnel', 'qualify', 'check', 'accept'):
+        parser.error('--rerun is unsupported for this suite')
+    if args.rerun and (args.recover or args.dry_run or args.print_config):
+        parser.error('--rerun cannot be combined with --recover or preview options')
 
     if args.names and args.suite not in ('check', 'accept'):
         parser.error('only check and accept take names')
@@ -1112,6 +1146,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.recover:
         cmd = [sys.executable, '-B', '-m', 'tools.vm.matrix', 'recover', '--state-directory', str(state_dir)]
         return subprocess.run(cmd, cwd=repo_root, check=False).returncode
+
+    if args.rerun:
+        code = archive_dead_runs(state_dir, repo_root)
+        if code != 0:
+            return code
 
     if args.build and not (args.dry_run or args.print_config):
         build_and_stage(args.suite, stand, repo_root)
