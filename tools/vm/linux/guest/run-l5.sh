@@ -38,7 +38,7 @@ PREFIX=/usr/lib/rosetun
 UNIT_FILE=/usr/lib/systemd/system/rosetun-helper.service
 CLI=$PREFIX/rosetun
 HELPER=$PREFIX/rosetun-helper
-# The helper's name up to 0.10, which the previous package still has.
+# The helper's name up to 0.10. No later package has it, and an upgrade must not leave it behind.
 PREVIOUS_HELPER=$PREFIX/rosetun-helper-privileged
 NFT=/usr/sbin/nft
 RECORD=/var/lib/rosetun/lockdown

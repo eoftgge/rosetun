@@ -18,7 +18,7 @@ $work = Join-Path $Root 'upgrade-matrix'
 $installDir = Join-Path $env:ProgramFiles 'Rosetun'
 $installedCli = Join-Path $installDir 'rosetun.exe'
 $installedHelper = Join-Path $installDir 'rosetun-helper.exe'
-# The helper's name up to 0.10, which the old setup may still install.
+# The helper's name up to 0.10. No later setup installs it, and an upgrade must not leave it behind.
 $previousHelper = Join-Path $installDir 'rosetun-helper-privileged.exe'
 $uninstaller = Join-Path $installDir 'unins000.exe'
 $cliPath = Join-Path $bin 'rosetun.exe'

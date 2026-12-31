@@ -19,9 +19,9 @@ RECORD_LIMIT = 4096
 
 # The published packages the upgrade suites start from, as the signed SHA256SUMS.txt of that release lists them.
 # Move these to the newest stable release once it is out.
-PREVIOUS_VERSION = '0.10.0'
-PREVIOUS_DEB_SHA256 = '342d21054643075a7ab28d680df632ba79250543bda9230e1c0489d91145036e'
-PREVIOUS_SETUP_SHA256 = '3cfa747afbc6c041a2facebed33f429d52711ee994a3591b32a4cdb40b64b2eb'
+PREVIOUS_VERSION = '1.0.0'
+PREVIOUS_DEB_SHA256 = '478bc289419d6256035f14c650c8870153b152ac29a8339ec93ebbe95c833777'
+PREVIOUS_SETUP_SHA256 = '9201d486ca46f66c2aafed8a1499b54d5dc1cc1f91ca56de1a91a795d83706c8'
 
 # Files of the Windows disc that a build of the tested commit makes.
 WINDOWS_BUILT = ('rosetun.exe', 'rosetun-helper.exe', 'desktop_proxy.exe', 'new-setup.exe')
