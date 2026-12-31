@@ -228,6 +228,26 @@ fn cases() -> Vec<Case> {
                 );
             },
         },
+        Case {
+            id: "group_editor",
+            width: DialogWidth::Split,
+            cancel: Some(|| tr!("cancel")),
+            title: None,
+            show: |ctx, state| {
+                if state.config.rule_sets.is_empty() {
+                    state.config_ready = true;
+                    let set = RuleSetId::new("set");
+                    state.config.rule_sets.push(rosetun_config::RuleSet::new(
+                        set.clone(),
+                        "Test",
+                        rosetun_config::RuleTarget::Proxy,
+                    ));
+                    state.rules.screen.selected_set = Some(set);
+                    state.act(Action::Rules(crate::state::RulesAction::OpenNewGroup));
+                }
+                rules::group_editor_dialog(ctx, state, &mut Vec::new());
+            },
+        },
     ];
     cases.extend(windows_cases());
     cases
@@ -325,7 +345,7 @@ fn settled(case: &Case, language: Language) -> Shown {
 }
 
 #[test]
-fn every_dialog_has_the_width_of_its_role_and_one_of_the_three() {
+fn every_dialog_has_the_width_of_its_role_and_one_of_the_four() {
     let chrome = widgets::modal_frame().total_margin().sum().x;
     for case in cases() {
         let width = settled(&case, Language::English).area.width() - chrome;
@@ -336,10 +356,10 @@ fn every_dialog_has_the_width_of_its_role_and_one_of_the_three() {
             case.width
         );
         assert!(
-            [400.0, 520.0, 640.0]
+            [400.0, 520.0, 640.0, 880.0]
                 .iter()
                 .any(|points| (width - points).abs() < 0.5),
-            "{}: {width} is none of the three widths",
+            "{}: {width} is none of the four widths",
             case.id
         );
     }

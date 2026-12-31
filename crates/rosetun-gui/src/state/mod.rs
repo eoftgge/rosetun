@@ -60,8 +60,8 @@ pub(crate) use rules::NameDialog;
 pub(crate) use rules::PROCESS_LIST_STALE_MS;
 use rules::RulesState;
 pub(crate) use rules::{
-    AddRuleDialog, AddressError, CheckLine, ChosenProgram, GroupItemKind, MAX_ADDRESSES,
-    MAX_PROGRAMS, NameDialogKind, RecentSite, RuleInputKind, UndoNotice,
+    AddRuleDialog, AddressError, CheckLine, ChosenProgram, GroupEditorDialog, GroupItemKind,
+    MAX_ADDRESSES, MAX_PROGRAMS, NameDialogKind, RecentSite, RuleInputKind, UndoNotice,
 };
 use session::SessionState;
 pub(crate) use session::{RequestInputs, SessionPart};

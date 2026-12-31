@@ -18,6 +18,8 @@ pub(crate) enum DialogWidth {
     Standard,
     /// A form with a list in it. It gives way to a narrow window.
     Wide,
+    /// A form beside the list it fills. It gives way to a narrow window too.
+    Split,
 }
 
 impl DialogWidth {
@@ -26,13 +28,16 @@ impl DialogWidth {
             Self::Narrow => 400.0,
             Self::Standard => 520.0,
             Self::Wide => 640.0,
+            Self::Split => 880.0,
         }
     }
 
     /// The width in a window that is `window` points wide.
     pub(crate) fn within(self, window: f32) -> f32 {
         match self {
-            Self::Wide => self.points().min((window - WIDE_SIDE_ROOM).max(WIDE_FLOOR)),
+            Self::Wide | Self::Split => {
+                self.points().min((window - WIDE_SIDE_ROOM).max(WIDE_FLOOR))
+            }
             Self::Narrow | Self::Standard => self.points(),
         }
     }
@@ -346,15 +351,21 @@ mod tests {
     }
 
     #[test]
-    fn the_three_widths_grow_and_only_the_widest_gives_way_to_a_window() {
+    fn the_widths_grow_and_only_the_two_widest_give_way_to_a_window() {
         assert!(DialogWidth::Narrow.points() < DialogWidth::Standard.points());
         assert!(DialogWidth::Standard.points() < DialogWidth::Wide.points());
+        assert!(DialogWidth::Wide.points() < DialogWidth::Split.points());
         for width in [DialogWidth::Narrow, DialogWidth::Standard] {
             assert_eq!(width.within(300.0), width.points());
         }
         assert_eq!(DialogWidth::Wide.within(1440.0), DialogWidth::Wide.points());
         assert_eq!(DialogWidth::Wide.within(640.0), 496.0);
         assert_eq!(DialogWidth::Wide.within(100.0), WIDE_FLOOR);
+        assert_eq!(
+            DialogWidth::Split.within(1440.0),
+            DialogWidth::Split.points()
+        );
+        assert_eq!(DialogWidth::Split.within(960.0), 816.0);
     }
 
     #[test]
