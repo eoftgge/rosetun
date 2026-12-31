@@ -80,6 +80,10 @@ class Observer:
         if dns:
             self.request['dns'] = True
         self.capture = capture or FakeCapture()
+        # Loopback keeps the order of datagrams within one client socket only: from two sockets, the later one often
+        # arrives first. A test that sends one and then expects the next to be judged after it needs a single client.
+        self.client = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.client.settimeout(3)
         self.addresses, self.error, self.thread = {}, None, None
         self.node = SimpleNamespace(name='node')
         # The real wait is five seconds; a stalled client in a test should not take that long.
@@ -117,6 +121,7 @@ class Observer:
         if self.thread is not None:
             self.thread.join(10)
         self.capture.close()
+        self.client.close()
         for path in self.directory.iterdir():
             path.unlink()
         self.directory.rmdir()
@@ -150,15 +155,12 @@ class Observer:
         return self.finish()
 
     def send_datagram(self, key: Any, data: Any) -> Any:
-        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as stream:
-            stream.settimeout(3)
-            stream.sendto(data, self.addresses[key])
-            return stream.recv(2048)
+        self.client.sendto(data, self.addresses[key])
+        return self.client.recv(2048)
 
     def sendto(self, key: Any, data: Any) -> None:
-        """One datagram, and no wait for an answer."""
-        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as stream:
-            stream.sendto(data, self.addresses[key])
+        """One datagram that gets no answer: an answer would be read by the next `send_datagram`."""
+        self.client.sendto(data, self.addresses[key])
 
     def request_of(self, service: Any, family: Any = 4) -> Any:
         """The probe of a service and the bytes the test machine sends for it."""
@@ -177,7 +179,9 @@ class Observer:
             with socket.create_connection(self.addresses[(family, service)], 3) as stream:
                 stream.sendall(data)
         else:
-            self.sendto((family, service), data)
+            # On a socket of its own, so that the unread answer is nobody else's.
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as stream:
+                stream.sendto(data, self.addresses[(family, service)])
 
     def ask(self, service: Any, family: Any = 4) -> Any:
         """One valid exchange as the test machine makes it; returns the probe and the target's bytes."""
