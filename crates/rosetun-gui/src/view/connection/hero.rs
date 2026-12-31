@@ -336,7 +336,7 @@ mod tests {
                 assert!(ip == protocol && ip == delay && ip == traffic);
 
                 let [ip, protocol, delay, traffic] = tops(&state, 760.0);
-                assert!(ip == delay && traffic == protocol && protocol > ip);
+                assert!(ip == protocol && delay == traffic && delay > ip);
 
                 // A long address has a wider column, and showing it moves nothing.
                 let mut long = failed_state(None, false);
@@ -350,9 +350,159 @@ mod tests {
                     },
                 };
                 let hidden = tops(&long, 1160.0);
-                assert!(hidden[1] > hidden[0]);
+                assert!(hidden[2] > hidden[0]);
                 long.exit_revealed = true;
                 assert_eq!(tops(&long, 1160.0), hidden);
+            });
+        }
+    }
+
+    /// Widths of the screen's content at 1200 and 960 px, with the server list closed and open.
+    const CONTENT_WIDTHS: [f32; 4] = [1080.0, 880.0, 820.0, 580.0];
+
+    fn session_state(connection: ConnectionState) -> State {
+        let mut state = failed_state(None, false);
+        state.failure_details_open = false;
+        state.status.node = Some(rosetun_config::NodeId::new("server"));
+        if connection.is_transitional() {
+            state.status.connect_stage = Some(rosetun_config::ConnectStage::WaitingForAdapter);
+            state.status.stage_since_unix = Some(display::now_unix());
+        }
+        if connection == ConnectionState::Connected {
+            state.status.since_unix = Some(display::now_unix());
+            state.tunnel_delay = TunnelDelay::Done(rosetun_ipc::TunnelDelays {
+                proxy: ProbeOutcome::Works { millis: 42 },
+                exits: Vec::new(),
+            });
+        }
+        state.status.state = connection;
+        state
+    }
+
+    /// The hero's own height and the server card's place in it.
+    fn hero_frame(state: &State, width: f32) -> (f32, egui::Rect) {
+        let mut screen = crate::test_ui::TestScreen::new(egui::vec2(width, 640.0));
+        let mut height = 0.0;
+        let mut show = |ui: &mut egui::Ui| {
+            hero_card(ui, state, &mut Vec::new());
+            height = ui.min_rect().height();
+        };
+        let texts = screen.settle(&mut show);
+        let server = text_rect(&texts, "Server");
+        (height, server)
+    }
+
+    #[test]
+    fn connecting_moves_nothing_in_the_hero() {
+        for language in [i18n::Language::English, i18n::Language::Russian] {
+            i18n::in_language(language, || {
+                for width in CONTENT_WIDTHS {
+                    let idle = hero_frame(&session_state(ConnectionState::Disconnected), width);
+                    for connection in [
+                        ConnectionState::Connecting,
+                        ConnectionState::Connected,
+                        ConnectionState::Reconnecting,
+                    ] {
+                        let frame = hero_frame(&session_state(connection.clone()), width);
+                        assert_eq!(frame, idle, "{language:?} {width} {connection:?}");
+                    }
+                }
+            });
+        }
+    }
+
+    #[test]
+    fn cancel_takes_the_reconnect_place_on_the_server_card() {
+        for language in [i18n::Language::English, i18n::Language::Russian] {
+            i18n::in_language(language, || {
+                let mut state = session_state(ConnectionState::Connecting);
+                let mut action = ServerCardAction::None;
+                let mut screen = crate::test_ui::TestScreen::new(egui::vec2(520.0, 640.0));
+                screen.click_text(&tr!("cancel-connection"), |ui| {
+                    let shown = server_button(ui, &state);
+                    if !matches!(shown, ServerCardAction::None) {
+                        action = shown;
+                    }
+                });
+                assert!(matches!(action, ServerCardAction::Cancel));
+
+                state.cancel_in_flight = true;
+                let mut action = ServerCardAction::None;
+                screen.click_text(&tr!("cancelling"), |ui| {
+                    let shown = server_button(ui, &state);
+                    if !matches!(shown, ServerCardAction::None) {
+                        action = shown;
+                    }
+                });
+                assert!(matches!(action, ServerCardAction::None));
+            });
+        }
+    }
+
+    #[test]
+    fn the_server_card_names_the_running_server_until_another_is_applied() {
+        i18n::in_language(i18n::Language::English, || {
+            let mut state = session_state(ConnectionState::Connected);
+            let mut other = state.config.subscriptions[0].nodes[0].clone();
+            other.id = rosetun_config::NodeId::new("other");
+            other.name = "Other".into();
+            state.config.subscriptions[0].nodes.push(other);
+            if let Some(active) = &mut state.config.active {
+                active.node = rosetun_config::NodeId::new("other");
+            }
+            let card = |state: &State| {
+                crate::test_ui::TestScreen::new(egui::vec2(760.0, 640.0))
+                    .settle(|ui| {
+                        server_button(ui, state);
+                    })
+                    .into_iter()
+                    .map(|(text, _)| text)
+                    .collect::<Vec<_>>()
+            };
+            assert!(card(&state).contains(&"Server".to_owned()));
+            assert!(!card(&state).contains(&"Other".to_owned()));
+
+            // An update dropped the running server from the list.
+            state.config.subscriptions[0].nodes.remove(0);
+            assert!(card(&state).contains(&tr!("running-server-unlisted")));
+            assert!(!card(&state).contains(&"Other".to_owned()));
+
+            state.status.state = ConnectionState::Disconnected;
+            assert!(card(&state).contains(&"Other".to_owned()));
+        });
+    }
+
+    #[test]
+    fn a_closed_internet_is_named_only_while_lockdown_holds_it() {
+        let mut state = session_state(ConnectionState::Disconnected);
+        let closed = tr!("lockdown-internet-closed");
+        assert_ne!(session_line(&state).0, closed);
+        state.status.lockdown = true;
+        assert_eq!(session_line(&state).0, closed);
+        state.status.protection.check_failed = true;
+        assert_ne!(session_line(&state).0, closed);
+        state.status.protection.check_failed = false;
+        state.status.state = ConnectionState::Connected;
+        assert_ne!(session_line(&state).0, closed);
+    }
+
+    #[test]
+    fn metrics_share_a_row_in_the_usual_window_with_the_list_closed() {
+        let mut state = session_state(ConnectionState::Connected);
+        state.status.traffic.down_bps = 88 * 1024 * 1024;
+        state.status.traffic.up_bps = 88 * 1024 * 1024;
+        for language in [i18n::Language::English, i18n::Language::Russian] {
+            i18n::in_language(language, || {
+                let mut screen =
+                    crate::test_ui::TestScreen::new(egui::vec2(CONTENT_WIDTHS[0], 640.0));
+                let show = |ui: &mut egui::Ui| hero_card(ui, &state, &mut Vec::new());
+                let texts = screen.settle(show);
+                let cut = crate::test_ui::cut_labels(&screen.paint(Vec::new(), show));
+                assert_eq!(cut, [""; 0], "{language:?}");
+                assert_eq!(
+                    text_rect(&texts, &tr!("external-ip")).top(),
+                    text_rect(&texts, &tr!("delay")).top(),
+                );
             });
         }
     }
@@ -462,6 +612,27 @@ fn hero_title(state: &State) -> (String, Color32) {
     }
 }
 
+/// The line under the state. The connecting stage takes the session's place, so the server below
+/// stays where it is.
+fn session_line(state: &State) -> (String, Color32) {
+    let muted = theme::palette().text_muted;
+    if let Some(stage) = state.stage_line(display::now_unix()) {
+        return (stage.text, muted);
+    }
+    let status = state.visible_status();
+    if status.is_some_and(|status| status.state == ConnectionState::Disconnected)
+        && state.lockdown_active()
+        && !state.protection_unverified()
+    {
+        return (tr!("lockdown-internet-closed"), theme::palette().text);
+    }
+    let session = status.and_then(|status| status.since_unix).map_or_else(
+        || tr!("no-session").to_owned(),
+        |since| display::session_text(Some(since), display::now_unix()),
+    );
+    (i18n::plain_link(&tr!("session"), &session), muted)
+}
+
 pub(super) fn hero_card(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) {
     let narrow = ui.available_width() < 560.0;
     let tight = ui.available_width() < 680.0;
@@ -540,7 +711,7 @@ pub(super) fn hero_card(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Acti
                         |ui| {
                             ui.set_min_width(right_width);
                             ui.set_max_width(right_width);
-                            ui.spacing_mut().item_spacing.y = theme::space::M;
+                            ui.spacing_mut().item_spacing.y = theme::space::S;
                             ui.vertical(|ui| {
                                 ui.spacing_mut().item_spacing.y = theme::space::XS;
                                 ui.label(
@@ -548,19 +719,11 @@ pub(super) fn hero_card(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Acti
                                         .size(theme::font::STATE_LINE)
                                         .color(color),
                                 );
-                                let session = visible_status
-                                    .and_then(|status| status.since_unix)
-                                    .map_or_else(
-                                        || tr!("no-session").to_owned(),
-                                        |since| {
-                                            display::session_text(Some(since), display::now_unix())
-                                        },
-                                    );
-                                ui.label(widgets::steady_digits(
-                                    ui,
-                                    &i18n::plain_link(&tr!("session"), &session),
-                                    theme::palette().text_muted,
-                                ));
+                                let (line, line_color) = session_line(state);
+                                ui.add(
+                                    egui::Label::new(widgets::steady_digits(ui, &line, line_color))
+                                        .truncate(),
+                                );
                             });
                             if state.xhttp_without_xray() {
                                 ui.add(
@@ -614,42 +777,19 @@ pub(super) fn hero_card(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Acti
                                         .wrap(),
                                     );
                                 }
-                                if status.state.is_transitional() {
-                                    if let Some(stage) = state.stage_line(display::now_unix()) {
-                                        ui.label(
-                                            RichText::new(stage.text)
-                                                .small()
-                                                .color(theme::palette().text_muted),
-                                        );
-                                        if let Some(hint) = stage.hint {
-                                            ui.add(
-                                                egui::Label::new(
-                                                    RichText::new(hint)
-                                                        .small()
-                                                        .color(theme::palette().text_muted),
-                                                )
-                                                .wrap(),
-                                            );
-                                        }
-                                        ui.ctx().request_repaint_after(
-                                            std::time::Duration::from_secs(1),
+                                if let Some(stage) = state.stage_line(display::now_unix()) {
+                                    if let Some(hint) = stage.hint {
+                                        ui.add(
+                                            egui::Label::new(
+                                                RichText::new(hint)
+                                                    .small()
+                                                    .color(theme::palette().text_muted),
+                                            )
+                                            .wrap(),
                                         );
                                     }
-                                    if widgets::outline_button(
-                                        ui,
-                                        if state.cancel_in_flight {
-                                            tr!("cancelling")
-                                        } else {
-                                            tr!("cancel-connection")
-                                        },
-                                        !state.cancel_in_flight,
-                                    )
-                                    .clicked()
-                                    {
-                                        actions.push(Action::Connection(
-                                            crate::state::ConnectionAction::CancelConnection,
-                                        ));
-                                    }
+                                    ui.ctx()
+                                        .request_repaint_after(std::time::Duration::from_secs(1));
                                 }
                                 if let ConnectionState::Failed { failure_kind, .. }
                                 | ConnectionState::FailedProtected { failure_kind, .. } =
@@ -755,6 +895,9 @@ pub(super) fn hero_card(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Acti
                                 ServerCardAction::Reconnect => actions.push(Action::Connection(
                                     crate::state::ConnectionAction::Reconnect,
                                 )),
+                                ServerCardAction::Cancel => actions.push(Action::Connection(
+                                    crate::state::ConnectionAction::CancelConnection,
+                                )),
                                 ServerCardAction::None => {}
                             }
                             if selection_changed.is_some() {
@@ -810,9 +953,9 @@ pub(super) fn hero_card(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Acti
                                     }
                                 });
                             }
-                            let protocol = state.config.active_node().map_or_else(
+                            let protocol = state.shown_server().node().map_or_else(
                                 || tr!("ping-pending").to_owned(),
-                                |(_, node)| {
+                                |node| {
                                     i18n::node_details(
                                         rosetun_core::node_protocol(node),
                                         rosetun_core::node_tls(node),
@@ -1047,23 +1190,39 @@ pub(super) fn hero_card(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Acti
                             };
 
                             ui.vertical(|ui| {
-                                ui.spacing_mut().item_spacing.y = theme::space::M;
+                                ui.spacing_mut().item_spacing.y = theme::space::S;
                                 let two_cols = ui.available_width() >= 280.0;
                                 // The address counts even while it is hidden, or showing it
                                 // would move the whole grid.
                                 let address = exit_line(&state.exit, true).0;
-                                if metrics_share_a_row(ui, &[&address, &protocol]) {
+                                if let Some(widths) = metric_row_widths(ui, &address, &protocol) {
                                     // The address and the protocol stay put when the other two
                                     // appear on connecting.
-                                    ui.spacing_mut().item_spacing.x = theme::space::L;
-                                    ui.columns(METRIC_COUNT, |cols| {
-                                        show_ip(&mut cols[0], actions);
-                                        show_protocol_and_engine(&mut cols[1]);
+                                    ui.horizontal_top(|ui| {
+                                        ui.spacing_mut().item_spacing.x = METRIC_GAP;
+                                        let mut cell =
+                                            |width: f32, show: &mut dyn FnMut(&mut egui::Ui)| {
+                                                ui.allocate_ui_with_layout(
+                                                    egui::vec2(width, 0.0),
+                                                    egui::Layout::top_down(egui::Align::Min),
+                                                    |ui| {
+                                                        ui.set_width(width);
+                                                        show(ui);
+                                                    },
+                                                );
+                                            };
+                                        let [ip, protocol, delay, traffic] = widths;
+                                        cell(ip, &mut |ui| show_ip(ui, actions));
+                                        cell(protocol, &mut |ui| show_protocol_and_engine(ui));
                                         if is_connected {
-                                            show_delay(&mut cols[2], actions);
+                                            cell(delay, &mut |ui| show_delay(ui, actions));
+                                        } else if traffic_status.is_some() {
+                                            cell(delay, &mut |_| {});
                                         }
                                         if let Some(status) = traffic_status {
-                                            show_traffic(&mut cols[3], status, actions);
+                                            cell(traffic, &mut |ui| {
+                                                show_traffic(ui, status, actions);
+                                            });
                                         }
                                     });
                                 } else if two_cols {
@@ -1071,26 +1230,20 @@ pub(super) fn hero_card(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Acti
                                         ui.spacing_mut().item_spacing.x = theme::space::L;
                                         ui.columns(2, |cols| {
                                             show_ip(&mut cols[0], actions);
+                                            show_protocol_and_engine(&mut cols[1]);
+                                        });
+                                        if traffic_status.is_none() {
+                                            return;
+                                        }
+                                        ui.columns(2, |cols| {
                                             if is_connected {
-                                                show_delay(&mut cols[1], actions);
-                                            } else {
-                                                show_protocol_and_engine(&mut cols[1]);
+                                                show_delay(&mut cols[0], actions);
+                                            }
+                                            if let Some(status) = traffic_status {
+                                                show_traffic(&mut cols[1], status, actions);
                                             }
                                         });
                                     });
-                                    if is_connected {
-                                        ui.scope(|ui| {
-                                            ui.spacing_mut().item_spacing.x = theme::space::L;
-                                            ui.columns(2, |cols| {
-                                                if let Some(status) = traffic_status {
-                                                    show_traffic(&mut cols[0], status, actions);
-                                                }
-                                                show_protocol_and_engine(&mut cols[1]);
-                                            });
-                                        });
-                                    } else if let Some(status) = traffic_status {
-                                        show_traffic(ui, status, actions);
-                                    }
                                 } else {
                                     show_ip(ui, actions);
                                     if is_connected {
@@ -1319,26 +1472,25 @@ fn exit_line(exit: &ExitLookup, revealed: bool) -> (String, Color32, Option<Stri
     }
 }
 
-const METRIC_COUNT: usize = 4;
-/// Room for both traffic rates at their longest.
-const MIN_METRIC_WIDTH: f32 = 176.0;
 /// The eye button beside the address.
 const METRIC_BUTTON_SPACE: f32 = 18.0 + theme::space::XS;
+/// Between two metrics of one row.
+const METRIC_GAP: f32 = theme::space::M;
 
-/// Whether the four metrics fit in one row with these values whole.
-fn metrics_share_a_row(ui: &egui::Ui, values: &[&str]) -> bool {
-    let gaps = theme::space::L * (METRIC_COUNT - 1) as f32;
-    let column = (ui.available_width() - gaps) / METRIC_COUNT as f32;
+/// The widths of the address, protocol, delay and traffic in one row, or `None` when the address
+/// or the protocol would be cut there. The speeds get the room their longest text takes.
+fn metric_row_widths(ui: &egui::Ui, address: &str, protocol: &str) -> Option<[f32; 4]> {
+    let traffic = widgets::steady_rates_width(ui);
+    let column = ((ui.available_width() - 3.0 * METRIC_GAP - traffic) / 3.0).floor();
     let font = egui::TextStyle::Body.resolve(ui.style());
-    column >= MIN_METRIC_WIDTH
-        && values.iter().all(|value| {
-            let text = ui.painter().layout_no_wrap(
-                (*value).to_owned(),
-                font.clone(),
-                theme::palette().text,
-            );
-            text.size().x + METRIC_BUTTON_SPACE <= column
-        })
+    let width = |value: &str| {
+        ui.painter()
+            .layout_no_wrap(value.to_owned(), font.clone(), theme::palette().text)
+            .size()
+            .x
+    };
+    (width(address) + METRIC_BUTTON_SPACE <= column && width(protocol) <= column)
+        .then_some([column, column, column, traffic])
 }
 
 /// A compact metric cell: small muted label above its value.
@@ -1359,6 +1511,7 @@ enum ServerCardAction {
     None,
     Reveal,
     Reconnect,
+    Cancel,
 }
 
 fn compact_pending_reconnect_button(
@@ -1399,37 +1552,45 @@ fn compact_pending_reconnect_button(
     }
 }
 
-/// The selected server as a wide card. When disconnected, shows "Change >" and
-/// reveals the server in the sidebar; when connected, shows "Reconnect" on the
-/// right while keeping the left side clickable to reveal the server. On narrow
+/// Where a listed server comes from: its subscription, or the server it is reached through.
+fn server_source(state: &State, subscription: &Subscription) -> String {
+    rosetun_core::subscription_via_node(&state.config, subscription).map_or_else(
+        || state.text(&subscription.name),
+        |via| {
+            let (_, stripped) = display::leading_flag(&via.name);
+            let raw = if stripped.is_empty() {
+                via.name.as_str()
+            } else {
+                stripped
+            };
+            tr!("proxy-via-summary", server = state.text(raw))
+        },
+    )
+}
+
+/// The running server as a wide card, or the selected one without a session. When disconnected,
+/// shows "Change >" and reveals the server in the sidebar; when connected, shows "Reconnect" on
+/// the right, and "Cancel" while connecting, keeping the left side clickable to reveal the server. On narrow
 /// cards the right action collapses to an icon so the server name stays readable.
 fn server_button(ui: &mut egui::Ui, state: &State) -> ServerCardAction {
     const MIN_SERVER_NAME_WIDTH: f32 = 120.0;
     let connected = state
         .visible_status()
         .is_some_and(|status| matches!(status.state, ConnectionState::Connected));
-    let country = match (state.visible_status(), &state.exit) {
-        (
-            Some(status),
-            ExitLookup::Known {
-                route: ExitRoute::Tunnel,
-                info,
-            },
-        ) if matches!(status.state, ConnectionState::Connected)
-            && state
-                .config
-                .active
-                .as_ref()
-                .is_some_and(|selected| status.node.as_ref() == Some(&selected.node)) =>
-        {
-            info.country.as_deref()
-        }
+    let cancellable = state
+        .visible_status()
+        .is_some_and(|status| status.state.is_transitional());
+    let shown = state.shown_server();
+    let country = match &state.exit {
+        ExitLookup::Known {
+            route: ExitRoute::Tunnel,
+            info,
+        } if connected => info.country.as_deref(),
         _ => None,
     };
-    let flag = state
-        .config
-        .active_node()
-        .and_then(|(_, node)| display::leading_flag(&node.name).0);
+    let flag = shown
+        .node()
+        .and_then(|node| display::leading_flag(&node.name).0);
     let width = ui.available_width();
     let inner_width = (width - 2.0 * (theme::space::M + theme::stroke::HAIRLINE)).max(0.0);
     let badge_size = egui::Vec2::from(theme::country_badge::SERVER_SIZE);
@@ -1443,11 +1604,21 @@ fn server_button(ui: &mut egui::Ui, state: &State) -> ServerCardAction {
     };
     let reconnect_label = tr!("reconnect");
     let change_label = tr!("server-change");
-    let (compact_action, right_reserve) = if connected {
+    let cancel_label = if state.cancel_in_flight {
+        tr!("cancelling")
+    } else {
+        tr!("cancel-connection")
+    };
+    let (compact_action, right_reserve) = if connected || cancellable {
+        let label = if connected {
+            &reconnect_label
+        } else {
+            &cancel_label
+        };
         let measured = ui
             .painter()
             .layout_no_wrap(
-                reconnect_label.clone(),
+                label.clone(),
                 theme::font::semibold(theme::font::BODY),
                 theme::palette().accent_light,
             )
@@ -1476,7 +1647,7 @@ fn server_button(ui: &mut egui::Ui, state: &State) -> ServerCardAction {
             (false, full_reserve)
         }
     };
-    let mut reconnect_response: Option<egui::Response> = None;
+    let mut action_response: Option<egui::Response> = None;
     let response = egui::Frame::new()
         .fill(theme::palette().input)
         .stroke(egui::Stroke::new(
@@ -1507,7 +1678,24 @@ fn server_button(ui: &mut egui::Ui, state: &State) -> ServerCardAction {
                     );
                 }
                 let text_width = (ui.available_width() - right_reserve).max(0.0);
-                if let Some((subscription, node)) = state.config.active_node() {
+                if shown == ShownServer::None {
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(text_width, block_height),
+                        egui::Layout::left_to_right(egui::Align::Center),
+                        |ui| {
+                            ui.set_width(text_width);
+                            ui.set_min_height(block_height);
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(tr!("select-server"))
+                                        .font(name_font)
+                                        .color(theme::palette().text),
+                                )
+                                .truncate(),
+                            );
+                        },
+                    );
+                } else {
                     ui.allocate_ui_with_layout(
                         egui::vec2(text_width, block_height),
                         egui::Layout::top_down(egui::Align::Min),
@@ -1520,10 +1708,15 @@ fn server_button(ui: &mut egui::Ui, state: &State) -> ServerCardAction {
                                 |ui| {
                                     ui.set_width(text_width);
                                     ui.set_min_height(badge_height);
-                                    let name = display::drop_missing_glyphs(
-                                        ui.ctx(),
-                                        &name_font,
-                                        &state.text(display::leading_flag(&node.name).1),
+                                    let name = shown.node().map_or_else(
+                                        || tr!("running-server-unlisted"),
+                                        |node| {
+                                            display::drop_missing_glyphs(
+                                                ui.ctx(),
+                                                &name_font,
+                                                &state.text(display::leading_flag(&node.name).1),
+                                            )
+                                        },
                                     );
                                     ui.add(
                                         egui::Label::new(
@@ -1545,22 +1738,17 @@ fn server_button(ui: &mut egui::Ui, state: &State) -> ServerCardAction {
                                 |ui| {
                                     ui.set_width(text_width);
                                     // No node address here: this screen ends up in screenshots.
-                                    let detail = rosetun_core::subscription_via_node(
-                                        &state.config,
-                                        subscription,
-                                    )
-                                    .map_or_else(
-                                        || state.text(&subscription.name),
-                                        |via| {
-                                            let (_, stripped) = display::leading_flag(&via.name);
-                                            let raw = if stripped.is_empty() {
-                                                via.name.as_str()
-                                            } else {
-                                                stripped
-                                            };
-                                            tr!("proxy-via-summary", server = state.text(raw))
-                                        },
-                                    );
+                                    let detail = match shown {
+                                        ShownServer::Listed(subscription, _) => {
+                                            server_source(state, subscription)
+                                        }
+                                        ShownServer::Unlisted(Some(_)) => {
+                                            tr!("running-server-unlisted")
+                                        }
+                                        ShownServer::Unlisted(None) | ShownServer::None => {
+                                            String::new()
+                                        }
+                                    };
                                     ui.add(
                                         egui::Label::new(
                                             RichText::new(detail)
@@ -1570,23 +1758,6 @@ fn server_button(ui: &mut egui::Ui, state: &State) -> ServerCardAction {
                                         .truncate(),
                                     );
                                 },
-                            );
-                        },
-                    );
-                } else {
-                    ui.allocate_ui_with_layout(
-                        egui::vec2(text_width, block_height),
-                        egui::Layout::left_to_right(egui::Align::Center),
-                        |ui| {
-                            ui.set_width(text_width);
-                            ui.set_min_height(block_height);
-                            ui.add(
-                                egui::Label::new(
-                                    RichText::new(tr!("select-server"))
-                                        .font(name_font)
-                                        .color(theme::palette().text),
-                                )
-                                .truncate(),
                             );
                         },
                     );
@@ -1619,7 +1790,22 @@ fn server_button(ui: &mut egui::Ui, state: &State) -> ServerCardAction {
                             widgets::link_quiet(ui, &reconnect_label, enabled)
                                 .on_hover_text(tr!("reconnect-hint"))
                         };
-                        reconnect_response = Some(button);
+                        action_response = Some(button);
+                    } else if cancellable {
+                        let enabled = !state.cancel_in_flight;
+                        action_response = Some(if compact_action {
+                            let button = icons::icon_button_sized(ui, Icon::Close, enabled, 28.0);
+                            button.widget_info(|| {
+                                egui::WidgetInfo::labeled(
+                                    egui::Role::Button,
+                                    enabled,
+                                    &cancel_label,
+                                )
+                            });
+                            button.on_hover_text(&cancel_label)
+                        } else {
+                            widgets::outline_button_compact(ui, &cancel_label, enabled)
+                        });
                     } else if compact_action {
                         ui.label(
                             RichText::new("›")
@@ -1633,9 +1819,13 @@ fn server_button(ui: &mut egui::Ui, state: &State) -> ServerCardAction {
             });
         })
         .response;
-    if let Some(button) = reconnect_response {
+    if let Some(button) = action_response {
         if button.clicked() {
-            return ServerCardAction::Reconnect;
+            return if connected {
+                ServerCardAction::Reconnect
+            } else {
+                ServerCardAction::Cancel
+            };
         }
         let reveal_max_x = (button.rect.left() - theme::space::S).max(response.rect.left());
         let reveal_rect = egui::Rect::from_min_max(

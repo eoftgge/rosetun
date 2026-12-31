@@ -1,6 +1,6 @@
 use rosetun_config::{
-    ConnectStage, ConnectionState, Exit, FailureKind, ProtectionShortfallCode, Status, Transport,
-    XrayUse,
+    ConnectStage, ConnectionState, Exit, FailureKind, Node, ProtectionShortfallCode, Status,
+    Subscription, Transport, XrayUse,
 };
 use rosetun_core::AppliedSnapshot;
 use rosetun_ipc::{ClientError, ErrorCode, ExitOutcome, HelperError, ProbeOutcome, TunnelDelays};
@@ -109,12 +109,65 @@ fn reported_by_status(error: &HelperCommandError) -> bool {
     )
 }
 
+/// The server the main screen names.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum ShownServer<'a> {
+    None,
+    Listed(&'a Subscription, &'a Node),
+    /// The session runs through a server no subscription holds any more. The node is known only
+    /// when this window started the session.
+    Unlisted(Option<&'a Node>),
+}
+
+impl<'a> ShownServer<'a> {
+    pub(crate) fn node(self) -> Option<&'a Node> {
+        match self {
+            Self::None => None,
+            Self::Listed(_, node) => Some(node),
+            Self::Unlisted(node) => node,
+        }
+    }
+}
+
 impl State {
     /// The last status is kept for when the helper comes back, but it is not
     /// shown while the helper is unreachable: a helper that died has already
     /// taken the engine and the kill-switch filters with it.
     pub(crate) fn visible_status(&self) -> Option<&Status> {
         self.helper_available.then_some(&self.status)
+    }
+
+    /// While a session is up this is the server it runs through, which the selection may no
+    /// longer name.
+    pub(crate) fn shown_server(&self) -> ShownServer<'_> {
+        let selected = self.config.active_node();
+        let running = self
+            .visible_status()
+            .filter(|status| status.state.is_active() || status.state.is_transitional())
+            .and_then(|status| status.node.as_ref());
+        // Two subscriptions can hold the same server under one id, so the selection goes first.
+        let Some(running) = running.filter(|id| selected.is_none_or(|(_, node)| node.id != **id))
+        else {
+            return selected.map_or(ShownServer::None, |(subscription, node)| {
+                ShownServer::Listed(subscription, node)
+            });
+        };
+        self.config
+            .subscriptions
+            .iter()
+            .find_map(|subscription| {
+                let node = subscription.nodes.iter().find(|node| node.id == *running)?;
+                Some(ShownServer::Listed(subscription, node))
+            })
+            .unwrap_or_else(|| {
+                ShownServer::Unlisted(
+                    self.session
+                        .session_request
+                        .as_ref()
+                        .map(|request| &request.node)
+                        .filter(|node| node.id == *running),
+                )
+            })
     }
 
     pub(crate) fn stage_line(&self, now_unix: u64) -> Option<StageLine> {

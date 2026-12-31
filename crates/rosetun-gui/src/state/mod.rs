@@ -39,7 +39,9 @@ mod system_proxy;
 mod traffic;
 mod updates;
 
-pub(crate) use connection::{ExitLookup, ExitRoute, SessionExitRow, TunnelDelay, primary_label};
+pub(crate) use connection::{
+    ExitLookup, ExitRoute, SessionExitRow, ShownServer, TunnelDelay, primary_label,
+};
 use exits::ExitsState;
 #[cfg(test)]
 pub(crate) use exits::{DeleteExitDialog, RenameExitDialog};

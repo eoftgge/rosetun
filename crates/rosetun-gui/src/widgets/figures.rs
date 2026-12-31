@@ -20,13 +20,7 @@ pub(crate) fn steady_rates(ui: &egui::Ui, down: u64, up: u64) -> LayoutJob {
     let digits = Digits::new(ui, Color32::PLACEHOLDER);
     let text = i18n::traffic_rates(&i18n::rate(down), &i18n::rate(up));
     let (down, up) = halves(&text);
-    let longest = (1..=3)
-        .map(|unit| {
-            // Two digits before the separator and one after it take the most room.
-            let speed = i18n::rate(88 * 1024_u64.pow(unit));
-            digits.width(halves(&i18n::traffic_rates(&speed, "")).0)
-        })
-        .fold(0.0, f32::max);
+    let longest = longest(|speed| digits.width(halves(&i18n::traffic_rates(speed, "")).0));
     // A point less than there is: rounding must not get the upload cut.
     let free = ui.available_width() - digits.width(up) - 1.0;
     let room = longest.min(free) - digits.width(down);
@@ -34,6 +28,22 @@ pub(crate) fn steady_rates(ui: &egui::Ui, down: u64, up: u64) -> LayoutJob {
     digits.append(&mut job, down, 0.0);
     digits.append(&mut job, up, room.max(0.0));
     job
+}
+
+/// The room `steady_rates` takes at any speed.
+pub(crate) fn steady_rates_width(ui: &egui::Ui) -> f32 {
+    let digits = Digits::new(ui, Color32::PLACEHOLDER);
+    longest(|speed| digits.width(&i18n::traffic_rates(speed, speed))).ceil() + 1.0
+}
+
+/// The widest of what `width` gives for the longest speed of each unit.
+fn longest(width: impl Fn(&str) -> f32) -> f32 {
+    (1..=3)
+        .map(|unit| {
+            // Two digits before the separator and one after it take the most room.
+            width(&i18n::rate(88 * 1024_u64.pow(unit)))
+        })
+        .fold(0.0, f32::max)
 }
 
 /// The download with the space after it, and the upload.

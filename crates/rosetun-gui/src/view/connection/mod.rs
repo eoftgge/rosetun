@@ -1,12 +1,15 @@
 use eframe::egui::{self, Color32, RichText};
-use rosetun_config::{ConnectionState, FailureKind, Outbound, RuleMatcher, TlsMode, XrayUse};
+use rosetun_config::{
+    ConnectionState, FailureKind, Outbound, RuleMatcher, Subscription, TlsMode, XrayUse,
+};
 use rosetun_ipc::ProbeOutcome;
 
 use crate::actions::{PrimaryAction, ProtectionAction, protection_action};
 use crate::errors;
 use crate::icons::{self, Icon};
 use crate::state::{
-    Action, ExitLookup, ExitRoute, ServiceGroup, SessionPart, State, TunnelDelay, primary_label,
+    Action, ExitLookup, ExitRoute, ServiceGroup, SessionPart, ShownServer, State, TunnelDelay,
+    primary_label,
 };
 use crate::{display, i18n, motion, theme, widgets};
 

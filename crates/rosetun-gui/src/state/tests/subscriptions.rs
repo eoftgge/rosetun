@@ -181,20 +181,21 @@ fn connection_layout_and_server_search_fit_desktop_windows() {
                 let protocol = find(tr!("protocol"));
                 let protection = find(tr!("protection"));
                 let place = format!("{size:?}: {ip:?} {delay:?} {traffic:?} {protocol:?}");
-                if size.x >= 1920.0 {
-                    let row = [ip, protocol, delay, traffic];
-                    assert!(row.iter().all(|rect| rect.top() == ip.top()), "{place}");
+                let row = [ip, protocol, delay, traffic];
+                let one_row = row.iter().all(|rect| rect.top() == ip.top());
+                assert!(one_row || size.x < 1385.0, "{place}");
+                if one_row {
                     assert!(
                         row.windows(2).all(|pair| pair[0].right() < pair[1].left()),
                         "{place}"
                     );
                 } else {
                     assert!(
-                        ip.right() < delay.left() && traffic.right() < protocol.left(),
+                        ip.right() < protocol.left() && delay.right() < traffic.left(),
                         "{place}"
                     );
-                    assert!((ip.left() - traffic.left()).abs() <= 1.0, "{place}");
-                    assert!((delay.left() - protocol.left()).abs() <= 1.0, "{place}");
+                    assert!((ip.left() - delay.left()).abs() <= 1.0, "{place}");
+                    assert!((protocol.left() - traffic.left()).abs() <= 1.0, "{place}");
                 }
                 assert!(protocol.bottom() < protection.top());
                 let shapes = screen.paint(Vec::new(), |ui| {
