@@ -529,9 +529,14 @@ fn proxy_outbound_parts(
     match &stream_settings.tls {
         TlsMode::Plain => {}
         TlsMode::Tls(params) => {
+            if params.allow_insecure {
+                return Err(EngineError::Unsupported(
+                    "Xray no longer connects without certificate verification".into(),
+                ));
+            }
             stream["security"] = "tls".into();
             let mut tls = json!({
-                "allowInsecure": params.allow_insecure,
+                "allowInsecure": false,
                 "fingerprint": params.fingerprint.as_deref().unwrap_or("chrome"),
             });
             if let Some(sni) = &params.sni {

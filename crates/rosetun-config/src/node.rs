@@ -12,6 +12,7 @@ pub fn uses_xray(node: &Node, settings: &Settings) -> bool {
         XrayUse::Off => false,
         // Balancers and finalmask are Xray-only features.
         _ if node.requires_xray() => true,
+        _ if node.stream.xray_refuses_tls() => false,
         // Splitting the packets to the server is Xray's feature, so a node it can run goes there.
         _ if settings.tls_fragment.applies_to(node) => true,
         XrayUse::Auto | XrayUse::Always => xray_supports(&node.outbound),
@@ -278,6 +279,15 @@ fn is_valid_host(server: &str) -> bool {
                         .bytes()
                         .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
             }))
+}
+
+impl StreamSettings {
+    /// Xray 26 does not start with `allowInsecure`, so a server without certificate
+    /// verification goes to sing-box. XHTTP has no other engine and is refused there.
+    pub(crate) fn xray_refuses_tls(&self) -> bool {
+        matches!(&self.tls, TlsMode::Tls(params) if params.allow_insecure)
+            && !matches!(self.transport, Transport::Xhttp { .. })
+    }
 }
 
 impl Node {
@@ -1603,6 +1613,32 @@ mod tests {
             (Outbound::Http(ProxyCredentials::default()), false),
             (Outbound::Socks5(ProxyCredentials::default()), false),
         ]
+    }
+
+    #[test]
+    fn a_node_without_certificate_verification_stays_out_of_xray() {
+        let insecure = TlsMode::Tls(TlsParams {
+            allow_insecure: true,
+            ..TlsParams::default()
+        });
+        for (outbound, _) in every_outbound() {
+            if matches!(outbound, Outbound::XrayBalancer(_)) {
+                continue;
+            }
+            let mut node = example_node(outbound, insecure.clone());
+            for settings in [
+                with_xray(XrayUse::Auto),
+                with_xray(XrayUse::Always),
+                with_fragment(XrayUse::Auto, "tlshello"),
+            ] {
+                assert!(!uses_xray(&node, &settings), "{node:?}");
+                assert!(!fragments_tls(&node, &settings), "{node:?}");
+            }
+            if matches!(node.outbound, Outbound::Vless(_)) {
+                node.stream.transport = xhttp();
+                assert!(uses_xray(&node, &with_xray(XrayUse::Auto)));
+            }
+        }
     }
 
     #[test]

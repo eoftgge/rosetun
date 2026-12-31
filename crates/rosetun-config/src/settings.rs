@@ -221,6 +221,7 @@ impl TlsFragment {
         self.enabled
             && crate::node::xray_supports_member(outbound)
             && stream.finalmask.is_none()
+            && !stream.xray_refuses_tls()
             && (matches!(self.packets, FragmentPackets::Range(_))
                 || !matches!(stream.tls, TlsMode::Plain))
     }
