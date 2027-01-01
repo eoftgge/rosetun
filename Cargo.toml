@@ -84,7 +84,7 @@ eframe = { version = "0.37", default-features = false, features = [
 epaint = { version = "0.37", default-features = false, features = [
     "color_fonts",
 ] }
-wgpu = { version = "30", default-features = false }
+wgpu = { version = "31", default-features = false }
 fluent-bundle = "0.16.0"
 fluent-syntax = "0.12.0"
 unic-langid = "0.9.6"
