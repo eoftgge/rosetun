@@ -23,7 +23,7 @@ thiserror.workspace = true
 tracing.workspace = true
 
 [target.'cfg(any(windows, target_os = "linux", target_os = "macos"))'.dependencies]
-tun-rs = { version = "=2.8.18", default-features = false, features = ["interruptible"] }
+tun-rs = { version = "=2.8.21", default-features = false, features = ["interruptible"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys.workspace = true
